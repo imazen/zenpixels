@@ -1,4 +1,4 @@
-# zenpixels [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenpixels?style=flat-square)](https://crates.io/crates/zenpixels) [![lib.rs](https://img.shields.io/crates/v/zenpixels?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenpixels) [![docs.rs](https://img.shields.io/docsrs/zenpixels?style=flat-square)](https://docs.rs/zenpixels) [![license](https://img.shields.io/crates/l/zenpixels?style=flat-square)](https://github.com/imazen/zenpixels#license)
+# zenpixels [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenpixels?style=flat-square)](https://crates.io/crates/zenpixels) [![lib.rs](https://img.shields.io/crates/v/zenpixels?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenpixels) [![docs.rs](https://img.shields.io/docsrs/zenpixels?style=flat-square)](https://docs.rs/zenpixels) [![MSRV](https://img.shields.io/badge/MSRV-1.85-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![license](https://img.shields.io/crates/l/zenpixels?style=flat-square)](#license)
 
 Pixel format types and transfer-function-aware conversion for Rust image codecs.
 
@@ -10,10 +10,10 @@ Two crates: **zenpixels** (types, buffers, metadata) and **zenpixels-convert** (
 
 ```toml
 # Types only — for codec crates
-zenpixels = "0.2.14"
+zenpixels = "0.2.16"
 
 # Types + conversion — for processing pipelines
-zenpixels-convert = "0.2.14"
+zenpixels-convert = "0.2.15"
 ```
 
 ## Quick start
@@ -285,9 +285,10 @@ assert_eq!((w, h), (1080, 1920));
 ```
 
 The buffer-baking half lives in zenpixels-convert: `apply_orientation`
-(fresh buffer, SIMD-tiled transpose for 4-byte pixels), `apply_orientation_into`
-(caller-provided target, no allocation), and `apply_orientation_in_place`
-(reuses the buffer's own allocation; see below).
+(fresh buffer; SIMD-tiled transpose for 4-byte pixels behind the
+`fast-transpose` feature, portable scalar tiled path otherwise),
+`apply_orientation_into` (caller-provided target, no allocation), and
+`apply_orientation_in_place` (reuses the buffer's own allocation; see below).
 
 ## Pixel buffers
 
@@ -413,7 +414,7 @@ Convenience constructors: `ConvertOptions::forbid_lossy()` (safe default) and `C
 
 **Gamut matrices** — 3x3 row-major f32 between BT.709, Display P3, BT.2020. No CMS needed for named-profile conversions.
 
-**HDR** — Reinhard and exposure tone mapping, `ContentLightLevel` and `MasteringDisplay` metadata.
+**HDR** — production HDR→SDR display mapping is a native `ConvertPlan` step behind the `hdr-experimental` feature (`ConvertPlan::new_with_hdr_peak` / `new_with_hdr_config` → run through the same `RowConverter`): an ITU-R BT.2446 Method A curve (`Bt2446A`) plus an OKLch soft-compress knee (`SoftCompress`). Source-peak measurement is the `CllMeasure` trait (`measure_max`, a SIMD CTA-861.3 reading). `quantize_to` is the anchor-aware linear→PQ16 quantizer (reads `DiffuseWhite`, BT.2408 default 203); `ContentLightLevel` and `MasteringDisplay` carry the metadata. The older global `reinhard_*` / `exposure_tonemap` helpers are `#[deprecated]` — reach for the [zentone](https://github.com/imazen/zentone) crate for standalone tone-mapping curves.
 
 **Oklab** — primaries-aware `rgb_to_lms_matrix()` / `lms_to_rgb_matrix()`, scalar `rgb_to_oklab()` / `oklab_to_rgb()`, public LMS/XYZ/Oklab matrices. Non-sRGB sources get correct LMS matrices without an intermediate sRGB step.
 
@@ -424,6 +425,10 @@ Convenience constructors: `ConvertOptions::forbid_lossy()` (safe default) and `C
 ### Pipeline planner
 
 `CodecFormats` declares each codec's decode outputs and encode inputs, ICC/CICP support, effective bits, and overshoot behavior. The `pipeline` feature enables the format registry, operation requirements, and path solver for multi-step conversion planning.
+
+### Resource estimation
+
+`ConvertPlan::estimate(w, h)` (and `estimate_in(&ImageCharacteristics, &ComputeEnvironment)`) predicts a plan's `peak_memory_bytes_est`, `wall_ms` (already scaled to core count), and `intermediate_buffer_count` *before* running it — cheap to call (walks the planned steps, no row work, no allocation), so schedulers and throttlers can budget ahead. The estimate types are shape-compatible with `zencodec::estimate::*` for wiring `decode → convert → encode` across the boundary, without `zenpixels-convert` depending on `zencodec`. See the [zenpixels-convert README](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md#resource-estimation) for the full contract.
 
 ## Planar support
 
@@ -448,13 +453,15 @@ With the `planar` feature: `PlaneLayout`, `PlaneDescriptor`, `PlaneSemantic`, `S
 |---|---|---|
 | `std` | yes | Standard library |
 | `icc-db` | yes | Bundled CICP→ICC profile database (~36 KB asset) behind `synthesize_icc_for_cicp` / `synthesize_gray_icc_for_cicp`; disable for size-sensitive builds (they answer `NeedsCms` instead) |
+| `fast-transpose` | | SIMD transpose kernels (x86-64 AVX2 + aarch64 NEON) for `apply_orientation*`; portable scalar otherwise (output is bit-identical) |
 | `avx512` | | 16-wide AVX-512F f16 conversion kernels (runtime-dispatched) |
 | `rgb` | | `Pixel` impls for `rgb` crate types, typed convenience methods (`to_rgb8()`, `to_rgba8()`, etc.) |
 | `imgref` | | `ImgRef`/`ImgVec` conversions (implies `rgb`) |
 | `planar` | | Multi-plane image types |
 | `pipeline` | | Pipeline planner: format registry, operation requirements, path solver |
+| `hdr-experimental` | | Native HDR→SDR display mapping inside `ConvertPlan` (BT.2446 Method A + OKLch soft compress + CTA-861.3 CLL measurement); API shape may move ahead of 0.3.0 |
 | `cms-moxcms` | | ICC profile transforms via [moxcms](https://crates.io/crates/moxcms) (implies `std`) |
-| `serde` | | Forwards to `zenpixels/serde` |
+| `serde` | | No-op stub (soft-removed in 0.2.15, queued for removal); previously forwarded to `zenpixels/serde` |
 
 ## Build time
 
@@ -464,31 +471,31 @@ With the `planar` feature: `PlaneLayout`, `PlaneDescriptor`, `PlaneSemantic`, `S
 
 `zenpixels` requires Rust 1.85+. `zenpixels-convert` requires Rust 1.89+ (for the safe SIMD intrinsics it uses). 2024 edition.
 
+## License
+
+Apache-2.0 OR MIT
+
 ## Image tech I maintain
 
 | | |
 |:--|:--|
-| State of the art codecs* | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] ([rav1d-safe] · [zenrav1e] · [zenavif-parse] · [zenavif-serialize]) · [zenjxl] ([jxl-encoder] · [zenjxl-decoder]) · [zentiff] · [zenbitmaps] · [heic] · [zenraw] · [zenpdf] · [ultrahdr] · [mozjpeg-rs] · [webpx] |
-| Compression | [zenflate] · [zenzop] |
-| Processing | [zenresize] · [zenfilters] · [zenquant] · [zenblend] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [resamplescope-rs] · [codec-eval] · [codec-corpus] |
-| Pixel types & color | **zenpixels** · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] |
-| ImageResizer | [ImageResizer] (C#) — 24M+ NuGet downloads across all packages |
-| [Imageflow][] | Image optimization engine (Rust) — [.NET][imageflow-dotnet] · [node][imageflow-node] · [go][imageflow-go] — 9M+ NuGet downloads across all packages |
-| [Imageflow Server][] | [The fast, safe image server](https://www.imazen.io/) (Rust+C#) — 552K+ NuGet downloads, deployed by Fortune 500s and major brands |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
+| Codec internals | [zenjxl-decoder] · [jxl-encoder] · [zenrav1e] · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
+| Compression | [zenflate] · [zenzop] · [zenzstd] |
+| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
+| Pixels & color | **zenpixels** · [zenpixels-convert] · [linear-srgb] · [garb] |
+| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
+| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
+| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
+| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
 
-<sub>* as of 2026</sub>
+<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
 
 ### General Rust awesomeness
 
-[archmage] · [magetypes] · [enough] · [whereat] · [zenbench] · [cargo-copter]
+[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter]
 
-[And other projects](https://www.imazen.io/open-source) · [GitHub @imazen](https://github.com/imazen) · [GitHub @lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith) · [NuGet](https://www.nuget.org/profiles/imazen) (over 30 million downloads / 87 packages)
-
-## License
-
-Apache-2.0 OR MIT
+[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -496,29 +503,29 @@ Apache-2.0 OR MIT
 [zengif]: https://github.com/imazen/zengif
 [zenavif]: https://github.com/imazen/zenavif
 [zenjxl]: https://github.com/imazen/zenjxl
-[zentiff]: https://github.com/imazen/zentiff
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic-decoder-rs
-[zenraw]: https://github.com/imazen/zenraw
+[heic]: https://github.com/imazen/heic
+[zentiff]: https://github.com/imazen/zentiff
 [zenpdf]: https://github.com/imazen/zenpdf
+[zensvg]: https://github.com/imazen/zenextras
+[zenjp2]: https://github.com/imazen/zenextras
+[zenraw]: https://github.com/imazen/zenraw
 [ultrahdr]: https://github.com/imazen/ultrahdr
-[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
-[rav1d-safe]: https://github.com/imazen/rav1d-safe
+[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenrav1e]: https://github.com/imazen/zenrav1e
-[mozjpeg-rs]: https://github.com/imazen/mozjpeg-rs
+[rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif-parse
 [zenavif-serialize]: https://github.com/imazen/zenavif-serialize
-[webpx]: https://github.com/imazen/webpx
 [zenflate]: https://github.com/imazen/zenflate
 [zenzop]: https://github.com/imazen/zenzop
+[zenzstd]: https://github.com/imazen/zenzstd
 [zenresize]: https://github.com/imazen/zenresize
-[zenfilters]: https://github.com/imazen/zenfilters
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
-[zensim]: https://github.com/imazen/zensim
-[fast-ssim2]: https://github.com/imazen/fast-ssim2
-[butteraugli]: https://github.com/imazen/butteraugli
+[zenfilters]: https://github.com/imazen/zenfilters
+[zensally]: https://github.com/imazen/zensally
+[zentone]: https://github.com/imazen/zentone
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
@@ -527,18 +534,25 @@ Apache-2.0 OR MIT
 [zencodecs]: https://github.com/imazen/zencodecs
 [zenlayout]: https://github.com/imazen/zenlayout
 [zennode]: https://github.com/imazen/zennode
-[Imageflow]: https://github.com/imazen/imageflow
-[Imageflow Server]: https://github.com/imazen/imageflow-server
-[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
-[imageflow-node]: https://github.com/imazen/imageflow-node
-[imageflow-go]: https://github.com/imazen/imageflow-go
-[ImageResizer]: https://github.com/imazen/resizer
+[zenwasm]: https://github.com/imazen/zenwasm
+[zentract]: https://github.com/imazen/zentract
+[zensim]: https://github.com/imazen/zensim
+[fast-ssim2]: https://github.com/imazen/fast-ssim2
+[butteraugli]: https://github.com/imazen/butteraugli
+[zenmetrics]: https://github.com/imazen/zenmetrics
+[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
+[zenanalyze]: https://github.com/imazen/zenanalyze
+[zenpredict]: https://github.com/imazen/zenanalyze
+[zenpicker]: https://github.com/imazen/zenanalyze
+[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
 [whereat]: https://github.com/lilith/whereat
-[zenbench]: https://github.com/imazen/zenbench
 [cargo-copter]: https://github.com/imazen/cargo-copter
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
-[codec-eval]: https://github.com/imazen/codec-eval
-[codec-corpus]: https://github.com/imazen/codec-corpus
+[Imageflow]: https://github.com/imazen/imageflow
+[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
+[ImageResizer]: https://github.com/imazen/resizer
+[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
+[imageflow-node]: https://github.com/imazen/imageflow-node
+[imageflow-go]: https://github.com/imazen/imageflow-go
