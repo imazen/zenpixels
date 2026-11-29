@@ -5,18 +5,30 @@ export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build --remap-path-p
 cargo build --manifest-path site/converter-wasm/Cargo.toml --locked --release --target wasm32-unknown-unknown
 wasm-bindgen --version | grep -Fx 'wasm-bindgen 0.2.130'
 wasm-bindgen "${CARGO_TARGET_DIR:-site/converter-wasm/target}/wasm32-unknown-unknown/release/pixel_explorer_converter.wasm" --target web --out-dir site/wasm --out-name converter
-mkdir -p site/dist/color-explorer
-cp site/index.html site/review.html site/converter.js site/transfers.html site/color-hdr.html site/kernels.html site/dist/
+mkdir -p site/dist/color-explorer site/dist/public-api
+cp site/index.html site/types.html site/review.html site/converter.js site/transfers.html site/color-hdr.html site/kernels.html site/dist/
+cp docs/public-api/*.txt site/dist/public-api/
 python3 scripts/gen-kernel-catalog.py site/dist/kernels-data.js
-for doc in docs/guide.md docs/speed-and-size.md docs/eli5.md; do
-  rustdoc --edition=2024 "$doc" -o site/dist --markdown-no-toc --markdown-css guide.css --html-in-header site/guide-head.html --html-before-content site/guide-nav.html
+for doc in docs/guide.md docs/types-and-relationships.md docs/migration-0.2-to-0.5.md docs/speed-and-size.md docs/eli5.md; do
+  cname="$(basename "$doc" .md | tr '.-' '__')"
+  rustdoc --edition=2024 --crate-name="$cname" "$doc" -o site/dist --markdown-no-toc --markdown-css guide.css --html-in-header site/guide-head.html --html-before-content site/guide-nav.html
 done
 cp site/guide.css site/dist/
 cp -R site/wasm site/dist/
 cp docs/color-explorer/{index.html,model.js,view.js} site/dist/color-explorer/
 cp docs/format_browser.html site/dist/
+
+if [ "${SKIP_RUSTDOC:-0}" != "1" ]; then
+  RUSTDOC_TARGET="${CARGO_TARGET_DIR:-target}"
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --target-dir "$RUSTDOC_TARGET"
+  RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path zenpsy-api/Cargo.toml --all-features --no-deps --target-dir "$RUSTDOC_TARGET"
+  rm -rf site/dist/rustdoc
+  cp -R "$RUSTDOC_TARGET/doc" site/dist/rustdoc
+fi
+
 # Rewrite sibling .md links between rendered teaching pages to .html, set
-# per-page meta descriptions, and point source-only links at GitHub.
+# per-page meta descriptions, add an interactive-diagram banner before raw
+# mermaid blocks, and point source-only links at GitHub.
 python3 - <<'PY'
 from pathlib import Path
 import json, re, subprocess
@@ -29,17 +41,32 @@ Path('site/dist/build-info.json').write_text(json.dumps({
 }))
 
 pages = {
-    'guide.html': 'A practical guide to owning images, borrowing cropped views, describing pixel samples, and converting pixels with zenpixels.',
-    'speed-and-size.html': 'Balance SIMD speed and light compilation in zenpixels-convert using the universal scalar core, accel presets, const Accelerators helpers, and Cargo features.',
-    'eli5.html': 'Plain-English mental model for zenpixels, zenpixels-convert, linear-srgb, and garb, covering core types, opt-in SIMD, FloatFacts, Oklab, and HDR gotchas.',
+    'guide.html': 'A practical 0.5 guide to owning images, borrowing cropped views, describing pixel formats, and converting pixels with zenpixels.',
+    'types-and-relationships.html': 'Complete 0.5 Type Atlas & visual drilldown for zenpixels and zenpixels-convert structs, enums, traits, and contracts.',
+    'migration-0.2-to-0.5.html': 'Step-by-step migration guide from zenpixels 0.2 and 0.4 to the 0.5 greenfield API.',
+    'speed-and-size.html': 'Balance SIMD speed and light compilation in zenpixels-convert 0.5 using the 64-pixel strip core, accelerators presets, const Accelerators helpers, and Cargo features.',
+    'eli5.html': 'Plain-English mental model for zenpixels 0.5, zenpixels-convert, linear-srgb, and garb, covering core types, opt-in SIMD, SampleFacts, Oklab, CMS, and HDR gotchas.',
 }
-md_link = re.compile(r'href="(guide|speed-and-size|eli5)\.md(#[^"]*)?"')
+md_link = re.compile(r'href="(guide|types-and-relationships|migration-0\.2-to-0\.5|speed-and-size|eli5)\.md(#[^"]*)?"')
 desc_meta = re.compile(r'<meta name="description" content="[^"]*">')
+mermaid_block = re.compile(r'<div class="example-wrap"><pre class="language-mermaid"><code>(.*?)</code></pre></div>', re.S)
+
 for name, desc in pages.items():
     p = Path('site/dist') / name
     html = p.read_text()
     html = md_link.sub(lambda m: f'href="{m.group(1)}.html{m.group(2) or ""}"', html)
     html = desc_meta.sub(f'<meta name="description" content="{desc}">', html, count=1)
+    if name == 'types-and-relationships.html':
+        html = mermaid_block.sub(
+            lambda m: (
+                '<div class="mermaid-note">'
+                '<strong>Visual diagram source (Mermaid):</strong> '
+                '<a href="types.html">Open the interactive clickable SVG architecture map →</a>'
+                '</div>'
+                '<pre class="mermaid-src"><code>' + m.group(1) + '</code></pre>'
+            ),
+            html,
+        )
     p.write_text(html)
 
 p = Path('site/dist/color-explorer/index.html')

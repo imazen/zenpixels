@@ -4,28 +4,30 @@ Most Rust image libraries force a bad trade-off: either every small decoder
 links hundreds of kilobytes of SIMD tables you never call, or turning SIMD on
 breaks `no_std` and Wasm builds.
 
-`zenpixels-convert` 0.4 separates **correctness** from **SIMD codegen**. Every
-valid native pixel pair works out of the box through a compact, zero-scratch
-**universal fast-FMA scalar core** that produces the **exact same bytes (0-bit
-diff)** as the x86-64 and AArch64 SIMD kernels. From there, you opt into only
-the SIMD families your binary actually needs — using one-line startup presets
-or compile-time `const Accelerators` helpers.
+`zenpixels-convert` 0.5 separates **correctness** from **SIMD codegen**. Every
+valid native pixel pair works out of the box through a compact, zero-heap-scratch
+**64-pixel L1 stack strip engine** (`Accelerators::SCALAR`) that produces the
+**exact same bytes (0-bit diff)** as the x86-64, AArch64, and WASM128 SIMD
+kernels. From there, you opt into only the SIMD families your binary actually
+needs — using one-line startup presets or compile-time `const Accelerators`
+helpers.
 
-New to the core buffer and slice types? Start with the [pixel types guide](guide.md)
-or the [plain-English ELI5 mental model](eli5.md). Curious why `zenpixels-convert`
-has over 100 specialized steps and SIMD kernels? Explore every one in the
-**[live conversion kernel browser](kernels.html)** (plus
-[transfer function charts](transfers.html) and [primaries/HDR](color-hdr.html)).
+- New to the core types? Start with the **[Data Structures Atlas](types.html)**,
+  the [pixel types guide](guide.md), or the [plain-English ELI5 mental model](eli5.md).
+- Curious what fast paths and SIMD kernels exist under the hood? Explore every
+  one in the **[live conversion kernel browser](kernels.html)** (plus
+  [transfer function charts](transfers.html) and [primaries/HDR](color-hdr.html)).
 
 ## Pick your recipe
 
 | What you are building | Recommended setup | Why |
 |---|---|---|
-| **App, CLI, server, or benchmark** | Call `accel::enable_all()` once in `main()` | Unlocks full SIMD across the entire process, including inside codec crates |
-| **Web SDR image service** | `accel::enable_web_sdr()` or `&Accelerators::WEB_SDR` | Accelerates layout, sRGB, float, and SDR gamut; HDR & Oklab SIMD dead-strip |
-| **Tiny Wasm or embedded module** | Leave default scalar, or pass `&MY_ACCEL` (`const`) + `default-features = false` | Links `0 B` of unused SIMD kernels; cuts stripped Wasm delta to `+87 KB` |
-| **Reusable codec or library crate** | Never call `enable_all()` and never enable Cargo feature `fast` | Stays light for callers; automatically speeds up when the host app opts in |
-| **Bit-exact parity test suite** | `.with_accelerators(&Accelerators::SCALAR)` vs `ConversionSpec::fast(opts)` | Forces universal scalar hermetically even if `enable_all()` ran earlier |
+| **App, CLI, server, or benchmark** | Call `accelerators::enable_all()` once in `main()` | Unlocks every compiled SIMD family (including gain-map SIMD) across the process and inside codecs |
+| **Image pipeline without gain maps** | `accelerators::enable_row_pipeline()` or `Accelerators::ROW_PIPELINE` | Full `RowPlan` / `ImagePlan` SIMD while dead-stripping gain-map SIMD (`+0 B`) |
+| **Web SDR image service** | `accelerators::enable_web_sdr()` or `Accelerators::WEB_SDR` | Accelerates byte layout, strip SIMD, sRGB, 3×3 gamut, and fused U8 sRGB-matrix; BT.709, Gamma 2.2, F16, PQ, HLG, Oklab, and GainMap SIMD dead-strip |
+| **Tiny Wasm or embedded module** | Leave default `SCALAR`, or pass a custom `const Accelerators` + `default-features = false` | Links `0 B` of unused SIMD kernels while keeping full format coverage |
+| **Reusable codec or library crate** | Never call `enable_*()` and never enable Cargo feature `fast` | Stays tiny for downstream callers; automatically speeds up when the host binary opts in |
+| **Bit-exact parity test suite** | `.with_accelerators(Accelerators::SCALAR)` vs `Accelerators::ALL` | Forces scalar execution hermetically even if `enable_all()` ran earlier |
 
 ## How the 4 opt-in levels work
 
@@ -35,125 +37,112 @@ Do nothing special in library crates, codecs, or size-sensitive tools:
 
 ```rust
 use zenpixels_convert::{
-    ConversionSpec, ConvertOptions, ConvertPlan, PixelBuffer, PixelDescriptor,
+    AlphaPolicy, ConvertPolicy, PixelBuf, PixelFormat, convert_into,
 };
 
-let src = PixelBuffer::from_vec(vec![64, 128, 192, 255], 1, 1, PixelDescriptor::RGBA8_SRGB)?;
-let mut dst = PixelBuffer::try_new(1, 1, PixelDescriptor::RGBF32_LINEAR)?;
+let src = PixelBuf::from_typed(vec![64u8, 128, 192, 255], 1, 1, PixelFormat::RGBA8_SRGB)?;
+let mut dst = PixelBuf::new(1, 1, PixelFormat::RGBF32_LINEAR)?;
 
-let opts = ConvertOptions::retain_channels()
-    .with_alpha_policy(zenpixels_convert::AlphaPolicy::DiscardUnchecked);
-let plan = ConvertPlan::build(src.encoding(), dst.encoding(), &ConversionSpec::new(opts))?;
-let mut conv = plan.prepare(src.width())?;
-conv.convert(&src, &mut dst)?;
-# assert_eq!(dst.as_slice().row(0).len(), 12);
+let policy = ConvertPolicy::lossless().with_alpha(AlphaPolicy::DiscardUnchecked);
+convert_into(&src, &mut dst, &policy)?;
+assert_eq!(dst.row(0).len(), 12);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Every native format pair succeeds with zero scratch allocation and matches the
-SIMD kernels bit-for-bit. Unused SIMD kernels are never referenced, so LTO
-dead-strips them to `0 B`.
+Every native format pair succeeds with zero heap scratch and matches the SIMD
+kernels bit-for-bit (`0-bit` parity). Unused SIMD kernels are never referenced,
+so LTO dead-strips them to `0 B`.
 
-### Level 2: One-line startup opt-in (`accel::enable_*`)
+### Level 2: One-line startup opt-in (`accelerators::enable_*`)
 
 In an application's `main()` (or benchmark setup), install SIMD accelerators
-into the lock-free process registry once. Every subsequent `ConvertPlan::build`,
-`ConvertPlan::select`, `OutputPlan::build`, and `.convert_to(...)` call —
-including calls deep inside codecs — immediately uses them:
+into the lock-free process registry once. Every subsequent `RowPlan::build`,
+`ImagePlan::build`, `OutputPlan::build`, `PlanarCapturePlan::build`, and
+`convert_to_buf` call — including calls deep inside codecs — immediately uses
+them:
 
 ```rust
-use zenpixels_convert::accel;
+use zenpixels_convert::{Accelerators, accelerators};
 
-// Turn on every SIMD kernel + multi-step fused SIMD pipeline:
-accel::enable_all();
-assert!(accel::enabled().is_all());
+// Turn on every compiled SIMD kernel (row pipeline + gain-map SIMD):
+let _ = accelerators::enable_all();
 
-// Or install only what your app uses (unused families dead-strip to 0 B):
-accel::enable_layout();  // garb byte swizzle, alpha add/drop, gray, int premul, U8↔U16
-accel::enable_srgb();    // linear-srgb U8/U16/F32 sRGB transfers + U8 matte
-accel::enable_float();   // U8/U16/F16 ↔ F32 + FloatFacts-specialized quantization
-accel::enable_gamut();   // 3×3 matrix + fused SDR gamut kernels
-accel::enable_hdr();     // BT.709, Gamma 2.2, PQ, HLG transfers
-accel::enable_oklab();   // Oklab / OklabA SIMD (no-op when `oklab` feature is off)
-accel::enable_web_sdr(); // layout + srgb + float + gamut + web-SDR composed pipelines
+// Or install a targeted preset (install() is a one-shot OnceBox; call once at startup):
+let _ = accelerators::enable_row_pipeline(); // Full row/image SIMD, dead-strips gainmap SIMD
+let _ = accelerators::enable_web_sdr();      // Byte layout + strip SIMD + sRGB + 3x3 gamut + srgb8 matrix
+let _ = accelerators::install(Accelerators::LAYOUT); // Any const Accelerators value
 ```
 
-All `enable_*` calls are idempotent and thread-safe (`no_std + alloc` via
-`OnceBox`). Any conversion outside the installed slots seamlessly runs on the
-0-bit-identical universal scalar core — you never get `NoPath` for omitting an
-accelerator.
+All `enable_*` / `install` helpers are thread-safe (`no_std + alloc` via
+`once_cell::race::OnceBox`). Any conversion outside the installed slots
+seamlessly executes on the 0-bit-identical scalar core.
 
 ### Level 3: Compile-time `const Accelerators` helpers
 
 When you want **zero global state**, exact dead-stripping per pipeline, or
 hermetic parity testing, compose an `Accelerators` value at compile time with
-the `const` presets and builders and pass it to
-`ConversionSpec::with_accelerators(&...)`:
+the `const` presets and builders and pass it by value to
+`ConvertPolicy::with_accelerators(...)`:
 
 ```rust
 use zenpixels_convert::{
-    Accelerators, ConversionSpec, ConvertOptions, ConvertPlan, PixelBuffer, PixelDescriptor,
+    Accelerators, ConvertPolicy, PixelBuf, PixelFormat, convert_to_buf, formats,
 };
 
 // Built-in const presets:
-//   Accelerators::SCALAR   — universal scalar core only (0 B SIMD)
-//   Accelerators::LAYOUT   — byte swizzle, alpha, gray, int premul, U8↔U16
-//   Accelerators::WEB_SDR  — layout + srgb + float + gamut + web-SDR pipelines
-//   Accelerators::ALL      — every SIMD accelerator + full composed pipelines
+//   Accelerators::SCALAR       — pure scalar core (0 B SIMD linked)
+//   Accelerators::LAYOUT       — garb byte swizzle, alpha add/drop, U8 gray, U8 premul
+//   Accelerators::WEB_SDR      — layout + strip SIMD + sRGB + 3x3 gamut + fused srgb8 matrix
+//   Accelerators::HDR          — strip SIMD + F16 + PQ/HLG + 3x3 gamut
+//   Accelerators::OKLAB        — strip SIMD + Oklab / SoftCompress (requires `oklab` feature)
+//   Accelerators::GAINMAP      — ISO 21496-1 gain-map SIMD (requires `gainmap` feature)
+//   Accelerators::ROW_PIPELINE — WEB_SDR + HDR + BT.709 + Gamma 2.2 + OKLAB (no gainmap)
+//   Accelerators::ALL          — ROW_PIPELINE + GAINMAP
 
 // Compose your exact SIMD budget at compile time:
-const THUMBNAIL_SIMD: Accelerators = Accelerators::new()
-    .with_layout()
+const THUMBNAIL_SIMD: Accelerators = Accelerators::SCALAR
+    .with_byte_layout()
+    .with_strip_simd()
     .with_srgb();
 
-// Or extend a preset / union two const sets:
+// Or combine presets with merge_prefer_self:
 const PHOTO_EDIT_SIMD: Accelerators = Accelerators::WEB_SDR
     .with_oklab()
-    .union(Accelerators::new().with_hdr());
+    .merge_prefer_self(Accelerators::HDR);
 
-let src = PixelBuffer::from_vec(vec![64, 128, 192], 1, 1, PixelDescriptor::RGB8_SRGB)?;
-let mut dst_simd = PixelBuffer::try_new(1, 1, PixelDescriptor::RGBF32_LINEAR)?;
-let mut dst_scalar = PixelBuffer::try_new(1, 1, PixelDescriptor::RGBF32_LINEAR)?;
+let src = PixelBuf::from_typed(vec![64u8, 128, 192], 1, 1, PixelFormat::RGB8_SRGB)?;
+let simd_policy = ConvertPolicy::lossless().with_accelerators(THUMBNAIL_SIMD);
+let scalar_policy = ConvertPolicy::lossless().with_accelerators(Accelerators::SCALAR);
 
-let simd_spec = ConversionSpec::new(ConvertOptions::retain_channels())
-    .with_accelerators(&THUMBNAIL_SIMD);
-let scalar_spec = ConversionSpec::new(ConvertOptions::retain_channels())
-    .with_accelerators(&Accelerators::SCALAR);
+let dst_simd = convert_to_buf(&src.as_view(), &formats::RGBF32_LINEAR, &simd_policy)?;
+let dst_scalar = convert_to_buf(&src.as_view(), &formats::RGBF32_LINEAR, &scalar_policy)?;
 
-// Shortcut when you want full SIMD on one spec without touching global state:
-let _full_fast = ConversionSpec::fast(ConvertOptions::retain_channels());
-let _photo = ConversionSpec::new(ConvertOptions::retain_channels())
-    .with_accelerators(&PHOTO_EDIT_SIMD);
-
-ConvertPlan::build(src.encoding(), dst_simd.encoding(), &simd_spec)?
-    .prepare(src.width())?
-    .convert(&src, &mut dst_simd)?;
-ConvertPlan::build(src.encoding(), dst_scalar.encoding(), &scalar_spec)?
-    .prepare(src.width())?
-    .convert(&src, &mut dst_scalar)?;
-
-// 0-bit identical output across SIMD and universal scalar:
-assert_eq!(dst_simd.as_slice().row(0), dst_scalar.as_slice().row(0));
+// 0-bit identical output across SIMD and scalar:
+assert_eq!(dst_simd.row(0), dst_scalar.row(0));
+# let _ = PHOTO_EDIT_SIMD;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 **How `const Accelerators` keeps compilation and binaries light:** each slot in
 `Accelerators` is an `Option<fn(...)>`. When a slot stays `None` across your
 crate graph, LLVM never emits or links the SIMD dispatch functions behind it.
-You can also register any `const` set process-wide with
-`accel::enable(THUMBNAIL_SIMD)`.
 
-**What `WEB_SDR` covers:** `Accelerators::WEB_SDR` bundles layout, sRGB,
-web-SDR float (`U8 ↔ F32` + `F32` premul), SDR gamut, and composed SDR
-pipelines (`WEB_SDR.has_float()` is `true`). `U16`/`F16` float SIMD, BT.709,
-Gamma 2.2, PQ, HLG, and Oklab SIMD all stay dead-stripped (and still execute
-via the 0-bit-identical universal scalar core). Add `.with_float()` if you also
-want `U16`/`F16 ↔ F32` SIMD, or inspect exact per-preset coverage in the
-[conversion kernel browser](kernels.html).
+**Bundle composition:**
 
-**Hermetic override:** passing `.with_accelerators(&...)` completely bypasses
-the global registry — so `&Accelerators::SCALAR` always runs universal scalar
-even if another library or test called `accel::enable_all()` or enabled `fast`.
+| Constant | Byte layout | Strip SIMD | sRGB + 3×3 + srgb8 matrix | BT.709 / γ2.2 | F16 + PQ/HLG | Oklab | GainMap |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `SCALAR` | — | — | — | — | — | — | — |
+| `LAYOUT` | ✓ | — | — | — | — | — | — |
+| `WEB_SDR` | ✓ | ✓ | ✓ | — | — | — | — |
+| `HDR` | — | ✓ | 3×3 only | — | ✓ | — | — |
+| `OKLAB` | — | ✓ | — | — | — | ✓ | — |
+| `GAINMAP` | — | — | — | — | — | — | ✓ |
+| `ROW_PIPELINE` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| `ALL` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+**Hermetic override:** passing `.with_accelerators(...)` completely bypasses the
+global registry — so `Accelerators::SCALAR` always runs scalar even if another
+library or test called `accelerators::enable_all()` or enabled `fast`.
 
 ### Level 4: Default-off `fast` Cargo feature (top-level binaries only)
 
@@ -162,23 +151,34 @@ If you have a top-level binary and don't want to touch `main()`, enable the
 
 ```toml
 [dependencies]
-zenpixels-convert = { version = "0.4.0", features = ["fast"] }
+zenpixels-convert = { version = "0.5.0", features = ["fast"] }
 ```
 
-This makes every spec without an explicit `.with_accelerators(...)` default to
-`Accelerators::ALL`. **Library crates should never enable `fast`**, because
-Cargo features unify globally across the entire dependency graph and would
-force every downstream Wasm or CLI user to compile and link all SIMD kernels.
+This makes `Accelerators::default()` resolve to `Accelerators::ROW_PIPELINE`
+for any policy without an explicit `.with_accelerators(...)` override.
+**Library crates should never enable `fast`**, because Cargo features unify
+globally across the entire dependency graph and would force every downstream
+Wasm or CLI user to compile and link all SIMD kernels.
 
-## Measured binary size & compile-budget trade-offs
+## Opt-in Q14 approximate sRGB-matrix fast path
 
-Measured live on `benchmarks/converter-size/` (`bin - base`, stripped, fat LTO,
-`codegen-units = 1`, `panic = "abort"`, host `r7900x` Ryzen 9 7900X Zen 4 —
-**not measured on Zen 5**, `run-heavy` peak RSS `0.89–1.36 GiB`). Each binary
-runs a dynamic `ConvertPlan::build` + `try_convert_row` over `black_box`
-descriptors.
+By default (`ConvertPolicy::allow_approximate == false`), `zenpixels-convert`
+guarantees exact 0-bit parity between scalar and SIMD (using the exact float
+FMA sRGB8 matrix path when converting `U8` sRGB primaries like Display P3 ↔
+BT.709). When converting high-volume web thumbnails where a `<= 1 LSB`
+fixed-point approximation is acceptable, opt in explicitly via
+`.with_allow_approximate(true)`.
 
-### Lean Cargo features (`default-features = false, features = ["rgb"]`)
+## Reference binary-size & throughput profile (0.4 baseline harness)
+
+For orientation on how strongly dead-stripping affects final binary size, the
+table below records measurements from the `0.4` `benchmarks/converter-size/`
+reference harness (`bin - base`, stripped, fat LTO, `codegen-units = 1`,
+`panic = "abort"`, host `r7900x` Ryzen 9 7900X Zen 4 — **not measured on Zen 5**,
+`run-heavy` peak RSS `0.89–1.36 GiB`; `0.5` keeps the same function-pointer
+dead-stripping architecture with the unified 64-pixel L1 strip engine):
+
+### Lean Cargo features (`default-features = false, features = ["rgb"]`, 0.4 baseline)
 
 | Target | Default scalar | `+ layout` | `+ web_sdr` | `+ enable_all` |
 |---|---:|---:|---:|---:|
@@ -186,7 +186,7 @@ descriptors.
 | `x86_64 -Os` | **+121 KB** | +188 KB | +287 KB | +447 KB |
 | `wasm32 -Oz +simd128` | **+87 KB** | +141 KB | +207 KB | +244 KB |
 
-### Default Cargo features (`+oklab`, `+hdr-transfers`; `+std` on `wasm32`)
+### Default Cargo features (`+oklab`, `+hdr-transfers`; `+std` on `wasm32`, 0.4 baseline)
 
 | Target | Default scalar | `+ layout` | `+ web_sdr` | `+ enable_all` |
 |---|---:|---:|---:|---:|
@@ -194,18 +194,12 @@ descriptors.
 | `x86_64 -Os` | **+343 KB** | +409 KB | +508 KB | +1,019 KB |
 | `wasm32 -Oz +simd128` | **+159 KB** | +215 KB | +285 KB | +372 KB |
 
-**Takeaways from the table:**
+**Key design takeaways:**
 
-1. **Two independent dials:** choosing `default-features = false` trims
-   `~227 KB` on `x86_64 -O3` (`~72 KB` on `wasm32 -Oz`) by omitting Oklab and
-   HDR math; choosing `SCALAR` / `LAYOUT` / `WEB_SDR` trims another
-   `~157–469 KB` by omitting unused SIMD kernels.
-2. **Fast SIMD throughput when you want it:** with `enable_all()` on 4K UHD
-   (`3840 × 2160`, `v3` AVX2+FMA tier, Zen 4 `r7900x`, not measured on Zen 5),
-   measured throughput reaches **39.7 GiB/s** (`RGBA8→RGB8`), **19.0 GiB/s**
-   (`RGB8 sRGB→RGBF32 linear`), **14.8 GiB/s** (`Gamma 2.2→linear`), **13.5–14.5
-   GiB/s** (`Oklab`), and **4.15 GiB/s** (`HLG BT.2100-3` display OOTF).
-3. **Compile-time win:** opting into `default-features = false` (or `WEB_SDR` /
+1. **Two independent dials:** choosing `default-features = false` omits Oklab,
+   HDR, and gain-map code at compile time; choosing `SCALAR` / `LAYOUT` /
+   `WEB_SDR` / `ROW_PIPELINE` omits unused SIMD kernels at link time.
+2. **Compile-time win:** opting into `default-features = false` (or `WEB_SDR` /
    `SCALAR` in tests and Wasm builds) skips monomorphizing unused SIMD
    transcendental tiers (`AVX2`, `AVX-512`, `Wasm128`) during release LTO.
 
@@ -213,52 +207,53 @@ descriptors.
 
 | Feature | Default | What it adds (and what happens when off) |
 |---|---|---|
-| `oklab` | **on** | Oklab / OklabA and soft gamut compression; off → returns `FeatureRequired { feature: "oklab", .. }` |
-| `hdr-transfers` | **on** | PQ/HLG transfers and HLG display rendering; off → returns `FeatureRequired { feature: "hdr-transfers", .. }` |
-| `perceptual` | off | `Oklch`, `Lch`, `Jzazbz`, `Jzczhz`, `Hsl`, `Hsv`; off → variants compiled out (or `FeatureRequired` if core unified on) |
-| `bt2446a` | off | Built-in BT.2446A HDR→SDR tone mapping; off → explicit HDR→SDR returns `HdrFeatureRequired` |
-| `icc-db` | off | Compressed CICP→ICC recipe table; off → retains compact exports and refuses unsupported synthesis |
-| `cms-moxcms` / `cms-lcms` | off | Pluggable ICC profile backends (must still pass `.with_cms(...)` explicitly) |
+| `std` | **on** | Standard library support (disable for `no_std + alloc`) |
+| `fast-transpose` | **on** | SIMD transpose kernels behind `orient::apply_orientation*` |
+| `oklab` | **on** | Oklab / OklabA and OKLch `SoftCompress`; off → returns `ConvertError::FeatureRequired("oklab")` |
+| `hdr-transfers` | **on** | PQ/HLG transfers and BT.2100-3 HLG display rendering; off → returns `ConvertError::FeatureRequired("hdr-transfers")` |
+| `gainmap` | **on** | ISO 21496-1 / UltraHDR dual-layer gain-map reconstruction, resampling, and extraction |
+| `perceptual` | off | `Oklch`, `CieLab`, `CieLch`, `Jzazbz`, `Jzczhz`, `Hsl`, `Hsv`; off → returns `ConvertError::FeatureRequired("perceptual")` |
+| `bt2446a` | off | Built-in BT.2446A HDR→SDR tone mapping; off → explicit HDR→SDR returns `ConvertError::HdrFeatureRequired` |
+| `icc-db` | off | Compressed LZ4 CICP→ICC recipe bundle; off → retains compact exports and refuses unsupported synthesis |
+| `cms-moxcms` / `cms-lcms` | off | Pluggable ICC/CMYK CMS backends (always bound explicitly via `ColorServices` / `with_cms`) |
+| `rgb` / `imgref` | off | Interop traits with `rgb` and `imgref` crates |
 | `avx512` | off | Wider 16-lane x86-64 AVX-512 row-kernel tiers |
 | `precise-portable` | off | Single-rounding software FMA on non-fusing Wasm engines (default Wasm uses compact `BackendDependent` math) |
-| `fast` | off | Binaries only — defaults unregistered specs to `Accelerators::ALL` |
+| `fast` | off | Binaries only — defaults unregistered policies to `Accelerators::ROW_PIPELINE` |
 
 Minimal SDR web / Wasm dependency in `Cargo.toml`:
 
 ```toml
 # Smallest Wasm/embedded build with full SDR sRGB + gamut + layout support:
-zenpixels-convert = { version = "0.4.0", default-features = false, features = ["std"] }
+zenpixels-convert = { version = "0.5.0", default-features = false, features = ["std"] }
 ```
 
-## Extra speed at zero code-size cost: `FloatFacts`
+## Extra speed & safety at zero code-size cost: `SampleFacts`
 
 When you already know an `f32` buffer has no `NaN`, `±inf`, negatives, or
-values above `1.0` — for instance right after decoding `u8` pixels to linear
-`f32` or measuring once with `FloatFacts::measure(&slice)?` — pass those facts
-into `ConversionSpec::with_float_facts(...)`. The SIMD kernels skip per-pixel
-NaN/range guards while keeping bit-exact output on clean data:
+values above `1.0` — or that an `RGBA8` buffer is 100% opaque — measure once
+with `scan_facts(&view)` and attach those facts via `buf.assume_facts(facts)`
+or `ConvertPolicy::with_source_facts(facts)`:
 
 ```rust
-use zenpixels::sample::FloatFacts;
 use zenpixels_convert::{
-    Accelerators, ConversionSpec, ConvertOptions, ConvertPlan, DepthPolicy, PixelBuffer,
-    PixelDescriptor,
+    Accelerators, ConvertPolicy, DepthPolicy, FloatFacts, PixelBuf, PixelFormat, RowPlan, formats,
+    scan_facts,
 };
 
-let mut lin = PixelBuffer::try_new(16, 1, PixelDescriptor::RGBF32_LINEAR)?;
-let facts = FloatFacts::measure(&lin.as_slice())?;
-lin.set_float_facts(facts)?;
+let mut lin = PixelBuf::new(16, 1, PixelFormat::RGBF32_LINEAR)?;
+let facts = scan_facts(&lin.as_view());
+assert!(facts.float.contains(FloatFacts::NO_NAN | FloatFacts::AT_MOST_ONE));
+lin.assume_facts(facts);
 
-let opts = ConvertOptions::retain_channels().with_depth_policy(DepthPolicy::Round);
-let spec = ConversionSpec::new(opts)
-    .with_accelerators(&Accelerators::WEB_SDR)
-    .with_float_facts(facts);
-let plan = ConvertPlan::build(
-    lin.encoding(),
-    PixelDescriptor::RGB8_SRGB.into(),
-    &spec,
-)?;
-assert!(plan.input_float_facts().contains(FloatFacts::NO_NAN | FloatFacts::AT_MOST_ONE));
+let policy = ConvertPolicy::lossless()
+    .with_depth(DepthPolicy::Round)
+    .with_accelerators(Accelerators::WEB_SDR)
+    .with_source_facts(facts);
+let plan = RowPlan::build(&formats::RGBF32_LINEAR, &formats::RGB8_SRGB, &policy, None)?;
+let mut out = vec![0u8; 16 * 3];
+plan.convert_row(lin.row(0), &mut out, 16)?;
+assert_eq!(out, vec![0u8; 48]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -273,10 +268,11 @@ planning, the two lower-level crates in the stack keep builds even smaller:
   (`sRGB`, gamma, optional `transfer` feature for `BT.709`/`PQ`/`HLG`) with
   out-of-place `*_slice_into` functions that avoid copy+modify overhead.
 
+[Data Structures Atlas](types.html) ·
+[Type drilldown](types-and-relationships.md) ·
 [Pixel types guide](guide.md) ·
 [Kernel browser](kernels.html) ·
 [Transfer functions](transfers.html) ·
 [Primaries, HDR & CICP/ICC](color-hdr.html) ·
 [Plain-English ELI5](eli5.md) ·
-[Explore one pixel](index.html) ·
-[Converter README](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md)
+[Explore one pixel](index.html)

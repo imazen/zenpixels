@@ -4,9 +4,9 @@
 //! including `P010` / `U10_LSB`, `U32`, and `F32` planar RGB).
 //!
 //! Two-stage execution guarantees identical color, transfer, HDR white/peak, HLG OOTF,
-//! alpha matte, gamut, and CMS behavior with [`RowPlan`](crate::RowPlan):
+//! alpha matte, gamut, and CMS behavior with [`RowPlan`]:
 //! 1. Stage 1 converts source rows into full-range `f32` in the destination's primaries,
-//!    transfer, diffuse white, and alpha mode using a compiled [`RowPlan`](crate::RowPlan)
+//!    transfer, diffuse white, and alpha mode using a compiled [`RowPlan`]
 //!    over an O(width) ring buffer of at most `2 * max_vertical_subsampling + 1` rows
 //!    (5 rows for 4:2:0 — ~230 KiB at 4K instead of a full frame buffer).
 //! 2. Stage 2 evaluates exact `f64` ITU-T H.273 matrix encoding, phase-exact chroma

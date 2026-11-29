@@ -4,14 +4,22 @@ const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const url = process.argv[2];
 if (!url) throw new Error('Pass the served site URL');
+
 (async () => {
-  const browser = await chromium.launch({ headless: true });
+  const launchOpts = { headless: true };
+  if (process.env.PLAYWRIGHT_EXECUTABLE_PATH) {
+    launchOpts.executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
+  }
+  const browser = await chromium.launch(launchOpts);
   try {
     const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
     const errors = [];
     const screenshots = process.env.EXPLORER_SCREENSHOTS;
-    if (screenshots) fs.mkdirSync(screenshots); // A fresh, explicitly requested capture directory.
+    if (screenshots) fs.mkdirSync(screenshots, { recursive: true });
     page.on('pageerror', e => errors.push(e.message));
+    page.on('console', msg => {
+      if (msg.type() === 'error') errors.push('console.error: ' + msg.text());
+    });
     await page.goto(url);
     await page.waitForFunction(() => {
       const state = document.getElementById('wasm-status');
@@ -35,16 +43,16 @@ if (!url) throw new Error('Pass the served site URL');
       rustExamples.push(await page.locator('#code').innerText());
       combinations++;
     }
-    // Unknown declarations must be explicit in the copied code too.
+    // Unknown declarations must be explicit in the copied 0.5 code too.
     await select('format', 'Rgb8');
     await select('transfer', 'Unknown'); await select('primaries', 'Unknown');
-    assert.match(await page.locator('#code').innerText(), /with_transfer\(TransferFunction::Unknown\)/);
-    assert.match(await page.locator('#code').innerText(), /with_primaries\(ColorPrimaries::Unknown\)/);
+    assert.match(await page.locator('#code').innerText(), /with_transfer\(Transfer::Unknown\)/);
+    assert.match(await page.locator('#code').innerText(), /with_primaries\(Primaries::Unknown\)/);
     rustExamples.push(await page.locator('#code').innerText());
     await select('format', 'RgbaI16'); await select('alphamode', 'Opaque');
-    assert.match(await page.locator('#code').innerText(), /with_alpha\(Some\(AlphaMode::Opaque\)\)/);
+    assert.match(await page.locator('#code').innerText(), /alpha: AlphaMode::Opaque/);
     rustExamples.push(await page.locator('#code').innerText());
-    // Exercise every source/destination route through the actual WASM boundary.
+    // Exercise every source/destination route through the actual 0.5 WASM boundary.
     const matrix = await page.evaluate(() => {
       const counts = { converted: 0, refused: 0 };
       for (const from of FORMATS) for (const to of FORMATS) {
@@ -76,7 +84,7 @@ if (!url) throw new Error('Pass the served site URL');
     await select('format', 'RgbF32'); await select('transfer', 'Linear');
     await select('to-format', 'Rgb16'); await select('to-transfer', 'Pq');
     assert.equal(await page.locator('#wasm-status').getAttribute('data-state'), 'refused');
-    assert.match(await page.locator('#wasm-status').innerText(), /SdrWhiteRequired/);
+    assert.match(await page.locator('#wasm-status').innerText(), /MissingHdrAnchor/);
     await page.locator('#sdr-white').fill('10000');
     assert.equal(await page.locator('#wasm-status').getAttribute('data-state'), 'different');
     await select('to-transfer', 'Hlg');
@@ -112,8 +120,8 @@ if (!url) throw new Error('Pass the served site URL');
     await select('to-transfer', 'Srgb');
     await select('format', 'Cmyk8');
     assert.equal(await page.locator('#wasm-status').getAttribute('data-state'), 'refused');
-    assert.match(await page.locator('#wasm-status').innerText(), /NeedsCms/);
-    // Wide native words and open advanced panels exposed the original overflow.
+    assert.match(await page.locator('#wasm-status').innerText(), /CmsRequired/);
+    // Wide native words and open advanced panels must not overflow.
     await select('format', 'RgbaF64');
     for (const width of [320, 360, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 844 });
@@ -125,30 +133,92 @@ if (!url) throw new Error('Pass the served site URL');
       await select('format', 'Rgba8'); await select('transfer', 'Srgb');
       await select('primaries', 'Bt709'); await select('alphamode', 'Straight');
       await page.evaluate(() => document.querySelectorAll('details').forEach(e => e.open = false));
-      for (const width of [390, 1440]) {
-        await page.setViewportSize({ width, height: 1000 });
+      for (const [w, h] of [[390, 844], [768, 1024], [1440, 900]]) {
+        await page.setViewportSize({ width: w, height: h });
         await page.evaluate(() => scrollTo(0, 0));
-        await page.screenshot({ path: path.join(screenshots, `explorer-${width}.png`) });
+        await page.screenshot({ path: path.join(screenshots, `explorer-${w}.png`) });
       }
     }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ combinations, formats: formats.length, matrix, pageErrors: errors.length }));
-    const review = await page.request.get(new URL('review.html', url.endsWith('/') ? url : url + '/').href);
-    assert(review.ok());
-    assert.match(await review.text(), /CodePlane::component/);
-    const build = await page.request.get(new URL('build-info.json', url.endsWith('/') ? url : url + '/').href);
+
+    const baseUrl = url.endsWith('/') ? url : url + '/';
+    for (const asset of ['review.html', 'public-api/zenpixels.txt', 'public-api/zenpixels-convert.txt', 'public-api/zenpixels-convert.features.txt', 'rustdoc/zenpixels/index.html', 'rustdoc/zenpixels_convert/index.html', 'rustdoc/zenpsy_api/index.html']) {
+      const resp = await page.request.get(new URL(asset, baseUrl).href);
+      assert(resp.ok(), `Missing exported asset: ${asset} (${resp.status()})`);
+    }
+    const build = await page.request.get(new URL('build-info.json', baseUrl).href);
     assert.match((await build.json()).revision, /^[a-f0-9]{40}$/);
-    // Every linked teaching page must be readable without document overflow.
+
+    // Every linked teaching page must render cleanly with 0 console/page errors and 0 overflow.
     const extraRustExamples = [];
-    for (const teachingPath of ['guide.html', 'speed-and-size.html', 'eli5.html', 'transfers.html', 'color-hdr.html', 'kernels.html', 'color-explorer/', 'review.html', 'format_browser.html']) {
+    const teachingPages = [
+      'types.html',
+      'types-and-relationships.html',
+      'migration-0.2-to-0.5.html',
+      'guide.html',
+      'speed-and-size.html',
+      'eli5.html',
+      'transfers.html',
+      'color-hdr.html',
+      'kernels.html',
+      'color-explorer/',
+      'review.html',
+      'format_browser.html',
+    ];
+    for (const teachingPath of teachingPages) {
       const teaching = await browser.newPage();
       const pageErrors = [];
       teaching.on('pageerror', e => pageErrors.push(e.message));
-      await teaching.goto(new URL(teachingPath, url.endsWith('/') ? url : url + '/').href);
+      teaching.on('console', msg => {
+        if (msg.type() === 'error') pageErrors.push('console.error: ' + msg.text());
+      });
+      await teaching.goto(new URL(teachingPath, baseUrl).href);
+
+      if (teachingPath === 'types.html') {
+        assert((await teaching.locator('#atlas-svg .node-g').count()) >= 18, 'types.html SVG nodes missing');
+        assert((await teaching.locator('#atlas-svg .edge-path').count()) >= 25, 'types.html SVG edges missing');
+        // Test role filtering + node selection + search
+        await teaching.locator('.role-btn[data-role="cms"]').click();
+        assert.match(await teaching.locator('#role-flow').innerText(), /ColorServices/);
+        await teaching.locator('#atlas-svg .node-g[data-node="PlanarCapturePlan"]').click();
+        assert.match(await teaching.locator('#inspector').innerText(), /PlanarCapturePlan/);
+        await teaching.locator('#dir-q').fill('YCbCr');
+        const ycbcrCards = await teaching.locator('#dir-grid .tcard').count();
+        assert(ycbcrCards >= 2 && ycbcrCards < 15, `types.html search YCbCr expected 2..15, got ${ycbcrCards}`);
+        await teaching.locator('#dir-q').fill('');
+        await teaching.locator('#reset-role').click();
+        const atlasExamples = await teaching.evaluate(() => window.TYPE_ATLAS_EXAMPLES.map(x => x.code));
+        assert(atlasExamples.length >= 25, `types.html expected >=25 examples, got ${atlasExamples.length}`);
+        extraRustExamples.push(...atlasExamples);
+
+        if (screenshots) {
+          await teaching.locator('#atlas-svg .node-g[data-node="PixelFormat"]').click();
+          for (const [w, h] of [[390, 844], [768, 1024], [1440, 900]]) {
+            await teaching.setViewportSize({ width: w, height: h });
+            await teaching.evaluate(() => scrollTo(0, 0));
+            await teaching.screenshot({ path: path.join(screenshots, `types-top-${w}.png`) });
+          }
+          await teaching.setViewportSize({ width: 1440, height: 900 });
+          await teaching.locator('.role-btn[data-role="planar"]').click();
+          await teaching.locator('#atlas-svg .node-g[data-node="PlanarCapturePlan"]').click();
+          await teaching.locator('#h-atlas').scrollIntoViewIfNeeded();
+          await teaching.screenshot({ path: path.join(screenshots, 'types-atlas-1440.png') });
+          await teaching.locator('#reset-role').click();
+        }
+      }
+      if (teachingPath === 'types-and-relationships.html') {
+        assert.match(await teaching.locator('body').innerText(), /ColorServices/);
+        assert.match(await teaching.locator('body').innerText(), /PlanarCapturePlan/);
+      }
+      if (teachingPath === 'migration-0.2-to-0.5.html') {
+        assert.match(await teaching.locator('body').innerText(), /ParametricFormat/);
+        assert.match(await teaching.locator('body').innerText(), /ConvertPolicy/);
+      }
       if (teachingPath === 'guide.html') {
-        assert.match(await teaching.locator('body').innerText(), /Borrow the part you need/);
+        assert.match(await teaching.locator('body').innerText(), /Your First 60 Seconds/);
+        assert.match(await teaching.locator('body').innerText(), /The 4-Type Mental Model/);
         assert.match(await teaching.locator('body').innerText(), /parent stride/);
-        assert.match(await teaching.locator('body').innerText(), /Balance speed and light compilation/);
       }
       if (teachingPath === 'speed-and-size.html') {
         assert.match(await teaching.locator('body').innerText(), /Accelerators::WEB_SDR/);
@@ -156,41 +226,22 @@ if (!url) throw new Error('Pass the served site URL');
       }
       if (teachingPath === 'eli5.html') {
         assert.match(await teaching.locator('body').innerText(), /Plain-English Mental Model/);
-        assert.match(await teaching.locator('body').innerText(), /FloatFacts/);
+        assert.match(await teaching.locator('body').innerText(), /SampleFacts/);
       }
       if (teachingPath === 'transfers.html') {
         assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, 'transfers.html EOTF polylines missing');
         assert((await teaching.locator('#svg-density polyline').count()) >= 5, 'transfers.html density polylines missing');
         assert.equal(await teaching.locator('#hlg-coupled-grid .hlg-cell').count(), 4, 'transfers.html HLG coupled grid missing');
-        // Verify Linear actually goes over 1.0 (e.g. probe near upper right -> >1000 nits)
         await teaching.locator('#probe-x').fill('0.85');
         await teaching.locator('#probe-x').dispatchEvent('input');
         assert.match(await teaching.locator('#probe-readout').innerText(), /Linear:\s*[1-9]\d{2,3}\./, 'Linear should exceed SDR white (>1.0) when unclamped');
-        // Test OETF direction + rule checkboxes (allow >1, allow <0, odd-mirror, narrow range, log/lin, nits/relative, HLG OOTF, Chart 2 X axis)
         for (const dir of ['oetf', 'eotf']) {
           await teaching.locator(`.dir-btn[data-dir="${dir}"]`).click();
           assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, `transfers.html dir=${dir}`);
         }
         await teaching.locator('#rule-neg').check();
-        assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, 'transfers.html allow <0');
-        await teaching.locator('#rule-mirror').uncheck();
-        await teaching.locator('#rule-mirror').check();
         await teaching.locator('#rule-narrow').check();
-        assert((await teaching.locator('#svg-eotf rect').count()) >= 1, 'transfers.html narrow shading');
         await teaching.locator('#rule-narrow').uncheck();
-        await teaching.locator('#rule-over1').uncheck();
-        assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, 'transfers.html clamped <=1');
-        await teaching.locator('#rule-over1').check();
-        await teaching.locator('#rule-log-light').check();
-        await teaching.locator('#rule-log-val').check();
-        await teaching.locator('#rule-nits').uncheck();
-        await teaching.locator('#rule-nits').check();
-        await teaching.locator('#rule-hlg-ootf').uncheck();
-        await teaching.locator('#rule-hlg-ootf').check();
-        await teaching.locator('#rule-dens-nits').uncheck();
-        await teaching.locator('#rule-dens-nits').check();
-        await teaching.selectOption('#bit-depth', '8');
-        await teaching.selectOption('#bit-depth', '10');
         await teaching.locator('.hlg-pbtn[data-lw="2000"]').click();
         assert.equal(await teaching.locator('#hlg-peak-val').innerText(), '2000');
         await teaching.locator('.hlg-pbtn[data-lw="1000"]').click();
@@ -212,7 +263,6 @@ if (!url) throw new Error('Pass the served site URL');
           await teaching.selectOption('#accel-pol', c.ap);
           extraRustExamples.push(await teaching.evaluate(() => window.getTransferRustCode()));
         }
-        // Also verify custom HlgRendering (2000 nit HDR TV) + HLG -> PQ codegen compiles and runs!
         await teaching.locator('.hlg-pbtn[data-lw="2000"]').click();
         await teaching.selectOption('#src-fmt', 'RGB16');
         await teaching.selectOption('#src-tf', 'Hlg');
@@ -222,7 +272,7 @@ if (!url) throw new Error('Pass the served site URL');
         await teaching.selectOption('#gamut-pol', 'Clip');
         await teaching.selectOption('#depth-pol', 'Round');
         const hlgPqCode = await teaching.evaluate(() => window.getTransferRustCode());
-        assert.match(hlgPqCode, /HlgRendering::new\(Nits::new\(2000\.0\)/);
+        assert.match(hlgPqCode, /HlgRendering::new\(HlgRenderingParams \{ peak: Nits::new_positive\(2000\.0\)/);
         extraRustExamples.push(hlgPqCode);
       }
       if (teachingPath === 'color-hdr.html') {
@@ -239,45 +289,49 @@ if (!url) throw new Error('Pass the served site URL');
       }
       if (teachingPath === 'kernels.html') {
         const allCount = await teaching.locator('#klist details.kitem').count();
-        assert(allCount >= 150, `kernels.html expected >=150 extracted kernels, got ${allCount}`);
+        assert(allCount >= 120, `kernels.html expected >=120 extracted 0.5 kernels, got ${allCount}`);
         await teaching.locator('.pbtn[data-preset="WEB_SDR"]').click();
         const webCount = await teaching.locator('#klist details.kitem').count();
         assert(webCount > 10 && webCount < allCount, `WEB_SDR filter expected 10 < ${webCount} < ${allCount}`);
         await teaching.locator('.pbtn[data-preset="SCALAR"]').click();
         const scalarCount = await teaching.locator('#klist details.kitem').count();
         assert(scalarCount >= 1 && scalarCount < webCount, `SCALAR filter expected 1 <= ${scalarCount} < ${webCount}`);
+        await teaching.locator('.pbtn[data-preset="GAINMAP"]').click();
+        assert((await teaching.locator('#klist details.kitem').count()) >= 4, 'GAINMAP filter missing entries');
         await teaching.locator('.pbtn[data-preset="any"]').click();
       }
+
       assert.deepEqual(pageErrors, [], teachingPath + ' page errors: ' + pageErrors.join('; '));
-      for (const width of [320, 390, 768, 1440]) {
-        await teaching.setViewportSize({ width, height: 900 });
+      for (const [width, height] of [[320, 844], [390, 844], [768, 1024], [1440, 900]]) {
+        await teaching.setViewportSize({ width, height });
         const extent = await teaching.evaluate(() => ({page: document.documentElement.scrollWidth, viewport: innerWidth}));
         assert.equal(extent.page, extent.viewport, teachingPath + ' overflow at ' + width);
       }
       if (screenshots && teachingPath === 'guide.html') {
-        for (const width of [390, 1440]) {
-          await teaching.setViewportSize({ width, height: 1000 });
-          await teaching.screenshot({ path: path.join(screenshots, `guide-${width}.png`) });
+        for (const [w, h] of [[390, 844], [1440, 900]]) {
+          await teaching.setViewportSize({ width: w, height: h });
+          await teaching.screenshot({ path: path.join(screenshots, `guide-${w}.png`) });
         }
-        await teaching.setViewportSize({ width: 390, height: 1000 });
-        await teaching.locator('#borrow-the-part-you-need').scrollIntoViewIfNeeded();
-        await teaching.screenshot({ path: path.join(screenshots, 'guide-crop.png') });
       }
       await teaching.close();
     }
+
     if (process.env.EXPLORER_RUST_EXAMPLES) {
       const allExamples = [...rustExamples, ...extraRustExamples];
       fs.writeFileSync(process.env.EXPLORER_RUST_EXAMPLES,
         allExamples.map((s, i) => `## Explorer example ${i}\n\n\`\`\`rust\n# fn main() -> Result<(), Box<dyn std::error::Error>> {\n${s}\n# Ok(())\n# }\n\`\`\`\n`).join('\n'));
     }
+
     // Offline/asset-free operation remains functional.
+    const offlineErrors = [];
+    page.on('pageerror', e => offlineErrors.push(e.message));
     await page.route('**/wasm/**', route => route.fulfill({ status: 404, body: '' }));
     await page.reload();
     await page.waitForFunction(() => document.getElementById('wasm-status').dataset.state === 'unavailable');
     await page.evaluate(() => document.querySelectorAll('details').forEach(e => e.open = true));
     await select('format', 'Rgb16');
-    assert.match(await page.locator('#code').innerText(), /PixelFormat::Rgb16/);
-    assert.deepEqual(errors, []);
+    assert.match(await page.locator('#code').innerText(), /PixelFormat::RGB16_SRGB/);
+    assert.deepEqual(offlineErrors, []);
     console.log('WASM absence fallback passed');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

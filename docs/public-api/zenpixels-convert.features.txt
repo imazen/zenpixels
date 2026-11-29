@@ -13,18 +13,21 @@
 #   pub types (struct/enum/trait/alias)        12
 #   pub consts/statics                          9
 #   free functions                              4
-#   inherent methods                            9
+#   inherent methods                           15
 #   trait roster entries (type × trait)        26
 #   auto-trait-complete types                   5
 #
 # per-module pub lines:
-#   (root)                           15
+#   (root)                           21
 #   cms                               3
 #   perceptual                        4
 #   tonemap                          14
 
-## items (23 lines)
+## items (29 lines)
 
+pub fn Lcms::binding() -> cms::CmsBinding
+pub fn LcmsUnoptimized::binding() -> cms::CmsBinding
+pub fn MoxCms::binding() -> cms::CmsBinding
 pub mod perceptual
 pub fn perceptual::cartesian_to_polar_deg([f32; 3]) -> [f32; 3]
 pub fn perceptual::linear_rgb_to_perceptual([f32; 3], zenpixels::color::Primaries, zenpixels::color::PerceptualSpace, zenpixels::hdr::DiffuseWhite) -> [f32; 3]
@@ -46,8 +49,11 @@ pub fn tonemap::bt2446a::Bt2446A::map_strip_bt2020_peak_normalized(&self, &mut [
 pub fn tonemap::bt2446a::Bt2446A::with_peaks(zenpixels::hdr::Nits, zenpixels::hdr::Nits) -> Self
 pub struct Bt2446APipelineManaged [also: tonemap, tonemap::bt2446a]
 pub struct Lcms [also: cms]
+pub fn Lcms::binding() -> cms::CmsBinding
 pub struct LcmsUnoptimized [also: cms]
+pub fn LcmsUnoptimized::binding() -> cms::CmsBinding
 pub struct MoxCms [also: cms]
+pub fn MoxCms::binding() -> cms::CmsBinding
 
 ## trait impls (5 types)
 

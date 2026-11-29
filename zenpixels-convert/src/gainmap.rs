@@ -671,7 +671,7 @@ impl GainMapApplyConfig {
 
 /// Reusable, O(width)-memory, row-streaming ISO 21496-1 gain-map reconstructor.
 ///
-/// Operates in stored-frame coordinates (`base_w × base_h`) and exposes [`orientation`](Self::orientation)
+/// Operates in stored-frame coordinates (`base_w × base_h`) and exposes [`pending_orientation`](Self::pending_orientation)
 /// so streaming callers can pass pending EXIF orientation through or bake it after decode.
 /// All internal scratch rows are padded to a multiple of 8 (`w_pad`), allowing SIMD vertical
 /// blend, `exp2` gain decode, and linear RGB(A) combine kernels to run **pure SIMD-only loops**.

@@ -1,7 +1,8 @@
-# `zenpixels` 0.5 Type Atlas & Visual Drilldown
+# zenpixels 0.5 Type Atlas & Visual Drilldown
 
 Start with a **struct or enum name** below to see how it fits into the `zenpixels` / `zenpixels-convert` type hierarchy, what fields and variants it contains, the most common real-world values, and how to construct and use it.
 
+- Prefer an interactive visual diagram & type inspector? Open the **[Interactive Data Structures Atlas](types.html)**.
 - Looking for task-oriented recipes? See [docs/guide.md](guide.md).
 - Upgrading from 0.2 or 0.4? See [docs/migration-0.2-to-0.5.md](migration-0.2-to-0.5.md).
 
@@ -86,10 +87,12 @@ Start with a **struct or enum name** below to see how it fits into the `zenpixel
 | `OutputPlan` / `EncodeReady<'a>` / `OutputSignaling` / `ResolvedSignaling` | `struct` / `struct` / `enum` / `struct` | Encoder adaptation plan that converts pixels and resolves matching CICP + ICC signaling atomically | [Drilldown 5](#outputplan-negotiate-and-encodeready) |
 | `Negotiate` / `NegotiatedFormat` / `FormatCost` / `LossKind` | `struct` / `struct` / `struct` / `enum` | Picks the lowest-loss, lowest-effort encoder format from `&[PixelFormat]` or `&[ParametricFormat]` | [Drilldown 5](#outputplan-negotiate-and-encodeready) |
 | `Accelerators` | `struct` (`Copy`) | `const` SIMD accelerator table (`SCALAR`, `LAYOUT`, `WEB_SDR`, `HDR`, `GAINMAP`, `OKLAB`, `ROW_PIPELINE`, `ALL`) | [Drilldown 5](#convertpolicy-anatomy-and-presets) |
-| `CmsBackend` / `CmsTransform` / `MoxCms` / `Lcms` | `trait` / `struct` | Pluggable ICC/CMYK color management backends (`cms-moxcms`, `cms-lcms` features) | [Drilldown 5](#convertpolicy-anatomy-and-presets) |
+| `CmsBackend` / `CmsTransform` / `MoxCms` / `Lcms` | `trait` / `struct` | Pluggable ICC/CMYK color management backends (`cms-moxcms`, `cms-lcms` features) | [Drilldown 5](#colorservices-and-named-cms-bindings) |
+| `ColorServices` / `CmsBinding` / `CmsChoice` / `CmsQuote` | `struct` / `enum` | Shared host color-management + tone-mapper bundle (`Inherit` / `StrictNoIcc` / `Use(CmsBinding)`) with versioned cache keys and conservative memory/stack/capability quotes | [Drilldown 5](#colorservices-and-named-cms-bindings) |
 | `ToneMapper` / `Bt2446A` / `Bt2446APipelineManaged` / `SoftCompress` | `trait` / `struct` | Pluggable HDR→SDR tone mapper (ITU-R BT.2446 Method A: baked `Bt2446A` or `Bt2446APipelineManaged`) and Oklab gamut soft-knee compressor | [Drilldown 5](#convertpolicy-anatomy-and-presets) |
 | `GainMapApplier` / `GainMapLayer` / `GainMapApplyConfig` / `GainMapExtractConfig` / `GainMapRowExtractor` | `struct` | Streaming and whole-image ISO 21496-1 / UltraHDR gain-map rendering and extraction (`gainmap` module) | [Drilldown 5](#gain-maps-compaction-and-measurement) |
 | `PlanarReconstructionOptions` / `ChromaUpsample` | `struct` / `enum` | Planar YCbCr/GBR/RGB → interleaved reconstruction settings (`nearest`, `bilinear`, siting fallback) | [Drilldown 3](#constructing-and-reconstructing-planar-images) |
+| `PlanarCapturePlan` / `PlanarCaptureSpec` / `PlanarCaptureOptions` / `CaptureScratch` / `ChromaDownsample` | `struct` / `enum` | Exact forward packed → planar YCbCr / YCgCo / GBR / RGB / monochrome capture with phase-exact chroma downsampling and reusable O(width) scratch | [Drilldown 3](#forward-packed-to-planar-capture-planarcaptureplan) |
 | `CompactionReport` / `AlphaCompaction` | `struct` / `enum` | Content analysis (`requires_alpha`, `requires_chroma`, `requires_u16_precision`) + lossless compaction | [Drilldown 5](#gain-maps-compaction-and-measurement) |
 | `LightLevelHistogram` / `LightLevelMethod` | `struct` / `enum` | HDR luminance histogram for `MaxCLL` / `MaxFALL` / peak measurement | [Drilldown 5](#gain-maps-compaction-and-measurement) |
 | `CodeMap` / `CodeRole` | `struct` / `enum` | Bit-depth and bit-shift integer code remapping between `SampleEncoding`s | [Drilldown 3](#codeplane-and-sampleencoding) |
@@ -131,17 +134,21 @@ flowchart TD
     end
 
     subgraph Convert["zenpixels-convert — Conversion Engine (re-exports zenpixels::*)"]
+        CSRV["ColorServices (CmsChoice / CmsBinding + ToneMapper)"]
         POL["ConvertPolicy (loss gates + HDR anchors + CMS + Accelerators)"]
         NEG["Negotiate (select best target format)"]
         IP["ImagePlan (whole image)"]
         RP["RowPlan (streaming row loop)"]
         OP["OutputPlan -> EncodeReady (pixels + CICP + ICC)"]
+        PCP["PlanarCapturePlan (packed -> planar YCbCr/RGB)"]
         GM["gainmap::GainMapApplier / GainMapRowExtractor"]
 
+        CSRV -->|"with_color_services()"| POL
         POL --> IP
         POL --> RP
         POL --> OP
         POL --> NEG
+        POL --> PCP
         POL --> GM
     end
 
@@ -149,6 +156,8 @@ flowchart TD
     PB --> IP
     BB --> IP
     PV --> OP
+    PV --> PCP
+    PCP -->|"capture_to_buf / execute"| PLB
     DL --> GM
     PLB -->|"reconstruct_planar_*"| PB
 ```
@@ -275,6 +284,7 @@ let static_ref: &'static PixelFormat = &formats::RGB8_SRGB;
 assert_eq!(&owned, static_ref);
 
 // 6. ICC-tagged RGB8:
+# let icc_bytes = vec![0u8; 128];
 let icc_fmt = PixelFormat::new(
     SampleLayout::RGB8,
     ColorSpace::Icc {
@@ -285,6 +295,7 @@ let icc_fmt = PixelFormat::new(
     },
 );
 assert!(icc_fmt.as_parametric().is_none()); // ICC cannot project to Copy ParametricFormat
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -391,6 +402,7 @@ buf.try_cow_view_mut()?.row_mut(0)[0] = 42; // CoW promotes `buf`; `shared` stay
 let p3_buf = buf.relabel_color(ColorSpace::DISPLAY_P3)?; // Same layout, new ColorSpace
 let bgr_buf = p3_buf.relabel_format(PixelFormat::BGR8_SRGB)?; // Same sample/bpp, different order
 let _tight = bgr_buf.into_crop(PixelRect::new(0, 0, 1, 2))?.into_tight_rows()?; // O(1) crop, then pack tight rows
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### `BandedBuf` for Gigapixel Images
@@ -400,10 +412,12 @@ let _tight = bgr_buf.into_crop(PixelRect::new(0, 0, 1, 2))?.into_tight_rows()?; 
 ```rust
 use zenpixels::{BandRowLocation, BandSizing, BandedBuf, PixelFormat};
 
-let mut big = BandedBuf::new(4096, 4096, PixelFormat::RGB8_SRGB, BandSizing::DEFAULT)?;
-let BandRowLocation { band_index, local_y } = big.locate_row(1000).unwrap();
-let _row: &[u8] = big.row(1000);
+let big = BandedBuf::new(64, 64, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(16))?;
+let BandRowLocation { band_index, local_y } = big.locate_row(20).unwrap();
+let _row: &[u8] = big.row(20);
 let _band_view = big.band_view(band_index).unwrap();
+# assert_eq!((band_index, local_y), (1, 4));
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -471,6 +485,9 @@ let cr_fmt = PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
     .with_subsampling(2, 2);
 
 // Tight typed samples (or `from_samples_strided(..., SampleStride(padded_samples), fmt)`):
+# let y_u16 = vec![512u16; 16];
+# let cb_u16 = vec![512u16; 4];
+# let cr_u16 = vec![512u16; 4];
 let py = PlaneView::from_samples(&y_u16, 4, 4, y_fmt)?;
 let pcb = PlaneView::from_samples(&cb_u16, 2, 2, cb_fmt)?;
 let pcr = PlaneView::from_samples(&cr_u16, 2, 2, cr_fmt)?;
@@ -495,6 +512,50 @@ reconstruct_planar_into(
     &mut dst.as_view_mut(),
     &PlanarReconstructionOptions::bilinear(),
 )?;
+# assert_eq!(rgba.width(), 4);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+### Forward Packed-to-Planar Capture (`PlanarCapturePlan`)
+
+For the reverse direction — encoding packed RGB/RGBA/Gray pixels into subsampled YCbCr, YCgCo, GBR, planar RGB, or monochrome planes (`U8`, `U16` 8/10/12/16-bit including `U10_LSB` / `P010`, `U32`, or `F32`) — compile a reusable `PlanarCapturePlan` from a `PlanarCaptureSpec` and execute with reusable `O(width)` `CaptureScratch`:
+
+```text
+PlanarCaptureSpec (coded_extent, visible_rect, planes: Box<[PlaneFormat]>, chroma_siting, signal: Cicp, alpha, diffuse_white)
+  + PlanarCaptureOptions (downsample: ChromaDownsample::{SitingAware | BoxAverage | Nearest}, unknown_siting_fallback)
+  + ConvertPolicy (same color/transfer/HDR/alpha/CMS contract as RowPlan!)
+  ──> PlanarCapturePlan::build / build_with_options (reusable, Send + Sync)
+        ├── execute(src_view, &mut dst_planar_mut, &mut CaptureScratch)  // 0-heap capture when borrowing &mut [f64]
+        └── capture_to_buf(src_view, &mut CaptureScratch) -> PlanarBuf   // allocates destination PlanarBuf
+```
+
+```rust
+use zenpixels_convert::{
+    CaptureScratch, ChromaDownsample, ChromaSiting, Cicp, ConvertPolicy, PixelBuf, PixelFormat,
+    PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec, PlaneFormat, PlaneRole,
+    SampleType, formats,
+};
+
+let src = PixelBuf::new_white(4, 4, PixelFormat::RGB8_SRGB)?;
+let planes = [
+    PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
+    PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
+];
+let spec = PlanarCaptureSpec::full_frame(4, 4, planes, ChromaSiting::Center, Cicp::new(1, 13, 1, false));
+let plan = PlanarCapturePlan::build_with_options(
+    &formats::RGB8_SRGB,
+    spec,
+    &ConvertPolicy::permissive(),
+    PlanarCaptureOptions::siting_aware().with_downsample(ChromaDownsample::SitingAware),
+    None,
+)?;
+
+// Reuse scratch across frames (or borrow a caller slice via CaptureScratch::from_f64_slice):
+let mut scratch = CaptureScratch::with_capacity_f64s(plan.required_scratch_f64s())?;
+let yuv420 = plan.capture_to_buf(src.as_view(), &mut scratch)?;
+assert_eq!(yuv420.planes().len(), 3);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### `CodePlane` and `SampleEncoding`
@@ -503,9 +564,13 @@ When you want raw integer codes (e.g. 10-bit `0..=1023` from `U10_LSB` or `P010`
 
 ```rust
 use zenpixels_convert::{
-    CodeMap, CodeRole, SampleEncoding, SampleType, SignalRange, unpack_code_planes_into,
+    BitPacking, CodeMap, CodeRole, PlaneFormat, PlaneRole, PlaneView, SampleEncoding, SampleType,
+    SignalRange,
 };
 
+# let y_u16 = vec![512u16; 16];
+# let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB);
+# let py = PlaneView::from_samples(&y_u16, 4, 4, y_fmt)?;
 // Borrow component 0 directly from a PlaneView:
 let code_plane = py.as_code_plane(0)?;
 let sample_code: Option<u16> = code_plane.code(0, 0);
@@ -515,6 +580,9 @@ let enc10 = SampleEncoding::new(SampleType::U16, 10, 0)?;
 let enc16 = SampleEncoding::new(SampleType::U16, 16, 0)?;
 let map = CodeMap::new(enc10, enc16, CodeRole::Intensity, SignalRange::Full)?;
 let widened_code = map.map_code(512);
+# assert_eq!(sample_code, Some(512));
+# assert!(widened_code > 32000);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -548,6 +616,8 @@ let origin = ColorOrigin::from_cicp(cicp);
 // 44-byte ICC.1 cicpType with custom primaries (supports negative chromaticities like ACES AP0):
 let tag = CicpTag::with_custom_primaries(CustomPrimaries::ACES_AP0, 16, 0, true);
 assert_eq!(tag.encoded_len(), 44);
+# let _ = (color, origin);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### `HdrMetadata`, `Nits`, `DiffuseWhite`, and `HlgRendering`
@@ -684,6 +754,40 @@ ConvertPolicy (Default == ConvertPolicy::lossless() — refuses silent loss!)
 | `ConvertPolicy::working_linear()` | `Round` | `DiscardIfOpaque` | `PreserveExtended` | `Convert` | `false` (`BT2408` white) | `true` |
 | `ConvertPolicy::display_sdr(white, peak)` | `Round` | `CompositeOnto(BLACK)` | `Clip` | `Convert` | `true` | `true` |
 
+### `ColorServices` and Named CMS Bindings
+
+When an application or server shares one CMS provider and tone mapper across `zenpixels-convert`, codecs, and renderers, configure a `ColorServices` bundle once, resolve per-run overrides via `resolve_against` / `freeze_or_strict`, and stamp it onto `ConvertPolicy::with_color_services`:
+
+```text
+ColorServices (shared host bundle, Clone)
+├── cms: CmsChoice
+│   ├── Inherit          (inherit parent/host default until frozen)
+│   ├── StrictNoIcc      (forbid ICC CMS evaluation AND inferred matrix+TRC substitution)
+│   └── Use(CmsBinding)
+│       ├── id: &str              (e.g. "org.imazen.cms.moxcms")
+│       ├── revision: &str        (deterministic cache key component)
+│       ├── backend: Arc<dyn CmsBackend>
+│       └── quote: CmsQuote       (supports_u8/u16/f16/f32/cmyk/abs_col/float_mpe, memory/stack bounds)
+└── tone_mapper: Option<Arc<dyn ToneMapper>>
+```
+
+```rust
+use zenpixels_convert::{CmsChoice, ColorServices, ConvertPolicy, MoxCms};
+
+// Host startup: bind MoxCms once with its conservative capability/resource quote.
+let host_services = ColorServices::with_cms_binding(MoxCms::binding());
+assert_eq!(host_services.cms_binding().unwrap().id(), "org.imazen.cms.moxcms");
+assert!(host_services.cms_binding().unwrap().quote().supports_cmyk);
+
+// Per-request override inherits the host CMS unless explicitly pinned to StrictNoIcc:
+let request_services = ColorServices::inherit().resolve_against(&host_services);
+assert!(matches!(request_services.cms_choice(), CmsChoice::Use(_)));
+
+// Stamp onto ConvertPolicy (StrictNoIcc also clears allow_icc_substitution!):
+let policy = ConvertPolicy::permissive().with_color_services(&request_services);
+assert!(policy.cms.is_some());
+```
+
 ### Choosing a Conversion Entry Point
 
 ```rust
@@ -693,6 +797,10 @@ use zenpixels_convert::{
     PixelFormat, RowPlan, convert_to_buf, formats, to_rgba8,
 };
 
+# let src_buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+# let src_view = src_buf.as_view();
+# let pq_buf = PixelBuf::new_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
+# let pq_view = pq_buf.as_view();
 // 1. One-line 8-bit sRGB:
 let rgba = to_rgba8(&src_view)?;
 
@@ -721,6 +829,8 @@ let sdr = ImagePlan::build(
     PeakSource::Measured,
 )?
 .execute(&pq_view)?;
+# assert_eq!((rgba.width(), linear.width(), sdr.width()), (2, 2, 2));
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### `OutputPlan`, `Negotiate`, and `EncodeReady`
@@ -729,9 +839,11 @@ Encoders combine format selection (`Negotiate`) with pixel conversion and contai
 
 ```rust
 use zenpixels_convert::{
-    ConvertPolicy, OutputSignaling, ParametricFormat, PeakSource, adapt_for_encode_parametric,
+    ConvertPolicy, OutputSignaling, ParametricFormat, PeakSource, PixelBuf, PixelFormat,
+    adapt_for_encode_parametric,
 };
 
+# let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
 const SUPPORTED: &[ParametricFormat] = &[
     ParametricFormat::RGB8_SRGB,
     ParametricFormat::RGBA8_SRGB,
@@ -749,6 +861,9 @@ let (negotiated, ready) = adapt_for_encode_parametric(
 // `negotiated.format` is the chosen PixelFormat (`negotiated.index`, `negotiated.loss`, `negotiated.cost`)
 // `ready.pixels` is `PixelCow::Borrowed` if already compatible (zero copy!), or `PixelCow::Owned`
 // `ready.cicp` and `ready.icc` match `ready.pixels` atomically
+# assert_eq!(negotiated.index, 0);
+# assert_eq!(ready.pixels.as_view().width(), 2);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### Gain Maps, Compaction, and Measurement

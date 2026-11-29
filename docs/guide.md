@@ -1,8 +1,8 @@
-# `zenpixels` 0.5 User Guide & Cookbook
+# zenpixels 0.5 User Guide & Cookbook
 
 A task-oriented guide to storing, borrowing, and converting pixels in Rust with `zenpixels` and `zenpixels-convert`. Both crates are `#![forbid(unsafe_code)]` and support `no_std + alloc` (disable default `std` features for `no_std`).
 
-If you want a struct- and enum-first map with visual drilldowns, see [types-and-relationships.md](types-and-relationships.md). If you are upgrading from `zenpixels` 0.2 or 0.4, see [migration-0.2-to-0.5.md](migration-0.2-to-0.5.md). Unfamiliar term (`SampleFacts`, `DiffuseWhite`, `CICP`, `ChromaSiting`, `whereat::At<E>`)? Jump to the [Quick Glossary](#11-quick-glossary).
+If you want an interactive visual diagram & inspector, open the **[Data Structures Atlas](types.html)** (or read the [Type Atlas drilldown](types-and-relationships.md)). If you are upgrading from `zenpixels` 0.2 or 0.4, see the [0.2 / 0.4 → 0.5 migration guide](migration-0.2-to-0.5.md). Unfamiliar term (`SampleFacts`, `DiffuseWhite`, `CICP`, `ChromaSiting`, `whereat::At<E>`)? Jump to the [Quick Glossary](#11-quick-glossary).
 
 ---
 
@@ -30,6 +30,7 @@ assert_eq!(rgba.row(0), &[0, 255, 0, 255]);
 
 let linear = convert_to_buf(&right_col, &formats::RGBF32_LINEAR, &ConvertPolicy::lossless())?;
 assert_eq!(linear.format(), &formats::RGBF32_LINEAR);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -68,23 +69,26 @@ Not every fallible API returns `whereat::At<E>`. The boundary is consistent:
    ```rust
    use zenpixels::{BufferError, PixelFormat, PixelBuf};
 
-   match PixelBuf::from_bytes(bytes, w, h, PixelFormat::RGB8_SRGB) {
+   # let (bytes, w, h) = (vec![0u8; 12], 2, 2);
+   let _buf = match PixelBuf::from_bytes(bytes, w, h, PixelFormat::RGB8_SRGB) {
        Ok(buf) => buf,
        Err(err) => match *err.error() { // or `err.decompose()` to take ownership of `(E, trace)`
-           BufferError::InsufficientData => { /* ... */ }
-           BufferError::UnverifiedOpaqueAlpha => { /* ... */ }
+           BufferError::InsufficientData => return Ok(()),
+           BufferError::UnverifiedOpaqueAlpha => return Ok(()),
            other => return Err(other.into()),
        },
-   }
+   };
+   # Ok::<(), Box<dyn std::error::Error>>(())
    ```
 2. **Bare `E`** — const-capable layout, storage, code-plane, validation, and CICP projection primitives (`LayoutError`, `StorageError`, `SampleEncodingError`, `ExactDepthError`, `CodePlaneError`, `CicpProjectionError`, `IccValidationError`, `CodeMapError`, plus `TryFrom<Cicp> for image::metadata::Cicp`):
    ```rust
    use zenpixels::{CicpProjectionError, ColorSpace};
 
+   # let color = ColorSpace::SRGB;
    match color.project_cicp_tag() {
-       Ok(tag) => tag,
+       Ok(_tag) => { /* ... */ }
        Err(CicpProjectionError::HlgDisplayRenderingLost) => { /* ... */ }
-       Err(other) => { /* ... */ }
+       Err(_other) => { /* ... */ }
    }
    ```
 3. **Recovery returns** — when you want your input buffer back on error:
@@ -139,6 +143,7 @@ let opaque = buf.into_opaque_verified()?;
 assert!(opaque.facts().all_opaque);
 assert_eq!(opaque.format().color.alpha(), AlphaMode::Opaque);
 // (Or `into_opaque_filled()` to fill alpha to max, or `assume_opaque()` if caller guarantees it.)
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### Zero-Copy External `Arc<[u8]>` + Crop + Fallible Copy-on-Write
@@ -164,6 +169,7 @@ assert_eq!(buf.row(0)[0], 99);
 // `buf.into_crop(PixelRect::new(x, y, w, h))?` crops an owned `PixelBuf` in O(1) without copying pixels
 // (chain `.into_tight_rows()?` afterwards to compact row stride).
 assert_eq!(shared[0], 42);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### Zero-Allocation Borrowed Views (`PixelView` / `PixelViewMut`)
@@ -173,6 +179,10 @@ Primary view constructors take `&'a PixelFormat` so borrowing raw bytes **never 
 ```rust
 use zenpixels::{ParametricFormat, PixelView, PixelViewMut, FormatCow, formats};
 
+# let (w, h, stride_bytes) = (2u32, 2u32, 6usize);
+# let rgb_bytes = &[0u8; 12][..];
+# let mut rgb_mut_arr = [0u8; 12];
+# let rgb_bytes_mut = &mut rgb_mut_arr[..];
 // Tightly packed bytes (zero allocations):
 let view = PixelView::from_bytes(rgb_bytes, w, h, &formats::RGB8_SRGB)?;
 
@@ -184,6 +194,8 @@ let mut_view = PixelViewMut::new(rgb_bytes_mut, w, h, stride_bytes, &formats::RG
 let cow_view = PixelView::new_with_format_cow(
     rgb_bytes, w, h, stride_bytes, FormatCow::from_parametric(ParametricFormat::RGB8_SRGB),
 )?;
+# let _ = (view, strided, mut_view, cow_view);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### Error Recovery & Zero-Copy `Vec` Extraction
@@ -204,6 +216,7 @@ let ptr = data.as_ptr();
 let buf = PixelBuf::from_typed(data, 2, 2, PixelFormat::RGB8_SRGB)?;
 let back: Vec<u8> = buf.into_vec_zero_copy::<u8>().expect("tight u8 Vec");
 assert_eq!(back.as_ptr(), ptr);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -244,10 +257,11 @@ Plain `ConvertPolicy::permissive()` refuses unanchored PQ→SDR routes (`Convert
 ```rust
 use std::sync::Arc;
 use zenpixels_convert::{
-    Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, ImagePlan, Nits, PeakSource, RowPlan,
-    formats,
+    Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, ImagePlan, Nits, PeakSource, PixelBuf,
+    PixelFormat, RowPlan, formats,
 };
 
+# let pq16_buf = PixelBuf::new_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
 let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap())
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()));
 
@@ -275,6 +289,8 @@ let scalar_row = RowPlan::build(
     peak,
 )?;
 // `simd_row.convert_row(...)` and `scalar_row.convert_row(...)` produce 0-bit identical bytes!
+# let _ = (sdr_buf, simd_row, scalar_row);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### Explicit ICC Conversion via `MoxCms` and `Lcms`
@@ -284,8 +300,8 @@ Enable Cargo features `cms-moxcms` and/or `cms-lcms` on `zenpixels-convert`:
 ```rust
 use std::sync::Arc;
 use zenpixels_convert::{
-    AlphaMode, ColorSpace, ConvertPolicy, PixelFormat, Lcms, MoxCms, RenderingIntent, SampleLayout,
-    convert_to_buf, icc_profiles, formats,
+    AlphaMode, ColorSpace, ConvertPolicy, Lcms, MoxCms, PixelBuf, PixelFormat, RenderingIntent,
+    SampleLayout, convert_to_buf, formats, icc_profiles,
 };
 
 let adobe_spec = PixelFormat::new(
@@ -297,6 +313,7 @@ let adobe_spec = PixelFormat::new(
         intent: RenderingIntent::RelativeColorimetric,
     },
 );
+# let src = PixelBuf::new_white(2, 2, adobe_spec)?;
 
 // Disable matrix+TRC fast substitution so the CMS backend actually executes:
 let mox_pol = ConvertPolicy::permissive()
@@ -308,16 +325,19 @@ let lcms_pol = ConvertPolicy::permissive()
 
 let out_mox = convert_to_buf(&src.as_view(), &formats::RGB8_SRGB, &mox_pol)?;
 let out_lcms = convert_to_buf(&src.as_view(), &formats::RGB8_SRGB, &lcms_pol)?;
+# assert_eq!(out_mox.row(0), out_lcms.row(0));
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### Encoder Format Negotiation & Output Signaling (`OutputPlan` / `adapt_for_encode_parametric`)
 
 ```rust
 use zenpixels_convert::{
-    ConvertError, ConvertPolicy, OutputPlan, OutputSignaling, PeakSource, PixelCow, ParametricFormat,
-    adapt_for_encode_parametric, formats,
+    ConvertError, ConvertPolicy, OutputPlan, OutputSignaling, ParametricFormat, PeakSource,
+    PixelBuf, PixelCow, PixelFormat, adapt_for_encode_parametric, formats,
 };
 
+# let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
 const SUPPORTED: &[ParametricFormat] = &[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB];
 
 // Borrows zero-copy (`PixelCow::Borrowed`) when input already matches a supported format:
@@ -330,6 +350,7 @@ let (chosen, ready) = adapt_for_encode_parametric(
     OutputSignaling::Auto,
 )?;
 assert!(matches!(ready.pixels, PixelCow::Borrowed(_)));
+# assert_eq!(chosen.index, 0);
 
 // Reusable OutputPlan (borrows specs & policy; checks DESTINATION signaling eagerly):
 let plan = OutputPlan::build(
@@ -353,6 +374,8 @@ let err = OutputPlan::build(
 )
 .unwrap_err();
 assert_eq!(*err.error(), ConvertError::OutputSignalingUnavailable);
+# let _ = ready_owned;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -384,6 +407,9 @@ let cr_spec = PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
     .with_subsampling(2, 2);
 
 // Tight typed planes (for padded strides, use `from_samples_strided(..., SampleStride(n), spec)`):
+# let y_u16 = vec![512u16; 16];
+# let cb_u16 = vec![512u16; 4];
+# let cr_u16 = vec![512u16; 4];
 let py = PlaneView::from_samples(&y_u16, 4, 4, y_spec)?;
 let pcb = PlaneView::from_samples(&cb_u16, 2, 2, cb_spec)?;
 let pcr = PlaneView::from_samples(&cr_u16, 2, 2, cr_spec)?;
@@ -407,6 +433,7 @@ reconstruct_planar_into(
     &mut dst.as_view_mut(),
     &PlanarReconstructionOptions::bilinear(),
 )?;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ### Planar F32 RGB+Alpha → Interleaved `RGBA8`
@@ -442,6 +469,7 @@ assert_eq!(rgba.display_dimensions(), (2, 4));
 let baked = bake_orientation_owned(rgba)?;
 assert_eq!((baked.width(), baked.height()), (2, 4));
 assert_eq!(baked.orientation(), Orientation::Identity);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -483,6 +511,7 @@ assert_eq!((rotated.width(), rotated.height()), (6, 8));
 // Materialize back to a single contiguous PixelBuf when needed (zero-copy if 1 band):
 let flat = rotated.into_buf()?;
 assert_eq!((flat.width(), flat.height()), (6, 8));
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -514,6 +543,8 @@ let _cs_custom = decoded.to_color_space(AlphaMode::None)?;
 
 // ICC Annex 1 D50 Bradford matrix (rows sum to ICC PCS D50 = [0.9642, 1.0, 0.8249]):
 let m = CustomPrimaries::ACES_AP0.to_icc_d50_matrix_f64().unwrap();
+# let _ = m;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -530,8 +561,10 @@ use zenpixels_convert::gainmap::{
     GainMapApplyConfig, GainMapExtractConfig, GainMapOrientation, apply_gain_map_oriented,
     apply_gain_map_with, extract_gain_map_only,
 };
-use zenpixels_convert::{DualLayerHdrBuf, Orientation, Unstoppable};
+use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat, Unstoppable};
 
+# let sdr_base = PixelBuf::new_white(4, 2, PixelFormat::RGB8_SRGB)?;
+# let hdr_alt = PixelBuf::from_typed(vec![2.0f32; 4 * 2 * 3], 4, 2, PixelFormat::RGBF32_LINEAR)?;
 let cfg = GainMapExtractConfig::default();
 let (gain_map, meta) = extract_gain_map_only(&sdr_base.as_view(), &hdr_alt.as_view(), &cfg, &Unstoppable)?;
 let dual = DualLayerHdrBuf::new(sdr_base, gain_map, meta)?
@@ -546,6 +579,8 @@ let apply_pass = GainMapApplyConfig::from_display_boost_linear(2.5)
     .with_orientation(GainMapOrientation::Passthrough);
 let (hdr_stored, pending_orient) = apply_gain_map_oriented(&dual.as_view(), &apply_pass, &Unstoppable)?;
 assert_eq!(pending_orient, Orientation::Rotate90);
+# let _ = hdr_stored;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -556,10 +591,12 @@ Inspect actual pixel data to find whether alpha, chroma, or full U16 precision a
 
 ```rust
 use zenpixels_convert::{
-    AlphaCompaction, AlphaMode, CompactOutcome, SampleLayout, analyze_compaction, compact_in_place,
-    compact_to_buf,
+    AlphaCompaction, AlphaMode, CompactOutcome, PixelBuf, PixelFormat, SampleLayout,
+    analyze_compaction, compact_in_place, compact_to_buf,
 };
 
+# let rgba16_neutral = PixelBuf::new_white(2, 2, PixelFormat::RGBA16_SRGB)?;
+# let mut rgba8_opaque = PixelBuf::from_typed(vec![200u8, 100, 50, 255, 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255], 2, 2, PixelFormat::RGBA8_SRGB)?;
 // Inspect & allocating compaction (e.g. neutral opaque RGBA16 -> GRAY8):
 let report = analyze_compaction(&rgba16_neutral.as_view());
 assert_eq!(report.requires_alpha, Some(false));
@@ -579,6 +616,7 @@ assert_eq!(rgba8_opaque.format().layout, SampleLayout::RGBA8);
 let outcome = compact_in_place(&mut rgba8_opaque, AlphaCompaction::DropUnusedLanes)?;
 assert!(outcome.is_compacted());
 assert_eq!(rgba8_opaque.format().layout, SampleLayout::RGB8);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---
@@ -590,8 +628,9 @@ Enable `features = ["imgref", "image"]` on `zenpixels`:
 ```rust
 use imgref::ImgVec;
 use rgb::Rgb;
-use zenpixels::{ColorSpace, PixelBuf};
+use zenpixels::{ColorSpace, PixelBuf, PixelFormat};
 
+# let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
 // `imgref` round-trip (note `ImgVec::new(pixels, width, height)` and `img[(x_usize, y_usize)]`):
 let img_ref = buf.as_view().as_imgref::<Rgb<u8>>()?;
 let top_left = img_ref[(0usize, 0usize)];
@@ -603,6 +642,8 @@ let dyn_img = buf.into_dynamic_image()?;
 let back_from_image = PixelBuf::from_dynamic_image(dyn_img.clone())?;
 // Or attach an explicit ColorSpace (e.g. Display P3):
 let p3_from_image = PixelBuf::from_dynamic_image_with_color(dyn_img, ColorSpace::DISPLAY_P3)?;
+# let _ = (back_from_imgref, back_from_image, p3_from_image);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ---

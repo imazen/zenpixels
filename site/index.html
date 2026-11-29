@@ -225,7 +225,7 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
 </head>
 <body>
 <div class="wrap">
-<nav class="site-nav" aria-label="Documentation"><a href="guide.html">Start here: pixel types</a><a href="transfers.html">Transfer functions</a><a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a><a href="kernels.html">Kernel browser</a><a href="speed-and-size.html">Speed &amp; light builds</a><a href="eli5.html">Plain-English ELI5</a><a href="#h-mem">Explore bytes</a><a href="color-explorer/">Color decisions</a></nav>
+<nav class="site-nav" aria-label="Documentation"><a href="types.html">Data structures</a><a href="index.html" aria-current="page">Explore bytes</a><a href="guide.html">Guide</a><a href="types-and-relationships.html">Type drilldown</a><a href="transfers.html">Transfer functions</a><a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a><a href="kernels.html">Kernel browser</a><a href="speed-and-size.html">Speed &amp; light builds</a><a href="eli5.html">ELI5</a><a href="rustdoc/zenpixels/index.html">Rustdoc API</a><a href="color-explorer/">Color decisions</a></nav>
 <header class="hero">
   <div class="stack">
     <p class="eyebrow">zenpixels · pixel format explorer</p>
@@ -336,8 +336,8 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
       <div class="field"><label for="h">Rows</label><input type="number" id="h" min="1" max="4" value="2"></div>
       <div class="field align-field"><label for="align">Row alignment</label>
         <select id="align">
-          <option value="0" selected>Packed (PixelBuffer::try_new)</option>
-          <option value="64">64 bytes (try_new_aligned)</option>
+          <option value="0" selected>Packed (PixelBuf::new)</option>
+          <option value="64">64 bytes (PixelBuf::new_aligned)</option>
         </select></div>
       <div class="field"><span class="lbl" id="endlbl">Byte order shown</span>
         <div class="seg" role="group" aria-labelledby="endlbl">
@@ -373,18 +373,18 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
     <div class="sec-head"><span class="num">05</span><h2 id="h-gloss">Words you will meet</h2></div>
     <dl class="gloss">
       <div><dt>Channel and sample</dt><dd>A channel is one ingredient of a pixel (red, alpha, cyan, lightness). A sample is one channel's number in one pixel.</dd></div>
-      <div><dt>Channel type</dt><dd>How each sample is stored: <code>U8</code> (0–255), <code>U16</code> (0–65535), floating-point <code>F16</code>/<code>F32</code>, or native types such as <code>I16</code> and <code>U64</code>. The descriptor determines what those numbers mean.</dd></div>
+      <div><dt>Sample type</dt><dd>How each sample is stored: <code>U8</code> (0–255), <code>U16</code> (0–65535), floating-point <code>F16</code>/<code>F32</code>, or native types such as <code>I16</code> and <code>U64</code>. <code>PixelFormat</code> pairs <code>SampleLayout</code> with <code>ColorSpace</code> to define what those numbers mean.</dd></div>
       <div><dt>Transfer function</dt><dd>The curve between stored number and amount of light. sRGB spends more codes on darks, the way eyes do. Linear stores light itself.</dd></div>
       <div><dt>Primaries</dt><dd>Which exact red, green and blue the numbers mix. Wide gamuts can reach colors outside sRGB. Converting primaries adjusts the numbers to preserve the represented color where possible.</dd></div>
       <div><dt>White point</dt><dd>The color equal R, G and B make. The known primaries in this demo use D65 (x 0.3127, y 0.3290).</dd></div>
       <div><dt>Gamut</dt><dd>Every color a set of primaries reaches with values 0 to 1. Outside it you need values below 0 or above 1, which only floats can hold.</dd></div>
       <div><dt>Signal range</dt><dd>Full uses every code. Narrow (TV) puts black at 16 and white at 235 in 8 bits; 4096 and 60160 in 16 bits.</dd></div>
       <div><dt>Alpha</dt><dd>Straight: color and opacity apart. Premultiplied: color already times opacity. Opaque: always full. Undefined: a padding byte that means nothing.</dd></div>
-      <div><dt>Channel order</dt><dd>BGRA stores blue first. Still RGB color, just a different order in memory; zenpixels records it in the layout.</dd></div>
-      <div><dt>Stride and subimages</dt><dd>Bytes from one row start to the next. A <code>PixelSlice</code> can borrow a cropped rectangle and keep its parent's stride. Padding needs sample alignment, not a whole number of pixels; <code>row(y)</code> returns only the view's active pixels.</dd></div>
+      <div><dt>Channel order</dt><dd>BGRA stores blue first. Still RGB color, just a different order in memory; zenpixels records it in <code>SampleLayout::order</code>.</dd></div>
+      <div><dt>Stride and subimages</dt><dd>Bytes from one row start to the next. A <code>PixelView</code> can borrow a cropped <code>PixelRect</code> and keep its parent's stride. Padding needs sample alignment, not a whole number of pixels; <code>row(y)</code> returns only the view's active pixels.</dd></div>
       <div><dt>Endianness</dt><dd>Which byte of a multi-byte number comes first. zenpixels uses the CPU's own order; 16-bit PNG files are big-endian, so decoders swap.</dd></div>
-      <div><dt>Descriptor</dt><dd><code>PixelDescriptor</code> = <code>PixelFormat</code> (type and layout) plus curve, primaries, alpha and range. Same bytes, different descriptor: a different color.</dd></div>
-      <div><dt>Native samples</dt><dd><code>I16</code>, <code>F64</code> and friends use <code>PixelFormat::Generic</code>. Identity carriage preserves their bits. General numerical conversion refuses. Integer code interpretation is available separately through SampleEncoding; see the plane examples below.</dd></div>
+      <div><dt>PixelFormat</dt><dd><code>PixelFormat</code> = <code>SampleLayout</code> (type, order, bit packing) plus <code>ColorSpace</code> (curve, primaries, alpha, range, or ICC). Same bytes, different format: a different color. <a href="types.html">See the interactive Type Atlas →</a></dd></div>
+      <div><dt>Native samples</dt><dd><code>I16</code>, <code>F64</code> and friends compose directly via <code>SampleLayout::new(SampleType::I16, ChannelOrder::Rgb)</code>. Identity carriage preserves their bits; general numerical conversion refuses unsupported integer types. Raw integer code views live in <code>CodePlane</code> / <code>SampleEncoding</code>.</dd></div>
       <div><dt>CMYK and ICC</dt><dd>Printer ink amounts. Turning them into screen color needs that printer's ICC profile and a color management system.</dd></div>
       <div><dt>Oklab</dt><dd>Perceptual color: L is lightness, a runs green to red, b runs blue to yellow. Edits in Oklab look even.</dd></div>
       <div><dt>PQ and HLG</dt><dd>HDR curves. PQ codes absolute brightness up to 10,000 nits; conversion from relative light needs a white anchor. Mapping HLG into display light needs explicit rendering conditions.</dd></div>
@@ -697,7 +697,7 @@ function compute(cfg) {
     if (isGray) {
       const w = LUMA[cfg.luma];
       const y = w[0]*enc[0] + w[1]*enc[1] + w[2]*enc[2];
-      steps.push({ t: "Mix into one gray value", p: `Gray formats store luma, ${w[0]}·R + ${w[1]}·G + ${w[2]}·B, applied to the curve-encoded values (Y′), as zenpixels-convert does. Converting RGB to gray requires ConvertOptions::luma; the color is lost, only lightness remains.`, vals: [{ k: "Y", v: y }] });
+      steps.push({ t: "Mix into one gray value", p: `Gray formats store luma, ${w[0]}·R + ${w[1]}·G + ${w[2]}·B, applied to the curve-encoded values (Y′), matching zenpixels-convert's default LumaDomain::Encoded. Converting RGB to gray uses ConvertPolicy::luma; color is lost, only lightness remains.`, vals: [{ k: "Y", v: y }] });
       comps = [y];
     } else comps = enc;
   } else if (isOk) {
@@ -1034,46 +1034,69 @@ function renderCompare() {
 }
 
 function rustCode(R, st) {
-  const { f, cfg } = R, lines = [], uses = new Set(["PixelBuffer", "PixelDescriptor", "PixelFormat"]);
-  const RUST_CONST = {
-    Cmyk8: "CMYK8",
-    Cmyk8Inverted: "CMYK8_INVERTED",
-    Cmyk16: "CMYK16",
-    Cmyk16Inverted: "CMYK16_INVERTED",
-    CmykF32: "CMYKF32",
-    CmykF32Inverted: "CMYKF32_INVERTED",
+  const { f, cfg } = R, lines = [], uses = new Set(["PixelBuf", "PixelFormat"]);
+  const PRESET = {
+    Rgb8: "RGB8_SRGB", Rgba8: "RGBA8_SRGB", Bgr8: "BGR8_SRGB", Bgra8: "BGRA8_SRGB",
+    Rgbx8: "RGBX8_SRGB", Bgrx8: "BGRX8_SRGB", Gray8: "GRAY8_SRGB", GrayA8: "GRAYA8_SRGB",
+    Rgb16: "RGB16_SRGB", Rgba16: "RGBA16_SRGB", Gray16: "GRAY16_SRGB",
+    RgbF16: "RGBF16_LINEAR", RgbaF16: "RGBAF16_LINEAR",
+    RgbF32: "RGBF32_LINEAR", RgbaF32: "RGBAF32_LINEAR", GrayF32: "GRAYF32_LINEAR",
+    OklabF32: "OKLAB_F32", OklabaF32: "OKLABA_F32",
   };
-  let fmtExpr = `PixelFormat::${RUST_CONST[f.id] || f.id}`;
-  if (f.generic) {
-    uses.add("ChannelLayout"); uses.add("ChannelType");
-    const alpha = f.alphaKind === "alpha" ? `Some(AlphaMode::${cfg.alphaMode})` : "None";
-    if (f.alphaKind === "alpha") uses.add("AlphaMode");
-    lines.push(`// ${f.name} has no named variant: from_parts returns PixelFormat::Generic.`);
-    lines.push(`let format = PixelFormat::from_parts(ChannelType::${f.ct}, ChannelLayout::${f.layout}, ${alpha})`);
-    lines.push(`    .expect("every native type has gray, gray+alpha, RGB and RGBA");`);
-    lines.push(`assert_eq!(format.name(), "${f.name}");`);
-    fmtExpr = "format";
+  const tfExpr = cfg.transfer === "Hlg" ? "Transfer::Hlg(HlgMode::Scene)" : `Transfer::${cfg.transfer}`;
+  const rangeExpr = R.narrow ? "SignalRange::Narrow" : "SignalRange::Full";
+  const alphaExpr = f.alphaKind === "pad" ? "AlphaMode::Undefined" : (f.alphaKind === "alpha" ? `AlphaMode::${cfg.alphaMode}` : "AlphaMode::None");
+  const ordName = f.alphaKind === "pad" ? (f.layout === "Rgba" ? "Rgbx" : "Bgrx") : f.layout;
+
+  if (PRESET[f.id]) {
+    const chain = [];
+    if (isColorish(f)) {
+      chain.push(`.with_transfer(${tfExpr})`);
+      uses.add("Transfer");
+      if (cfg.transfer === "Hlg") uses.add("HlgMode");
+      if (!f.layout.startsWith("Gray")) {
+        chain.push(`.with_primaries(Primaries::${cfg.primaries})`);
+        uses.add("Primaries");
+      }
+    }
+    if (f.alphaKind === "alpha" && cfg.alphaMode !== "Straight") {
+      chain.push(`.with_alpha(AlphaMode::${cfg.alphaMode})`);
+      uses.add("AlphaMode");
+    }
+    if (R.narrow) {
+      chain.push(`.with_range(SignalRange::Narrow)`);
+      uses.add("SignalRange");
+    }
+    lines.push(`let format = PixelFormat::${PRESET[f.id]}` + chain.map(c => `\n    ${c}`).join("") + ";");
+  } else {
+    uses.add("SampleLayout"); uses.add("SampleType"); uses.add("ChannelOrder"); uses.add("ColorSpace"); uses.add("AlphaMode");
+    lines.push(`let layout = SampleLayout::new(SampleType::${f.ct}, ChannelOrder::${ordName});`);
+    let colorExpr;
+    if (f.layout === "Cmyk" || f.layout === "CmykInverted") {
+      colorExpr = `ColorSpace::Cmyk { inverted: ${f.layout === "CmykInverted"}, alpha: AlphaMode::None, icc: None }`;
+    } else if (f.layout === "Gray" || f.layout === "GrayAlpha") {
+      uses.add("Transfer"); uses.add("SignalRange");
+      if (cfg.transfer === "Hlg") uses.add("HlgMode");
+      colorExpr = `ColorSpace::Gray { transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, white: None }`;
+    } else {
+      uses.add("Primaries"); uses.add("Transfer"); uses.add("SignalRange");
+      if (cfg.transfer === "Hlg") uses.add("HlgMode");
+      colorExpr = `ColorSpace::Rgb { primaries: Primaries::${cfg.primaries}, transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, white: None }`;
+    }
+    lines.push(`let format = PixelFormat::new(layout, ${colorExpr});`);
   }
-  const chain = [];
-  if (isColorish(f)) {
-    chain.push(`.with_transfer(TransferFunction::${cfg.transfer})`); uses.add("TransferFunction");
-    chain.push(`.with_primaries(ColorPrimaries::${cfg.primaries})`); uses.add("ColorPrimaries");
-  }
-  if (f.alphaKind === "alpha" && cfg.alphaMode !== "Straight") { chain.push(`.with_alpha(Some(AlphaMode::${cfg.alphaMode}))`); uses.add("AlphaMode"); }
-  if (R.narrow) { chain.push(`.with_signal_range(SignalRange::Narrow)`); uses.add("SignalRange"); }
-  lines.push(`let descriptor = PixelDescriptor::from_pixel_format(${fmtExpr})` + chain.map(c => `\n    ${c}`).join("") + ";");
-  lines.push(`assert_eq!(descriptor.bytes_per_pixel(), ${CT[f.ct].bytes * f.chans.length});`, "");
+  lines.push(`format.validate()?;`);
+  lines.push(`assert_eq!(format.layout.bytes_per_pixel(), ${CT[f.ct].bytes * f.chans.length});`, "");
   if (S.align) {
     uses.add("RowAlign");
-    uses.add("plane::AlignedSamples");
     lines.push(`// Each row is padded to a multiple of lcm(bytes_per_pixel, 64): stride ${st}.`);
-    lines.push(`let buffer = PixelBuffer::<(), AlignedSamples<u8>>::try_new_aligned(${S.w}, ${S.h}, descriptor, RowAlign::PixelCache64)?;`);
+    lines.push(`let buffer = PixelBuf::new_aligned(${S.w}, ${S.h}, format, RowAlign::PixelCache64)?;`);
   } else {
     lines.push(`// Packed rows: stride = width × bytes_per_pixel = ${st}.`);
-    lines.push(`let buffer = PixelBuffer::try_new(${S.w}, ${S.h}, descriptor)?;`);
+    lines.push(`let buffer = PixelBuf::new(${S.w}, ${S.h}, format)?;`);
   }
-  lines.push(`let slice = buffer.as_slice();`);
-  lines.push(`let first_row: &[u8] = slice.row(0); // ${S.w * CT[f.ct].bytes * f.chans.length} bytes; padding excluded`);
+  lines.push(`let view = buffer.as_view();`);
+  lines.push(`let first_row: &[u8] = view.row(0); // ${S.w * CT[f.ct].bytes * f.chans.length} bytes; padding excluded`);
   return [`use zenpixels::{${[...uses].sort().join(", ")}};`, "", ...lines].join("\n");
 }
 

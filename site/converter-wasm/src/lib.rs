@@ -97,7 +97,8 @@ fn spec_from_json(v: &Value) -> Result<PixelFormat, String> {
     let is_pad = alpha_kind == "pad";
     let alpha_mode = match alpha_kind {
         "alpha" => alpha(v)?,
-        "pad" | "none" => AlphaMode::None,
+        "pad" => AlphaMode::Undefined,
+        "none" => AlphaMode::None,
         _ => return Err("Unknown alpha kind".into()),
     };
     let ord = order(v, is_pad)?;
@@ -276,12 +277,59 @@ pub fn inspect_storage(request: &str) -> String {
 /// Source-derived format facts used to check the teaching model for drift.
 #[wasm_bindgen]
 pub fn format_catalog() -> String {
-    let mut layouts = Vec::new();
+    let mut entries = Vec::new();
+    let named_specs: &[(&str, SampleLayout, &str)] = &[
+        ("Rgb8", SampleLayout::RGB8, "Rgb"),
+        ("Rgba8", SampleLayout::RGBA8, "Rgba"),
+        ("Gray8", SampleLayout::GRAY8, "Gray"),
+        ("GrayA8", SampleLayout::GRAYA8, "GrayAlpha"),
+        ("Bgr8", SampleLayout::BGR8, "Bgr"),
+        ("Bgra8", SampleLayout::BGRA8, "Bgra"),
+        ("Rgbx8", SampleLayout::RGBX8, "Rgba"),
+        ("Bgrx8", SampleLayout::BGRX8, "Bgra"),
+        ("Rgb16", SampleLayout::RGB16, "Rgb"),
+        ("Rgba16", SampleLayout::RGBA16, "Rgba"),
+        ("Gray16", SampleLayout::GRAY16, "Gray"),
+        ("GrayA16", SampleLayout::GRAYA16, "GrayAlpha"),
+        ("RgbF16", SampleLayout::RGBF16, "Rgb"),
+        ("RgbaF16", SampleLayout::RGBAF16, "Rgba"),
+        ("GrayF16", SampleLayout::GRAYF16, "Gray"),
+        ("GrayAF16", SampleLayout::GRAYAF16, "GrayAlpha"),
+        ("RgbF32", SampleLayout::RGBF32, "Rgb"),
+        ("RgbaF32", SampleLayout::RGBAF32, "Rgba"),
+        ("GrayF32", SampleLayout::GRAYF32, "Gray"),
+        ("GrayAF32", SampleLayout::GRAYAF32, "GrayAlpha"),
+        ("OklabF32", SampleLayout::OKLABF32, "Oklab"),
+        ("OklabaF32", SampleLayout::OKLABAF32, "OklabA"),
+        ("Cmyk8", SampleLayout::CMYK8, "Cmyk"),
+        (
+            "Cmyk8Inverted",
+            SampleLayout::new(SampleType::U8, ChannelOrder::CmykInverted),
+            "CmykInverted",
+        ),
+        ("Cmyk16", SampleLayout::CMYK16, "Cmyk"),
+        (
+            "Cmyk16Inverted",
+            SampleLayout::new(SampleType::U16, ChannelOrder::CmykInverted),
+            "CmykInverted",
+        ),
+        ("CmykF32", SampleLayout::CMYKF32, "Cmyk"),
+        (
+            "CmykF32Inverted",
+            SampleLayout::new(SampleType::F32, ChannelOrder::CmykInverted),
+            "CmykInverted",
+        ),
+    ];
+    for &(id, l, layout_name) in named_specs {
+        entries.push(json!({
+            "id": id,
+            "ct": format!("{:?}", l.sample),
+            "layout": layout_name,
+            "bytes": l.bytes_per_pixel(),
+            "generic": false
+        }));
+    }
     for st in [
-        SampleType::U8,
-        SampleType::U16,
-        SampleType::F16,
-        SampleType::F32,
         SampleType::I8,
         SampleType::I16,
         SampleType::U32,
@@ -290,41 +338,21 @@ pub fn format_catalog() -> String {
         SampleType::I64,
         SampleType::F64,
     ] {
-        for ord in [
-            ChannelOrder::Gray,
-            ChannelOrder::GrayAlpha,
-            ChannelOrder::Rgb,
-            ChannelOrder::Rgba,
+        for (ord, prefix) in [
+            (ChannelOrder::Gray, "Gray"),
+            (ChannelOrder::GrayAlpha, "GrayA"),
+            (ChannelOrder::Rgb, "Rgb"),
+            (ChannelOrder::Rgba, "Rgba"),
         ] {
-            layouts.push(SampleLayout::new(st, ord));
+            let l = SampleLayout::new(st, ord);
+            entries.push(json!({
+                "id": format!("{prefix}{st:?}"),
+                "ct": format!("{st:?}"),
+                "layout": format!("{ord:?}"),
+                "bytes": l.bytes_per_pixel(),
+                "generic": true
+            }));
         }
     }
-    layouts.extend([
-        SampleLayout::BGR8,
-        SampleLayout::BGRA8,
-        SampleLayout::RGBX8,
-        SampleLayout::BGRX8,
-        SampleLayout::OKLABF32,
-        SampleLayout::OKLABAF32,
-        SampleLayout::CMYK8,
-        SampleLayout::new(SampleType::U8, ChannelOrder::CmykInverted),
-        SampleLayout::CMYK16,
-        SampleLayout::new(SampleType::U16, ChannelOrder::CmykInverted),
-        SampleLayout::CMYKF32,
-        SampleLayout::new(SampleType::F32, ChannelOrder::CmykInverted),
-    ]);
-    let entries: Vec<_> = layouts
-        .into_iter()
-        .map(|l| {
-            let id = format!("{:?}_{:?}", l.order, l.sample);
-            json!({
-                "id": id,
-                "ct": format!("{:?}", l.sample),
-                "layout": format!("{:?}", l.order),
-                "bytes": l.bytes_per_pixel(),
-                "generic": false
-            })
-        })
-        .collect();
     json!(entries).to_string()
 }

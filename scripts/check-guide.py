@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile and run the Markdown examples against this checkout's real crates."""
+"""Compile and run the Markdown examples against this checkout's real 0.5 crates."""
 import argparse
 import json
 import os
@@ -16,8 +16,11 @@ def main():
     scratch = Path(env.setdefault("TMPDIR", str(Path.home() / "tmp")))
     scratch.mkdir(parents=True, exist_ok=True)
     build = subprocess.run(
-        ["cargo", "build", "--locked", "-p", "zenpixels-convert", "--features", "rgb,imgref,planar,bt2446a",
-         "--message-format=json-render-diagnostics"],
+        [
+            "cargo", "build", "--locked", "--workspace", "--lib",
+            "--features", "zenpixels/image,zenpixels/imgref,zenpixels/hash,zenpixels-convert/rgb,zenpixels-convert/imgref,zenpixels-convert/bt2446a,zenpixels-convert/oklab,zenpixels-convert/hdr-transfers,zenpixels-convert/gainmap,zenpixels-convert/perceptual,zenpixels-convert/cms-moxcms,zenpixels-convert/cms-lcms,zenpixels-convert/icc-db",
+            "--message-format=json-render-diagnostics",
+        ],
         cwd=root, env=env, text=True, stdout=subprocess.PIPE, check=True,
     )
     libraries = {}
@@ -29,15 +32,17 @@ def main():
             for filename in message["filenames"]:
                 if filename.endswith(".rlib"):
                     libraries[message["target"]["name"]] = Path(filename)
-    names = ("zenpixels", "zenpixels_convert", "rgb")
+    names = ("zenpixels", "zenpixels_convert", "rgb", "imgref", "image")
     missing = set(names) - libraries.keys()
     if missing:
         raise RuntimeError(f"Cargo did not report required libraries: {sorted(missing)}")
     externs = []
     for name in names:
         externs.extend(["--extern", f"{name}={libraries[name]}"])
+    dep_dir = libraries["rgb"].parent
     documents = [
         root / "docs/guide.md",
+        root / "docs/types-and-relationships.md",
         root / "docs/speed-and-size.md",
         root / "docs/eli5.md",
         root / "README.md",
@@ -48,9 +53,12 @@ def main():
     for document in documents:
         print(f"Checking Rust examples: {document}", flush=True)
         subprocess.run(
-            ["rustdoc", "--edition=2024", "--test", str(document),
-             "--test-args=--test-threads=2", "-L", f"dependency={libraries['zenpixels'].parent}",
-             *externs],
+            [
+                "rustdoc", "--edition=2024", "--test", str(document),
+                "--test-args=--test-threads=2",
+                "-L", f"dependency={dep_dir}",
+                *externs,
+            ],
             cwd=root, env=env, check=True,
         )
 

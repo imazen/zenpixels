@@ -101,13 +101,16 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
 <body>
 <div class="wrap">
 <nav class="site-nav" aria-label="Documentation">
+  <a href="types.html">Data structures</a>
   <a href="index.html">Explore bytes</a>
   <a href="guide.html">Guide</a>
+  <a href="types-and-relationships.html">Type drilldown</a>
   <a href="transfers.html" aria-current="page">Transfer functions</a>
   <a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a>
   <a href="kernels.html">Kernel browser</a>
   <a href="speed-and-size.html">Speed &amp; light builds</a>
   <a href="eli5.html">ELI5</a>
+  <a href="rustdoc/zenpixels/index.html">Rustdoc API</a>
 </nav>
 
 <p class="eyebrow">zenpixels · transfer functions &amp; codegen</p>
@@ -299,9 +302,9 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
         <select id="accel-pol">
           <option value="default">Default (universal scalar, smallest)</option>
           <option value="web_sdr" selected>const Accelerators::WEB_SDR</option>
-          <option value="custom">Custom const (.with_layout().with_srgb())</option>
-          <option value="all">ConversionSpec::fast (full SIMD)</option>
-          <option value="enable_all">accel::enable_all() (process-wide)</option>
+          <option value="custom">Custom const (.with_byte_layout().with_srgb())</option>
+          <option value="all">Accelerators::ALL (full SIMD)</option>
+          <option value="enable_all">accelerators::enable_all() (process-wide)</option>
         </select></div>
     </div>
 
@@ -311,7 +314,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
 </main>
 
 <footer>
-  <p><a href="index.html">Pixel explorer</a> · <a href="guide.html">Guide</a> · <a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a> · <a href="kernels.html">Kernel browser</a> · <a href="speed-and-size.html">Speed &amp; light builds</a> · <a href="eli5.html">ELI5</a></p>
+  <p><a href="types.html">Data structures</a> · <a href="index.html">Pixel explorer</a> · <a href="guide.html">Guide</a> · <a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a> · <a href="kernels.html">Kernel browser</a> · <a href="speed-and-size.html">Speed &amp; light builds</a> · <a href="eli5.html">ELI5</a></p>
   <p>Transfer curves are computed directly in browser JS using exact IEC 61966-2-1, ITU-R BT.709, Adobe RGB 1998 (563/256), SMPTE ST 2084 (PQ), and ITU-R BT.2100-3 (HLG) formulas. Code samples are compiled and tested against this checkout by <code>scripts/check-guide.py</code>.</p>
 </footer>
 </div>
@@ -963,20 +966,23 @@ $('probe-x').addEventListener('input', e => {
   drawCharts();
 });
 
-// Live Rust code generator
-function descriptorExpr(fmt, tf, prim) {
-  if (fmt === 'OKLABF32') return 'PixelDescriptor::OKLABF32';
+// Live Rust code generator (zenpixels-convert 0.5)
+function formatExpr(fmt, tf, prim) {
+  if (fmt === 'OKLABF32') return 'PixelFormat::OKLAB_F32';
   const baseMap = {
-    RGB8: 'PixelDescriptor::RGB8_SRGB',
-    RGBA8: 'PixelDescriptor::RGBA8_SRGB',
-    RGB16: 'PixelDescriptor::RGB16_SRGB',
-    RGBF32: 'PixelDescriptor::RGBF32_LINEAR',
-    RGBAF32: 'PixelDescriptor::RGBAF32_LINEAR',
+    RGB8: 'PixelFormat::RGB8_SRGB',
+    RGBA8: 'PixelFormat::RGBA8_SRGB',
+    RGB16: 'PixelFormat::RGB16_SRGB',
+    RGBF32: 'PixelFormat::RGBF32_LINEAR',
+    RGBAF32: 'PixelFormat::RGBAF32_LINEAR',
   };
   const defTf = fmt.includes('F32') ? 'Linear' : 'Srgb';
   let expr = baseMap[fmt];
-  if (tf !== defTf) expr += `.with_transfer(TransferFunction::${tf})`;
-  if (prim !== 'Bt709') expr += `.with_primaries(ColorPrimaries::${prim})`;
+  if (tf !== defTf) {
+    const tfCode = tf === 'Hlg' ? 'Transfer::Hlg(HlgMode::Scene)' : `Transfer::${tf}`;
+    expr += `.with_transfer(${tfCode})`;
+  }
+  if (prim !== 'Bt709') expr += `.with_primaries(Primaries::${prim})`;
   return expr;
 }
 
@@ -1002,83 +1008,77 @@ function updateCodegen() {
   const isRefHlg = state.hlgPeak === 1000 && Math.abs(state.hlgBlack) < 0.0005 && Math.abs(state.hlgGamma - 1.2) < 0.005;
   const dropsAlpha = sf.includes('RGBA') && !df.includes('RGBA');
 
-  const imports = new Set(['ConversionSpec', 'ConvertOptions', 'ConvertPlan', 'PixelBuffer', 'PixelDescriptor']);
+  const imports = new Set(['ConvertPolicy', 'ImagePlan', 'PeakSource', 'PixelBuf', 'PixelFormat']);
   if ((effStf !== (sf.includes('F32') ? 'Linear' : 'Srgb') && !isSrcOklab) || (effDtf !== (df.includes('F32') ? 'Linear' : 'Srgb') && !isDstOklab)) {
-    imports.add('TransferFunction');
+    imports.add('Transfer');
+    if (effStf === 'Hlg' || effDtf === 'Hlg') imports.add('HlgMode');
   }
-  if ((!isSrcOklab && sp !== 'Bt709') || (!isDstOklab && dp !== 'Bt709')) imports.add('ColorPrimaries');
-  if (gp !== 'Clip') imports.add('GamutPolicy');
+  if ((!isSrcOklab && sp !== 'Bt709') || (!isDstOklab && dp !== 'Bt709')) imports.add('Primaries');
+  imports.add('GamutPolicy');
   if (dpol !== 'Forbid') imports.add('DepthPolicy');
   if (dropsAlpha) imports.add('AlphaPolicy');
-  if (ap === 'web_sdr' || ap === 'custom') imports.add('Accelerators');
-  if (ap === 'enable_all') imports.add('accel');
-
-  const hdrImports = new Set();
-  if (needsPqWhite || isHdrToSdr || needsHlgRender) hdrImports.add('DiffuseWhite');
-  if (isHdrToSdr) { hdrImports.add('HdrPeak'); hdrImports.add('Nits'); }
+  if (ap === 'web_sdr' || ap === 'custom' || ap === 'all') imports.add('Accelerators');
+  if (ap === 'enable_all') imports.add('accelerators');
+  if (needsPqWhite || isHdrToSdr || needsHlgRender) imports.add('DiffuseWhite');
+  if (isHdrToSdr) { imports.add('Bt2446A'); imports.add('Nits'); }
   if (needsHlgRender) {
-    hdrImports.add('HlgRendering');
-    if (!isRefHlg) hdrImports.add('Nits');
+    imports.add('HlgRendering');
+    if (!isRefHlg) { imports.add('HlgRenderingParams'); imports.add('Nits'); }
   }
 
   const notes = [];
   if (isSrcOklab || isDstOklab) notes.push('Oklab is CIE XYZ D65-anchored: Display P3 and BT.2020 convert directly through their own RGB↔LMS matrices with zero BT.709 clipping.');
-  if (isHdrToSdr) notes.push('HDR→SDR tone mapping requires enabling features = ["bt2446a"] on zenpixels-convert plus explicit HdrPeak::Nits and sdr_peak.');
+  if (isHdrToSdr) notes.push('HDR→SDR tone mapping requires enabling features = ["bt2446a"] on zenpixels-convert (or supplying a custom ToneMapper) plus explicit DiffuseWhite and peak.');
   if (needsHlgRender) notes.push('HLG display rendering requires full-range BT.2020 RGB/RGBA plus explicit HlgRendering (synced with your HLG controls above; display peak is separate from content peak).');
   if ((effStf === 'Pq' && effDtf === 'Hlg') || (effStf === 'Hlg' && effDtf === 'Pq')) {
     notes.push('PQ ↔ HLG renders HLG through its explicit BT.2100-3 display OOTF (using your Lw, Lb, γ above) and anchors via DiffuseWhite.');
   }
-  if (!notes.length) notes.push('Single-dependency zenpixels-convert 0.4 code — swap the Accelerators line to trade SIMD speed against stripped binary size.');
+  if (!notes.length) notes.push('Single-dependency zenpixels-convert 0.5 code — swap the Accelerators preset to trade SIMD speed against stripped binary size.');
   $('codegen-note').textContent = notes.join(' ');
 
   const lines = [];
+  if (isHdrToSdr) lines.push('use std::sync::Arc;');
   lines.push(`use zenpixels_convert::{${[...imports].sort().join(', ')}};`);
-  if (hdrImports.size) {
-    lines.push(`use zenpixels_convert::hdr::{${[...hdrImports].sort().join(', ')}};`);
-  }
   lines.push('');
   if (ap === 'enable_all') {
     lines.push('// Call once at application startup for full SIMD everywhere:');
-    lines.push('accel::enable_all();');
+    lines.push('let _ = accelerators::enable_all();');
     lines.push('');
   }
   if (ap === 'custom') {
     lines.push('// Compile-time const helper — unused SIMD families dead-strip to 0 B:');
-    lines.push('const MY_SIMD: Accelerators = Accelerators::new().with_layout().with_srgb();');
+    lines.push('const MY_SIMD: Accelerators = Accelerators::SCALAR.with_byte_layout().with_strip_simd().with_srgb();');
     lines.push('');
   }
-  lines.push(`let src_desc = ${descriptorExpr(sf, stf, sp)};`);
-  lines.push(`let dst_desc = ${descriptorExpr(df, dtf, dp)};`);
-  lines.push('let src = PixelBuffer::try_new(16, 4, src_desc)?;');
-  lines.push('let mut dst = PixelBuffer::try_new(16, 4, dst_desc)?;');
+  lines.push(`let src_fmt = ${formatExpr(sf, stf, sp)};`);
+  lines.push(`let dst_fmt = ${formatExpr(df, dtf, dp)};`);
+  lines.push('let src = PixelBuf::new(16, 4, src_fmt)?;');
+  lines.push('let mut dst = PixelBuf::new(16, 4, dst_fmt)?;');
   lines.push('');
-  const optChain = ['ConvertOptions::retain_channels()'];
-  if (dpol !== 'Forbid') optChain.push(`    .with_depth_policy(DepthPolicy::${dpol})`);
-  if (gp !== 'Clip') optChain.push(`    .with_gamut_policy(GamutPolicy::${gp})`);
-  if (dropsAlpha) optChain.push('    .with_alpha_policy(AlphaPolicy::DiscardUnchecked)');
-  if (needsPqWhite || isHdrToSdr || needsHlgRender) optChain.push('    .with_sdr_white(DiffuseWhite::BT2408)');
+  const polChain = ['ConvertPolicy::lossless()'];
+  if (dpol !== 'Forbid') polChain.push(`    .with_depth(DepthPolicy::${dpol})`);
+  polChain.push(`    .with_gamut(GamutPolicy::${gp})`);
+  if (dropsAlpha) polChain.push('    .with_alpha(AlphaPolicy::DiscardUnchecked)');
+  if (needsPqWhite || isHdrToSdr || needsHlgRender) polChain.push('    .with_sdr_white(DiffuseWhite::BT2408)');
   if (needsHlgRender) {
     const hlgExpr = isRefHlg
       ? 'HlgRendering::REFERENCE_1000_NIT'
-      : `HlgRendering::new(Nits::new(${state.hlgPeak.toFixed(1)}), ${state.hlgBlack.toFixed(2)}, ${state.hlgGamma.toFixed(2)}).expect("valid HLG rendering")`;
-    optChain.push(`    .with_hlg_rendering(${hlgExpr})`);
+      : `HlgRendering::new(HlgRenderingParams { peak: Nits::new_positive(${state.hlgPeak.toFixed(1)}).unwrap(), black_nits: ${state.hlgBlack.toFixed(2)}, system_gamma: ${state.hlgGamma.toFixed(2)} }).expect("valid HLG rendering")`;
+    polChain.push(`    .with_hlg_rendering(${hlgExpr})`);
   }
   if (isHdrToSdr) {
-    optChain.push('    .with_hdr_peak(HdrPeak::Nits(Nits::new(1000.0)))');
-    optChain.push('    .with_sdr_peak(Nits::new(100.0))');
+    polChain.push('    .with_sdr_peak(Nits::new_positive(100.0).unwrap())');
+    polChain.push('    .with_tone_mapping(true)');
+    polChain.push('    .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()))');
   }
-  lines.push(`let opts = ${optChain.join('\n')};`);
-
-  let specExpr;
-  if (ap === 'all') specExpr = 'ConversionSpec::fast(opts)';
-  else if (ap === 'web_sdr') specExpr = 'ConversionSpec::new(opts).with_accelerators(&Accelerators::WEB_SDR)';
-  else if (ap === 'custom') specExpr = 'ConversionSpec::new(opts).with_accelerators(&MY_SIMD)';
-  else specExpr = 'ConversionSpec::new(opts)';
-  lines.push(`let spec = ${specExpr};`);
+  if (ap === 'all') polChain.push('    .with_accelerators(Accelerators::ALL)');
+  else if (ap === 'web_sdr') polChain.push('    .with_accelerators(Accelerators::WEB_SDR)');
+  else if (ap === 'custom') polChain.push('    .with_accelerators(MY_SIMD)');
+  lines.push(`let policy = ${polChain.join('\n')};`);
   lines.push('');
-  lines.push('let plan = ConvertPlan::build(src.encoding(), dst.encoding(), &spec)?;');
-  lines.push('let mut conv = plan.prepare(src.width())?;');
-  lines.push('conv.convert(&src, &mut dst)?;');
+  const peakExpr = isHdrToSdr ? 'PeakSource::Fixed(Nits::new_positive(1000.0).unwrap())' : 'PeakSource::Measured';
+  lines.push(`let plan = ImagePlan::build(src.format(), dst.format(), &policy, ${peakExpr})?;`);
+  lines.push('plan.execute_into(&src, &mut dst)?;');
   $('rust-code').textContent = lines.join('\n');
 }
 

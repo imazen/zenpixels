@@ -8,22 +8,22 @@
 
 ## summary
 #
-#   pub modules                                22
-#   pub types (struct/enum/trait/alias)        98
-#   pub consts/statics                        133
+#   pub modules                                23
+#   pub types (struct/enum/trait/alias)       116
+#   pub consts/statics                        189
 #   free functions                             75
-#   inherent methods                          186
-#   struct fields                             146
-#   enum variants                             194
+#   inherent methods                          248
+#   struct fields                             194
+#   enum variants                             206
 #   re-exports                                  4
-#   trait roster entries (type × trait)       234
-#   auto-trait-complete types                  40
-#   auto-trait exceptions                       8
+#   trait roster entries (type × trait)       272
+#   auto-trait-complete types                  44
+#   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          340
+#   (root)                          436
 #   accelerators                     22
-#   cms                               5
+#   cms                              57
 #   codes                            41
 #   compact                          15
 #   error                            23
@@ -37,12 +37,13 @@
 #   output                           32
 #   plan                             28
 #   planar                            9
-#   policy                           84
+#   planar_capture                   47
+#   policy                           86
 #   scan                              1
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (741 lines)
+## items (901 lines)
 
 pub mod zenpixels_convert
 pub use <<zenpixels::*>>
@@ -77,6 +78,57 @@ pub fn accelerators::enable_web_sdr() -> bool
 pub fn accelerators::install(accelerators::Accelerators) -> bool
 pub fn accelerators::resolve(core::option::Option<accelerators::Accelerators>) -> accelerators::Accelerators
 pub mod cms
+pub cms::CmsChoice::Inherit
+pub cms::CmsChoice::StrictNoIcc
+pub cms::CmsChoice::Use(cms::CmsBinding)
+pub fn cms::CmsChoice::binding(&self) -> core::option::Option<&cms::CmsBinding>
+pub const fn cms::CmsChoice::is_frozen(&self) -> bool [also: (root)]
+pub fn cms::CmsBinding::backend(&self) -> &alloc::sync::Arc<dyn cms::CmsBackend>
+pub fn cms::CmsBinding::cache_key(&self) -> (&str, &str)
+pub fn cms::CmsBinding::id(&self) -> &str
+pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::sync::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
+pub const fn cms::CmsBinding::quote(&self) -> cms::CmsQuote [also: (root)]
+pub fn cms::CmsBinding::revision(&self) -> &str
+pub cms::CmsQuote::apply_scratch_bytes: core::option::Option<u64>
+pub cms::CmsQuote::build_memory_bytes: core::option::Option<u64>
+pub cms::CmsQuote::concurrent_apply: bool
+pub cms::CmsQuote::peak_stack_bytes: core::option::Option<u32>
+pub cms::CmsQuote::small_stack_qualified: bool
+pub cms::CmsQuote::supports_absolute_colorimetric: bool
+pub cms::CmsQuote::supports_cmyk: bool
+pub cms::CmsQuote::supports_f16: bool
+pub cms::CmsQuote::supports_f32: bool
+pub cms::CmsQuote::supports_float_mpe: bool
+pub cms::CmsQuote::supports_u16: bool
+pub cms::CmsQuote::supports_u8: bool
+pub cms::CmsQuote::transform_memory_bytes: core::option::Option<u64>
+pub const fn cms::CmsQuote::new() -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_absolute_colorimetric(self, bool) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_apply_scratch_bytes(self, core::option::Option<u64>) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_build_memory_bytes(self, core::option::Option<u64>) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_cmyk(self, bool) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_concurrent_apply(self, bool) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_f16(self, bool) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_f32(self, bool) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_float_mpe(self, bool) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_peak_stack_bytes(self, core::option::Option<u32>) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_small_stack_qualified(self, bool) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_transform_memory_bytes(self, core::option::Option<u64>) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_u16(self, bool) -> Self [also: (root)]
+pub const fn cms::CmsQuote::with_u8(self, bool) -> Self [also: (root)]
+pub cms::ColorServices::cms: cms::CmsChoice
+pub cms::ColorServices::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn cms::ColorServices::cms_binding(&self) -> core::option::Option<&cms::CmsBinding>
+pub const fn cms::ColorServices::cms_choice(&self) -> &cms::CmsChoice [also: (root)]
+pub fn cms::ColorServices::freeze_or_strict(&self, core::option::Option<&cms::CmsBinding>) -> Self
+pub fn cms::ColorServices::inherit() -> Self
+pub const fn cms::ColorServices::is_frozen(&self) -> bool [also: (root)]
+pub fn cms::ColorServices::resolve_against(&self, &Self) -> Self
+pub fn cms::ColorServices::strict_no_icc() -> Self
+pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn cms::ColorServices::with_cms(self, cms::CmsChoice) -> Self
+pub fn cms::ColorServices::with_cms_binding(cms::CmsBinding) -> Self
+pub fn cms::ColorServices::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 pub fn cms::CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> core::result::Result<alloc::sync::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
 pub fn cms::CmsBackend::supports_formats(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> bool
 pub fn cms::CmsTransform::transform_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
@@ -368,6 +420,44 @@ pub const fn planar::PlanarReconstructionOptions::bilinear() -> Self [also: (roo
 pub const fn planar::PlanarReconstructionOptions::nearest() -> Self [also: (root)]
 pub const fn planar::PlanarReconstructionOptions::with_unknown_siting_fallback(self, zenpixels::sample::plane::ChromaSiting) -> Self [also: (root)]
 pub const fn planar::PlanarReconstructionOptions::with_upsample(self, planar::ChromaUpsample) -> Self [also: (root)]
+pub mod planar_capture
+pub planar_capture::ChromaDownsample::BoxAverage
+pub planar_capture::ChromaDownsample::Nearest
+pub planar_capture::ChromaDownsample::SitingAware
+pub const fn planar_capture::CaptureScratch<'static>::owned() -> Self [also: (root)]
+pub fn planar_capture::CaptureScratch<'static>::with_capacity_f64s(usize) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::CaptureScratch<'a>::from_f64_slice(&'a mut [f64]) -> Self
+pub fn planar_capture::CaptureScratch<'a>::len_f64s(&self) -> usize
+pub planar_capture::PlanarCaptureOptions::downsample: planar_capture::ChromaDownsample
+pub planar_capture::PlanarCaptureOptions::unknown_siting_fallback: core::option::Option<zenpixels::sample::plane::ChromaSiting>
+pub const fn planar_capture::PlanarCaptureOptions::box_average() -> Self [also: (root)]
+pub const fn planar_capture::PlanarCaptureOptions::nearest() -> Self [also: (root)]
+pub const fn planar_capture::PlanarCaptureOptions::siting_aware() -> Self [also: (root)]
+pub const fn planar_capture::PlanarCaptureOptions::with_downsample(self, planar_capture::ChromaDownsample) -> Self [also: (root)]
+pub const fn planar_capture::PlanarCaptureOptions::with_unknown_siting_fallback(self, zenpixels::sample::plane::ChromaSiting) -> Self [also: (root)]
+pub fn planar_capture::PlanarCapturePlan::build(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::build_with_options(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::capture_to_buf(&self, zenpixels::buffer::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<zenpixels::buffer::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::capture_to_buf_with_stop(&self, zenpixels::buffer::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>, &dyn enough::Stop) -> core::result::Result<zenpixels::buffer::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::execute(&self, zenpixels::buffer::PixelView<'_>, &mut zenpixels::buffer::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::execute_with_stop(&self, zenpixels::buffer::PixelView<'_>, &mut zenpixels::buffer::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>, &dyn enough::Stop) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub const fn planar_capture::PlanarCapturePlan::options(&self) -> planar_capture::PlanarCaptureOptions [also: (root)]
+pub fn planar_capture::PlanarCapturePlan::required_scratch_bytes(&self) -> usize
+pub fn planar_capture::PlanarCapturePlan::required_scratch_f64s(&self) -> usize
+pub const fn planar_capture::PlanarCapturePlan::resolved_siting(&self) -> zenpixels::sample::plane::ChromaSiting [also: (root)]
+pub fn planar_capture::PlanarCapturePlan::source_format(&self) -> &zenpixels::color::PixelFormat
+pub fn planar_capture::PlanarCapturePlan::spec(&self) -> &planar_capture::PlanarCaptureSpec
+pub planar_capture::PlanarCaptureSpec::alpha: zenpixels::color::AlphaMode
+pub planar_capture::PlanarCaptureSpec::chroma_siting: zenpixels::sample::plane::ChromaSiting
+pub planar_capture::PlanarCaptureSpec::coded_extent: (u32, u32)
+pub planar_capture::PlanarCaptureSpec::diffuse_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
+pub planar_capture::PlanarCaptureSpec::planes: alloc::boxed::Box<[zenpixels::layout::PlaneFormat]>
+pub planar_capture::PlanarCaptureSpec::signal: zenpixels::cicp::Cicp
+pub planar_capture::PlanarCaptureSpec::visible_rect: zenpixels::layout::PixelRect
+pub fn planar_capture::PlanarCaptureSpec::full_frame(u32, u32, impl core::convert::Into<alloc::boxed::Box<[zenpixels::layout::PlaneFormat]>>, zenpixels::sample::plane::ChromaSiting, zenpixels::cicp::Cicp) -> Self
+pub fn planar_capture::PlanarCaptureSpec::new((u32, u32), zenpixels::layout::PixelRect, impl core::convert::Into<alloc::boxed::Box<[zenpixels::layout::PlaneFormat]>>, zenpixels::sample::plane::ChromaSiting, zenpixels::cicp::Cicp) -> Self
+pub const fn planar_capture::PlanarCaptureSpec::with_alpha(self, zenpixels::color::AlphaMode) -> Self [also: (root)]
+pub const fn planar_capture::PlanarCaptureSpec::with_diffuse_white(self, zenpixels::hdr::DiffuseWhite) -> Self [also: (root)]
 pub mod policy
 pub policy::AlphaPolicy::CompositeOnto(zenpixels::color::Color)
 pub policy::AlphaPolicy::DiscardIfOpaque
@@ -413,6 +503,7 @@ pub fn policy::ConvertPolicy::with_accelerators(self, accelerators::Accelerators
 pub fn policy::ConvertPolicy::with_alpha(self, policy::AlphaPolicy) -> Self
 pub fn policy::ConvertPolicy::with_approximate(self, bool) -> Self
 pub fn policy::ConvertPolicy::with_cms(self, alloc::sync::Arc<dyn cms::CmsBackend>) -> Self
+pub fn policy::ConvertPolicy::with_color_services(self, &cms::ColorServices) -> Self
 pub fn policy::ConvertPolicy::with_depth(self, policy::DepthPolicy) -> Self
 pub fn policy::ConvertPolicy::with_gamut(self, policy::GamutPolicy) -> Self
 pub fn policy::ConvertPolicy::with_hlg_rendering(self, zenpixels::hdr::HlgRendering) -> Self
@@ -496,9 +587,18 @@ pub AlphaPolicy::CompositeOnto(zenpixels::color::Color)
 pub AlphaPolicy::DiscardIfOpaque
 pub AlphaPolicy::DiscardUnchecked
 pub AlphaPolicy::Forbid
+#[non_exhaustive] pub enum ChromaDownsample [also: planar_capture]
+pub ChromaDownsample::BoxAverage
+pub ChromaDownsample::Nearest
+pub ChromaDownsample::SitingAware
 #[non_exhaustive] pub enum ChromaUpsample [also: planar]
 pub ChromaUpsample::Bilinear
 pub ChromaUpsample::Nearest
+#[non_exhaustive] pub enum CmsChoice [also: cms]
+pub CmsChoice::Inherit
+pub CmsChoice::StrictNoIcc
+pub CmsChoice::Use(cms::CmsBinding)
+pub fn cms::CmsChoice::binding(&self) -> core::option::Option<&cms::CmsBinding>
 #[non_exhaustive] pub enum CodeMapError [also: codes]
 pub CodeMapError::FullRangeChromaDepth
 pub CodeMapError::FullRangeChromaDepth::from_bits: u8
@@ -622,8 +722,44 @@ pub const accelerators::Accelerators::OKLAB: Self
 pub const accelerators::Accelerators::ROW_PIPELINE: Self
 pub const accelerators::Accelerators::SCALAR: Self
 pub const accelerators::Accelerators::WEB_SDR: Self
+pub struct CaptureScratch<'a> [also: planar_capture]
+pub fn planar_capture::CaptureScratch<'static>::with_capacity_f64s(usize) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::CaptureScratch<'a>::from_f64_slice(&'a mut [f64]) -> Self
+pub fn planar_capture::CaptureScratch<'a>::len_f64s(&self) -> usize
+pub struct CmsBinding [also: cms]
+pub fn cms::CmsBinding::backend(&self) -> &alloc::sync::Arc<dyn cms::CmsBackend>
+pub fn cms::CmsBinding::cache_key(&self) -> (&str, &str)
+pub fn cms::CmsBinding::id(&self) -> &str
+pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::sync::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
+pub fn cms::CmsBinding::revision(&self) -> &str
+#[non_exhaustive] pub struct CmsQuote [also: cms]
+pub CmsQuote::apply_scratch_bytes: core::option::Option<u64>
+pub CmsQuote::build_memory_bytes: core::option::Option<u64>
+pub CmsQuote::concurrent_apply: bool
+pub CmsQuote::peak_stack_bytes: core::option::Option<u32>
+pub CmsQuote::small_stack_qualified: bool
+pub CmsQuote::supports_absolute_colorimetric: bool
+pub CmsQuote::supports_cmyk: bool
+pub CmsQuote::supports_f16: bool
+pub CmsQuote::supports_f32: bool
+pub CmsQuote::supports_float_mpe: bool
+pub CmsQuote::supports_u16: bool
+pub CmsQuote::supports_u8: bool
+pub CmsQuote::transform_memory_bytes: core::option::Option<u64>
 pub struct CodeMap [also: codes]
 pub fn codes::CodeMap::map_words(&self, &[u16], &mut [u16]) -> core::result::Result<(), codes::CodeMapError>
+#[non_exhaustive] pub struct ColorServices [also: cms]
+pub ColorServices::cms: cms::CmsChoice
+pub ColorServices::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn cms::ColorServices::cms_binding(&self) -> core::option::Option<&cms::CmsBinding>
+pub fn cms::ColorServices::freeze_or_strict(&self, core::option::Option<&cms::CmsBinding>) -> Self
+pub fn cms::ColorServices::inherit() -> Self
+pub fn cms::ColorServices::resolve_against(&self, &Self) -> Self
+pub fn cms::ColorServices::strict_no_icc() -> Self
+pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn cms::ColorServices::with_cms(self, cms::CmsChoice) -> Self
+pub fn cms::ColorServices::with_cms_binding(cms::CmsBinding) -> Self
+pub fn cms::ColorServices::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 #[non_exhaustive] pub struct CompactionReport [also: compact]
 pub CompactionReport::requires_alpha: core::option::Option<bool>
 pub CompactionReport::requires_chroma: core::option::Option<bool>
@@ -653,6 +789,7 @@ pub fn policy::ConvertPolicy::with_accelerators(self, accelerators::Accelerators
 pub fn policy::ConvertPolicy::with_alpha(self, policy::AlphaPolicy) -> Self
 pub fn policy::ConvertPolicy::with_approximate(self, bool) -> Self
 pub fn policy::ConvertPolicy::with_cms(self, alloc::sync::Arc<dyn cms::CmsBackend>) -> Self
+pub fn policy::ConvertPolicy::with_color_services(self, &cms::ColorServices) -> Self
 pub fn policy::ConvertPolicy::with_depth(self, policy::DepthPolicy) -> Self
 pub fn policy::ConvertPolicy::with_gamut(self, policy::GamutPolicy) -> Self
 pub fn policy::ConvertPolicy::with_hlg_rendering(self, zenpixels::hdr::HlgRendering) -> Self
@@ -714,6 +851,30 @@ pub fn output::OutputPlan::execute_buf(&self, zenpixels::buffer::PixelBuf) -> co
 pub fn output::OutputPlan::execute_view<'a>(&self, zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::resolve_signaling(&self, &zenpixels::color::ColorOrigin) -> core::result::Result<output::ResolvedSignaling, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::source_format(&self) -> &zenpixels::color::PixelFormat
+#[non_exhaustive] pub struct PlanarCaptureOptions [also: planar_capture]
+pub PlanarCaptureOptions::downsample: planar_capture::ChromaDownsample
+pub PlanarCaptureOptions::unknown_siting_fallback: core::option::Option<zenpixels::sample::plane::ChromaSiting>
+pub struct PlanarCapturePlan [also: planar_capture]
+pub fn planar_capture::PlanarCapturePlan::build(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::build_with_options(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::capture_to_buf(&self, zenpixels::buffer::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<zenpixels::buffer::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::capture_to_buf_with_stop(&self, zenpixels::buffer::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>, &dyn enough::Stop) -> core::result::Result<zenpixels::buffer::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::execute(&self, zenpixels::buffer::PixelView<'_>, &mut zenpixels::buffer::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::execute_with_stop(&self, zenpixels::buffer::PixelView<'_>, &mut zenpixels::buffer::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>, &dyn enough::Stop) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::required_scratch_bytes(&self) -> usize
+pub fn planar_capture::PlanarCapturePlan::required_scratch_f64s(&self) -> usize
+pub fn planar_capture::PlanarCapturePlan::source_format(&self) -> &zenpixels::color::PixelFormat
+pub fn planar_capture::PlanarCapturePlan::spec(&self) -> &planar_capture::PlanarCaptureSpec
+#[non_exhaustive] pub struct PlanarCaptureSpec [also: planar_capture]
+pub PlanarCaptureSpec::alpha: zenpixels::color::AlphaMode
+pub PlanarCaptureSpec::chroma_siting: zenpixels::sample::plane::ChromaSiting
+pub PlanarCaptureSpec::coded_extent: (u32, u32)
+pub PlanarCaptureSpec::diffuse_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
+pub PlanarCaptureSpec::planes: alloc::boxed::Box<[zenpixels::layout::PlaneFormat]>
+pub PlanarCaptureSpec::signal: zenpixels::cicp::Cicp
+pub PlanarCaptureSpec::visible_rect: zenpixels::layout::PixelRect
+pub fn planar_capture::PlanarCaptureSpec::full_frame(u32, u32, impl core::convert::Into<alloc::boxed::Box<[zenpixels::layout::PlaneFormat]>>, zenpixels::sample::plane::ChromaSiting, zenpixels::cicp::Cicp) -> Self
+pub fn planar_capture::PlanarCaptureSpec::new((u32, u32), zenpixels::layout::PixelRect, impl core::convert::Into<alloc::boxed::Box<[zenpixels::layout::PlaneFormat]>>, zenpixels::sample::plane::ChromaSiting, zenpixels::cicp::Cicp) -> Self
 #[non_exhaustive] pub struct PlanarReconstructionOptions [also: planar]
 pub PlanarReconstructionOptions::unknown_siting_fallback: core::option::Option<zenpixels::sample::plane::ChromaSiting>
 pub PlanarReconstructionOptions::upsample: planar::ChromaUpsample
@@ -786,9 +947,13 @@ pub fn to_rgb8_if_opaque(&zenpixels::buffer::PixelView<'_>) -> core::result::Res
 pub fn to_rgba8(&zenpixels::buffer::PixelView<'_>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: plan]
 pub fn unpack_code_planes_into(&[zenpixels::sample::plane::CodePlane<'_>], zenpixels::color::SignalRange, (usize, usize), &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<zenpixels::sample::exact::ExactDepth, whereat::at::At<codes::CodesError>> [also: codes]
 
-## trait impls (48 types)
+## trait impls (58 types)
 
 accelerators::Accelerators: Clone, Copy, Debug, Default, Eq, PartialEq
+cms::CmsBinding: Clone, Debug
+cms::CmsChoice: Clone, Debug, Default
+cms::CmsQuote: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+cms::ColorServices: Clone, Debug, Default
 codes::CodeMap: Clone, Copy, Debug, Eq, PartialEq
 codes::CodeMapError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 codes::CodeRole: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -823,6 +988,12 @@ plan::ImagePlan: Clone, Debug
 plan::RowPlan: Clone, Debug
 planar::ChromaUpsample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 planar::PlanarReconstructionOptions: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+planar_capture::CaptureScratch<'a>: Debug
+planar_capture::CaptureScratch<'static>: Default
+planar_capture::ChromaDownsample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+planar_capture::PlanarCaptureOptions: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+planar_capture::PlanarCapturePlan: Clone, Debug
+planar_capture::PlanarCaptureSpec: Clone, Debug, Eq, Hash, PartialEq
 policy::AlphaPolicy: Clone, Copy, Debug, Default, PartialEq
 policy::ConvertPolicy: Clone, Debug, Default
 policy::DepthPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
@@ -839,6 +1010,9 @@ zenpixels::cicp::MatrixCoefficients: From<ycbcr::YcbcrMatrix>
 
 ## auto traits
 
+cms::CmsBinding: !RefUnwindSafe !UnwindSafe
+cms::CmsChoice: !RefUnwindSafe !UnwindSafe
+cms::ColorServices: !RefUnwindSafe !UnwindSafe
 gainmap::GainMapApplier: !RefUnwindSafe !UnwindSafe
 gainmap::GainMapApplyConfig: !RefUnwindSafe !UnwindSafe
 gainmap::GainMapExtractConfig: !RefUnwindSafe !UnwindSafe
@@ -846,4 +1020,6 @@ output::EncodeReady<'a>: !RefUnwindSafe !UnwindSafe
 output::OutputPlan: !RefUnwindSafe !UnwindSafe
 plan::ImagePlan: !RefUnwindSafe !UnwindSafe
 plan::RowPlan: !RefUnwindSafe !UnwindSafe
+planar_capture::CaptureScratch<'a>: !UnwindSafe
+planar_capture::PlanarCapturePlan: !RefUnwindSafe !UnwindSafe
 policy::ConvertPolicy: !RefUnwindSafe !UnwindSafe

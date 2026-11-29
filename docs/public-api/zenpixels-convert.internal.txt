@@ -9,10 +9,11 @@
 
 ## summary
 #
-#   inherent methods                           29
-#   trait roster entries (type × trait)        33
+#   inherent methods                           33
+#   trait roster entries (type × trait)        36
 #
 # per-module pub lines:
+#   cms                               1
 #   codes                             4
 #   compact                           3
 #   error                             1
@@ -22,12 +23,14 @@
 #   negotiate                         3
 #   output                            2
 #   planar                            2
+#   planar_capture                    3
 #   policy                            4
 #   tonemap                           2
 #   ycbcr                             1
 
-## items (29 lines)
+## items (33 lines)
 
+pub fn cms::CmsQuote::assert_fields_are_eq(&self)
 pub fn codes::CodeMap::assert_fields_are_eq(&self)
 pub fn codes::CodeMapError::assert_fields_are_eq(&self)
 pub fn codes::CodeRole::assert_fields_are_eq(&self)
@@ -50,6 +53,9 @@ pub fn output::OutputSignaling::assert_fields_are_eq(&self)
 pub fn output::ResolvedSignaling::assert_fields_are_eq(&self)
 pub fn planar::ChromaUpsample::assert_fields_are_eq(&self)
 pub fn planar::PlanarReconstructionOptions::assert_fields_are_eq(&self)
+pub fn planar_capture::ChromaDownsample::assert_fields_are_eq(&self)
+pub fn planar_capture::PlanarCaptureOptions::assert_fields_are_eq(&self)
+pub fn planar_capture::PlanarCaptureSpec::assert_fields_are_eq(&self)
 pub fn policy::DepthPolicy::assert_fields_are_eq(&self)
 pub fn policy::GamutPolicy::assert_fields_are_eq(&self)
 pub fn policy::LumaDomain::assert_fields_are_eq(&self)
@@ -58,12 +64,13 @@ pub fn tonemap::bt2446a::Bt2446APipelineManaged::assert_fields_are_eq(&self)
 pub fn tonemap::tone_mapper::Requirements::assert_fields_are_eq(&self)
 pub fn ycbcr::YcbcrMatrix::assert_fields_are_eq(&self)
 
-## trait impls (33 types)
+## trait impls (36 types)
 
 Lcms: TrivialClone
 LcmsUnoptimized: TrivialClone
 MoxCms: TrivialClone
 accelerators::Accelerators: TrivialClone
+cms::CmsQuote: TrivialClone
 codes::CodeMap: TrivialClone
 codes::CodeMapError: TrivialClone
 codes::CodeRole: TrivialClone
@@ -83,6 +90,8 @@ negotiate::LossKind: TrivialClone
 oklab::OklabSpace: TrivialClone
 planar::ChromaUpsample: TrivialClone
 planar::PlanarReconstructionOptions: TrivialClone
+planar_capture::ChromaDownsample: TrivialClone
+planar_capture::PlanarCaptureOptions: TrivialClone
 policy::AlphaPolicy: TrivialClone
 policy::DepthPolicy: TrivialClone
 policy::GamutPolicy: TrivialClone

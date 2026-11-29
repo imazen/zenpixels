@@ -1,4 +1,4 @@
-# Migrating from `zenpixels` 0.2 / 0.4 to 0.5
+# Migrating from zenpixels 0.2 / 0.4 to 0.5
 
 `zenpixels 0.5` and `zenpixels-convert 0.5` consolidate the 0.2 and 0.4 APIs around a single unified descriptor (`PixelFormat`), type-erased zero-copy buffers with external storage ownership (`PixelBuf` + `ByteStorage`), zero-allocation borrowed views (`PixelView<'a>` / `PixelViewMut<'a>` taking `&'a PixelFormat`), and stateless `Send + Sync` row/image conversion plans (`RowPlan`, `ImagePlan`, `OutputPlan`).
 
