@@ -917,6 +917,105 @@ fn unbox_origin(origin: Option<Arc<ColorOrigin>>) -> ColorOrigin {
     }
 }
 
+/// Compact 24-byte combined format + HDR metadata storage for [`PixelView`] and [`PixelViewMut`].
+///
+/// Borrowing from an owning [`PixelBuf`] or [`BandedBuf`] constructs `BorrowedBoth(&spec, hdr.as_deref())`
+/// with **zero atomic refcount increments** and **zero heap allocations**, while keeping owned
+/// [`FormatCow::Owned`] and [`PixelView::with_hdr`] ergonomic without growing `PixelView` (>80 B)
+/// or `PixelViewMut` (>64 B).
+#[derive(Clone, Debug)]
+enum FormatAndHdr<'a> {
+    BorrowedBoth(&'a PixelFormat, Option<&'a HdrMetadata>),
+    BorrowedSpecOwnedHdr(&'a PixelFormat, Arc<HdrMetadata>),
+    OwnedSpecBorrowedHdr(Arc<PixelFormat>, Option<&'a HdrMetadata>),
+    OwnedBoth(Arc<PixelFormat>, Arc<HdrMetadata>),
+}
+
+impl<'a> FormatAndHdr<'a> {
+    #[inline]
+    const fn borrowed(spec: &'a PixelFormat, hdr: Option<&'a HdrMetadata>) -> Self {
+        Self::BorrowedBoth(spec, hdr)
+    }
+
+    #[inline]
+    fn from_format_cow(spec: FormatCow<'a>) -> Self {
+        match spec {
+            FormatCow::Borrowed(s) => Self::BorrowedBoth(s, None),
+            FormatCow::Owned(a) => Self::OwnedSpecBorrowedHdr(a, None),
+        }
+    }
+
+    #[inline]
+    fn format(&self) -> &PixelFormat {
+        match self {
+            Self::BorrowedBoth(s, _) | Self::BorrowedSpecOwnedHdr(s, _) => s,
+            Self::OwnedSpecBorrowedHdr(a, _) | Self::OwnedBoth(a, _) => a,
+        }
+    }
+
+    #[inline]
+    fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        match self {
+            Self::BorrowedBoth(_, h) | Self::OwnedSpecBorrowedHdr(_, h) => *h,
+            Self::BorrowedSpecOwnedHdr(_, h) | Self::OwnedBoth(_, h) => Some(h),
+        }
+    }
+
+    #[inline]
+    fn hdr(&self) -> HdrMetadata {
+        match self.hdr_ref() {
+            Some(h) => *h,
+            None => HdrMetadata::default(),
+        }
+    }
+
+    #[inline]
+    fn to_hdr_arc(&self) -> Option<Arc<HdrMetadata>> {
+        match self {
+            Self::BorrowedBoth(_, None) | Self::OwnedSpecBorrowedHdr(_, None) => None,
+            Self::BorrowedBoth(_, Some(h)) | Self::OwnedSpecBorrowedHdr(_, Some(h)) => box_hdr(**h),
+            Self::BorrowedSpecOwnedHdr(_, a) | Self::OwnedBoth(_, a) => Some(Arc::clone(a)),
+        }
+    }
+
+    #[inline]
+    fn to_borrowed(&self) -> FormatAndHdr<'_> {
+        FormatAndHdr::BorrowedBoth(self.format(), self.hdr_ref())
+    }
+
+    #[inline]
+    fn with_hdr(self, hdr: HdrMetadata) -> Self {
+        let boxed = box_hdr(hdr);
+        match (self, boxed) {
+            (Self::BorrowedBoth(s, _) | Self::BorrowedSpecOwnedHdr(s, _), None) => {
+                Self::BorrowedBoth(s, None)
+            }
+            (Self::BorrowedBoth(s, _) | Self::BorrowedSpecOwnedHdr(s, _), Some(a)) => {
+                Self::BorrowedSpecOwnedHdr(s, a)
+            }
+            (Self::OwnedSpecBorrowedHdr(s, _) | Self::OwnedBoth(s, _), None) => {
+                Self::OwnedSpecBorrowedHdr(s, None)
+            }
+            (Self::OwnedSpecBorrowedHdr(s, _) | Self::OwnedBoth(s, _), Some(a)) => {
+                Self::OwnedBoth(s, a)
+            }
+        }
+    }
+
+    #[inline]
+    fn with_hdr_ref(self, hdr: &'a HdrMetadata) -> Self {
+        let opt = if hdr.is_empty() { None } else { Some(hdr) };
+        match self {
+            Self::BorrowedBoth(s, _) | Self::BorrowedSpecOwnedHdr(s, _) => {
+                Self::BorrowedBoth(s, opt)
+            }
+            Self::OwnedSpecBorrowedHdr(s, _) | Self::OwnedBoth(s, _) => {
+                Self::OwnedSpecBorrowedHdr(s, opt)
+            }
+        }
+    }
+}
+
 /// Zero-copy borrowed view of an interleaved image or rectangular crop.
 ///
 /// Every slicing method (`row`, `row_as`, `crop`, `sub_rows`,
@@ -928,9 +1027,8 @@ pub struct PixelView<'a> {
     width: u32,
     height: u32,
     stride_bytes: usize,
-    spec: FormatCow<'a>,
+    meta: FormatAndHdr<'a>,
     facts: SampleFacts,
-    hdr: Option<Arc<HdrMetadata>>,
     origin: Option<&'a ColorOrigin>,
     orientation: Orientation,
 }
@@ -986,9 +1084,8 @@ impl<'a> PixelView<'a> {
             width,
             height,
             stride_bytes,
-            spec: format,
+            meta: FormatAndHdr::from_format_cow(format),
             facts: SampleFacts::NONE,
-            hdr: None,
             origin: None,
             orientation: Orientation::Identity,
         })
@@ -1111,14 +1208,14 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub fn row_bytes(&self) -> usize {
-        (self.width as usize) * self.spec.as_format().layout.bytes_per_pixel()
+        (self.width as usize) * self.meta.format().layout.bytes_per_pixel()
     }
 
     /// Authoritative image specification (`layout` + `color`).
     #[inline]
     #[must_use]
     pub fn format(&self) -> &PixelFormat {
-        self.spec.as_format()
+        self.meta.format()
     }
 
     /// Proven sample facts attached to this view.
@@ -1132,7 +1229,14 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub fn hdr(&self) -> HdrMetadata {
-        unbox_hdr(&self.hdr)
+        self.meta.hdr()
+    }
+
+    /// Zero-copy reference to attached non-empty HDR metadata (`None` if empty/unset).
+    #[inline]
+    #[must_use]
+    pub fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        self.meta.hdr_ref()
     }
 
     /// Original container color provenance borrowed from the owning image, if attached.
@@ -1168,7 +1272,16 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub fn with_hdr(mut self, hdr: HdrMetadata) -> Self {
-        self.hdr = box_hdr(hdr);
+        self.meta = self.meta.with_hdr(hdr);
+        self
+    }
+
+    /// Borrow descriptive HDR metadata onto this view with **zero heap allocation and zero
+    /// atomic refcount overhead** (ignores empty `HdrMetadata::default()`).
+    #[inline]
+    #[must_use]
+    pub fn with_hdr_ref(mut self, hdr: &'a HdrMetadata) -> Self {
+        self.meta = self.meta.with_hdr_ref(hdr);
         self
     }
 
@@ -1236,7 +1349,7 @@ impl<'a> PixelView<'a> {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&'a [P], At<BufferError>> {
-        check_typed_element::<P>(self.spec.as_format().layout, packing)?;
+        check_typed_element::<P>(self.meta.format().layout, packing)?;
         self.row_transmute(y)
     }
 
@@ -1256,7 +1369,7 @@ impl<'a> PixelView<'a> {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&'a [S], At<BufferError>> {
-        check_storage_sample::<S>(self.spec.as_format().layout, packing)?;
+        check_storage_sample::<S>(self.meta.format().layout, packing)?;
         self.row_transmute(y)
     }
 
@@ -1291,7 +1404,7 @@ impl<'a> PixelView<'a> {
         Norm: FnMut(BitPacking, &mut [S]),
         F: FnMut(u32, &[S]) -> Result<(), At<BufferError>>,
     {
-        let layout = self.spec.as_format().layout;
+        let layout = self.meta.format().layout;
         let packing = layout.packing;
         match mode {
             BitPackingRead::Fail => {
@@ -1378,7 +1491,7 @@ impl<'a> PixelView<'a> {
         &self,
         packing: BitPackingAccess,
     ) -> Result<&'a [P], At<BufferError>> {
-        check_typed_element::<P>(self.spec.as_format().layout, packing)?;
+        check_typed_element::<P>(self.meta.format().layout, packing)?;
         self.as_contiguous_transmute()
     }
 
@@ -1395,7 +1508,7 @@ impl<'a> PixelView<'a> {
         &self,
         packing: BitPackingAccess,
     ) -> Result<&'a [S], At<BufferError>> {
-        check_storage_sample::<S>(self.spec.as_format().layout, packing)?;
+        check_storage_sample::<S>(self.meta.format().layout, packing)?;
         self.as_contiguous_transmute()
     }
 
@@ -1443,7 +1556,7 @@ impl<'a> PixelView<'a> {
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        let bpp = self.spec.layout.bytes_per_pixel();
+        let bpp = self.meta.format().layout.bytes_per_pixel();
         let start = (rect.y as usize) * self.stride_bytes + (rect.x as usize) * bpp;
         let end = (rect.y as usize + rect.height as usize - 1) * self.stride_bytes
             + (rect.x as usize + rect.width as usize) * bpp;
@@ -1452,9 +1565,8 @@ impl<'a> PixelView<'a> {
             width: rect.width,
             height: rect.height,
             stride_bytes: self.stride_bytes,
-            spec: self.spec.clone(),
+            meta: self.meta.clone(),
             facts: self.facts,
-            hdr: self.hdr.clone(),
             origin: self.origin,
             orientation: self.orientation,
         })
@@ -1472,7 +1584,7 @@ impl<'a> PixelView<'a> {
             .checked_mul(self.height as usize)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let storage = PixelStorage::from_rows(
-            self.spec.layout.sample,
+            self.meta.format().layout.sample,
             total,
             (0..self.height).map(|y| self.row(y)),
         )
@@ -1483,9 +1595,9 @@ impl<'a> PixelView<'a> {
             width: self.width,
             height: self.height,
             stride: rb,
-            spec: self.spec.as_format().clone(),
+            spec: self.meta.format().clone(),
             facts: self.facts,
-            hdr: self.hdr.clone(),
+            hdr: self.meta.to_hdr_arc(),
             origin: self.origin.cloned().and_then(box_origin),
             orientation: self.orientation,
         })
@@ -1495,7 +1607,7 @@ impl<'a> PixelView<'a> {
     /// (returns [`FloatFacts::NONE`] for non-float sample types or `F64`).
     #[must_use]
     pub fn measure_float_facts(&self) -> FloatFacts {
-        match self.spec.layout.sample {
+        match self.meta.format().layout.sample {
             SampleType::F32 => {
                 let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
                 for y in 0..self.height {
@@ -1538,8 +1650,7 @@ pub struct PixelViewMut<'a> {
     width: u32,
     height: u32,
     stride_bytes: usize,
-    spec: FormatCow<'a>,
-    hdr: Option<Arc<HdrMetadata>>,
+    meta: FormatAndHdr<'a>,
     orientation: Orientation,
 }
 
@@ -1587,8 +1698,7 @@ impl<'a> PixelViewMut<'a> {
             width,
             height,
             stride_bytes,
-            spec: format,
-            hdr: None,
+            meta: FormatAndHdr::from_format_cow(format),
             orientation: Orientation::Identity,
         })
     }
@@ -1597,14 +1707,30 @@ impl<'a> PixelViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn hdr(&self) -> HdrMetadata {
-        unbox_hdr(&self.hdr)
+        self.meta.hdr()
+    }
+
+    /// Zero-copy reference to attached non-empty HDR metadata (`None` if empty/unset).
+    #[inline]
+    #[must_use]
+    pub fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        self.meta.hdr_ref()
     }
 
     /// Attach descriptive HDR metadata to this mutable view.
     #[inline]
     #[must_use]
     pub fn with_hdr(mut self, hdr: HdrMetadata) -> Self {
-        self.hdr = box_hdr(hdr);
+        self.meta = self.meta.with_hdr(hdr);
+        self
+    }
+
+    /// Borrow descriptive HDR metadata onto this mutable view with **zero heap allocation and
+    /// zero atomic refcount overhead** (ignores empty `HdrMetadata::default()`).
+    #[inline]
+    #[must_use]
+    pub fn with_hdr_ref(mut self, hdr: &'a HdrMetadata) -> Self {
+        self.meta = self.meta.with_hdr_ref(hdr);
         self
     }
 
@@ -1670,14 +1796,14 @@ impl<'a> PixelViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn row_bytes(&self) -> usize {
-        (self.width as usize) * self.spec.as_format().layout.bytes_per_pixel()
+        (self.width as usize) * self.meta.format().layout.bytes_per_pixel()
     }
 
     /// Authoritative image specification.
     #[inline]
     #[must_use]
     pub fn format(&self) -> &PixelFormat {
-        self.spec.as_format()
+        self.meta.format()
     }
 
     /// Mutable active bytes of row `y`.
@@ -1711,7 +1837,7 @@ impl<'a> PixelViewMut<'a> {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&mut [P], At<BufferError>> {
-        check_typed_element::<P>(self.spec.as_format().layout, packing)?;
+        check_typed_element::<P>(self.meta.format().layout, packing)?;
         self.row_transmute_mut(y)
     }
 
@@ -1733,7 +1859,7 @@ impl<'a> PixelViewMut<'a> {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&mut [S], At<BufferError>> {
-        check_storage_sample::<S>(self.spec.as_format().layout, packing)?;
+        check_storage_sample::<S>(self.meta.format().layout, packing)?;
         self.row_transmute_mut(y)
     }
 
@@ -1769,7 +1895,7 @@ impl<'a> PixelViewMut<'a> {
         Post: FnMut(BitPacking, &mut [S]),
         F: FnMut(u32, &mut [S]) -> Result<(), At<BufferError>>,
     {
-        let layout = self.spec.as_format().layout;
+        let layout = self.meta.format().layout;
         let packing = layout.packing;
         match mode {
             BitPackingTransform::Fail => {
@@ -1854,7 +1980,7 @@ impl<'a> PixelViewMut<'a> {
         &mut self,
         packing: BitPackingAccess,
     ) -> Result<&mut [P], At<BufferError>> {
-        check_typed_element::<P>(self.spec.as_format().layout, packing)?;
+        check_typed_element::<P>(self.meta.format().layout, packing)?;
         self.as_contiguous_transmute_mut()
     }
 
@@ -1874,7 +2000,7 @@ impl<'a> PixelViewMut<'a> {
         &mut self,
         packing: BitPackingAccess,
     ) -> Result<&mut [S], At<BufferError>> {
-        check_storage_sample::<S>(self.spec.as_format().layout, packing)?;
+        check_storage_sample::<S>(self.meta.format().layout, packing)?;
         self.as_contiguous_transmute_mut()
     }
 
@@ -1891,7 +2017,7 @@ impl<'a> PixelViewMut<'a> {
         bytemuck::try_cast_slice_mut(bytes).map_err(|e| cast_slice_err::<P>(e, len, "contiguous"))
     }
 
-    /// Borrow as an immutable [`PixelView`].
+    /// Borrow as an immutable [`PixelView`] (zero `Arc` refcount bump).
     #[inline]
     #[must_use]
     pub fn as_view(&self) -> PixelView<'_> {
@@ -1900,9 +2026,8 @@ impl<'a> PixelViewMut<'a> {
             width: self.width,
             height: self.height,
             stride_bytes: self.stride_bytes,
-            spec: self.spec.to_borrowed(),
+            meta: self.meta.to_borrowed(),
             facts: SampleFacts::NONE,
-            hdr: self.hdr.clone(),
             origin: None,
             orientation: self.orientation,
         }
@@ -1917,9 +2042,8 @@ impl<'a> PixelViewMut<'a> {
             width: self.width,
             height: self.height,
             stride_bytes: self.stride_bytes,
-            spec: self.spec,
+            meta: self.meta,
             facts: SampleFacts::NONE,
-            hdr: self.hdr,
             origin: None,
             orientation: self.orientation,
         }
@@ -1932,7 +2056,7 @@ impl<'a> PixelViewMut<'a> {
         self.data
     }
 
-    /// Mutable rectangular subimage view.
+    /// Mutable rectangular subimage view (zero `Arc` refcount bump).
     pub fn crop_mut(&mut self, rect: PixelRect) -> Result<PixelViewMut<'_>, At<BufferError>> {
         if rect.width == 0 || rect.height == 0 {
             return Err(err_at(BufferError::InvalidDimensions));
@@ -1948,7 +2072,7 @@ impl<'a> PixelViewMut<'a> {
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        let bpp = self.spec.layout.bytes_per_pixel();
+        let bpp = self.meta.format().layout.bytes_per_pixel();
         let start = (rect.y as usize) * self.stride_bytes + (rect.x as usize) * bpp;
         let end = (rect.y as usize + rect.height as usize - 1) * self.stride_bytes
             + (rect.x as usize + rect.width as usize) * bpp;
@@ -1957,8 +2081,7 @@ impl<'a> PixelViewMut<'a> {
             width: rect.width,
             height: rect.height,
             stride_bytes: self.stride_bytes,
-            spec: self.spec.to_borrowed(),
-            hdr: self.hdr.clone(),
+            meta: self.meta.to_borrowed(),
             orientation: self.orientation,
         })
     }
@@ -1988,7 +2111,7 @@ impl<'a> PixelViewMut<'a> {
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        let bpp = self.spec.layout.bytes_per_pixel();
+        let bpp = self.meta.format().layout.bytes_per_pixel();
         let start = (rect.y as usize) * self.stride_bytes + (rect.x as usize) * bpp;
         let end = (rect.y as usize + rect.height as usize - 1) * self.stride_bytes
             + (rect.x as usize + rect.width as usize) * bpp;
@@ -1997,8 +2120,7 @@ impl<'a> PixelViewMut<'a> {
             width: rect.width,
             height: rect.height,
             stride_bytes: self.stride_bytes,
-            spec: self.spec,
-            hdr: self.hdr,
+            meta: self.meta,
             orientation: self.orientation,
         })
     }
@@ -3157,6 +3279,13 @@ impl PixelBuf {
         unbox_hdr(&self.hdr)
     }
 
+    /// Zero-copy reference to attached non-empty HDR metadata (`None` if empty/unset).
+    #[inline]
+    #[must_use]
+    pub fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        self.hdr.as_deref()
+    }
+
     /// Attach descriptive HDR container metadata.
     #[inline]
     #[must_use]
@@ -3578,16 +3707,16 @@ impl PixelBuf {
             width: self.width,
             height: self.height,
             stride_bytes: self.stride,
-            spec: FormatCow::Borrowed(&self.spec),
+            meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
             facts: self.facts,
-            hdr: self.hdr.clone(),
             origin: Some(origin_ref(&self.origin)),
             orientation: self.orientation,
         }
     }
 
     /// Fallibly borrow a mutable [`PixelViewMut`], clearing cached [`SampleFacts`] and
-    /// performing **copy-on-write** promotion of immutable external storage without panicking on OOM.
+    /// performing **copy-on-write** promotion of immutable external storage without panicking on OOM
+    /// (zero `Arc` refcount bump).
     ///
     /// Never fails merely because storage is immutable `External`; returns
     /// `Err(BufferError::AllocationFailed)` only on OOM during copy-on-write promotion.
@@ -3607,8 +3736,7 @@ impl PixelBuf {
             width: self.width,
             height: self.height,
             stride_bytes: self.stride,
-            spec: FormatCow::Borrowed(&self.spec),
-            hdr: self.hdr.clone(),
+            meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
             orientation: self.orientation,
         })
     }
@@ -3736,8 +3864,7 @@ impl PixelBuf {
             width: self.width,
             height: self.height,
             stride_bytes: self.stride,
-            spec: FormatCow::Borrowed(&self.spec),
-            hdr: self.hdr.clone(),
+            meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
             orientation: self.orientation,
         };
         let new_facts = f(view, old_facts)?;
@@ -4120,9 +4247,8 @@ impl<'a> PixelCow<'a> {
                 width: v.width,
                 height: v.height,
                 stride_bytes: v.stride_bytes,
-                spec: v.spec.to_borrowed(),
+                meta: v.meta.to_borrowed(),
                 facts: v.facts,
-                hdr: v.hdr.clone(),
                 origin: v.origin,
                 orientation: v.orientation,
             },
@@ -4192,22 +4318,192 @@ impl Default for BandSizing {
 /// Band index and band-local row offset returned by [`BandedBuf::locate_row`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BandRowLocation {
-    /// Zero-based index into [`BandedBuf::bands`].
+    /// Zero-based index into [`BandedBuf::band_view`] / [`BandedBuf::band_views`].
     pub band_index: usize,
     /// Zero-based row index inside that band.
     pub local_y: u32,
 }
 
-/// Gigapixel-safe image stored as bounded-size horizontal bands.
+/// Compact backing storage + geometry + per-band [`SampleFacts`] for one horizontal band
+/// inside [`BandedBuf`] (~64 B vs ~168 B for a full [`PixelBuf`], zero per-band `Arc` clones).
+#[derive(Clone, Debug)]
+struct BandChunk {
+    storage: PixelStorage,
+    offset: usize,
+    height: u32,
+    stride: usize,
+    facts: SampleFacts,
+}
+
+impl BandChunk {
+    #[inline]
+    fn make_mut(&mut self, layout: SampleLayout, row_bytes: usize) -> Result<(), At<BufferError>> {
+        if !matches!(self.storage, PixelStorage::External(_)) {
+            return Ok(());
+        }
+        let align = layout.min_alignment();
+        let req = required_bytes(self.height, self.stride, row_bytes).map_err(err_at)?;
+        if self.offset == 0 && (self.height <= 1 || self.stride % align == 0) {
+            let mut aligned = AlignedSamples::zeroed_bytes(req).map_err(|e| err_at(e.into()))?;
+            aligned
+                .as_bytes_mut()
+                .copy_from_slice(&self.storage.as_bytes()[..req]);
+            self.storage = PixelStorage::Aligned64(aligned);
+        } else {
+            let total = row_bytes
+                .checked_mul(self.height as usize)
+                .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
+            let bytes = self.storage.as_bytes();
+            let offset = self.offset;
+            let stride = self.stride;
+            let native = PixelStorage::from_rows(
+                layout.sample,
+                total,
+                (0..self.height).map(|y| {
+                    let s = offset + (y as usize) * stride;
+                    &bytes[s..s + row_bytes]
+                }),
+            )
+            .map_err(|e| err_at(e.into()))?;
+            self.storage = native;
+            self.offset = 0;
+            self.stride = row_bytes;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn row(&self, local_y: u32, row_bytes: usize) -> &[u8] {
+        debug_assert!(local_y < self.height);
+        let start = self.offset + (local_y as usize) * self.stride;
+        &self.storage.as_bytes()[start..start + row_bytes]
+    }
+}
+
+/// Zero-allocation iterator over every band in a [`BandedBuf`] as a borrowed [`PixelView`].
 ///
-/// Avoids huge single contiguous allocations while sharing the exact same
-/// [`PixelSource`] / [`PixelSink`] contract as [`PixelBuf`] and [`PixelView`].
+/// Each yielded [`PixelView`] borrows the parent buffer's [`PixelFormat`], [`HdrMetadata`],
+/// and [`ColorOrigin`] directly with **zero atomic refcount bumps**, while carrying that
+/// specific band's proven [`SampleFacts`].
+#[derive(Clone, Debug)]
+pub struct BandViews<'a> {
+    buf: &'a BandedBuf,
+    range: core::ops::Range<usize>,
+}
+
+impl<'a> Iterator for BandViews<'a> {
+    type Item = PixelView<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let idx = self.range.next()?;
+        self.buf.band_view(idx)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.range.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for BandViews<'_> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let idx = self.range.next_back()?;
+        self.buf.band_view(idx)
+    }
+}
+
+impl ExactSizeIterator for BandViews<'_> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.range.len()
+    }
+}
+
+impl core::iter::FusedIterator for BandViews<'_> {}
+
+/// Disjoint mutable handle to one horizontal band inside [`BandedBuf`], passed to the closure
+/// in [`BandedBuf::with_bands_mut`].
+///
+/// `BandMut` is `Send`, so `&mut [BandMut<'_>]` can be mutated in parallel across worker threads
+/// (e.g. via `rayon::par_iter_mut`) with zero locks or atomic metadata contention. Each band
+/// starts with its previous [`SampleFacts`] available via [`starting_facts`](Self::starting_facts);
+/// call [`commit_facts`](Self::commit_facts) (or [`keep_starting_facts`](Self::keep_starting_facts))
+/// to record the band's post-mutation facts. Any band that is not explicitly committed (or that
+/// panics mid-mutation) remains conservatively at [`SampleFacts::NONE`].
+#[derive(Debug)]
+pub struct BandMut<'a> {
+    index: usize,
+    start_y: u32,
+    view: PixelViewMut<'a>,
+    starting_facts: SampleFacts,
+    facts_slot: &'a mut SampleFacts,
+}
+
+impl<'a> BandMut<'a> {
+    /// Zero-based index of this band inside the parent [`BandedBuf`].
+    #[inline]
+    #[must_use]
+    pub const fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Global starting row coordinate (`y`) of this band inside the parent [`BandedBuf`].
+    #[inline]
+    #[must_use]
+    pub const fn start_y(&self) -> u32 {
+        self.start_y
+    }
+
+    /// Proven [`SampleFacts`] that held on this band before [`BandedBuf::with_bands_mut`] began.
+    #[inline]
+    #[must_use]
+    pub const fn starting_facts(&self) -> SampleFacts {
+        self.starting_facts
+    }
+
+    /// Borrow this band immutably as a [`PixelView`] (zero `Arc` refcount bump).
+    #[inline]
+    #[must_use]
+    pub fn as_view(&self) -> PixelView<'_> {
+        self.view.as_view()
+    }
+
+    /// Mutable [`PixelViewMut`] over this band's pixels.
+    #[inline]
+    pub fn view_mut(&mut self) -> &mut PixelViewMut<'a> {
+        &mut self.view
+    }
+
+    /// Commit proven post-mutation [`SampleFacts`] for this band.
+    ///
+    /// When [`BandedBuf::with_bands_mut`] returns, whole-image [`BandedBuf::facts`] is
+    /// automatically recomputed as the disjoint-region union across all bands.
+    #[inline]
+    pub fn commit_facts(&mut self, facts: SampleFacts) {
+        *self.facts_slot = facts;
+    }
+
+    /// Preserve [`starting_facts`](Self::starting_facts) for a band whose pixels were left unchanged.
+    #[inline]
+    pub fn keep_starting_facts(&mut self) {
+        *self.facts_slot = self.starting_facts;
+    }
+}
+
+/// Gigapixel-safe image stored as compact bounded-size horizontal bands.
+///
+/// Shares a single authoritative [`PixelFormat`], [`HdrMetadata`], [`ColorOrigin`], and
+/// [`Orientation`] across all bands (zero per-band `Arc` clones or duplicated format headers)
+/// while tracking independent per-band [`SampleFacts`] for localized mutation and parallel
+/// band processing. Implements both [`PixelSource`] and [`PixelSink`].
 #[derive(Clone, Debug)]
 pub struct BandedBuf {
     width: u32,
     height: u32,
     band_rows: u32,
-    bands: Vec<PixelBuf>,
+    bands: Vec<BandChunk>,
     spec: PixelFormat,
     facts: SampleFacts,
     hdr: Option<Arc<HdrMetadata>>,
@@ -4216,6 +4512,27 @@ pub struct BandedBuf {
 }
 
 impl BandedBuf {
+    /// Recompute cached whole-image [`SampleFacts`] from per-band facts via
+    /// [`SampleFacts::union_disjoint_regions`].
+    #[inline]
+    fn recompute_facts(&mut self) {
+        let mut iter = self.bands.iter();
+        let Some(first) = iter.next() else {
+            self.facts = SampleFacts::NONE;
+            return;
+        };
+        let mut acc = first.facts;
+        for band in iter {
+            acc = SampleFacts::union_disjoint_regions(acc, band.facts);
+        }
+        self.facts = acc;
+    }
+
+    #[inline]
+    fn row_bytes(&self) -> usize {
+        (self.width as usize) * self.spec.layout.bytes_per_pixel()
+    }
+
     /// Fallibly allocate a black-filled banded image partitioned according to `sizing`
     /// ([`BandSizing::MaxBandBytes`] or [`BandSizing::RowsPerBand`]).
     ///
@@ -4248,19 +4565,44 @@ impl BandedBuf {
             .layout
             .aligned_stride(width, align)
             .map_err(|e| err_at(e.into()))?;
+        let row_bytes = (width as usize)
+            .checked_mul(spec.layout.bytes_per_pixel())
+            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let rows_per_band = sizing.resolve_rows(stride, height)?;
         let band_count = height.div_ceil(rows_per_band) as usize;
         let mut bands = Vec::new();
         bands
             .try_reserve_exact(band_count)
             .map_err(|_| err_at(BufferError::AllocationFailed))?;
+        let facts = SampleFacts::for_black_format(&spec);
         let mut y = 0u32;
         while y < height {
             let h = (height - y).min(rows_per_band);
-            bands.push(PixelBuf::new_aligned(width, h, spec.clone(), align)?);
+            let total = match align {
+                RowAlign::Cache64 | RowAlign::PixelCache64 => stride
+                    .checked_mul(h as usize)
+                    .ok_or_else(|| err_at(BufferError::InvalidDimensions))?,
+                _ => required_bytes(h, stride, row_bytes).map_err(err_at)?,
+            };
+            let mut storage = match align {
+                RowAlign::Cache64 | RowAlign::PixelCache64 => {
+                    PixelStorage::zeroed_aligned64_bytes(total)
+                }
+                _ => PixelStorage::zeroed_bytes(spec.layout.sample, total),
+            }
+            .map_err(|e| err_at(e.into()))?;
+            if spec.color.alpha() == AlphaMode::Opaque {
+                fill_opaque_alpha(storage.as_bytes_mut(), width, h, stride, &spec);
+            }
+            bands.push(BandChunk {
+                storage,
+                offset: 0,
+                height: h,
+                stride,
+                facts,
+            });
             y += h;
         }
-        let facts = SampleFacts::for_black_format(&spec);
         Ok(Self {
             width,
             height,
@@ -4282,26 +4624,27 @@ impl BandedBuf {
         let row_bytes = buf.row_bytes();
         let rows_per_band = sizing.resolve_rows(row_bytes, height)?;
         if height <= rows_per_band {
-            let spec = buf.format().clone();
-            let facts = buf.facts();
-            let hdr = buf.hdr.clone();
-            let origin = buf.origin.clone();
-            let orientation = buf.orientation();
             let mut bands = Vec::new();
             bands
                 .try_reserve_exact(1)
                 .map_err(|_| err_at(BufferError::AllocationFailed))?;
-            bands.push(buf);
+            bands.push(BandChunk {
+                storage: buf.storage,
+                offset: buf.offset,
+                height,
+                stride: buf.stride,
+                facts: buf.facts,
+            });
             return Ok(Self {
                 width,
                 height,
                 band_rows: height,
                 bands,
-                spec,
-                facts,
-                hdr,
-                origin,
-                orientation,
+                spec: buf.spec,
+                facts: buf.facts,
+                hdr: buf.hdr,
+                origin: buf.origin,
+                orientation: buf.orientation,
             });
         }
         Self::from_view(&buf.as_view(), sizing)
@@ -4315,6 +4658,8 @@ impl BandedBuf {
         let row_bytes = view.row_bytes();
         let rows_per_band = sizing.resolve_rows(row_bytes, height)?;
         let band_count = height.div_ceil(rows_per_band) as usize;
+        let sample = view.format().layout.sample;
+        let facts = view.facts();
         let mut bands = Vec::new();
         bands
             .try_reserve_exact(band_count)
@@ -4322,7 +4667,18 @@ impl BandedBuf {
         let mut y = 0u32;
         while y < height {
             let h = (height - y).min(rows_per_band);
-            bands.push(view.sub_rows(y, h)?.to_tight_buf()?);
+            let total = row_bytes
+                .checked_mul(h as usize)
+                .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
+            let storage = PixelStorage::from_rows(sample, total, (y..y + h).map(|gy| view.row(gy)))
+                .map_err(|e| err_at(e.into()))?;
+            bands.push(BandChunk {
+                storage,
+                offset: 0,
+                height: h,
+                stride: row_bytes,
+                facts,
+            });
             y += h;
         }
         let origin = view.origin().cloned().and_then(box_origin);
@@ -4332,8 +4688,8 @@ impl BandedBuf {
             band_rows: rows_per_band,
             bands,
             spec: view.format().clone(),
-            facts: view.facts(),
-            hdr: view.hdr.clone(),
+            facts,
+            hdr: view.meta.to_hdr_arc(),
             origin,
             orientation: view.orientation(),
         })
@@ -4341,17 +4697,24 @@ impl BandedBuf {
 
     /// Materialize this banded image into a single contiguous [`PixelBuf`].
     ///
-    /// Moves the single band **zero-copy** when `self.bands().len() == 1`; otherwise
+    /// Moves the single band **zero-copy** when `self.band_count() == 1`; otherwise
     /// fallibly gathers active rows into native-aligned storage while preserving
     /// `facts`, `hdr`, `origin`, and `orientation`.
     pub fn into_buf(mut self) -> Result<PixelBuf, At<BufferError>> {
         if self.bands.len() == 1 {
-            let mut single = self.bands.pop().expect("len == 1");
-            single.facts = self.facts;
-            single.hdr = self.hdr;
-            single.origin = self.origin;
-            single.orientation = self.orientation;
-            return Ok(single);
+            let single = self.bands.pop().expect("len == 1");
+            return Ok(PixelBuf {
+                storage: single.storage,
+                offset: single.offset,
+                width: self.width,
+                height: single.height,
+                stride: single.stride,
+                spec: self.spec,
+                facts: single.facts,
+                hdr: self.hdr,
+                origin: self.origin,
+                orientation: self.orientation,
+            });
         }
         let rb = (self.width as usize)
             .checked_mul(self.spec.layout.bytes_per_pixel())
@@ -4386,11 +4749,56 @@ impl BandedBuf {
         self.bands.len()
     }
 
-    /// Borrow band `index` immutably as a [`PixelView`].
+    /// Borrow band `index` immutably as a [`PixelView`] (zero `Arc` refcount bump),
+    /// carrying that band's individual [`SampleFacts`].
     #[inline]
     #[must_use]
     pub fn band_view(&self, index: usize) -> Option<PixelView<'_>> {
-        self.bands.get(index).map(PixelBuf::as_view)
+        let band = self.bands.get(index)?;
+        let rb = self.row_bytes();
+        let end = band.offset + required_bytes(band.height, band.stride, rb).unwrap_or(0);
+        Some(PixelView {
+            data: &band.storage.as_bytes()[band.offset..end],
+            width: self.width,
+            height: band.height,
+            stride_bytes: band.stride,
+            meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
+            facts: band.facts,
+            origin: Some(origin_ref(&self.origin)),
+            orientation: self.orientation,
+        })
+    }
+
+    /// Iterate over every band as a borrowed [`PixelView`] with zero allocation and zero
+    /// `Arc` refcount bumps.
+    #[inline]
+    #[must_use]
+    pub fn band_views(&self) -> BandViews<'_> {
+        BandViews {
+            buf: self,
+            range: 0..self.bands.len(),
+        }
+    }
+
+    /// Row count of band `index`, or `None` if out of bounds.
+    #[inline]
+    #[must_use]
+    pub fn band_height(&self, index: usize) -> Option<u32> {
+        self.bands.get(index).map(|b| b.height)
+    }
+
+    /// Row stride in bytes of band `index`, or `None` if out of bounds.
+    #[inline]
+    #[must_use]
+    pub fn band_stride_bytes(&self, index: usize) -> Option<usize> {
+        self.bands.get(index).map(|b| b.stride)
+    }
+
+    /// Proven [`SampleFacts`] cached specifically for band `index`, or `None` if out of bounds.
+    #[inline]
+    #[must_use]
+    pub fn band_facts(&self, index: usize) -> Option<SampleFacts> {
+        self.bands.get(index).map(|b| b.facts)
     }
 
     /// Map global row `y` to its band index and band-local row offset, or `None` if out of bounds.
@@ -4407,7 +4815,7 @@ impl BandedBuf {
     }
 
     /// Borrow zero-copy [`PixelView`] slices covering global row range
-    /// `start_y..start_y + row_count`, split at band boundaries.
+    /// `start_y..start_y + row_count`, split at band boundaries (zero `Arc` refcount bump).
     pub fn sub_row_views(
         &self,
         start_y: u32,
@@ -4429,9 +4837,9 @@ impl BandedBuf {
         while y < end_y {
             let b = (y / self.band_rows) as usize;
             let ly = y % self.band_rows;
-            let band_h = self.bands[b].height();
+            let band_h = self.bands[b].height;
             let take = (end_y - y).min(band_h - ly);
-            out.push(self.bands[b].as_view().sub_rows(ly, take)?);
+            out.push(self.band_view(b).expect("valid band").sub_rows(ly, take)?);
             y += take;
         }
         Ok(out)
@@ -4458,20 +4866,145 @@ impl BandedBuf {
         self.band_rows
     }
 
-    /// Immutable slice of band buffers.
-    #[inline]
-    #[must_use]
-    pub fn bands(&self) -> &[PixelBuf] {
-        &self.bands
-    }
-
     /// Borrow band `index` mutably as a [`PixelViewMut`] without allowing structural
-    /// band replacement, automatically clearing cached [`SampleFacts`] on both the
-    /// outer [`BandedBuf`] and the child band.
+    /// band replacement, clearing cached [`SampleFacts`] on band `index` and the outer
+    /// [`BandedBuf`] while leaving all other bands' proven facts intact (zero `Arc` refcount bump).
+    ///
+    /// Copy-on-write promotes immutable external storage if needed; use
+    /// [`try_cow_band_view_mut`](Self::try_cow_band_view_mut) for fallible OOM handling.
     #[inline]
     pub fn band_view_mut(&mut self, index: usize) -> Option<PixelViewMut<'_>> {
+        if index >= self.bands.len() {
+            return None;
+        }
+        Some(
+            self.try_cow_band_view_mut(index)
+                .expect("copy-on-write promotion of external BandedBuf failed"),
+        )
+    }
+
+    /// Fallibly borrow band `index` mutably as a [`PixelViewMut`], copy-on-write promoting
+    /// immutable external storage without panicking on OOM and clearing cached [`SampleFacts`]
+    /// only on band `index` and the whole-image summary (other bands remain intact).
+    #[doc(alias = "cow")]
+    #[doc(alias = "copy_on_write")]
+    pub fn try_cow_band_view_mut(
+        &mut self,
+        index: usize,
+    ) -> Result<PixelViewMut<'_>, At<BufferError>> {
+        let rb = self.row_bytes();
+        let layout = self.spec.layout;
+        let width = self.width;
+        let orientation = self.orientation;
+        let band = self
+            .bands
+            .get_mut(index)
+            .ok_or_else(|| err_at(BufferError::OutOfBounds))?;
+        band.make_mut(layout, rb)?;
+        band.facts = SampleFacts::NONE;
         self.facts = SampleFacts::NONE;
-        self.bands.get_mut(index).map(PixelBuf::as_view_mut)
+        let end = band.offset + required_bytes(band.height, band.stride, rb).unwrap_or(0);
+        let bytes = band.storage.as_bytes_mut();
+        Ok(PixelViewMut {
+            data: &mut bytes[band.offset..end],
+            width,
+            height: band.height,
+            stride_bytes: band.stride,
+            meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
+            orientation,
+        })
+    }
+
+    /// Mutate band `index` in place with access to that band's starting [`SampleFacts`],
+    /// atomically committing its updated [`SampleFacts`] and recomputing whole-image
+    /// [`facts`](Self::facts) via [`SampleFacts::union_disjoint_regions`].
+    ///
+    /// **Localized & panic/error safe:** Clears only band `index`'s facts (and the whole-image
+    /// summary) before invoking `f`; all untouched bands preserve their proven [`SampleFacts`].
+    /// If `f` panics or returns `Err(_)`, band `index` stays at [`SampleFacts::NONE`].
+    pub fn mutate_band_with_facts<F>(&mut self, index: usize, f: F) -> Result<(), At<BufferError>>
+    where
+        F: FnOnce(PixelViewMut<'_>, SampleFacts) -> Result<SampleFacts, At<BufferError>>,
+    {
+        let rb = self.row_bytes();
+        let layout = self.spec.layout;
+        let width = self.width;
+        let orientation = self.orientation;
+        let band = self
+            .bands
+            .get_mut(index)
+            .ok_or_else(|| err_at(BufferError::OutOfBounds))?;
+        band.make_mut(layout, rb)?;
+        let old_band_facts = core::mem::replace(&mut band.facts, SampleFacts::NONE);
+        self.facts = SampleFacts::NONE;
+        let end = band.offset + required_bytes(band.height, band.stride, rb).unwrap_or(0);
+        let view = PixelViewMut {
+            data: &mut band.storage.as_bytes_mut()[band.offset..end],
+            width,
+            height: band.height,
+            stride_bytes: band.stride,
+            meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
+            orientation,
+        };
+        let new_band_facts = f(view, old_band_facts)?;
+        self.bands[index].facts = new_band_facts;
+        self.recompute_facts();
+        Ok(())
+    }
+
+    /// Borrow all bands simultaneously as disjoint `Send` [`BandMut`] handles for sequential or
+    /// parallel (e.g. `rayon`) in-place mutation with contention-free per-band [`SampleFacts`].
+    ///
+    /// Fallibly copy-on-write promotes any immutable external bands upfront before clearing facts.
+    /// Each [`BandMut`] exposes its band's [`starting_facts`](BandMut::starting_facts) and lets
+    /// the worker commit updated facts via [`BandMut::commit_facts`] or
+    /// [`BandMut::keep_starting_facts`]. When `f` returns, whole-image [`facts`](Self::facts) is
+    /// recomputed across all bands via [`SampleFacts::union_disjoint_regions`].
+    pub fn with_bands_mut<R, F>(&mut self, f: F) -> Result<R, At<BufferError>>
+    where
+        F: FnOnce(&mut [BandMut<'_>]) -> R,
+    {
+        let rb = self.row_bytes();
+        let layout = self.spec.layout;
+        for band in &mut self.bands {
+            band.make_mut(layout, rb)?;
+        }
+        self.facts = SampleFacts::NONE;
+        let width = self.width;
+        let orientation = self.orientation;
+        let spec_ref = &self.spec;
+        let hdr_ref = self.hdr.as_deref();
+        let mut handles = Vec::new();
+        handles
+            .try_reserve_exact(self.bands.len())
+            .map_err(|_| err_at(BufferError::AllocationFailed))?;
+        let mut y = 0u32;
+        for (index, band) in self.bands.iter_mut().enumerate() {
+            let starting_facts = core::mem::replace(&mut band.facts, SampleFacts::NONE);
+            let end = band.offset + required_bytes(band.height, band.stride, rb).unwrap_or(0);
+            let band_h = band.height;
+            let band_stride = band.stride;
+            let view = PixelViewMut {
+                data: &mut band.storage.as_bytes_mut()[band.offset..end],
+                width,
+                height: band_h,
+                stride_bytes: band_stride,
+                meta: FormatAndHdr::borrowed(spec_ref, hdr_ref),
+                orientation,
+            };
+            handles.push(BandMut {
+                index,
+                start_y: y,
+                view,
+                starting_facts,
+                facts_slot: &mut band.facts,
+            });
+            y += band_h;
+        }
+        let result = f(&mut handles);
+        drop(handles);
+        self.recompute_facts();
+        Ok(result)
     }
 
     /// Image specification.
@@ -4481,11 +5014,37 @@ impl BandedBuf {
         &self.spec
     }
 
-    /// Cached sample facts.
+    /// Cached whole-image sample facts (lattice meet across all bands).
     #[inline]
     #[must_use]
     pub const fn facts(&self) -> SampleFacts {
         self.facts
+    }
+
+    /// Attach caller-asserted [`SampleFacts`] uniformly across the whole image and every band.
+    #[inline]
+    pub fn assume_facts(&mut self, facts: SampleFacts) {
+        self.facts = facts;
+        for band in &mut self.bands {
+            band.facts = facts;
+        }
+    }
+
+    /// Attach caller-asserted [`SampleFacts`] for band `index` and recompute whole-image
+    /// [`facts`](Self::facts) via [`SampleFacts::union_disjoint_regions`].
+    #[inline]
+    pub fn assume_band_facts(
+        &mut self,
+        index: usize,
+        facts: SampleFacts,
+    ) -> Result<(), At<BufferError>> {
+        let band = self
+            .bands
+            .get_mut(index)
+            .ok_or_else(|| err_at(BufferError::OutOfBounds))?;
+        band.facts = facts;
+        self.recompute_facts();
+        Ok(())
     }
 
     /// Descriptive HDR metadata.
@@ -4495,15 +5054,18 @@ impl BandedBuf {
         unbox_hdr(&self.hdr)
     }
 
-    /// Attach descriptive HDR metadata (propagated to all child bands via shared `Arc`).
+    /// Zero-copy reference to attached non-empty HDR metadata (`None` if empty/unset).
+    #[inline]
+    #[must_use]
+    pub fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        self.hdr.as_deref()
+    }
+
+    /// Attach descriptive HDR metadata in O(1) (single shared metadata slot; zero per-band clones).
     #[inline]
     #[must_use]
     pub fn with_hdr(mut self, hdr: HdrMetadata) -> Self {
-        let boxed = box_hdr(hdr);
-        self.hdr = boxed.clone();
-        for band in &mut self.bands {
-            band.hdr = boxed.clone();
-        }
+        self.hdr = box_hdr(hdr);
         self
     }
 
@@ -4514,15 +5076,11 @@ impl BandedBuf {
         origin_ref(&self.origin)
     }
 
-    /// Attach container color provenance (propagated to all child bands via shared `Arc`).
+    /// Attach container color provenance in O(1) (single shared metadata slot; zero per-band clones).
     #[inline]
     #[must_use]
     pub fn with_origin(mut self, origin: ColorOrigin) -> Self {
-        let boxed = box_origin(origin);
-        self.origin = boxed.clone();
-        for band in &mut self.bands {
-            band.origin = boxed.clone();
-        }
+        self.origin = box_origin(origin);
         self
     }
 
@@ -4540,35 +5098,25 @@ impl BandedBuf {
         self.orientation.output_dimensions(self.width, self.height)
     }
 
-    /// Replace pending EXIF display orientation (propagated to all child bands).
+    /// Replace pending EXIF display orientation in O(1).
     #[inline]
     #[must_use]
-    pub fn with_orientation(mut self, orientation: Orientation) -> Self {
+    pub const fn with_orientation(mut self, orientation: Orientation) -> Self {
         self.orientation = orientation;
-        for band in &mut self.bands {
-            band.orientation = orientation;
-        }
         self
     }
 
-    /// Set pending EXIF display orientation in place (propagated to all child bands).
+    /// Set pending EXIF display orientation in place in O(1).
     #[inline]
     pub fn set_orientation(&mut self, orientation: Orientation) {
         self.orientation = orientation;
-        for band in &mut self.bands {
-            band.orientation = orientation;
-        }
     }
 
     /// Compose an additional display transform onto pending orientation in O(1).
     #[inline]
     #[must_use]
-    pub fn compose_orientation(mut self, delta: Orientation) -> Self {
-        let next = self.orientation.then(delta);
-        self.orientation = next;
-        for band in &mut self.bands {
-            band.orientation = next;
-        }
+    pub const fn compose_orientation(mut self, delta: Orientation) -> Self {
+        self.orientation = self.orientation.then(delta);
         self
     }
 
@@ -4579,20 +5127,25 @@ impl BandedBuf {
         assert!(y < self.height, "row {y} out of bounds ({})", self.height);
         let b = (y / self.band_rows) as usize;
         let ly = y % self.band_rows;
-        self.bands[b].as_view().row(ly)
+        self.bands[b].row(ly, self.row_bytes())
     }
 
-    /// Mutable active bytes of global row `y` (clears cached [`SampleFacts`] on both outer and child band).
+    /// Mutable active bytes of global row `y`, clearing cached [`SampleFacts`] only on the
+    /// containing band and outer summary (untouched bands retain their proven facts).
     #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
         assert!(y < self.height, "row {y} out of bounds ({})", self.height);
-        self.facts = SampleFacts::NONE;
+        let rb = self.row_bytes();
+        let layout = self.spec.layout;
         let b = (y / self.band_rows) as usize;
         let ly = y % self.band_rows;
+        self.bands[b]
+            .make_mut(layout, rb)
+            .expect("copy-on-write promotion of external BandedBuf failed");
+        self.facts = SampleFacts::NONE;
         self.bands[b].facts = SampleFacts::NONE;
-        let stride = self.bands[b].stride_bytes();
-        let rb = self.bands[b].row_bytes();
-        let off = self.bands[b].byte_offset();
+        let stride = self.bands[b].stride;
+        let off = self.bands[b].offset;
         let start = off + (ly as usize) * stride;
         &mut self.bands[b].storage.as_bytes_mut()[start..start + rb]
     }
@@ -5403,6 +5956,13 @@ impl PlanarBuf {
         unbox_hdr(&self.hdr)
     }
 
+    /// Zero-copy reference to attached non-empty HDR metadata (`None` if empty/unset).
+    #[inline]
+    #[must_use]
+    pub fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        self.hdr.as_deref()
+    }
+
     /// Attach descriptive HDR metadata.
     #[inline]
     #[must_use]
@@ -6063,6 +6623,165 @@ enum PlanarStorage<'a> {
     Spill(Vec<PlaneView<'a>>),
 }
 
+/// 6-byte packed planar metadata flags stored inside [`ColorAndHdr`]'s enum padding so
+/// [`PlanarView`] stays `<= 280 B` and [`PlanarViewMut`] stays `<= 264 B` with zero atomic bumps.
+#[derive(Clone, Copy, Debug)]
+struct PlanarFlags {
+    chroma_siting: ChromaSiting,
+    matrix_coefficients: Option<MatrixCoefficients>,
+    range: Option<SignalRange>,
+    alpha: Option<AlphaMode>,
+    orientation: Orientation,
+}
+
+impl PlanarFlags {
+    #[inline]
+    const fn new(chroma_siting: ChromaSiting) -> Self {
+        Self {
+            chroma_siting,
+            matrix_coefficients: None,
+            range: None,
+            alpha: None,
+            orientation: Orientation::Identity,
+        }
+    }
+}
+
+/// Compact 24-byte combined optional [`ColorSpace`] + [`HdrMetadata`] + [`PlanarFlags`] storage
+/// for [`PlanarView`] and [`PlanarViewMut`].
+///
+/// Borrowing from [`PlanarBuf`] constructs `BorrowedBoth(color.as_deref(), hdr.as_deref(), flags)`
+/// with **zero atomic refcount bumps** and **zero heap allocations**.
+#[derive(Clone, Debug)]
+enum ColorAndHdr<'a> {
+    BorrowedBoth(Option<&'a ColorSpace>, Option<&'a HdrMetadata>, PlanarFlags),
+    BorrowedColorOwnedHdr(Option<&'a ColorSpace>, Arc<HdrMetadata>, PlanarFlags),
+    OwnedColorBorrowedHdr(Arc<ColorSpace>, Option<&'a HdrMetadata>, PlanarFlags),
+    OwnedBoth(Arc<ColorSpace>, Arc<HdrMetadata>, PlanarFlags),
+}
+
+impl<'a> ColorAndHdr<'a> {
+    #[inline]
+    const fn empty(chroma_siting: ChromaSiting) -> Self {
+        Self::BorrowedBoth(None, None, PlanarFlags::new(chroma_siting))
+    }
+
+    #[inline]
+    const fn borrowed(
+        color: Option<&'a ColorSpace>,
+        hdr: Option<&'a HdrMetadata>,
+        flags: PlanarFlags,
+    ) -> Self {
+        Self::BorrowedBoth(color, hdr, flags)
+    }
+
+    #[inline]
+    const fn flags(&self) -> PlanarFlags {
+        match *self {
+            Self::BorrowedBoth(_, _, f)
+            | Self::BorrowedColorOwnedHdr(_, _, f)
+            | Self::OwnedColorBorrowedHdr(_, _, f)
+            | Self::OwnedBoth(_, _, f) => f,
+        }
+    }
+
+    #[inline]
+    fn flags_mut(&mut self) -> &mut PlanarFlags {
+        match self {
+            Self::BorrowedBoth(_, _, f)
+            | Self::BorrowedColorOwnedHdr(_, _, f)
+            | Self::OwnedColorBorrowedHdr(_, _, f)
+            | Self::OwnedBoth(_, _, f) => f,
+        }
+    }
+
+    #[inline]
+    fn color(&self) -> Option<&ColorSpace> {
+        match self {
+            Self::BorrowedBoth(c, _, _) | Self::BorrowedColorOwnedHdr(c, _, _) => *c,
+            Self::OwnedColorBorrowedHdr(c, _, _) | Self::OwnedBoth(c, _, _) => Some(c),
+        }
+    }
+
+    #[inline]
+    fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        match self {
+            Self::BorrowedBoth(_, h, _) | Self::OwnedColorBorrowedHdr(_, h, _) => *h,
+            Self::BorrowedColorOwnedHdr(_, h, _) | Self::OwnedBoth(_, h, _) => Some(h),
+        }
+    }
+
+    #[inline]
+    fn hdr(&self) -> HdrMetadata {
+        match self.hdr_ref() {
+            Some(h) => *h,
+            None => HdrMetadata::default(),
+        }
+    }
+
+    #[inline]
+    fn to_borrowed(&self) -> ColorAndHdr<'_> {
+        ColorAndHdr::BorrowedBoth(self.color(), self.hdr_ref(), self.flags())
+    }
+
+    #[inline]
+    fn with_color(self, color: ColorSpace) -> Self {
+        let arc = Arc::new(color);
+        match self {
+            Self::BorrowedBoth(_, h, f) | Self::OwnedColorBorrowedHdr(_, h, f) => {
+                Self::OwnedColorBorrowedHdr(arc, h, f)
+            }
+            Self::BorrowedColorOwnedHdr(_, h, f) | Self::OwnedBoth(_, h, f) => {
+                Self::OwnedBoth(arc, h, f)
+            }
+        }
+    }
+
+    #[inline]
+    fn with_color_ref(self, color: &'a ColorSpace) -> Self {
+        match self {
+            Self::BorrowedBoth(_, h, f) | Self::OwnedColorBorrowedHdr(_, h, f) => {
+                Self::BorrowedBoth(Some(color), h, f)
+            }
+            Self::BorrowedColorOwnedHdr(_, h, f) | Self::OwnedBoth(_, h, f) => {
+                Self::BorrowedColorOwnedHdr(Some(color), h, f)
+            }
+        }
+    }
+
+    #[inline]
+    fn with_hdr(self, hdr: HdrMetadata) -> Self {
+        let boxed = box_hdr(hdr);
+        match (self, boxed) {
+            (Self::BorrowedBoth(c, _, f) | Self::BorrowedColorOwnedHdr(c, _, f), None) => {
+                Self::BorrowedBoth(c, None, f)
+            }
+            (Self::BorrowedBoth(c, _, f) | Self::BorrowedColorOwnedHdr(c, _, f), Some(a)) => {
+                Self::BorrowedColorOwnedHdr(c, a, f)
+            }
+            (Self::OwnedColorBorrowedHdr(c, _, f) | Self::OwnedBoth(c, _, f), None) => {
+                Self::OwnedColorBorrowedHdr(c, None, f)
+            }
+            (Self::OwnedColorBorrowedHdr(c, _, f) | Self::OwnedBoth(c, _, f), Some(a)) => {
+                Self::OwnedBoth(c, a, f)
+            }
+        }
+    }
+
+    #[inline]
+    fn with_hdr_ref(self, hdr: &'a HdrMetadata) -> Self {
+        let opt = if hdr.is_empty() { None } else { Some(hdr) };
+        match self {
+            Self::BorrowedBoth(c, _, f) | Self::BorrowedColorOwnedHdr(c, _, f) => {
+                Self::BorrowedBoth(c, opt, f)
+            }
+            Self::OwnedColorBorrowedHdr(c, _, f) | Self::OwnedBoth(c, _, f) => {
+                Self::OwnedColorBorrowedHdr(c, opt, f)
+            }
+        }
+    }
+}
+
 /// Borrowed multi-plane view (zero heap allocation for `1..=4` planes; spills cleanly for `5..=64` planes).
 ///
 /// Tracks `crop_origin` in full-resolution luma coordinates, [`ChromaSiting`], and optional
@@ -6073,14 +6792,8 @@ pub struct PlanarView<'a> {
     width: u32,
     height: u32,
     crop_origin: (u32, u32),
-    chroma_siting: ChromaSiting,
-    color: Option<Arc<ColorSpace>>,
-    matrix_coefficients: Option<MatrixCoefficients>,
-    range: Option<SignalRange>,
-    alpha: Option<AlphaMode>,
-    hdr: Option<Arc<HdrMetadata>>,
+    meta: ColorAndHdr<'a>,
     origin: Option<&'a ColorOrigin>,
-    orientation: Orientation,
     storage: PlanarStorage<'a>,
 }
 
@@ -6136,14 +6849,8 @@ impl<'a> PlanarView<'a> {
             width,
             height,
             crop_origin,
-            chroma_siting,
-            color: None,
-            matrix_coefficients: None,
-            range: None,
-            alpha: None,
-            hdr: None,
+            meta: ColorAndHdr::empty(chroma_siting),
             origin: None,
-            orientation: Orientation::Identity,
             storage,
         })
     }
@@ -6173,14 +6880,14 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub const fn chroma_siting(&self) -> ChromaSiting {
-        self.chroma_siting
+        self.meta.flags().chroma_siting
     }
 
     /// Replace chroma sample siting on this borrowed view.
     #[inline]
     #[must_use]
-    pub const fn with_chroma_siting(mut self, siting: ChromaSiting) -> Self {
-        self.chroma_siting = siting;
+    pub fn with_chroma_siting(mut self, siting: ChromaSiting) -> Self {
+        self.meta.flags_mut().chroma_siting = siting;
         self
     }
 
@@ -6188,14 +6895,23 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub fn color(&self) -> Option<&ColorSpace> {
-        self.color.as_deref()
+        self.meta.color()
     }
 
     /// Attach color interpretation to this borrowed planar view.
     #[inline]
     #[must_use]
     pub fn with_color(mut self, color: ColorSpace) -> Self {
-        self.color = Some(Arc::new(color));
+        self.meta = self.meta.with_color(color);
+        self
+    }
+
+    /// Borrow color interpretation onto this planar view with **zero heap allocation and zero
+    /// atomic refcount overhead**.
+    #[inline]
+    #[must_use]
+    pub fn with_color_ref(mut self, color: &'a ColorSpace) -> Self {
+        self.meta = self.meta.with_color_ref(color);
         self
     }
 
@@ -6203,14 +6919,14 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub const fn matrix_coefficients(&self) -> Option<MatrixCoefficients> {
-        self.matrix_coefficients
+        self.meta.flags().matrix_coefficients
     }
 
     /// Attach ITU-T H.273 [`MatrixCoefficients`].
     #[inline]
     #[must_use]
-    pub const fn with_matrix_coefficients(mut self, matrix: MatrixCoefficients) -> Self {
-        self.matrix_coefficients = Some(matrix);
+    pub fn with_matrix_coefficients(mut self, matrix: MatrixCoefficients) -> Self {
+        self.meta.flags_mut().matrix_coefficients = Some(matrix);
         self
     }
 
@@ -6218,22 +6934,24 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub const fn range_override(&self) -> Option<SignalRange> {
-        self.range
+        self.meta.flags().range
     }
 
     /// Effective signal range ([`range_override`](Self::range_override) or [`color`](Self::color)'s range).
     #[inline]
     #[must_use]
     pub fn effective_range(&self) -> Option<SignalRange> {
-        self.range
-            .or_else(|| self.color.as_deref().and_then(|c| c.range()))
+        self.meta
+            .flags()
+            .range
+            .or_else(|| self.meta.color().and_then(|c| c.range()))
     }
 
     /// Attach an explicit signal range override.
     #[inline]
     #[must_use]
-    pub const fn with_range_override(mut self, range: SignalRange) -> Self {
-        self.range = Some(range);
+    pub fn with_range_override(mut self, range: SignalRange) -> Self {
+        self.meta.flags_mut().range = Some(range);
         self
     }
 
@@ -6241,22 +6959,24 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub const fn alpha_override(&self) -> Option<AlphaMode> {
-        self.alpha
+        self.meta.flags().alpha
     }
 
     /// Effective alpha association mode ([`alpha_override`](Self::alpha_override) or [`color`](Self::color)'s alpha).
     #[inline]
     #[must_use]
     pub fn effective_alpha(&self) -> Option<AlphaMode> {
-        self.alpha
-            .or_else(|| self.color.as_deref().map(|c| c.alpha()))
+        self.meta
+            .flags()
+            .alpha
+            .or_else(|| self.meta.color().map(|c| c.alpha()))
     }
 
     /// Attach an explicit alpha association override.
     #[inline]
     #[must_use]
-    pub const fn with_alpha_override(mut self, alpha: AlphaMode) -> Self {
-        self.alpha = Some(alpha);
+    pub fn with_alpha_override(mut self, alpha: AlphaMode) -> Self {
+        self.meta.flags_mut().alpha = Some(alpha);
         self
     }
 
@@ -6264,14 +6984,30 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub fn hdr(&self) -> HdrMetadata {
-        unbox_hdr(&self.hdr)
+        self.meta.hdr()
+    }
+
+    /// Zero-copy reference to attached non-empty HDR metadata (`None` if empty/unset).
+    #[inline]
+    #[must_use]
+    pub fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        self.meta.hdr_ref()
     }
 
     /// Attach descriptive HDR container metadata to this planar view.
     #[inline]
     #[must_use]
     pub fn with_hdr(mut self, hdr: HdrMetadata) -> Self {
-        self.hdr = box_hdr(hdr);
+        self.meta = self.meta.with_hdr(hdr);
+        self
+    }
+
+    /// Borrow descriptive HDR container metadata onto this planar view with **zero heap allocation
+    /// and zero atomic refcount overhead** (ignores empty `HdrMetadata::default()`).
+    #[inline]
+    #[must_use]
+    pub fn with_hdr_ref(mut self, hdr: &'a HdrMetadata) -> Self {
+        self.meta = self.meta.with_hdr_ref(hdr);
         self
     }
 
@@ -6294,29 +7030,33 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub const fn orientation(&self) -> Orientation {
-        self.orientation
+        self.meta.flags().orientation
     }
 
     /// Display-oriented `(width, height)` after applying [`orientation`](Self::orientation).
     #[inline]
     #[must_use]
     pub const fn display_dimensions(&self) -> (u32, u32) {
-        self.orientation.output_dimensions(self.width, self.height)
+        self.meta
+            .flags()
+            .orientation
+            .output_dimensions(self.width, self.height)
     }
 
     /// Replace pending EXIF display orientation on this planar view.
     #[inline]
     #[must_use]
-    pub const fn with_orientation(mut self, orientation: Orientation) -> Self {
-        self.orientation = orientation;
+    pub fn with_orientation(mut self, orientation: Orientation) -> Self {
+        self.meta.flags_mut().orientation = orientation;
         self
     }
 
     /// Compose an additional display transform onto pending orientation in O(1).
     #[inline]
     #[must_use]
-    pub const fn compose_orientation(mut self, delta: Orientation) -> Self {
-        self.orientation = self.orientation.then(delta);
+    pub fn compose_orientation(mut self, delta: Orientation) -> Self {
+        let f = self.meta.flags_mut();
+        f.orientation = f.orientation.then(delta);
         self
     }
 
@@ -6399,14 +7139,8 @@ impl<'a> PlanarView<'a> {
             width: rect.width,
             height: rect.height,
             crop_origin: new_origin,
-            chroma_siting: self.chroma_siting,
-            color: self.color.clone(),
-            matrix_coefficients: self.matrix_coefficients,
-            range: self.range,
-            alpha: self.alpha,
-            hdr: self.hdr.clone(),
+            meta: self.meta.clone(),
             origin: self.origin,
-            orientation: self.orientation,
             storage,
         })
     }
@@ -6461,13 +7195,7 @@ pub struct PlanarViewMut<'a> {
     width: u32,
     height: u32,
     crop_origin: (u32, u32),
-    chroma_siting: ChromaSiting,
-    color: Option<Arc<ColorSpace>>,
-    matrix_coefficients: Option<MatrixCoefficients>,
-    range: Option<SignalRange>,
-    alpha: Option<AlphaMode>,
-    hdr: Option<Arc<HdrMetadata>>,
-    orientation: Orientation,
+    meta: ColorAndHdr<'a>,
     storage: PlanarMutStorage<'a>,
 }
 
@@ -6545,13 +7273,7 @@ impl<'a> PlanarViewMut<'a> {
             width,
             height,
             crop_origin,
-            chroma_siting,
-            color: None,
-            matrix_coefficients: None,
-            range: None,
-            alpha: None,
-            hdr: None,
-            orientation: Orientation::Identity,
+            meta: ColorAndHdr::empty(chroma_siting),
             storage,
         })
     }
@@ -6603,13 +7325,7 @@ impl<'a> PlanarViewMut<'a> {
             width,
             height,
             crop_origin,
-            chroma_siting,
-            color: None,
-            matrix_coefficients: None,
-            range: None,
-            alpha: None,
-            hdr: None,
-            orientation: Orientation::Identity,
+            meta: ColorAndHdr::empty(chroma_siting),
             storage,
         })
     }
@@ -6639,14 +7355,14 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn chroma_siting(&self) -> ChromaSiting {
-        self.chroma_siting
+        self.meta.flags().chroma_siting
     }
 
     /// Replace chroma sample siting.
     #[inline]
     #[must_use]
-    pub const fn with_chroma_siting(mut self, siting: ChromaSiting) -> Self {
-        self.chroma_siting = siting;
+    pub fn with_chroma_siting(mut self, siting: ChromaSiting) -> Self {
+        self.meta.flags_mut().chroma_siting = siting;
         self
     }
 
@@ -6654,14 +7370,23 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn color(&self) -> Option<&ColorSpace> {
-        self.color.as_deref()
+        self.meta.color()
     }
 
     /// Attach color interpretation.
     #[inline]
     #[must_use]
     pub fn with_color(mut self, color: ColorSpace) -> Self {
-        self.color = Some(Arc::new(color));
+        self.meta = self.meta.with_color(color);
+        self
+    }
+
+    /// Borrow color interpretation onto this mutable planar view with **zero heap allocation and
+    /// zero atomic refcount overhead**.
+    #[inline]
+    #[must_use]
+    pub fn with_color_ref(mut self, color: &'a ColorSpace) -> Self {
+        self.meta = self.meta.with_color_ref(color);
         self
     }
 
@@ -6669,14 +7394,14 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn matrix_coefficients(&self) -> Option<MatrixCoefficients> {
-        self.matrix_coefficients
+        self.meta.flags().matrix_coefficients
     }
 
     /// Attach ITU-T H.273 [`MatrixCoefficients`].
     #[inline]
     #[must_use]
-    pub const fn with_matrix_coefficients(mut self, matrix: MatrixCoefficients) -> Self {
-        self.matrix_coefficients = Some(matrix);
+    pub fn with_matrix_coefficients(mut self, matrix: MatrixCoefficients) -> Self {
+        self.meta.flags_mut().matrix_coefficients = Some(matrix);
         self
     }
 
@@ -6684,22 +7409,24 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn range_override(&self) -> Option<SignalRange> {
-        self.range
+        self.meta.flags().range
     }
 
     /// Effective signal range.
     #[inline]
     #[must_use]
     pub fn effective_range(&self) -> Option<SignalRange> {
-        self.range
-            .or_else(|| self.color.as_deref().and_then(|c| c.range()))
+        self.meta
+            .flags()
+            .range
+            .or_else(|| self.meta.color().and_then(|c| c.range()))
     }
 
     /// Attach an explicit signal range override.
     #[inline]
     #[must_use]
-    pub const fn with_range_override(mut self, range: SignalRange) -> Self {
-        self.range = Some(range);
+    pub fn with_range_override(mut self, range: SignalRange) -> Self {
+        self.meta.flags_mut().range = Some(range);
         self
     }
 
@@ -6707,22 +7434,24 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn alpha_override(&self) -> Option<AlphaMode> {
-        self.alpha
+        self.meta.flags().alpha
     }
 
     /// Effective alpha association mode.
     #[inline]
     #[must_use]
     pub fn effective_alpha(&self) -> Option<AlphaMode> {
-        self.alpha
-            .or_else(|| self.color.as_deref().map(|c| c.alpha()))
+        self.meta
+            .flags()
+            .alpha
+            .or_else(|| self.meta.color().map(|c| c.alpha()))
     }
 
     /// Attach an explicit alpha association override.
     #[inline]
     #[must_use]
-    pub const fn with_alpha_override(mut self, alpha: AlphaMode) -> Self {
-        self.alpha = Some(alpha);
+    pub fn with_alpha_override(mut self, alpha: AlphaMode) -> Self {
+        self.meta.flags_mut().alpha = Some(alpha);
         self
     }
 
@@ -6730,14 +7459,30 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn hdr(&self) -> HdrMetadata {
-        unbox_hdr(&self.hdr)
+        self.meta.hdr()
+    }
+
+    /// Zero-copy reference to attached non-empty HDR metadata (`None` if empty/unset).
+    #[inline]
+    #[must_use]
+    pub fn hdr_ref(&self) -> Option<&HdrMetadata> {
+        self.meta.hdr_ref()
     }
 
     /// Attach descriptive HDR container metadata.
     #[inline]
     #[must_use]
     pub fn with_hdr(mut self, hdr: HdrMetadata) -> Self {
-        self.hdr = box_hdr(hdr);
+        self.meta = self.meta.with_hdr(hdr);
+        self
+    }
+
+    /// Borrow descriptive HDR container metadata onto this mutable planar view with **zero heap
+    /// allocation and zero atomic refcount overhead** (ignores empty `HdrMetadata::default()`).
+    #[inline]
+    #[must_use]
+    pub fn with_hdr_ref(mut self, hdr: &'a HdrMetadata) -> Self {
+        self.meta = self.meta.with_hdr_ref(hdr);
         self
     }
 
@@ -6745,35 +7490,39 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn orientation(&self) -> Orientation {
-        self.orientation
+        self.meta.flags().orientation
     }
 
     /// Display-oriented `(width, height)` after applying [`orientation`](Self::orientation).
     #[inline]
     #[must_use]
     pub const fn display_dimensions(&self) -> (u32, u32) {
-        self.orientation.output_dimensions(self.width, self.height)
+        self.meta
+            .flags()
+            .orientation
+            .output_dimensions(self.width, self.height)
     }
 
     /// Replace pending EXIF display orientation.
     #[inline]
     #[must_use]
-    pub const fn with_orientation(mut self, orientation: Orientation) -> Self {
-        self.orientation = orientation;
+    pub fn with_orientation(mut self, orientation: Orientation) -> Self {
+        self.meta.flags_mut().orientation = orientation;
         self
     }
 
     /// Set pending EXIF display orientation in place.
     #[inline]
     pub fn set_orientation(&mut self, orientation: Orientation) {
-        self.orientation = orientation;
+        self.meta.flags_mut().orientation = orientation;
     }
 
     /// Compose an additional display transform onto pending orientation in O(1).
     #[inline]
     #[must_use]
-    pub const fn compose_orientation(mut self, delta: Orientation) -> Self {
-        self.orientation = self.orientation.then(delta);
+    pub fn compose_orientation(mut self, delta: Orientation) -> Self {
+        let f = self.meta.flags_mut();
+        f.orientation = f.orientation.then(delta);
         self
     }
 
@@ -6844,14 +7593,8 @@ impl<'a> PlanarViewMut<'a> {
             width: self.width,
             height: self.height,
             crop_origin: self.crop_origin,
-            chroma_siting: self.chroma_siting,
-            color: self.color.clone(),
-            matrix_coefficients: self.matrix_coefficients,
-            range: self.range,
-            alpha: self.alpha,
-            hdr: self.hdr.clone(),
+            meta: self.meta.to_borrowed(),
             origin: None,
-            orientation: self.orientation,
             storage,
         })
     }
@@ -6909,14 +7652,8 @@ impl<'a> PlanarViewMut<'a> {
             width: self.width,
             height: self.height,
             crop_origin: self.crop_origin,
-            chroma_siting: self.chroma_siting,
-            color: self.color,
-            matrix_coefficients: self.matrix_coefficients,
-            range: self.range,
-            alpha: self.alpha,
-            hdr: self.hdr,
+            meta: self.meta,
             origin: None,
-            orientation: self.orientation,
             storage,
         })
     }
@@ -6994,13 +7731,7 @@ impl<'a> PlanarViewMut<'a> {
             width: w,
             height: h,
             crop_origin: new_origin,
-            chroma_siting: self.chroma_siting,
-            color: self.color.clone(),
-            matrix_coefficients: self.matrix_coefficients,
-            range: self.range,
-            alpha: self.alpha,
-            hdr: self.hdr.clone(),
-            orientation: self.orientation,
+            meta: self.meta.to_borrowed(),
             storage,
         })
     }
@@ -7077,13 +7808,7 @@ impl<'a> PlanarViewMut<'a> {
             width: w,
             height: h,
             crop_origin: new_origin,
-            chroma_siting: self.chroma_siting,
-            color: self.color,
-            matrix_coefficients: self.matrix_coefficients,
-            range: self.range,
-            alpha: self.alpha,
-            hdr: self.hdr,
-            orientation: self.orientation,
+            meta: self.meta,
             storage,
         })
     }
@@ -7144,14 +7869,18 @@ impl PlanarBuf {
             width: self.width,
             height: self.height,
             crop_origin: (0, 0),
-            chroma_siting: self.chroma_siting,
-            color: self.color.clone(),
-            matrix_coefficients: self.matrix_coefficients,
-            range: self.range,
-            alpha: self.alpha,
-            hdr: self.hdr.clone(),
+            meta: ColorAndHdr::borrowed(
+                self.color.as_deref(),
+                self.hdr.as_deref(),
+                PlanarFlags {
+                    chroma_siting: self.chroma_siting,
+                    matrix_coefficients: self.matrix_coefficients,
+                    range: self.range,
+                    alpha: self.alpha,
+                    orientation: self.orientation,
+                },
+            ),
             origin: Some(origin_ref(&self.origin)),
-            orientation: self.orientation,
             storage,
         })
     }
@@ -7225,13 +7954,17 @@ impl PlanarBuf {
             width: self.width,
             height: self.height,
             crop_origin: (0, 0),
-            chroma_siting: self.chroma_siting,
-            color: self.color.clone(),
-            matrix_coefficients: self.matrix_coefficients,
-            range: self.range,
-            alpha: self.alpha,
-            hdr: self.hdr.clone(),
-            orientation: self.orientation,
+            meta: ColorAndHdr::borrowed(
+                self.color.as_deref(),
+                self.hdr.as_deref(),
+                PlanarFlags {
+                    chroma_siting: self.chroma_siting,
+                    matrix_coefficients: self.matrix_coefficients,
+                    range: self.range,
+                    alpha: self.alpha,
+                    orientation: self.orientation,
+                },
+            ),
             storage,
         })
     }
@@ -7744,7 +8477,7 @@ impl PixelSource for PixelView<'_> {
     }
     #[inline]
     fn source_format(&self) -> &PixelFormat {
-        self.spec.as_format()
+        self.meta.format()
     }
     #[inline]
     fn source_facts(&self) -> SampleFacts {
@@ -7752,7 +8485,7 @@ impl PixelSource for PixelView<'_> {
     }
     #[inline]
     fn source_hdr(&self) -> HdrMetadata {
-        unbox_hdr(&self.hdr)
+        self.meta.hdr()
     }
     #[inline]
     fn source_origin(&self) -> Option<&ColorOrigin> {
@@ -7851,7 +8584,7 @@ impl PixelSink for PixelViewMut<'_> {
     }
     #[inline]
     fn sink_format(&self) -> &PixelFormat {
-        self.spec.as_format()
+        self.meta.format()
     }
     #[inline]
     fn sink_row_mut(&mut self, y: u32) -> &mut [u8] {
@@ -7920,27 +8653,18 @@ impl PixelSink for BandedBuf {
     }
     #[inline]
     fn sink_finish(&mut self, facts: SampleFacts, hdr: HdrMetadata) {
-        let boxed = box_hdr(hdr);
         self.facts = facts;
-        self.hdr = boxed.clone();
+        self.hdr = box_hdr(hdr);
         for b in &mut self.bands {
             b.facts = facts;
-            b.hdr = boxed.clone();
         }
     }
     #[inline]
     fn sink_set_origin(&mut self, origin: ColorOrigin) {
-        let boxed = box_origin(origin);
-        self.origin = boxed.clone();
-        for b in &mut self.bands {
-            b.origin = boxed.clone();
-        }
+        self.origin = box_origin(origin);
     }
     #[inline]
     fn sink_set_orientation(&mut self, orientation: Orientation) {
         self.orientation = orientation;
-        for b in &mut self.bands {
-            b.orientation = orientation;
-        }
     }
 }

@@ -41,7 +41,7 @@ Start with a **struct or enum name** below to see how it fits into the `zenpixel
 | `PixelCow<'a>` | `enum` | `Borrowed(PixelView<'a>)` or `Owned(PixelBuf)` (used by `EncodeReady`) | [Drilldown 2](#ownership-and-borrowing-relationships) |
 | `PixelStorage` | `enum` | Owned backing memory behind `PixelBuf`/`PlaneBuf` (`U8`..`F64`, `F16`, `Aligned64`, `External`, `ExternalMut`) | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
 | `PixelBufParts` | `struct` | All 10 fields of `PixelBuf` disassembled for `into_parts` / `from_parts` | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
-| `BandedBuf` / `BandSizing` / `BandRowLocation` | `struct` / `enum` | Gigapixel-safe image split into bounded-memory horizontal `Vec<PixelBuf>` bands (`BandSizing::{MaxBandBytes, RowsPerBand}`, `locate_row -> Option<BandRowLocation>`) | [Drilldown 2](#bandedbuf-for-gigapixel-images) |
+| `BandedBuf` / `BandSizing` / `BandRowLocation` / `BandMut` | `struct` / `enum` | Gigapixel-safe image split into compact (~64 B/band) horizontal bands with shared metadata and per-band `SampleFacts` (`BandSizing::{MaxBandBytes, RowsPerBand}`, `band_views`, `mutate_band_with_facts`, `with_bands_mut`) | [Drilldown 2](#bandedbuf-for-gigapixel-images) |
 | `InPlaceTransformInput` / `Output` / `Decision` | `struct` / `enum` | Named input, output, and decision (`Unchanged` / `Updated`) types for `PixelBuf::transform_in_place` closure | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
 | `PixelSource` / `PixelSink` | `trait` | Row-by-row source/sink traits implemented by `PixelBuf`, `PixelView`/`PixelViewMut`, and `BandedBuf` | [Drilldown 2](#ownership-and-borrowing-relationships) |
 | `ByteStorage` / `ByteStorageMut` | `trait` | Zero-copy external backing storage traits (`Arc<[T]>`, `Box<[T]>`, `Vec<T>`, custom FFI owners) | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
@@ -313,7 +313,7 @@ flowchart LR
     PV["PixelView (borrowed read-only)"]
     PVM["PixelViewMut (borrowed mutable)"]
     PCOW["PixelCow (Borrowed | Owned)"]
-    BB["BandedBuf (Vec of PixelBuf bands)"]
+    BB["BandedBuf (compact bands + bandwise facts)"]
 
     PB -->|"as_view() / crop_view() / sub_rows()"| PV
     PB -->|"try_cow_view_mut() / crop_view_mut() / sub_rows_mut()"| PVM
@@ -407,7 +407,7 @@ let _tight = bgr_buf.into_crop(PixelRect::new(0, 0, 1, 2))?.into_tight_rows()?; 
 
 ### `BandedBuf` for Gigapixel Images
 
-`BandedBuf` holds `Vec<PixelBuf>` horizontal bands sized via `BandSizing::{MaxBandBytes(usize), RowsPerBand(u32)}` (default `BandSizing::DEFAULT`), and implements both `PixelSource` and `PixelSink` so `ImagePlan::execute` / `execute_into` and `apply_orientation_banded` process arbitrarily large images without one contiguous allocation:
+`BandedBuf` holds compact horizontal bands (~64 B header per band; zero per-band `Arc` clones or duplicated `PixelFormat`s) sized via `BandSizing::{MaxBandBytes(usize), RowsPerBand(u32)}` (default `BandSizing::DEFAULT`). Each band tracks its own `SampleFacts` (updated atomically via `mutate_band_with_facts` or parallel `Send` `with_bands_mut`), and `BandedBuf` implements both `PixelSource` and `PixelSink` so `ImagePlan::convert` / `execute_into` and `apply_orientation_banded` process arbitrarily large images without one contiguous allocation:
 
 ```rust
 use zenpixels::{BandRowLocation, BandSizing, BandedBuf, PixelFormat};

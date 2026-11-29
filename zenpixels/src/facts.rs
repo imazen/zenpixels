@@ -478,4 +478,55 @@ impl SampleFacts {
             None => false,
         }
     }
+
+    /// Combine proven facts from two **disjoint** regions or bands of the same image into
+    /// facts guaranteed across their union.
+    ///
+    /// Every property holds on the combined image iff it holds across both regions:
+    /// - `float`: bitwise intersection (`a.float.intersect(b.float)`)
+    /// - `depth`: [`ExactDepth::union_disjoint_regions`] (`None` if either is unproven or incompatible)
+    /// - `all_opaque`, `all_grayscale`, `binary_alpha`: logical AND (`&&`)
+    #[inline]
+    #[must_use]
+    pub const fn union_disjoint_regions(a: Self, b: Self) -> Self {
+        let depth = match (a.depth, b.depth) {
+            (Some(da), Some(db)) => ExactDepth::union_disjoint_regions(da, db),
+            _ => None,
+        };
+        Self {
+            float: a.float.intersect(b.float),
+            depth,
+            all_opaque: a.all_opaque && b.all_opaque,
+            all_grayscale: a.all_grayscale && b.all_grayscale,
+            binary_alpha: a.binary_alpha && b.binary_alpha,
+        }
+    }
+
+    /// Combine two independent fact sets that both describe the **same** buffer into the
+    /// tighter proven fact set.
+    ///
+    /// - `float`: bitwise union (`a.float.union(b.float)`)
+    /// - `depth`: [`ExactDepth::intersect_same_buffer`] when both are present (or whichever is present)
+    /// - `all_opaque`, `all_grayscale`, `binary_alpha`: logical OR (`||`)
+    #[inline]
+    #[must_use]
+    pub const fn intersect_same_buffer(a: Self, b: Self) -> Self {
+        let depth = match (a.depth, b.depth) {
+            (Some(da), Some(db)) => match ExactDepth::intersect_same_buffer(da, db) {
+                Some(d) => Some(d),
+                None => Some(da),
+            },
+            (Some(da), None) => Some(da),
+            (None, Some(db)) => Some(db),
+            (None, None) => None,
+        };
+        let all_opaque = a.all_opaque || b.all_opaque;
+        Self {
+            float: a.float.union(b.float),
+            depth,
+            all_opaque,
+            all_grayscale: a.all_grayscale || b.all_grayscale,
+            binary_alpha: all_opaque || a.binary_alpha || b.binary_alpha,
+        }
+    }
 }

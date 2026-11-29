@@ -165,7 +165,7 @@ fn banded_buf_rejects_zero_band_bytes_and_tracks_facts_across_child_bands() {
 
     let mut banded =
         BandedBuf::new(4, 4, PixelFormat::RGBA8_SRGB, BandSizing::MaxBandBytes(32)).unwrap();
-    assert!(banded.bands().len() >= 2);
+    assert!(banded.band_count() >= 2);
     let fixed_rows =
         BandedBuf::new(4, 5, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(2)).unwrap();
     assert_eq!(fixed_rows.rows_per_band(), 2);
@@ -175,19 +175,25 @@ fn banded_buf_rejects_zero_band_bytes_and_tracks_facts_across_child_bands() {
     let facts = SampleFacts::NONE.with_all_opaque(true);
     banded.sink_finish(facts, HdrMetadata::default());
     assert!(banded.facts().all_opaque);
-    assert!(banded.bands().iter().all(|b| b.facts().all_opaque));
+    assert!(banded.band_views().all(|b| b.facts().all_opaque));
 
-    // Mutating row 2 via PixelSink::sink_row_mut must clear BOTH parent and mutated child band facts!
+    // Mutating row 2 via PixelSink::sink_row_mut must clear parent and mutated child band facts
+    // while leaving untouched bands' proven facts intact!
     let r = PixelSink::sink_row_mut(&mut banded, 2);
     r[3] = 0;
     assert!(!banded.facts().all_opaque);
     let mut y_acc = 0u32;
-    for b in banded.bands() {
+    for b in banded.band_views() {
         let bh = b.height();
         if 2 >= y_acc && 2 < y_acc + bh {
             assert!(
                 !b.facts().all_opaque,
                 "child band containing mutated row 2 must have cleared facts"
+            );
+        } else {
+            assert!(
+                b.facts().all_opaque,
+                "untouched child band must preserve its proven facts"
             );
         }
         y_acc += bh;
@@ -1251,4 +1257,295 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         .unwrap();
         assert_eq!(gaf32.row_as::<GrayA<f32>>(0).unwrap()[0].v, 0.5);
     }
+}
+
+#[test]
+fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
+    use zenpixels::{
+        Cicp, ColorOrigin, ContentLightLevel, MasteringDisplay, Orientation, PixelCow, PixelRect,
+        PixelView, PixelViewMut, PlanarBuf, PlaneFormat, PlaneRole, PlaneView,
+    };
+
+    let hdr = HdrMetadata {
+        content_light_level: Some(ContentLightLevel::new(1000, 400)),
+        mastering: Some(MasteringDisplay::HDR10_REFERENCE),
+    };
+    let origin = ColorOrigin::from_cicp(Cicp::BT2100_PQ_RGB);
+
+    // 1. PixelBuf -> PixelView / crop / PixelViewMut / PixelCow borrow exact same pointers (0 Arc bumps)
+    let mut buf = PixelBuf::new(4, 4, PixelFormat::RGB16_BT2100_PQ)
+        .unwrap()
+        .with_hdr(hdr)
+        .with_origin(origin.clone())
+        .with_orientation(Orientation::Rotate90);
+    let buf_hdr_ptr = buf.hdr_ref().expect("hdr attached") as *const HdrMetadata;
+    let buf_origin_ptr = buf.origin() as *const ColorOrigin;
+    let buf_fmt_ptr = buf.format() as *const PixelFormat;
+
+    {
+        let view = buf.as_view();
+        assert_eq!(view.hdr_ref().unwrap() as *const _, buf_hdr_ptr);
+        assert_eq!(view.origin().unwrap() as *const _, buf_origin_ptr);
+        assert_eq!(view.format() as *const _, buf_fmt_ptr);
+
+        let crop = view.crop(PixelRect::new(1, 1, 2, 2)).unwrap();
+        assert_eq!(crop.hdr_ref().unwrap() as *const _, buf_hdr_ptr);
+        assert_eq!(crop.origin().unwrap() as *const _, buf_origin_ptr);
+        assert_eq!(crop.format() as *const _, buf_fmt_ptr);
+
+        let cow = PixelCow::Borrowed(crop);
+        let cow_view = cow.as_view();
+        assert_eq!(cow_view.hdr_ref().unwrap() as *const _, buf_hdr_ptr);
+        assert_eq!(cow_view.format() as *const _, buf_fmt_ptr);
+    }
+
+    {
+        let mut vm = buf.try_cow_view_mut().unwrap();
+        assert_eq!(vm.hdr_ref().unwrap() as *const _, buf_hdr_ptr);
+        assert_eq!(vm.format() as *const _, buf_fmt_ptr);
+        assert_eq!(vm.as_view().hdr_ref().unwrap() as *const _, buf_hdr_ptr);
+        let sub = vm.crop_mut(PixelRect::new(0, 0, 2, 2)).unwrap();
+        assert_eq!(sub.hdr_ref().unwrap() as *const _, buf_hdr_ptr);
+        assert_eq!(sub.format() as *const _, buf_fmt_ptr);
+    }
+
+    // 2. Stack-borrowed with_hdr_ref on PixelView / PixelViewMut (0 heap alloc, exact pointer!)
+    let mut raw = [0u8; 12];
+    let stack_hdr_ptr = &hdr as *const HdrMetadata;
+    {
+        let v = PixelView::from_bytes(&raw, 2, 2, &zenpixels::formats::RGB8_SRGB)
+            .unwrap()
+            .with_hdr_ref(&hdr);
+        assert_eq!(v.hdr_ref().unwrap() as *const _, stack_hdr_ptr);
+        assert_eq!(v.hdr(), hdr);
+        // Empty HdrMetadata::default() stays None!
+        let empty_hdr = HdrMetadata::default();
+        let v_empty = v.with_hdr_ref(&empty_hdr);
+        assert!(v_empty.hdr_ref().is_none());
+    }
+    {
+        let vm = PixelViewMut::new(&mut raw, 2, 2, 6, &zenpixels::formats::RGB8_SRGB)
+            .unwrap()
+            .with_hdr_ref(&hdr);
+        assert_eq!(vm.hdr_ref().unwrap() as *const _, stack_hdr_ptr);
+        assert_eq!(vm.hdr(), hdr);
+    }
+
+    // 3. BandedBuf O(1) metadata + zero-atomic-op borrowing across all band_views / sub_row_views
+    let banded = BandedBuf::new(
+        4,
+        6,
+        PixelFormat::RGB16_BT2100_PQ,
+        BandSizing::RowsPerBand(2),
+    )
+    .unwrap()
+    .with_hdr(hdr)
+    .with_origin(origin.clone())
+    .with_orientation(Orientation::Rotate270);
+    let b_hdr_ptr = banded.hdr_ref().unwrap() as *const HdrMetadata;
+    let b_orig_ptr = banded.origin() as *const ColorOrigin;
+    let b_fmt_ptr = banded.format() as *const PixelFormat;
+    assert_eq!(banded.band_views().len(), 3);
+    for bv in banded.band_views() {
+        assert_eq!(bv.hdr_ref().unwrap() as *const _, b_hdr_ptr);
+        assert_eq!(bv.origin().unwrap() as *const _, b_orig_ptr);
+        assert_eq!(bv.format() as *const _, b_fmt_ptr);
+        assert_eq!(bv.orientation(), Orientation::Rotate270);
+    }
+    for sv in banded.sub_row_views(1, 4).unwrap() {
+        assert_eq!(sv.hdr_ref().unwrap() as *const _, b_hdr_ptr);
+        assert_eq!(sv.format() as *const _, b_fmt_ptr);
+    }
+
+    // 4. PlanarBuf -> PlanarView / PlanarViewMut borrow exact same ColorSpace & HdrMetadata pointers
+    let planes_fmt = [
+        PlaneFormat::new(PlaneRole::Y, SampleType::U16),
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U16).with_subsampling(2, 2),
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U16).with_subsampling(2, 2),
+    ];
+    let mut planar = PlanarBuf::new(4, 4, &planes_fmt)
+        .unwrap()
+        .with_color(ColorSpace::BT2100_PQ)
+        .with_hdr(hdr)
+        .with_origin(origin);
+    let p_color_ptr = planar.color().unwrap() as *const ColorSpace;
+    let p_hdr_ptr = planar.hdr_ref().unwrap() as *const HdrMetadata;
+    {
+        let pv = planar.as_view();
+        assert_eq!(pv.color().unwrap() as *const _, p_color_ptr);
+        assert_eq!(pv.hdr_ref().unwrap() as *const _, p_hdr_ptr);
+        let pcrop = pv.crop(PixelRect::new(0, 0, 2, 2)).unwrap();
+        assert_eq!(pcrop.color().unwrap() as *const _, p_color_ptr);
+        assert_eq!(pcrop.hdr_ref().unwrap() as *const _, p_hdr_ptr);
+    }
+    {
+        let mut pvm = planar.try_cow_view_mut().unwrap();
+        assert_eq!(pvm.color().unwrap() as *const _, p_color_ptr);
+        assert_eq!(pvm.hdr_ref().unwrap() as *const _, p_hdr_ptr);
+        assert_eq!(pvm.as_view().hdr_ref().unwrap() as *const _, p_hdr_ptr);
+        let sub = pvm.crop_mut(PixelRect::new(0, 0, 2, 2)).unwrap();
+        assert_eq!(sub.color().unwrap() as *const _, p_color_ptr);
+        assert_eq!(sub.hdr_ref().unwrap() as *const _, p_hdr_ptr);
+    }
+
+    // Stack-borrowed with_color_ref / with_hdr_ref on PlanarView
+    let y_data = [0u16; 4];
+    let p0 = PlaneView::from_samples(
+        &y_data,
+        2,
+        2,
+        PlaneFormat::new(PlaneRole::Y, SampleType::U16),
+    )
+    .unwrap();
+    let cs = ColorSpace::BT2100_PQ;
+    let pv_stack = zenpixels::PlanarView::new(2, 2, &[p0])
+        .unwrap()
+        .with_color_ref(&cs)
+        .with_hdr_ref(&hdr);
+    assert_eq!(pv_stack.color().unwrap() as *const _, &cs as *const _);
+    assert_eq!(pv_stack.hdr_ref().unwrap() as *const _, stack_hdr_ptr);
+}
+
+#[test]
+fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
+    use std::sync::Arc;
+    use zenpixels::{ExactDepth, FloatFacts, SignalRange};
+
+    // 1. Localized band mutation preserves untouched bands' proven SampleFacts
+    let mut banded =
+        BandedBuf::new(4, 6, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(2)).unwrap();
+    assert_eq!(banded.band_count(), 3);
+    let opaque_gray_8 = SampleFacts::NONE
+        .with_all_opaque(true)
+        .with_all_grayscale(true)
+        .with_depth(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 1).unwrap());
+    banded.assume_facts(opaque_gray_8);
+    assert_eq!(banded.facts(), opaque_gray_8);
+
+    // Mutate band 1 with facts: make pixel translucent + non-gray, return updated band facts
+    banded
+        .mutate_band_with_facts(1, |mut view, old| {
+            assert_eq!(old, opaque_gray_8);
+            view.row_mut(0)[0..4].copy_from_slice(&[200, 10, 50, 128]);
+            Ok(SampleFacts::NONE
+                .with_all_opaque(false)
+                .with_all_grayscale(false)
+                .with_depth(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 8).unwrap()))
+        })
+        .unwrap();
+
+    // Untouched bands 0 & 2 retain opaque_gray_8; band 1 & whole-image reflect the update!
+    assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
+    assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
+    assert!(!banded.band_facts(1).unwrap().all_opaque);
+    assert!(!banded.facts().all_opaque);
+    assert!(!banded.facts().all_grayscale);
+    assert_eq!(
+        banded.facts().depth,
+        Some(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 8).unwrap())
+    );
+
+    // Restore band 1 back to opaque gray -> whole-image facts recover automatically!
+    banded
+        .mutate_band_with_facts(1, |mut view, old| {
+            assert!(!old.all_opaque);
+            view.row_mut(0)[0..4].copy_from_slice(&[100, 100, 100, 255]);
+            Ok(opaque_gray_8)
+        })
+        .unwrap();
+    assert_eq!(banded.facts(), opaque_gray_8);
+
+    // Error safety: failing closure leaves ONLY band 1 cleared; bands 0 & 2 keep their facts!
+    let err = banded
+        .mutate_band_with_facts(1, |mut view, _old| {
+            let _ = view.row_as_mut::<u16>(0)?; // RGBA8 -> IncompatibleLayout
+            Ok(opaque_gray_8)
+        })
+        .unwrap_err();
+    assert_eq!(*err.error(), zenpixels::BufferError::IncompatibleLayout);
+    assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
+    assert_eq!(banded.band_facts(1), Some(SampleFacts::NONE));
+    assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
+    assert_eq!(banded.facts(), SampleFacts::NONE);
+
+    // Restore band 1 via assume_band_facts -> whole-image facts immediately restored!
+    banded.assume_band_facts(1, opaque_gray_8).unwrap();
+    assert_eq!(banded.facts(), opaque_gray_8);
+
+    // Panic safety: panic inside mutate_band_with_facts clears band 1 + summary, keeps bands 0 & 2!
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = banded.mutate_band_with_facts(1, |_view, _old| -> Result<SampleFacts, _> {
+            panic!("simulated band failure");
+        });
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
+    assert_eq!(banded.band_facts(1), Some(SampleFacts::NONE));
+    assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
+    assert_eq!(banded.facts(), SampleFacts::NONE);
+
+    // 2. Parallel multi-threaded mutation via with_bands_mut (proves BandMut<'_>: Send!)
+    let mut f32_banded =
+        BandedBuf::new(4, 6, PixelFormat::RGBF32_LINEAR, BandSizing::RowsPerBand(2)).unwrap();
+    f32_banded.assume_facts(SampleFacts::from_float(FloatFacts::NORMAL_UNIT_INTERVAL));
+
+    f32_banded
+        .with_bands_mut(|bands| {
+            assert_eq!(bands.len(), 3);
+            std::thread::scope(|s| {
+                for band in bands.iter_mut() {
+                    s.spawn(move || {
+                        let idx = band.index();
+                        assert_eq!(band.start_y(), (idx as u32) * 2);
+                        assert!(band.starting_facts().float.is_normal_unit_interval());
+                        if idx == 2 {
+                            // Band 2 writes extended HDR (>1.0) -> FINITE | NON_NEGATIVE (not AT_MOST_ONE)
+                            for y in 0..band.view_mut().height() {
+                                for v in band.view_mut().row_samples_mut::<f32>(y).unwrap() {
+                                    *v = 2.5;
+                                }
+                            }
+                            band.commit_facts(SampleFacts::from_float(
+                                FloatFacts::FINITE
+                                    | FloatFacts::NO_SUBNORMALS
+                                    | FloatFacts::NON_NEGATIVE
+                                    | FloatFacts::POSITIVE,
+                            ));
+                        } else {
+                            // Bands 0 & 1 left untouched -> keep starting facts!
+                            band.keep_starting_facts();
+                        }
+                    });
+                }
+            });
+        })
+        .unwrap();
+
+    // Band 0 & 1 stayed UNIT_INTERVAL; band 2 is FINITE | NON_NEGATIVE | POSITIVE;
+    // whole-image meet is FINITE | NO_SUBNORMALS | NON_NEGATIVE (NOT AT_MOST_ONE)!
+    assert!(f32_banded.band_facts(0).unwrap().float.is_unit_interval());
+    assert!(f32_banded.band_facts(1).unwrap().float.is_unit_interval());
+    assert!(!f32_banded.band_facts(2).unwrap().float.is_unit_interval());
+    assert!(f32_banded.facts().float.is_finite());
+    assert!(f32_banded.facts().float.contains(FloatFacts::NON_NEGATIVE));
+    assert!(!f32_banded.facts().float.is_unit_interval());
+
+    // 3. External read-only PixelBuf moved zero-copy into 1-band BandedBuf properly CoW-promotes!
+    let shared: Arc<[u8]> = Arc::from(vec![77u8; 4 * 2 * 3]);
+    let ext_buf = PixelBuf::from_external(shared.clone(), 4, 2, 12, PixelFormat::RGB8_SRGB)
+        .map_err(|(e, _)| e)
+        .unwrap();
+    let mut ext_banded = BandedBuf::from_buf(ext_buf, BandSizing::RowsPerBand(4)).unwrap();
+    assert_eq!(ext_banded.band_count(), 1);
+    assert_eq!(
+        ext_banded.band_view(0).unwrap().as_strided_bytes().as_ptr(),
+        shared.as_ptr()
+    );
+    ext_banded.try_cow_band_view_mut(0).unwrap().row_mut(0)[0] = 222;
+    assert_eq!(ext_banded.row(0)[0], 222);
+    assert_eq!(shared[0], 77, "CoW must never mutate shared external Arc");
+
+    // Single-band into_buf preserves updated pixels and facts zero-copy!
+    let back_buf = ext_banded.into_buf().unwrap();
+    assert_eq!(back_buf.row(0)[0], 222);
 }

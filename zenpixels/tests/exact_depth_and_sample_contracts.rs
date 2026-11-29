@@ -655,9 +655,9 @@ fn opus_review_p1_5_p2_4_p2_12_gainmap_direction_shifted_and_banded_propagation(
     .unwrap()
     .with_hdr(hdr)
     .with_origin(orig.clone());
-    assert_eq!(banded.bands().len(), 2);
-    for band in banded.bands() {
+    assert_eq!(banded.band_count(), 2);
+    for band in banded.band_views() {
         assert_eq!(band.hdr(), hdr);
-        assert_eq!(band.origin(), &orig);
+        assert_eq!(band.origin(), Some(&orig));
     }
 }

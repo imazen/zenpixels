@@ -227,7 +227,7 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
     // BandedBuf with tiny 64-byte band cap forces multiple bands and shares PixelSource/PixelSink.
     let mut banded =
         BandedBuf::new(8, 10, PixelFormat::RGBA8_SRGB, BandSizing::MaxBandBytes(64)).unwrap();
-    assert!(banded.bands().len() >= 5);
+    assert!(banded.band_count() >= 5);
     assert_eq!(banded.source_width(), 8);
     assert_eq!(banded.source_height(), 10);
     banded.sink_row_mut(7)[0..4].copy_from_slice(&[11, 22, 33, 255]);

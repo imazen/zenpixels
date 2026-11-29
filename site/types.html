@@ -833,6 +833,7 @@ assert_eq!(shared[0], 42);`,
     ],
     contracts: [
       'Constructors validate pointer alignment AND stride alignment against SampleLayout::min_alignment() — misaligned views are rejected upfront with BufferError::AlignmentViolation.',
+      'Borrowing via PixelBuf::as_view(), BandedBuf::band_view(), crop(), or with_hdr_ref() performs 0 heap allocations and 0 Arc atomic refcount bumps (format, HdrMetadata, and ColorOrigin are borrowed directly).',
       'row_as::<P>() validates TypedElement::matches_layout(layout) AND rejects non-Full BitPacking (catching BGRA vs RGBA, U16 vs F16, and P010/U10_LSB mismatches); use row_as_with(..., BitPackingAccess::PassThrough) or visit_rows_with_packing / mutate_rows_with_packing for bit-packed storage.',
     ],
     gotchas: [
@@ -883,30 +884,37 @@ assert_eq!(rebuilt.width(), 10);`,
   {
     id: 'BandedBuf', name: 'BandedBuf', kind: 'struct', crate: 'zenpixels', layer: 2,
     node: { x: 604, y: 158, w: 118, h: 52, sub: 'Gigapixel bands' },
-    badges: ['Bounded band alloc', 'PixelSource + Sink', 'BandSizing'],
-    summary: 'Gigapixel-safe 2D image partitioned into horizontal PixelBuf row bands capped by BandSizing (default DEFAULT_MAX_BAND_BYTES = 16 MiB). Avoids giant single contiguous allocations while implementing PixelSource and PixelSink.',
+    badges: ['~64 B/band', 'Bandwise SampleFacts', 'Send BandMut'],
+    summary: 'Gigapixel-safe 2D image partitioned into compact horizontal row bands (~64 B header/band, zero per-band Arc clones) capped by BandSizing (default DEFAULT_MAX_BAND_BYTES = 16 MiB). Shares one authoritative PixelFormat, HdrMetadata, ColorOrigin, and Orientation while tracking per-band SampleFacts for localized and parallel mutation.',
     anatomy: [
-      ['bands: Vec<PixelBuf>', 'Horizontal row bands sharing width, PixelFormat, and metadata'],
-      ['BandSizing', 'MaxBandBytes(usize) (default 16 MiB) or RowsPerBand(u32)'],
-      ['locate_row(y) -> Option<BandRowLocation>', 'O(1) mapping from global y -> BandRowLocation { band_index, local_y }'],
+      ['band_view(i) / band_views() -> BandViews', 'Zero-allocation, zero-atomic-bump borrowed PixelView per band carrying that band’s SampleFacts'],
+      ['band_facts(i) / mutate_band_with_facts(i, f)', 'Localized panic- & error-safe band mutation; untouched bands keep proven SampleFacts'],
+      ['with_bands_mut(|bands: &mut [BandMut]| ...)', 'Disjoint Send band handles for parallel (rayon) mutation with automatic whole-image union_disjoint_regions'],
+      ['BandSizing / locate_row(y) -> BandRowLocation', 'MaxBandBytes(usize) (16 MiB) or RowsPerBand(u32); O(1) global y -> { band_index, local_y }'],
     ],
     contracts: [
-      'Implements both PixelSource and PixelSink so ImagePlan::execute_into and apply_orientation_banded process gigapixel images cleanly.',
-      'from_buf() / into_buf() move zero-copy when the entire image fits in a single band.',
+      'Implements both PixelSource and PixelSink so ImagePlan::convert / execute_into and apply_orientation_banded process gigapixel images cleanly.',
+      'Single authoritative PixelFormat / HdrMetadata / ColorOrigin / Orientation on BandedBuf (O(1) setters, zero per-band Arc clones); from_buf() / into_buf() move zero-copy for single-band images.',
     ],
     gotchas: [
       'BandedBuf::new allocates all bands upfront — MaxBandBytes caps each contiguous allocation (preventing fragmentation/single-alloc limits), not total image RAM residency.',
-      'Each band currently wraps a full PixelBuf (~168 B header); keep BandSizing realistic (megabytes per band, not RowsPerBand(1) on 100k rows).',
+      'Inside with_bands_mut, bands default to SampleFacts::NONE until explicitly finalized via band.commit_facts(...) or band.keep_starting_facts() so partial panics never leave stale proofs.',
     ],
     rustdoc: 'rustdoc/zenpixels/struct.BandedBuf.html',
     drilldown: 'types-and-relationships.html#bandedbuf-for-gigapixel-images',
-    keywords: 'gigapixel huge image strip band tiled memory limit bandsizing',
+    keywords: 'gigapixel huge image strip band tiled memory limit bandsizing bandmut bandviews parallel facts',
     code: `use zenpixels::{BandRowLocation, BandSizing, BandedBuf, PixelFormat};
 
-let big = BandedBuf::new(64, 64, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(16))?;
+let mut big = BandedBuf::new(64, 64, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(16))?;
 assert_eq!(big.band_count(), 4);
 let BandRowLocation { band_index, local_y } = big.locate_row(20).unwrap();
-assert_eq!((band_index, local_y), (1, 4));`,
+assert_eq!((band_index, local_y), (1, 4));
+big.mutate_band_with_facts(1, |mut view, old| {
+    view.row_mut(0)[0..3].copy_from_slice(&[255, 0, 0]);
+    Ok(old.with_all_grayscale(false))
+})?;
+assert!(big.band_facts(0).unwrap().all_grayscale);
+assert!(!big.facts().all_grayscale);`,
   },
   {
     id: 'PixelCow', name: 'PixelCow<\'a>', kind: 'enum', crate: 'zenpixels', layer: 2,
@@ -1817,7 +1825,7 @@ const ALIASES = {
   AlphaMode: 'AlphaMode', SignalRange: 'AlphaMode', RenderingIntent: 'ColorSpace', PerceptualSpace: 'ColorSpace',
   PixelBuf: 'PixelBuf', PixelView: 'PixelView', PixelViewMut: 'PixelView', PixelRect: 'PixelRect',
   PixelStorage: 'PixelStorage', ByteStorage: 'PixelStorage', ByteStorageMut: 'PixelStorage', AlignedSamples: 'PixelStorage',
-  BandedBuf: 'BandedBuf', BandSizing: 'RowAlign', BandRowLocation: 'BandedBuf', RowAlign: 'RowAlign', PixelBufParts: 'RowAlign',
+  BandedBuf: 'BandedBuf', BandSizing: 'RowAlign', BandRowLocation: 'BandedBuf', BandViews: 'BandedBuf', BandMut: 'BandedBuf', RowAlign: 'RowAlign', PixelBufParts: 'RowAlign',
   PixelCow: 'PixelCow', PixelSource: 'PixelSource', PixelSink: 'PixelSource',
   PlanarBuf: 'PlanarBuf', PlanarView: 'PlanarBuf', PlanarViewMut: 'PlanarBuf', PlaneBuf: 'PlaneFormat', PlaneView: 'PlaneFormat', PlaneViewMut: 'PlaneFormat',
   PlaneFormat: 'PlaneFormat', PlaneRole: 'PlaneFormat',

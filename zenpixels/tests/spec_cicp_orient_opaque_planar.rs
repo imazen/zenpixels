@@ -457,7 +457,10 @@ fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
     // BandedBuf propagates orientation to bands and back through into_buf.
     let banded = BandedBuf::from_buf(buf.clone(), zenpixels::BandSizing::MaxBandBytes(64)).unwrap();
     assert_eq!(banded.orientation(), Orientation::Rotate180);
-    assert_eq!(banded.bands()[0].orientation(), Orientation::Rotate180);
+    assert_eq!(
+        banded.band_view(0).unwrap().orientation(),
+        Orientation::Rotate180
+    );
     let mut dst_band = BandedBuf::new(
         6,
         4,

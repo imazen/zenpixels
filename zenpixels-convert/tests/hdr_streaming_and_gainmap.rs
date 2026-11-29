@@ -57,7 +57,7 @@ fn hdr_to_sdr_measured_peak_streams_without_full_image_allocation_and_matches_ba
         BandSizing::MaxBandBytes(16 * 1024),
     )
     .unwrap();
-    assert!(hdr_banded.bands().len() >= 4);
+    assert!(hdr_banded.band_count() >= 4);
 
     // Fill both with identical HDR PQ ramp (peak ~1000 nits ≈ PQ code 0.7518 * 65535 ≈ 49270)
     for y in 0..h {
@@ -387,7 +387,7 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
         BandSizing::MaxBandBytes(4096),
     )
     .unwrap();
-    assert!(banded.bands().len() >= 4);
+    assert!(banded.band_count() >= 4);
     applier
         .apply_into(&base, &gm_view, &mut banded, &Unstoppable)
         .unwrap();
