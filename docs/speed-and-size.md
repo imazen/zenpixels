@@ -275,4 +275,5 @@ planning, the two lower-level crates in the stack keep builds even smaller:
 [Transfer functions](transfers.html) ·
 [Primaries, HDR & CICP/ICC](color-hdr.html) ·
 [Plain-English ELI5](eli5.md) ·
-[Explore one pixel](index.html)
+[Explore one pixel](explorer.html) ·
+[Quick starts](index.html)

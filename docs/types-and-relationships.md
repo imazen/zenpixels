@@ -130,7 +130,7 @@ flowchart TD
         PLB -->|"ColorSpace + MatrixCoefficients + ChromaSiting"| CS
         PF --> SL
         PF --> CS
-        PMF -. "to_pixel_format() / as_parametric()" .-> PF
+        PMF -.->|"to_pixel_format() / as_parametric()"| PF
     end
 
     subgraph Convert["zenpixels-convert — Conversion Engine (re-exports zenpixels::*)"]
@@ -323,10 +323,10 @@ flowchart LR
     PB -->|"PixelCow::Owned"| PCOW
     PB <-->|"from_buf() / into_buf()"| BB
 
-    PB -. "impl" .-> SRC["PixelSource + PixelSink"]
-    PV -. "impl" .-> SRC2["PixelSource"]
-    PVM -. "impl" .-> SINK["PixelSink"]
-    BB -. "impl" .-> SRC
+    PB -.->|"impl"| SRC["PixelSource + PixelSink"]
+    PV -.->|"impl"| SRC2["PixelSource"]
+    PVM -.->|"impl"| SINK["PixelSink"]
+    BB -.->|"impl"| SRC
 ```
 
 ### Anatomy of `PixelBuf` and `PixelStorage`

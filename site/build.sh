@@ -6,7 +6,7 @@ cargo build --manifest-path site/converter-wasm/Cargo.toml --locked --release --
 wasm-bindgen --version | grep -Fx 'wasm-bindgen 0.2.130'
 wasm-bindgen "${CARGO_TARGET_DIR:-site/converter-wasm/target}/wasm32-unknown-unknown/release/pixel_explorer_converter.wasm" --target web --out-dir site/wasm --out-name converter
 mkdir -p site/dist/color-explorer site/dist/public-api
-cp site/index.html site/types.html site/review.html site/converter.js site/transfers.html site/color-hdr.html site/kernels.html site/dist/
+cp site/index.html site/explorer.html site/types.html site/review.html site/converter.js site/transfers.html site/color-hdr.html site/kernels.html site/dist/
 cp docs/public-api/*.txt site/dist/public-api/
 python3 scripts/gen-kernel-catalog.py site/dist/kernels-data.js
 for doc in docs/guide.md docs/types-and-relationships.md docs/migration-0.2-to-0.5.md docs/speed-and-size.md docs/eli5.md; do
@@ -51,22 +51,62 @@ md_link = re.compile(r'href="(guide|types-and-relationships|migration-0\.2-to-0\
 desc_meta = re.compile(r'<meta name="description" content="[^"]*">')
 mermaid_block = re.compile(r'<div class="example-wrap"><pre class="language-mermaid"><code>(.*?)</code></pre></div>', re.S)
 
+mermaid_script = """<script type="module">
+const nodes = document.querySelectorAll('pre.mermaid');
+if (nodes.length) {
+  try {
+    const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'loose',
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: '#11152c',
+        primaryColor: '#181d3a',
+        primaryTextColor: '#eef0f8',
+        primaryBorderColor: '#4c5ba0',
+        lineColor: '#f6c85f',
+        secondaryColor: '#1e254c',
+        secondaryTextColor: '#eef0f8',
+        secondaryBorderColor: '#35d893',
+        tertiaryColor: '#131733',
+        tertiaryTextColor: '#eef0f8',
+        clusterBkg: '#0f1328',
+        clusterBorder: '#3b4580',
+        edgeLabelBackground: '#0d1020',
+        fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
+        fontSize: '14px',
+      },
+      flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
+    });
+    await mermaid.run({ nodes });
+    document.documentElement.dataset.mermaidRendered = 'true';
+  } catch (err) {
+    document.documentElement.dataset.mermaidRendered = 'fallback';
+  }
+}
+</script>
+</body>"""
+
 for name, desc in pages.items():
     p = Path('site/dist') / name
     html = p.read_text()
     html = md_link.sub(lambda m: f'href="{m.group(1)}.html{m.group(2) or ""}"', html)
     html = desc_meta.sub(f'<meta name="description" content="{desc}">', html, count=1)
-    if name == 'types-and-relationships.html':
+    if mermaid_block.search(html):
         html = mermaid_block.sub(
             lambda m: (
-                '<div class="mermaid-note">'
-                '<strong>Visual diagram source (Mermaid):</strong> '
-                '<a href="types.html">Open the interactive clickable SVG architecture map →</a>'
-                '</div>'
-                '<pre class="mermaid-src"><code>' + m.group(1) + '</code></pre>'
+                '<figure class="mermaid-diagram">'
+                '<pre class="mermaid">' + m.group(1) + '</pre>'
+                '<figcaption class="mermaid-caption">'
+                'Rendered Mermaid diagram · '
+                '<a href="types.html">Open the interactive clickable Data Structures Atlas →</a>'
+                '</figcaption></figure>'
             ),
             html,
         )
+        html = html.replace('</body>', mermaid_script, 1)
     p.write_text(html)
 
 p = Path('site/dist/color-explorer/index.html')

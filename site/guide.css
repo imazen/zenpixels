@@ -21,7 +21,10 @@ th { color:var(--muted); font-weight:600; }
 th:first-child:nth-last-child(2),td:first-child:nth-last-child(2) { width:48%; }
 .guide-nav { display:flex; flex-wrap:wrap; gap:10px 24px; margin-bottom:32px; font-size:.86rem; }
 .doc-anchor { font-size:.65em; margin-right:.6em; color:var(--muted); text-decoration:none; }
-.mermaid-note { margin:18px 0 6px; padding:10px 14px; border-left:3px solid var(--gold); border-radius:8px; background:rgba(246,200,95,.09); font-size:.9rem; }
-pre.mermaid-src { margin-top:6px; font-size:.78rem; color:var(--muted); }
+.mermaid-diagram { margin:22px 0; padding:18px; border:1px solid var(--line); border-radius:14px; background:#11152c; overflow-x:auto; max-width:100%; }
+.mermaid-diagram pre.mermaid { margin:0; padding:0; border:0; background:transparent; font-size:.78rem; color:var(--muted); overflow-x:auto; }
+.mermaid-diagram pre.mermaid[data-processed="true"] { display:flex; justify-content:center; }
+.mermaid-diagram svg { max-width:100%; height:auto; display:block; }
+.mermaid-caption { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); font-size:.84rem; color:var(--muted); }
 @media(max-width:600px) { body { padding:24px 16px 56px; font-size:16px; } pre { padding:14px; } th,td { padding:10px 8px; } }
 @media(prefers-reduced-motion:no-preference) { html { scroll-behavior:smooth; } }

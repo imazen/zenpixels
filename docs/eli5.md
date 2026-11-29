@@ -162,4 +162,5 @@ assert_eq!(buf.facts(), SampleFacts::NONE);
 [Primaries, HDR & CICP/ICC](color-hdr.html) ·
 [Kernel browser](kernels.html) ·
 [Speed & light builds](speed-and-size.md) ·
-[Explore one pixel](index.html)
+[Explore one pixel](explorer.html) ·
+[Quick starts](index.html)
