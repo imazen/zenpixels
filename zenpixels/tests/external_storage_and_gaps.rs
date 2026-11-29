@@ -633,10 +633,9 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
         op_b.hash_with(HashInclusions::PixelsAndColor)
     );
 
-    // BitPacking::Lsb { bits: 10 } ignores high 6 padding bits!
+    // BitPacking::U10_LSB ignores high 6 padding bits!
     let lsb_spec = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Gray)
-            .with_packing(BitPacking::Lsb { bits: 10 }),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Gray).with_packing(BitPacking::U10_LSB),
         ColorSpace::GRAY_SRGB,
     );
     let p1 = PixelBuf::from_samples(vec![512u16], 1, 1, lsb_spec.clone()).unwrap();

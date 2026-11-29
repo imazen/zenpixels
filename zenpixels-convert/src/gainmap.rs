@@ -252,6 +252,7 @@ fn alloc_f32(n: usize) -> Result<Vec<f32>, At<ConvertError>> {
 fn color_alpha_mode(color: &ColorSpace) -> AlphaMode {
     match *color {
         ColorSpace::Rgb { alpha, .. }
+        | ColorSpace::RgbCustom { alpha, .. }
         | ColorSpace::Gray { alpha, .. }
         | ColorSpace::Icc { alpha, .. } => alpha,
         _ => AlphaMode::None,
@@ -996,8 +997,8 @@ impl GainMapApplier {
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         validate_gain_map_spec(&gm_spec)?;
 
-        let (_, base_white_opt) =
-            resolve_linear_rgb_primaries(&base_spec.color).unwrap_or((Primaries::Bt709, None));
+        let (_, base_white_opt) = resolve_linear_rgb_primaries(&base_spec.color)
+            .unwrap_or((crate::plan::RgbPrimaries::BT709, None));
         let base_white = base_white_opt
             .or(config.policy.sdr_white)
             .unwrap_or(DiffuseWhite::BT2408);
@@ -1112,13 +1113,12 @@ impl GainMapApplier {
             } else {
                 SampleLayout::RGBF32
             },
-            ColorSpace::Rgb {
-                primaries: app_primaries,
-                transfer: Transfer::Linear,
-                range: SignalRange::Full,
-                alpha: app_alpha,
-                white: Some(base_white),
-            },
+            app_primaries.to_color_space(
+                Transfer::Linear,
+                SignalRange::Full,
+                app_alpha,
+                Some(base_white),
+            ),
         );
         let mut row_pol = config.policy.clone();
         row_pol.sdr_white = Some(base_white);
@@ -2250,12 +2250,25 @@ pub struct GainMapRowExtractor {
 }
 
 impl GainMapRowExtractor {
+    /// Construct a row extractor using exact [`GainMapMetadata`] and custom primaries.
+    #[inline(never)]
+    pub fn new_custom(
+        metadata: GainMapMetadata,
+        app_primaries: zenpixels::CustomPrimaries,
+    ) -> Result<Self, At<ConvertError>> {
+        Self::new_with_luma(metadata, app_primaries.luma_weights())
+    }
+
     /// Construct a row extractor using exact [`GainMapMetadata`] and application primaries.
     #[inline(never)]
     pub fn new(
         metadata: GainMapMetadata,
         app_primaries: Primaries,
     ) -> Result<Self, At<ConvertError>> {
+        Self::new_with_luma(metadata, app_primaries.luma_weights())
+    }
+
+    fn new_with_luma(metadata: GainMapMetadata, luma: [f32; 3]) -> Result<Self, At<ConvertError>> {
         if !metadata.is_valid() {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
@@ -2283,7 +2296,7 @@ impl GainMapRowExtractor {
             multichannel: metadata.channels.is_multichannel(),
             metadata,
             sign,
-            luma: app_primaries.luma_weights(),
+            luma,
             min_g,
             span_g,
             gamma,
@@ -2730,13 +2743,12 @@ fn extract_gain_map_internal(
 
     let linear_rgb = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: app_primaries,
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            white: Some(base_white),
-        },
+        app_primaries.to_color_space(
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::None,
+            Some(base_white),
+        ),
     );
     let policy = base_policy
         .clone()
@@ -2749,7 +2761,7 @@ fn extract_gain_map_internal(
     let gm_w = w.div_ceil(scale);
     let gm_h = h.div_ceil(scale);
 
-    let mut extractor = GainMapRowExtractor::new(metadata, app_primaries)?;
+    let mut extractor = GainMapRowExtractor::new_with_luma(metadata, app_primaries.luma_weights())?;
     let mut gain_buf = if measure_only {
         PixelBuf::new(1, 1, gm_spec.clone()).map_err(|e| err_at((*e.error()).into()))?
     } else {
@@ -3002,20 +3014,30 @@ fn extract_gain_map_internal(
     Ok((gain_buf, extractor.observed_gain_stops()))
 }
 
-fn resolve_linear_rgb_primaries(color: &ColorSpace) -> Option<(Primaries, Option<DiffuseWhite>)> {
+fn resolve_linear_rgb_primaries(
+    color: &ColorSpace,
+) -> Option<(crate::plan::RgbPrimaries, Option<DiffuseWhite>)> {
+    use crate::plan::RgbPrimaries;
     match color {
         ColorSpace::Rgb {
             primaries, white, ..
-        } if *primaries != Primaries::Unknown => Some((*primaries, *white)),
-        ColorSpace::Gray { white, .. } => Some((Primaries::Bt709, *white)),
+        } if *primaries != Primaries::Unknown => Some((RgbPrimaries::Standard(*primaries), *white)),
+        ColorSpace::RgbCustom {
+            primaries, white, ..
+        } => Some((RgbPrimaries::Custom(**primaries), *white)),
+        ColorSpace::Gray { white, .. } => Some((RgbPrimaries::BT709, *white)),
         ColorSpace::Icc { profile, .. } => {
             if let Some(id) = zenpixels::icc::IccIdentification::from_icc(profile)
                 && id.primaries != Primaries::Unknown
             {
-                return Some((id.primaries, None));
+                return Some((RgbPrimaries::Standard(id.primaries), None));
             }
-            let primaries = zenpixels::CicpTag::from_icc(profile)?.primaries()?;
-            (primaries != Primaries::Unknown).then_some((primaries, None))
+            let tag = zenpixels::CicpTag::from_icc(profile)?;
+            if let Some(cp) = tag.custom_primaries() {
+                return Some((RgbPrimaries::Custom(cp), None));
+            }
+            let primaries = tag.primaries()?;
+            (primaries != Primaries::Unknown).then_some((RgbPrimaries::Standard(primaries), None))
         }
         _ => None,
     }

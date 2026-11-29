@@ -383,7 +383,7 @@ assert_eq!(*err.error(), ConvertError::OutputSignalingUnavailable);
 ## 5. Planar YCbCr, GBR, Planar RGB & Monochrome (`planar`)
 
 Plane constructors (`PlaneView`, `PlaneViewMut`, `PlaneBuf`) keep byte vs. sample strides unambiguous:
-- **Tight typed samples (4 args):** `from_samples(samples, width, height, plane_spec)` derives tight stride `width * spec.components` automatically (`width` for luma `Y`, `width * 2` for semi-planar `CbCr`).
+- **Tight typed samples (4 args):** `from_samples(samples, width, height, plane_spec)` derives tight stride `width * spec.components()` automatically (`width` for luma `Y`, `width * 2` for semi-planar `CbCr`).
 - **Strided typed samples (5 args):** `from_samples_strided(samples, width, height, SampleStride(stride_samples), plane_spec)` takes an explicit [`SampleStride`] measured in **`S` elements** (not bytes).
 - **Strided raw bytes (5 args):** `new` / `from_external` take `(data, width, height, stride_bytes, plane_spec)`; `.stride_bytes()` always returns **bytes**.
 - `code_u32(x, y, component)` and `as_code_plane(component)` take `component = 0` for 1-channel planes (`Y`, `Cb`, `Cr`, `R`, `G`, `B`, `Alpha`) and `0` or `1` for semi-planar `CbCr`/`CrCb`.

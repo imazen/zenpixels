@@ -297,21 +297,16 @@ fn imgref_bridge_trims_trailing_bytes_and_rejects_misaligned_stride() {
 
 #[test]
 fn planar_role_arity_odd_crop_origin_and_alignment() {
-    // B23: Known PlaneRole component arity enforced by PlaneFormat::validate!
-    let mut bad_y = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
-    bad_y.components = 2;
-    assert!(
-        bad_y.validate().is_err(),
-        "Y plane cannot have 2 components"
+    // B23: Known PlaneRole component arity is encoded in the type system (`PlaneRole::components()`).
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+    assert_eq!(y_fmt.components(), 1);
+    let cbcr_fmt = PlaneFormat::new(PlaneRole::CbCr, SampleType::U8);
+    assert_eq!(cbcr_fmt.components(), 2);
+    let ok_extra = PlaneFormat::new(
+        PlaneRole::extra_multi(0, zenpixels::PlaneComponents::Two),
+        SampleType::U8,
     );
-    let mut bad_cbcr = PlaneFormat::new(PlaneRole::CbCr, SampleType::U8);
-    bad_cbcr.components = 1;
-    assert!(
-        bad_cbcr.validate().is_err(),
-        "CbCr plane cannot have 1 component"
-    );
-    let mut ok_extra = PlaneFormat::new(PlaneRole::Extra(0), SampleType::U8);
-    ok_extra.components = 2;
+    assert_eq!(ok_extra.components(), 2);
     assert!(ok_extra.validate().is_ok());
 
     // B24: PlanarView::crop records odd crop_origin `(1, 1)` for 4:2:0 phase tracking!
@@ -332,7 +327,7 @@ fn planar_role_arity_odd_crop_origin_and_alignment() {
     assert_eq!(cropped.height(), 2);
 
     // Alignment check uses target `SampleType::min_alignment()` (`align_of::<u64>()`).
-    let u64_spec = PlaneFormat::new(PlaneRole::Extra(1), SampleType::U64);
+    let u64_spec = PlaneFormat::new(PlaneRole::extra(1), SampleType::U64);
     let mut aligned = vec![0u64; 4];
     let bytes = bytemuck::cast_slice_mut::<u64, u8>(&mut aligned);
     assert!(PlaneView::new(&bytes[0..8], 1, 1, 8, u64_spec).is_ok());
@@ -420,8 +415,8 @@ fn cicp_wire_range_aces_ap0_opaque_init_and_transfer_distinctness() {
 
     // B09: ACES AP0 imaginary/boundary primaries (B.y = -0.077) accepted, singular rejected!
     let ap0 = CustomPrimaries::ACES_AP0;
-    let m = Primaries::Custom(ap0)
-        .gamut_matrix_to(Primaries::Bt709)
+    let m = ap0
+        .gamut_matrix_to(Primaries::Bt709.to_custom().unwrap())
         .unwrap();
     for row in m {
         assert!(
@@ -624,7 +619,7 @@ fn opus_review_p1_5_p2_4_p2_12_gainmap_direction_shifted_and_banded_propagation(
     let base = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
     let shifted_gm_spec = PixelFormat::new(
         SampleLayout::new(SampleType::U16, ChannelOrder::Gray)
-            .with_packing(zenpixels::BitPacking::Shifted { bits: 10, shift: 2 }),
+            .with_packing(zenpixels::BitPacking::shifted(10, 2).unwrap()),
         ColorSpace::Untagged {
             total_channels: 1,
             alpha: AlphaMode::None,

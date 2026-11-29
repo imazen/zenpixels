@@ -406,10 +406,10 @@ impl RowPlan {
                 {
                     already_in_dst_xyz = true;
                 } else {
-                    let target_p = if dst_primaries != Primaries::Unknown {
+                    let target_p = if !dst_primaries.is_unknown() {
                         dst_primaries
                     } else {
-                        Primaries::Bt709
+                        RgbPrimaries::BT709
                     };
                     let m = target_p
                         .xyz_to_rgb_f32(*white_point)
@@ -423,12 +423,13 @@ impl RowPlan {
                 return Err(err_at(ConvertError::FeatureRequired("oklab")));
                 #[cfg(feature = "oklab")]
                 {
-                    let target_p = if dst_primaries != Primaries::Unknown {
+                    let target_p = if !dst_primaries.is_unknown() {
                         dst_primaries
                     } else {
-                        Primaries::Bt709
+                        RgbPrimaries::BT709
                     };
-                    let space = crate::oklab::OklabSpace::for_primaries(target_p)
+                    let space = target_p
+                        .oklab_space()
                         .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
                     ops.push(MicroOp::OklabToRgb(*space.lms_to_rgb().rows()));
                     cur_primaries = target_p;
@@ -442,20 +443,19 @@ impl RowPlan {
                 }
                 #[cfg(feature = "perceptual")]
                 {
-                    let target_p = if dst_primaries != Primaries::Unknown {
-                        dst_primaries
-                    } else {
-                        Primaries::Bt709
-                    };
+                    let target_std = dst_primaries
+                        .as_standard()
+                        .filter(|p| *p != Primaries::Unknown)
+                        .unwrap_or(Primaries::Bt709);
                     ops.push(MicroOp::PerceptualToRgb {
                         space: *space,
-                        primaries: target_p,
+                        primaries: target_std,
                         diffuse_white: white,
                     });
-                    cur_primaries = target_p;
+                    cur_primaries = RgbPrimaries::Standard(target_std);
                 }
             }
-            ColorSpace::Rgb { .. } | ColorSpace::Gray { .. } => {
+            ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. } => {
                 if need_linear_space && !src_hlg_tf.is_linear() {
                     let pq_scale = if src_is_pq {
                         10_000.0 / white_nits
@@ -478,10 +478,10 @@ impl RowPlan {
         if cur_is_gray && !matches!(dst.color, ColorSpace::Gray { .. }) {
             ops.push(MicroOp::GrayToRgb);
             cur_is_gray = false;
-            cur_primaries = if dst_primaries != Primaries::Unknown {
+            cur_primaries = if !dst_primaries.is_unknown() {
                 dst_primaries
             } else {
-                Primaries::Bt709
+                RgbPrimaries::BT709
             };
         }
 
@@ -493,21 +493,25 @@ impl RowPlan {
         // 6e. Linear-light alpha matte compositing BEFORE tone mapping & gamut clipping!
         // Both pixel RGB and matte color are in diffuse-white-relative linear light here.
         if let Some(matte) = matte_color {
-            let matte_primaries = if cur_primaries == Primaries::Unknown {
-                Primaries::Bt709
+            let matte_primaries = if cur_primaries.is_unknown() {
+                RgbPrimaries::BT709
             } else {
                 cur_primaries
             };
-            let matte_rgb = matte
-                .to_primaries(matte_primaries)
-                .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+            let matte_rgb = match matte_primaries {
+                RgbPrimaries::Standard(p) => matte.to_primaries(p),
+                RgbPrimaries::Custom(cp) => matte.to_custom_primaries(cp),
+            }
+            .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
             ops.push(MicroOp::CompositeMatte(matte_rgb));
         }
 
         // 6f. HDR -> SDR Tone Mapping (in linear light, in mapper's working primaries!).
         if is_hdr_to_sdr && policy.tone_map_hdr_to_sdr {
             let mapper_arc = resolve_tone_mapper(policy)?;
-            let work_primaries = mapper_arc.working_primaries_for(dst_primaries);
+            let work_std = mapper_arc
+                .working_primaries_for(dst_primaries.as_standard().unwrap_or(Primaries::Bt2020));
+            let work_primaries = RgbPrimaries::Standard(work_std);
             if !cur_primaries.same_chromaticity(work_primaries) {
                 let m = cur_primaries
                     .gamut_matrix_to(work_primaries)
@@ -537,7 +541,7 @@ impl RowPlan {
             let ctx = ToneMapContext {
                 source_peak_nits: src_peak_nits,
                 target_peak_nits,
-                working_primaries: work_primaries,
+                working_primaries: work_std,
             };
             let PreparedMapper::Streaming(strip_mapper) = mapper_arc.prepare(&ctx)?;
             let mapper_shared: Arc<dyn StripMapper> = Arc::from(strip_mapper);
@@ -564,10 +568,7 @@ impl RowPlan {
         }
 
         // 6g. Linear-light 3×3 Gamut Matrix (ALWAYS BEFORE encoding or clamping!).
-        if !cur_is_gray
-            && matches!(dst.color, ColorSpace::Rgb { .. })
-            && !cur_primaries.same_chromaticity(dst_primaries)
-        {
+        if !cur_is_gray && dst.color.is_rgb() && !cur_primaries.same_chromaticity(dst_primaries) {
             let m = cur_primaries
                 .gamut_matrix_to(dst_primaries)
                 .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
@@ -577,14 +578,15 @@ impl RowPlan {
 
         // 6h. Gamut mapping (`SoftCompress` or `ClampUnit` in linear light before OETF!).
         let mut clamped_color = false;
-        if !cur_is_gray && matches!(dst.color, ColorSpace::Rgb { .. }) {
+        if !cur_is_gray && dst.color.is_rgb() {
             match policy.gamut {
                 GamutPolicy::SoftCompress => {
                     #[cfg(not(feature = "oklab"))]
                     return Err(err_at(ConvertError::FeatureRequired("oklab")));
                     #[cfg(feature = "oklab")]
                     {
-                        let space = crate::oklab::OklabSpace::for_primaries(cur_primaries)
+                        let space = cur_primaries
+                            .oklab_space()
                             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
                         ops.push(MicroOp::SoftCompress(SoftCompress::new(
                             &space,
@@ -647,7 +649,8 @@ impl RowPlan {
                 return Err(err_at(ConvertError::FeatureRequired("oklab")));
                 #[cfg(feature = "oklab")]
                 {
-                    let space = crate::oklab::OklabSpace::for_primaries(cur_primaries)
+                    let space = cur_primaries
+                        .oklab_space()
                         .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
                     ops.push(MicroOp::RgbToOklab(*space.rgb_to_lms().rows()));
                     clamped_color = false;
@@ -661,15 +664,25 @@ impl RowPlan {
                 }
                 #[cfg(feature = "perceptual")]
                 {
+                    let perceptual_std = match cur_primaries {
+                        RgbPrimaries::Standard(p) => p,
+                        RgbPrimaries::Custom(_) => {
+                            let m = cur_primaries
+                                .gamut_matrix_to(RgbPrimaries::BT709)
+                                .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+                            ops.push(MicroOp::Gamut3x3(m));
+                            Primaries::Bt709
+                        }
+                    };
                     ops.push(MicroOp::RgbToPerceptual {
                         space: *space,
-                        primaries: cur_primaries,
+                        primaries: perceptual_std,
                         diffuse_white: white,
                     });
                     clamped_color = false;
                 }
             }
-            ColorSpace::Rgb { .. } | ColorSpace::Gray { .. } => {
+            ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. } => {
                 if need_linear_space && !dst_hlg_tf.is_linear() {
                     let pq_inv_scale = if dst_is_pq {
                         white_nits / 10_000.0
@@ -794,9 +807,9 @@ impl RowPlan {
         let clip_f32_color = policy.gamut == GamutPolicy::Clip
             && dst.layout.sample == SampleType::F32
             && match &dst.color {
-                ColorSpace::Rgb { transfer, .. } | ColorSpace::Gray { transfer, .. } => {
-                    !transfer.is_hdr()
-                }
+                ColorSpace::Rgb { transfer, .. }
+                | ColorSpace::RgbCustom { transfer, .. }
+                | ColorSpace::Gray { transfer, .. } => !transfer.is_hdr(),
                 ColorSpace::Icc { .. } => true,
                 _ => false,
             };
@@ -1123,7 +1136,10 @@ impl ImagePlan {
 
         let is_hdr_tonemap = color_transfer(&src.color).is_hdr()
             && !color_transfer(&dst.color).is_hdr()
-            && matches!(dst.color, ColorSpace::Rgb { .. } | ColorSpace::Gray { .. })
+            && matches!(
+                dst.color,
+                ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
+            )
             && policy.tone_map_hdr_to_sdr;
 
         let is_linear_hdr_candidate =
@@ -1480,7 +1496,7 @@ impl ImagePlan {
             && !color_transfer(&self.dst.color).is_hdr()
             && matches!(
                 self.dst.color,
-                ColorSpace::Rgb { .. } | ColorSpace::Gray { .. }
+                ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
             );
         let is_linear_hdr_cand = is_scene_linear_hdr_candidate(&self.src, &self.dst);
 
@@ -1917,7 +1933,10 @@ pub(crate) fn preflight_and_classify(
     let dst_tf = color_transfer(&dst.color);
     let is_hdr_to_sdr = src_tf.is_hdr()
         && !dst_tf.is_hdr()
-        && matches!(dst.color, ColorSpace::Rgb { .. } | ColorSpace::Gray { .. });
+        && matches!(
+            dst.color,
+            ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
+        );
 
     let gamut_narrows =
         is_gamut_narrowing(color_primaries(&src.color), color_primaries(&dst.color))
@@ -1979,20 +1998,30 @@ pub(crate) fn same_color_meaning(a: &ColorSpace, b: &ColorSpace) -> bool {
     match (a, b) {
         (
             ColorSpace::Rgb {
-                primaries: pa,
+                transfer: ta,
+                range: ra,
+                white: wa,
+                ..
+            }
+            | ColorSpace::RgbCustom {
                 transfer: ta,
                 range: ra,
                 white: wa,
                 ..
             },
             ColorSpace::Rgb {
-                primaries: pb,
+                transfer: tb,
+                range: rb,
+                white: wb,
+                ..
+            }
+            | ColorSpace::RgbCustom {
                 transfer: tb,
                 range: rb,
                 white: wb,
                 ..
             },
-        ) => pa.same_chromaticity(*pb) && ta.same_curve(*tb) && ra == rb && wa == wb,
+        ) => a.same_rgb_chromaticity(b) && ta.same_curve(*tb) && ra == rb && wa == wb,
         (
             ColorSpace::Gray {
                 transfer: ta,
@@ -2072,18 +2101,26 @@ pub(crate) fn same_photometry(a: &ColorSpace, b: &ColorSpace) -> bool {
     match (a, b) {
         (
             ColorSpace::Rgb {
-                primaries: pa,
+                transfer: ta,
+                white: wa,
+                ..
+            }
+            | ColorSpace::RgbCustom {
                 transfer: ta,
                 white: wa,
                 ..
             },
             ColorSpace::Rgb {
-                primaries: pb,
+                transfer: tb,
+                white: wb,
+                ..
+            }
+            | ColorSpace::RgbCustom {
                 transfer: tb,
                 white: wb,
                 ..
             },
-        ) => pa.same_chromaticity(*pb) && ta.same_curve(*tb) && wa == wb,
+        ) => a.same_rgb_chromaticity(b) && ta.same_curve(*tb) && wa == wb,
         (
             ColorSpace::Gray {
                 transfer: ta,
@@ -2112,7 +2149,10 @@ pub(crate) fn is_scene_linear_hdr_candidate(src: &PixelFormat, dst: &PixelFormat
     matches!(color_transfer(&src.color), Transfer::Linear)
         && src.layout.sample.is_float()
         && !dst.can_represent_hdr()
-        && matches!(dst.color, ColorSpace::Rgb { .. } | ColorSpace::Gray { .. })
+        && matches!(
+            dst.color,
+            ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
+        )
 }
 
 fn linear_sdr_ceiling_nits(src: &PixelFormat, dst: &PixelFormat, policy: &ConvertPolicy) -> f32 {
@@ -2262,8 +2302,8 @@ fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleFacts) -
         let src_tf = color_transfer(&src.color);
         let dst_tf = color_transfer(&dst.color);
         let transfer_changes = !src_tf.same_curve(dst_tf);
-        let gamut_changes = matches!(src.color, ColorSpace::Rgb { .. })
-            && matches!(dst.color, ColorSpace::Rgb { .. })
+        let gamut_changes = src.color.is_rgb()
+            && dst.color.is_rgb()
             && !color_primaries(&src.color).same_chromaticity(color_primaries(&dst.color));
         let model_changes_lossy = (matches!(
             src.color,
@@ -2390,25 +2430,156 @@ fn check_range_policy(
     Ok(false)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RgbPrimaries {
+    Standard(Primaries),
+    Custom(zenpixels::CustomPrimaries),
+}
+
+impl RgbPrimaries {
+    pub(crate) const UNKNOWN: Self = Self::Standard(Primaries::Unknown);
+    pub(crate) const BT709: Self = Self::Standard(Primaries::Bt709);
+
+    #[inline]
+    pub(crate) const fn is_unknown(self) -> bool {
+        matches!(self, Self::Standard(Primaries::Unknown))
+    }
+
+    #[inline]
+    pub(crate) const fn as_standard(self) -> Option<Primaries> {
+        match self {
+            Self::Standard(p) => Some(p),
+            Self::Custom(_) => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn to_custom(self) -> Option<zenpixels::CustomPrimaries> {
+        match self {
+            Self::Standard(p) => p.to_custom(),
+            Self::Custom(cp) => Some(cp),
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn same_chromaticity(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Standard(a), Self::Standard(b)) => a.same_chromaticity(b),
+            (Self::Custom(a), Self::Custom(b)) => a.same_chromaticity(b),
+            _ => match (self.to_custom(), other.to_custom()) {
+                (Some(a), Some(b)) => a.same_chromaticity(b),
+                _ => false,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn gamut_matrix_to(self, dst: Self) -> Option<[[f32; 3]; 3]> {
+        match (self, dst) {
+            (Self::Standard(a), Self::Standard(b)) => a.gamut_matrix_to(b),
+            _ => match (self.to_custom(), dst.to_custom()) {
+                (Some(a), Some(b)) => a.gamut_matrix_to(b),
+                _ => None,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn xyz_to_rgb_f32(
+        self,
+        src_white: zenpixels::WhitePoint,
+    ) -> Option<[[f32; 3]; 3]> {
+        match self {
+            Self::Standard(p) => p.xyz_to_rgb_f32(src_white),
+            Self::Custom(cp) => cp.xyz_to_rgb_f32(src_white),
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn rgb_to_xyz_f32(
+        self,
+        dst_white: zenpixels::WhitePoint,
+    ) -> Option<[[f32; 3]; 3]> {
+        match self {
+            Self::Standard(p) => p.rgb_to_xyz_f32(dst_white),
+            Self::Custom(cp) => cp.rgb_to_xyz_f32(dst_white),
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn try_luma_weights(self) -> Option<[f32; 3]> {
+        match self {
+            Self::Standard(p) => p.try_luma_weights(),
+            Self::Custom(cp) => cp.try_luma_weights(),
+        }
+    }
+
+    #[cfg(feature = "gainmap")]
+    #[inline]
+    pub(crate) const fn luma_weights(self) -> [f32; 3] {
+        match self {
+            Self::Standard(p) => p.luma_weights(),
+            Self::Custom(cp) => cp.luma_weights(),
+        }
+    }
+
+    #[cfg(feature = "oklab")]
+    #[inline]
+    pub(crate) fn oklab_space(self) -> Option<crate::oklab::OklabSpace> {
+        match self {
+            Self::Standard(p) => crate::oklab::OklabSpace::for_primaries(p),
+            Self::Custom(cp) => crate::oklab::OklabSpace::for_custom_primaries(cp),
+        }
+    }
+
+    #[cfg(feature = "gainmap")]
+    #[inline]
+    pub(crate) fn to_color_space(
+        self,
+        transfer: Transfer,
+        range: SignalRange,
+        alpha: AlphaMode,
+        white: Option<DiffuseWhite>,
+    ) -> ColorSpace {
+        match self {
+            Self::Standard(primaries) => ColorSpace::Rgb {
+                primaries,
+                transfer,
+                range,
+                alpha,
+                white,
+            },
+            Self::Custom(primaries) => {
+                ColorSpace::rgb_custom(primaries, transfer, range, alpha, white)
+            }
+        }
+    }
+}
+
 pub(crate) fn color_range(cs: &ColorSpace) -> SignalRange {
     match *cs {
-        ColorSpace::Rgb { range, .. } | ColorSpace::Gray { range, .. } => range,
+        ColorSpace::Rgb { range, .. }
+        | ColorSpace::RgbCustom { range, .. }
+        | ColorSpace::Gray { range, .. } => range,
         _ => SignalRange::Full,
     }
 }
 
 pub(crate) fn color_transfer(cs: &ColorSpace) -> Transfer {
     match *cs {
-        ColorSpace::Rgb { transfer, .. } | ColorSpace::Gray { transfer, .. } => transfer,
+        ColorSpace::Rgb { transfer, .. }
+        | ColorSpace::RgbCustom { transfer, .. }
+        | ColorSpace::Gray { transfer, .. } => transfer,
         _ => Transfer::Linear,
     }
 }
 
-pub(crate) fn color_primaries(cs: &ColorSpace) -> Primaries {
-    match *cs {
-        ColorSpace::Rgb { primaries, .. } => primaries,
-        ColorSpace::Gray { .. } => Primaries::Bt709,
-        _ => Primaries::Unknown,
+pub(crate) fn color_primaries(cs: &ColorSpace) -> RgbPrimaries {
+    match cs {
+        ColorSpace::Rgb { primaries, .. } => RgbPrimaries::Standard(*primaries),
+        ColorSpace::RgbCustom { primaries, .. } => RgbPrimaries::Custom(**primaries),
+        ColorSpace::Gray { .. } => RgbPrimaries::BT709,
+        _ => RgbPrimaries::UNKNOWN,
     }
 }
 
@@ -2436,13 +2607,11 @@ fn needs_linear_domain(
     if !st.same_curve(dt) {
         return true;
     }
-    if matches!(src, ColorSpace::Rgb { .. })
-        && matches!(dst, ColorSpace::Rgb { .. })
-        && !color_primaries(src).same_chromaticity(color_primaries(dst))
+    if src.is_rgb() && dst.is_rgb() && !color_primaries(src).same_chromaticity(color_primaries(dst))
     {
         return true;
     }
-    if matches!(src, ColorSpace::Rgb { .. })
+    if src.is_rgb()
         && matches!(dst, ColorSpace::Gray { .. })
         && policy.luma_domain == LumaDomain::LinearLight
     {
@@ -2533,8 +2702,8 @@ pub(crate) fn resolve_tone_mapper(
     }
 }
 
-pub(crate) fn is_gamut_narrowing(src: Primaries, dst: Primaries) -> bool {
-    if src.same_chromaticity(dst) || src == Primaries::Unknown || dst == Primaries::Unknown {
+pub(crate) fn is_gamut_narrowing(src: RgbPrimaries, dst: RgbPrimaries) -> bool {
+    if src.same_chromaticity(dst) || src.is_unknown() || dst.is_unknown() {
         return false;
     }
     // Exact geometric test over convex RGB cones: source primaries lie inside destination
@@ -2742,7 +2911,10 @@ fn derive_output_facts_math(
     is_f16_cast_only: bool,
     safe_no_subnormals: bool,
 ) -> SampleFacts {
-    let dst_is_rgb_or_gray = matches!(dst.color, ColorSpace::Rgb { .. } | ColorSpace::Gray { .. });
+    let dst_is_rgb_or_gray = matches!(
+        dst.color,
+        ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
+    );
     let float = if dst.layout.sample.is_float() && dst_is_rgb_or_gray {
         if is_f16_cast_only {
             // F32 -> F16 overflows > 65504 to +/-inf and preserves NaN/Inf; only UNIT_INTERVAL

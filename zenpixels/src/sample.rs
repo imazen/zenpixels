@@ -97,21 +97,20 @@ impl SampleEncoding {
             return None;
         }
         let storage_bits = self.storage.bits();
+        let Some(bits) = core::num::NonZeroU8::new(self.code_bits) else {
+            return None;
+        };
         if self.code_bits == storage_bits && self.bit_shift == 0 {
             Some(crate::BitPacking::Full)
         } else if self.bit_shift == 0 {
-            Some(crate::BitPacking::Lsb {
-                bits: self.code_bits,
-            })
+            Some(crate::BitPacking::Lsb { bits })
         } else if self.bit_shift == storage_bits - self.code_bits {
-            Some(crate::BitPacking::Msb {
-                bits: self.code_bits,
-            })
+            Some(crate::BitPacking::Msb { bits })
         } else {
-            Some(crate::BitPacking::Shifted {
-                bits: self.code_bits,
-                shift: self.bit_shift,
-            })
+            let Some(shift) = core::num::NonZeroU8::new(self.bit_shift) else {
+                return None;
+            };
+            Some(crate::BitPacking::Shifted { bits, shift })
         }
     }
 }

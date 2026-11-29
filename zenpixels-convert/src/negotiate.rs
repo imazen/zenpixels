@@ -229,15 +229,13 @@ fn native_route_feasible(
         return false;
     }
 
-    let gamut_changes = !sp.same_chromaticity(dp)
-        && matches!(src.color, ColorSpace::Rgb { .. })
-        && matches!(dst.color, ColorSpace::Rgb { .. });
-    if gamut_changes && (sp == Primaries::Unknown || dp == Primaries::Unknown) {
+    let gamut_changes = !sp.same_chromaticity(dp) && src.color.is_rgb() && dst.color.is_rgb();
+    if gamut_changes && (sp.is_unknown() || dp.is_unknown()) {
         return false;
     }
 
     // B09: RGB -> Gray requires resolvable luma weights (FromSourcePrimaries on Unknown fails).
-    if matches!(src.color, ColorSpace::Rgb { .. })
+    if src.color.is_rgb()
         && matches!(dst.color, ColorSpace::Gray { .. })
         && crate::strip::resolve_luma_weights(policy.luma, sp).is_none()
     {
@@ -249,7 +247,10 @@ fn native_route_feasible(
     // built-in `bt2446a` feature).
     let is_hdr_to_sdr = (st.is_hdr()
         && !dt.is_hdr()
-        && matches!(dst.color, ColorSpace::Rgb { .. } | ColorSpace::Gray { .. }))
+        && matches!(
+            dst.color,
+            ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
+        ))
         || (crate::plan::is_scene_linear_hdr_candidate(src, dst)
             && !policy.source_facts.float.is_unit_interval());
     if is_hdr_to_sdr && policy.tone_map_hdr_to_sdr {
@@ -270,7 +271,7 @@ fn native_route_feasible(
             dst.color,
             ColorSpace::Oklab { .. } | ColorSpace::Perceptual { .. } | ColorSpace::Xyz { .. }
         )
-        || (matches!(src.color, ColorSpace::Rgb { .. })
+        || (src.color.is_rgb()
             && matches!(dst.color, ColorSpace::Gray { .. })
             && policy.luma_domain == crate::policy::LumaDomain::LinearLight)
         || (src.color.white() != dst.color.white()

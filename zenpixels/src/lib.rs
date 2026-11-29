@@ -100,8 +100,8 @@ pub use icc::{IccFingerprint, IccMatchTolerance};
 #[cfg(feature = "rgb")]
 pub use interop::PixelType;
 pub use layout::{
-    BitPacking, ChannelOrder, InteropTarget, LayoutError, PixelRect, PlaneFormat, PlaneRole,
-    RowAlign, SampleLayout, SampleStride, SampleType,
+    BitPacking, ChannelOrder, InteropTarget, LayoutError, PixelRect, PlaneComponents, PlaneFormat,
+    PlaneRole, RowAlign, SampleLayout, SampleStride, SampleType,
 };
 pub use orientation::Orientation;
 pub use pixel_types::{F16Sample, GrayAlpha8, GrayAlpha16, GrayAlphaF16, GrayAlphaF32};

@@ -16,6 +16,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
+use core::num::NonZeroU32;
 use whereat::At;
 
 use crate::cicp::MatrixCoefficients;
@@ -506,27 +507,32 @@ pub(crate) fn required_bytes(
     Ok(extent as usize)
 }
 
-fn validate_geometry(
+/// Unified strided geometry & alignment validator shared across `PixelBuf`, `PixelView`,
+/// `PixelViewMut`, `PlaneBuf`, `PlaneView`, `PlaneViewMut`, and `BandChunk`.
+///
+/// Enforces:
+/// - `width > 0 && rows > 0` (returned as `NonZeroU32`)
+/// - `stride >= width * bytes_per_element`
+/// - `stride % align == 0 && (data_ptr as usize) % align == 0` (unconditionally, even for `rows == 1`)
+/// - `data_len >= (rows - 1) * stride + row_bytes`
+fn validate_strided_geometry(
     data_len: usize,
     data_ptr: *const u8,
     width: u32,
     rows: u32,
     stride: usize,
-    spec: &PixelFormat,
-) -> Result<(usize, usize), At<BufferError>> {
-    spec.validate()
-        .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-    if width == 0 || rows == 0 {
+    bytes_per_element: usize,
+    align: usize,
+) -> Result<(NonZeroU32, NonZeroU32, usize, usize), At<BufferError>> {
+    let (Some(w), Some(h)) = (NonZeroU32::new(width), NonZeroU32::new(rows)) else {
         return Err(err_at(BufferError::InvalidDimensions));
-    }
-    let bpp = spec.layout.bytes_per_pixel();
+    };
     let row_bytes = (width as usize)
-        .checked_mul(bpp)
+        .checked_mul(bytes_per_element)
         .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
     if stride < row_bytes {
         return Err(err_at(BufferError::StrideTooSmall));
     }
-    let align = spec.layout.min_alignment();
     if stride % align != 0 || (data_ptr as usize) % align != 0 {
         return Err(err_at(BufferError::AlignmentViolation));
     }
@@ -534,7 +540,28 @@ fn validate_geometry(
     if data_len < req {
         return Err(err_at(BufferError::InsufficientData));
     }
-    Ok((row_bytes, req))
+    Ok((w, h, row_bytes, req))
+}
+
+fn validate_geometry(
+    data_len: usize,
+    data_ptr: *const u8,
+    width: u32,
+    rows: u32,
+    stride: usize,
+    spec: &PixelFormat,
+) -> Result<(NonZeroU32, NonZeroU32, usize, usize), At<BufferError>> {
+    spec.validate()
+        .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
+    validate_strided_geometry(
+        data_len,
+        data_ptr,
+        width,
+        rows,
+        stride,
+        spec.layout.bytes_per_pixel(),
+        spec.layout.min_alignment(),
+    )
 }
 
 /// Fill the alpha channel of every active pixel to its canonical maximum value
@@ -1024,8 +1051,8 @@ impl<'a> FormatAndHdr<'a> {
 #[derive(Clone, Debug)]
 pub struct PixelView<'a> {
     data: &'a [u8],
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
     stride_bytes: usize,
     meta: FormatAndHdr<'a>,
     facts: SampleFacts,
@@ -1071,7 +1098,7 @@ impl<'a> PixelView<'a> {
         stride_bytes: usize,
         format: FormatCow<'a>,
     ) -> Result<Self, At<BufferError>> {
-        let (_rb, req) = validate_geometry(
+        let (w, h, _rb, req) = validate_geometry(
             data.len(),
             data.as_ptr(),
             width,
@@ -1081,8 +1108,8 @@ impl<'a> PixelView<'a> {
         )?;
         Ok(Self {
             data: &data[..req],
-            width,
-            height,
+            width: w,
+            height: h,
             stride_bytes,
             meta: FormatAndHdr::from_format_cow(format),
             facts: SampleFacts::NONE,
@@ -1187,14 +1214,14 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Image height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Byte distance between consecutive row starts.
@@ -1208,7 +1235,7 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub fn row_bytes(&self) -> usize {
-        (self.width as usize) * self.meta.format().layout.bytes_per_pixel()
+        (self.width.get() as usize) * self.meta.format().layout.bytes_per_pixel()
     }
 
     /// Authoritative image specification (`layout` + `color`).
@@ -1257,7 +1284,8 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub const fn display_dimensions(&self) -> (u32, u32) {
-        self.orientation.output_dimensions(self.width, self.height)
+        self.orientation
+            .output_dimensions(self.width.get(), self.height.get())
     }
 
     /// Attach caller-asserted [`SampleFacts`] to this view (caller assumes responsibility for validity).
@@ -1318,11 +1346,8 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub fn row(&self, y: u32) -> &'a [u8] {
-        assert!(
-            y < self.height,
-            "row {y} out of bounds (height: {})",
-            self.height
-        );
+        let h = self.height.get();
+        assert!(y < h, "row {y} out of bounds (height: {h})");
         let start = (y as usize) * self.stride_bytes;
         &self.data[start..start + self.row_bytes()]
     }
@@ -1380,7 +1405,7 @@ impl<'a> PixelView<'a> {
     /// access; use `row_transmute` for raw bit inspection (e.g. `f32` bit patterns as `&[u32]`)
     /// or custom `#[repr(C)]` POD pixel structs.
     pub fn row_transmute<P: bytemuck::Pod>(&self, y: u32) -> Result<&'a [P], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         let bytes = self.row(y);
@@ -1406,17 +1431,18 @@ impl<'a> PixelView<'a> {
     {
         let layout = self.meta.format().layout;
         let packing = layout.packing;
+        let h = self.height.get();
         match mode {
             BitPackingRead::Fail => {
                 check_storage_sample::<S>(layout, BitPackingAccess::Fail)?;
-                for y in 0..self.height {
+                for y in 0..h {
                     f(y, self.row_transmute::<S>(y)?)?;
                 }
                 Ok(())
             }
             BitPackingRead::PassThrough => {
                 check_storage_sample::<S>(layout, BitPackingAccess::PassThrough)?;
-                for y in 0..self.height {
+                for y in 0..h {
                     f(y, self.row_transmute::<S>(y)?)?;
                 }
                 Ok(())
@@ -1424,7 +1450,7 @@ impl<'a> PixelView<'a> {
             BitPackingRead::Norm(mut norm) => {
                 check_storage_sample::<S>(layout, BitPackingAccess::PassThrough)?;
                 if packing.is_full() {
-                    for y in 0..self.height {
+                    for y in 0..h {
                         f(y, self.row_transmute::<S>(y)?)?;
                     }
                     return Ok(());
@@ -1437,7 +1463,7 @@ impl<'a> PixelView<'a> {
                 scratch.extend_from_slice(row0);
                 norm(packing, &mut scratch);
                 f(0, &scratch)?;
-                for y in 1..self.height {
+                for y in 1..h {
                     let raw = self.row_transmute::<S>(y)?;
                     scratch.copy_from_slice(raw);
                     norm(packing, &mut scratch);
@@ -1459,7 +1485,7 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub fn is_contiguous(&self) -> bool {
-        self.height <= 1 || self.stride_bytes == self.row_bytes()
+        self.height.get() <= 1 || self.stride_bytes == self.row_bytes()
     }
 
     /// Contiguous packed bytes across all rows, or `None` if padded.
@@ -1467,7 +1493,7 @@ impl<'a> PixelView<'a> {
     #[must_use]
     pub fn as_contiguous_bytes(&self) -> Option<&'a [u8]> {
         if self.is_contiguous() {
-            let total = self.row_bytes() * (self.height as usize);
+            let total = self.row_bytes() * (self.height.get() as usize);
             Some(&self.data[..total])
         } else {
             None
@@ -1527,14 +1553,15 @@ impl<'a> PixelView<'a> {
         if let Some(bytes) = self.as_contiguous_bytes() {
             return Ok(Cow::Borrowed(bytes));
         }
+        let h = self.height.get();
         let rb = self.row_bytes();
         let total = rb
-            .checked_mul(self.height as usize)
+            .checked_mul(h as usize)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let mut out = Vec::new();
         out.try_reserve_exact(total)
             .map_err(|_| err_at(BufferError::AllocationFailed))?;
-        for y in 0..self.height {
+        for y in 0..h {
             out.extend_from_slice(self.row(y));
         }
         Ok(Cow::Owned(out))
@@ -1542,17 +1569,17 @@ impl<'a> PixelView<'a> {
 
     /// Zero-copy rectangular subimage view retaining parent stride and `'a` lifetime.
     pub fn crop(&self, rect: PixelRect) -> Result<PixelView<'a>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w), Some(h)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height)) else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -1562,8 +1589,8 @@ impl<'a> PixelView<'a> {
             + (rect.x as usize + rect.width as usize) * bpp;
         Ok(PixelView {
             data: &self.data[start..end],
-            width: rect.width,
-            height: rect.height,
+            width: w,
+            height: h,
             stride_bytes: self.stride_bytes,
             meta: self.meta.clone(),
             facts: self.facts,
@@ -1574,19 +1601,20 @@ impl<'a> PixelView<'a> {
 
     /// Zero-copy full-width horizontal strip view retaining `'a` lifetime.
     pub fn sub_rows(&self, start_y: u32, row_count: u32) -> Result<PixelView<'a>, At<BufferError>> {
-        self.crop(PixelRect::new(0, start_y, self.width, row_count))
+        self.crop(PixelRect::new(0, start_y, self.width.get(), row_count))
     }
 
     /// Fallibly copy active pixels into a freshly allocated, tightly packed [`PixelBuf`].
     pub fn to_tight_buf(&self) -> Result<PixelBuf, At<BufferError>> {
+        let h = self.height.get();
         let rb = self.row_bytes();
         let total = rb
-            .checked_mul(self.height as usize)
+            .checked_mul(h as usize)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let storage = PixelStorage::from_rows(
             self.meta.format().layout.sample,
             total,
-            (0..self.height).map(|y| self.row(y)),
+            (0..h).map(|y| self.row(y)),
         )
         .map_err(|e| err_at(e.into()))?;
         Ok(PixelBuf {
@@ -1607,10 +1635,11 @@ impl<'a> PixelView<'a> {
     /// (returns [`FloatFacts::NONE`] for non-float sample types or `F64`).
     #[must_use]
     pub fn measure_float_facts(&self) -> FloatFacts {
+        let h = self.height.get();
         match self.meta.format().layout.sample {
             SampleType::F32 => {
                 let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
-                for y in 0..self.height {
+                for y in 0..h {
                     let row = self.row(y);
                     if let Ok(floats) = bytemuck::try_cast_slice::<u8, f32>(row) {
                         acc = acc & FloatFacts::measure_f32_slice(floats);
@@ -1622,7 +1651,7 @@ impl<'a> PixelView<'a> {
             }
             SampleType::F16 => {
                 let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
-                for y in 0..self.height {
+                for y in 0..h {
                     let row = self.row(y);
                     if let Ok(halves) =
                         bytemuck::try_cast_slice::<u8, crate::pixel_types::F16Sample>(row)
@@ -1647,8 +1676,8 @@ impl<'a> PixelView<'a> {
 #[derive(Debug)]
 pub struct PixelViewMut<'a> {
     data: &'a mut [u8],
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
     stride_bytes: usize,
     meta: FormatAndHdr<'a>,
     orientation: Orientation,
@@ -1685,7 +1714,7 @@ impl<'a> PixelViewMut<'a> {
         stride_bytes: usize,
         format: FormatCow<'a>,
     ) -> Result<Self, At<BufferError>> {
-        let (_rb, req) = validate_geometry(
+        let (w, h, _rb, req) = validate_geometry(
             data.len(),
             data.as_ptr(),
             width,
@@ -1695,8 +1724,8 @@ impl<'a> PixelViewMut<'a> {
         )?;
         Ok(Self {
             data: &mut data[..req],
-            width,
-            height,
+            width: w,
+            height: h,
             stride_bytes,
             meta: FormatAndHdr::from_format_cow(format),
             orientation: Orientation::Identity,
@@ -1745,7 +1774,8 @@ impl<'a> PixelViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn display_dimensions(&self) -> (u32, u32) {
-        self.orientation.output_dimensions(self.width, self.height)
+        self.orientation
+            .output_dimensions(self.width.get(), self.height.get())
     }
 
     /// Replace the pending EXIF display orientation on this mutable view.
@@ -1775,14 +1805,14 @@ impl<'a> PixelViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Row stride in bytes.
@@ -1796,7 +1826,7 @@ impl<'a> PixelViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn row_bytes(&self) -> usize {
-        (self.width as usize) * self.meta.format().layout.bytes_per_pixel()
+        (self.width.get() as usize) * self.meta.format().layout.bytes_per_pixel()
     }
 
     /// Authoritative image specification.
@@ -1809,11 +1839,8 @@ impl<'a> PixelViewMut<'a> {
     /// Mutable active bytes of row `y`.
     #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        assert!(
-            y < self.height,
-            "row {y} out of bounds (height: {})",
-            self.height
-        );
+        let h = self.height.get();
+        assert!(y < h, "row {y} out of bounds (height: {h})");
         let start = (y as usize) * self.stride_bytes;
         let rb = self.row_bytes();
         &mut self.data[start..start + rb]
@@ -1869,7 +1896,7 @@ impl<'a> PixelViewMut<'a> {
         &mut self,
         y: u32,
     ) -> Result<&mut [P], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         let bytes = self.row_mut(y);
@@ -1897,17 +1924,18 @@ impl<'a> PixelViewMut<'a> {
     {
         let layout = self.meta.format().layout;
         let packing = layout.packing;
+        let h = self.height.get();
         match mode {
             BitPackingTransform::Fail => {
                 check_storage_sample::<S>(layout, BitPackingAccess::Fail)?;
-                for y in 0..self.height {
+                for y in 0..h {
                     f(y, self.row_transmute_mut::<S>(y)?)?;
                 }
                 Ok(())
             }
             BitPackingTransform::PassThrough => {
                 check_storage_sample::<S>(layout, BitPackingAccess::PassThrough)?;
-                for y in 0..self.height {
+                for y in 0..h {
                     f(y, self.row_transmute_mut::<S>(y)?)?;
                 }
                 Ok(())
@@ -1918,12 +1946,12 @@ impl<'a> PixelViewMut<'a> {
             } => {
                 check_storage_sample::<S>(layout, BitPackingAccess::PassThrough)?;
                 if packing.is_full() {
-                    for y in 0..self.height {
+                    for y in 0..h {
                         f(y, self.row_transmute_mut::<S>(y)?)?;
                     }
                     return Ok(());
                 }
-                for y in 0..self.height {
+                for y in 0..h {
                     let row = self.row_transmute_mut::<S>(y)?;
                     norm(packing, row);
                     let guard = DenormRowGuard {
@@ -1948,14 +1976,14 @@ impl<'a> PixelViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn is_contiguous(&self) -> bool {
-        self.height <= 1 || self.stride_bytes == self.row_bytes()
+        self.height.get() <= 1 || self.stride_bytes == self.row_bytes()
     }
 
     /// Mutable contiguous bytes if rows are tightly packed.
     #[inline]
     pub fn as_contiguous_bytes_mut(&mut self) -> Option<&mut [u8]> {
         if self.is_contiguous() {
-            let total = self.row_bytes() * (self.height as usize);
+            let total = self.row_bytes() * (self.height.get() as usize);
             Some(&mut self.data[..total])
         } else {
             None
@@ -2058,17 +2086,17 @@ impl<'a> PixelViewMut<'a> {
 
     /// Mutable rectangular subimage view (zero `Arc` refcount bump).
     pub fn crop_mut(&mut self, rect: PixelRect) -> Result<PixelViewMut<'_>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w), Some(h)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height)) else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -2078,8 +2106,8 @@ impl<'a> PixelViewMut<'a> {
             + (rect.x as usize + rect.width as usize) * bpp;
         Ok(PixelViewMut {
             data: &mut self.data[start..end],
-            width: rect.width,
-            height: rect.height,
+            width: w,
+            height: h,
             stride_bytes: self.stride_bytes,
             meta: self.meta.to_borrowed(),
             orientation: self.orientation,
@@ -2092,22 +2120,22 @@ impl<'a> PixelViewMut<'a> {
         start_y: u32,
         row_count: u32,
     ) -> Result<PixelViewMut<'_>, At<BufferError>> {
-        self.crop_mut(PixelRect::new(0, start_y, self.width, row_count))
+        self.crop_mut(PixelRect::new(0, start_y, self.width.get(), row_count))
     }
 
     /// Consume this mutable view and narrow it to a rectangular crop retaining `'a`.
     pub fn into_crop(self, rect: PixelRect) -> Result<PixelViewMut<'a>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w), Some(h)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height)) else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -2117,8 +2145,8 @@ impl<'a> PixelViewMut<'a> {
             + (rect.x as usize + rect.width as usize) * bpp;
         Ok(PixelViewMut {
             data: &mut self.data[start..end],
-            width: rect.width,
-            height: rect.height,
+            width: w,
+            height: h,
             stride_bytes: self.stride_bytes,
             meta: self.meta,
             orientation: self.orientation,
@@ -2131,7 +2159,7 @@ impl<'a> PixelViewMut<'a> {
         start_y: u32,
         row_count: u32,
     ) -> Result<PixelViewMut<'a>, At<BufferError>> {
-        let width = self.width;
+        let width = self.width.get();
         self.into_crop(PixelRect::new(0, start_y, width, row_count))
     }
 }
@@ -2213,8 +2241,8 @@ pub struct PixelBufParts {
 pub struct PixelBuf {
     storage: PixelStorage,
     offset: usize,
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
     stride: usize,
     spec: PixelFormat,
     facts: SampleFacts,
@@ -2237,15 +2265,16 @@ impl Clone for PixelBuf {
         // if the cloned byte Vec lands misaligned, re-pack into natively aligned sample storage.
         let (storage, offset, stride) = if align > 1
             && ((cloned_storage.as_bytes().as_ptr() as usize + self.offset) % align != 0
-                || (self.height > 1 && self.stride % align != 0))
+                || self.stride % align != 0)
         {
+            let h = self.height.get();
             let rb = self.row_bytes();
-            let total = rb * (self.height as usize);
+            let total = rb * (h as usize);
             let view = self.as_view();
             let native = PixelStorage::from_rows(
                 self.spec.layout.sample,
                 total,
-                (0..self.height).map(|y| view.row(y)),
+                (0..h).map(|y| view.row(y)),
             )
             .expect("cloning PixelBuf into native-aligned storage failed");
             (native, 0, rb)
@@ -2274,17 +2303,18 @@ impl PixelBuf {
         let cloned_storage = self.storage.try_clone().map_err(|e| err_at(e.into()))?;
         let (storage, offset, stride) = if align > 1
             && ((cloned_storage.as_bytes().as_ptr() as usize + self.offset) % align != 0
-                || (self.height > 1 && self.stride % align != 0))
+                || self.stride % align != 0)
         {
+            let h = self.height.get();
             let rb = self.row_bytes();
             let total = rb
-                .checked_mul(self.height as usize)
+                .checked_mul(h as usize)
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             let view = self.as_view();
             let native = PixelStorage::from_rows(
                 self.spec.layout.sample,
                 total,
-                (0..self.height).map(|y| view.row(y)),
+                (0..h).map(|y| view.row(y)),
             )
             .map_err(|e| err_at(e.into()))?;
             (native, 0, rb)
@@ -2362,9 +2392,10 @@ impl PixelBuf {
         let spec = format.into();
         spec.validate()
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-        if width == 0 || height == 0 {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         let stride = spec
             .layout
             .aligned_stride(width, align)
@@ -2400,8 +2431,8 @@ impl PixelBuf {
         Ok(Self {
             storage,
             offset: 0,
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             stride,
             spec,
             facts,
@@ -2441,9 +2472,10 @@ impl PixelBuf {
         let spec = format.into();
         spec.validate()
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-        if width == 0 || height == 0 {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         if spec.color.alpha() == AlphaMode::Opaque && spec.layout.order.has_alpha_slot() {
             return Err(err_at(BufferError::UnverifiedOpaqueAlpha));
         }
@@ -2471,8 +2503,8 @@ impl PixelBuf {
         Ok(Self {
             storage,
             offset: 0,
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             stride,
             spec,
             facts,
@@ -2526,9 +2558,10 @@ impl PixelBuf {
         if let Err(e) = spec.validate() {
             return Err((whereat::at!(BufferError::InvalidFormat(*e.error())), bytes));
         }
-        if width == 0 || height == 0 {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
             return Err((err_at(BufferError::InvalidDimensions), bytes));
-        }
+        };
         let bpp = spec.layout.bytes_per_pixel();
         let Some(row_bytes) = (width as usize).checked_mul(bpp) else {
             return Err((err_at(BufferError::InvalidDimensions), bytes));
@@ -2554,8 +2587,8 @@ impl PixelBuf {
         Ok(Self {
             storage,
             offset: 0,
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             stride: row_bytes,
             spec,
             facts: SampleFacts::NONE,
@@ -2613,9 +2646,10 @@ impl PixelBuf {
         if let Err(e) = spec.validate() {
             return Err((whereat::at!(BufferError::InvalidFormat(*e.error())), pixels));
         }
-        if width == 0 || height == 0 {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
             return Err((err_at(BufferError::InvalidDimensions), pixels));
-        }
+        };
         let bpp = spec.layout.bytes_per_pixel();
         let Some(row_bytes) = (width as usize).checked_mul(bpp) else {
             return Err((err_at(BufferError::InvalidDimensions), pixels));
@@ -2646,8 +2680,8 @@ impl PixelBuf {
         Ok(Self {
             storage,
             offset: 0,
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             stride: row_bytes,
             spec,
             facts: SampleFacts::NONE,
@@ -2701,9 +2735,10 @@ impl PixelBuf {
         let spec = format.into();
         spec.validate()
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-        if width == 0 || height == 0 {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         let bpp = spec.layout.bytes_per_pixel();
         let row_bytes = (width as usize)
             .checked_mul(bpp)
@@ -2727,8 +2762,8 @@ impl PixelBuf {
         Ok(Self {
             storage,
             offset: 0,
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             stride: row_bytes,
             spec,
             facts: SampleFacts::NONE,
@@ -2757,7 +2792,7 @@ impl PixelBuf {
         let slice = bytes
             .get(byte_offset..)
             .ok_or_else(|| err_at(BufferError::InsufficientData))?;
-        validate_geometry(
+        let (w, h, _rb, _req) = validate_geometry(
             slice.len(),
             slice.as_ptr(),
             width,
@@ -2768,8 +2803,8 @@ impl PixelBuf {
         Ok(Self {
             storage,
             offset: byte_offset,
-            width,
-            height,
+            width: w,
+            height: h,
             stride: stride_bytes,
             spec,
             facts: SampleFacts::NONE,
@@ -2798,7 +2833,7 @@ impl PixelBuf {
         let Some(slice) = bytes.get(parts.byte_offset..) else {
             return Err((err_at(BufferError::InsufficientData), parts));
         };
-        if let Err(e) = validate_geometry(
+        let (w, h, _rb, _req) = match validate_geometry(
             slice.len(),
             slice.as_ptr(),
             parts.width,
@@ -2806,13 +2841,14 @@ impl PixelBuf {
             parts.stride_bytes,
             &parts.format,
         ) {
-            return Err((e, parts));
-        }
+            Ok(dims) => dims,
+            Err(e) => return Err((e, parts)),
+        };
         Ok(Self {
             storage: parts.storage,
             offset: parts.byte_offset,
-            width: parts.width,
-            height: parts.height,
+            width: w,
+            height: h,
             stride: parts.stride_bytes,
             spec: parts.format,
             facts: parts.facts,
@@ -2870,14 +2906,15 @@ impl PixelBuf {
                 ),
             }
         };
-        if let Err(e) = check {
-            return Err((e, storage));
-        }
+        let (w, h, _rb, _req) = match check {
+            Ok(dims) => dims,
+            Err(e) => return Err((e, storage)),
+        };
         Ok(Self {
             storage: PixelStorage::from_external(storage),
             offset: byte_offset,
-            width,
-            height,
+            width: w,
+            height: h,
             stride: stride_bytes,
             spec,
             facts: SampleFacts::NONE,
@@ -2931,14 +2968,15 @@ impl PixelBuf {
                 ),
             }
         };
-        if let Err(e) = check {
-            return Err((e, storage));
-        }
+        let (w, h, _rb, _req) = match check {
+            Ok(dims) => dims,
+            Err(e) => return Err((e, storage)),
+        };
         Ok(Self {
             storage: PixelStorage::from_external_mut(storage),
             offset: byte_offset,
-            width,
-            height,
+            width: w,
+            height: h,
             stride: stride_bytes,
             spec,
             facts: SampleFacts::NONE,
@@ -3015,8 +3053,9 @@ impl PixelBuf {
         }
         let align = self.spec.layout.min_alignment();
         let rb = self.row_bytes();
-        let req = required_bytes(self.height, self.stride, rb).map_err(err_at)?;
-        if self.offset == 0 && (self.height <= 1 || self.stride % align == 0) {
+        let h = self.height.get();
+        let req = required_bytes(h, self.stride, rb).map_err(err_at)?;
+        if self.offset == 0 && self.stride % align == 0 {
             let mut aligned = AlignedSamples::zeroed_bytes(req).map_err(|e| err_at(e.into()))?;
             aligned
                 .as_bytes_mut()
@@ -3024,16 +3063,12 @@ impl PixelBuf {
             self.storage = PixelStorage::Aligned64(aligned);
         } else {
             let total = rb
-                .checked_mul(self.height as usize)
+                .checked_mul(h as usize)
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             let native = {
                 let view = self.as_view();
-                PixelStorage::from_rows(
-                    self.spec.layout.sample,
-                    total,
-                    (0..self.height).map(|y| view.row(y)),
-                )
-                .map_err(|e| err_at(e.into()))?
+                PixelStorage::from_rows(self.spec.layout.sample, total, (0..h).map(|y| view.row(y)))
+                    .map_err(|e| err_at(e.into()))?
             };
             self.storage = native;
             self.offset = 0;
@@ -3046,14 +3081,14 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Stride in bytes.
@@ -3067,7 +3102,7 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub const fn row_bytes(&self) -> usize {
-        (self.width as usize) * self.spec.layout.bytes_per_pixel()
+        (self.width.get() as usize) * self.spec.layout.bytes_per_pixel()
     }
 
     /// Leading byte offset inside backing storage.
@@ -3106,8 +3141,8 @@ impl PixelBuf {
         validate_geometry(
             bytes.len(),
             bytes.as_ptr(),
-            self.width,
-            self.height,
+            self.width.get(),
+            self.height.get(),
             self.stride,
             &spec,
         )?;
@@ -3164,8 +3199,8 @@ impl PixelBuf {
         validate_geometry(
             bytes.len(),
             bytes.as_ptr(),
-            self.width,
-            self.height,
+            self.width.get(),
+            self.height.get(),
             self.stride,
             &spec,
         )?;
@@ -3195,8 +3230,8 @@ impl PixelBuf {
         let bytes = &self.storage.as_bytes()[self.offset..];
         if !check_alpha_all_max(
             bytes,
-            self.width,
-            self.height,
+            self.width.get(),
+            self.height.get(),
             self.stride,
             self.spec.layout,
         ) {
@@ -3222,8 +3257,8 @@ impl PixelBuf {
         self.make_mut()?;
         let layout = self.spec.layout;
         let off = self.offset;
-        let w = self.width;
-        let h = self.height;
+        let w = self.width.get();
+        let h = self.height.get();
         let stride = self.stride;
         fill_alpha_max_unconditional(
             &mut self.storage.as_bytes_mut()[off..],
@@ -3320,7 +3355,8 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub const fn display_dimensions(&self) -> (u32, u32) {
-        self.orientation.output_dimensions(self.width, self.height)
+        self.orientation
+            .output_dimensions(self.width.get(), self.height.get())
     }
 
     /// Replace the pending EXIF display orientation on this buffer.
@@ -3354,11 +3390,8 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub fn row(&self, y: u32) -> &[u8] {
-        assert!(
-            y < self.height,
-            "row index {y} out of bounds ({})",
-            self.height
-        );
+        let h = self.height.get();
+        assert!(y < h, "row index {y} out of bounds ({h})");
         let start = self.offset + (y as usize) * self.stride;
         &self.storage.as_bytes()[start..start + self.row_bytes()]
     }
@@ -3367,7 +3400,7 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub fn is_contiguous(&self) -> bool {
-        self.height <= 1 || self.stride == self.row_bytes()
+        self.height.get() <= 1 || self.stride == self.row_bytes()
     }
 
     /// Borrow contiguous packed pixel bytes across all rows, or `None` if padded.
@@ -3375,7 +3408,7 @@ impl PixelBuf {
     #[must_use]
     pub fn as_contiguous_bytes(&self) -> Option<&[u8]> {
         if self.is_contiguous() {
-            let total = self.row_bytes() * (self.height as usize);
+            let total = self.row_bytes() * (self.height.get() as usize);
             Some(&self.storage.as_bytes()[self.offset..self.offset + total])
         } else {
             None
@@ -3426,7 +3459,7 @@ impl PixelBuf {
     /// Safe raw-POD byte reinterpretation of row `y` (`bytemuck::try_cast_slice`), checking only
     /// bounds, alignment, and byte divisibility without semantic layout validation.
     pub fn row_transmute<P: bytemuck::Pod>(&self, y: u32) -> Result<&[P], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         let bytes = self.row(y);
@@ -3547,7 +3580,7 @@ impl PixelBuf {
         &mut self,
         y: u32,
     ) -> Result<&mut [P], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         let rb = self.row_bytes();
@@ -3621,7 +3654,7 @@ impl PixelBuf {
         if !self.is_contiguous() {
             return Err(err_at(BufferError::StrideNotPixelAligned));
         }
-        let total = self.row_bytes() * (self.height as usize);
+        let total = self.row_bytes() * (self.height.get() as usize);
         let sz = core::mem::size_of::<P>();
         if sz == 0 || total % sz != 0 {
             return Err(cast_slice_err::<P>(
@@ -3682,11 +3715,8 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        assert!(
-            y < self.height,
-            "row index {y} out of bounds ({})",
-            self.height
-        );
+        let h = self.height.get();
+        assert!(y < h, "row index {y} out of bounds ({h})");
         self.make_mut()
             .expect("copy-on-write promotion of external PixelBuf failed");
         self.facts = SampleFacts::NONE;
@@ -3700,8 +3730,8 @@ impl PixelBuf {
     #[must_use]
     pub fn as_view(&self) -> PixelView<'_> {
         let bytes = self.storage.as_bytes();
-        let end =
-            self.offset + required_bytes(self.height, self.stride, self.row_bytes()).unwrap_or(0);
+        let end = self.offset
+            + required_bytes(self.height.get(), self.stride, self.row_bytes()).unwrap_or(0);
         PixelView {
             data: &bytes[self.offset..end],
             width: self.width,
@@ -3729,7 +3759,7 @@ impl PixelBuf {
         self.make_mut()?;
         self.facts = SampleFacts::NONE;
         let rb = self.row_bytes();
-        let end = self.offset + required_bytes(self.height, self.stride, rb).unwrap_or(0);
+        let end = self.offset + required_bytes(self.height.get(), self.stride, rb).unwrap_or(0);
         let bytes = self.storage.as_bytes_mut();
         Ok(PixelViewMut {
             data: &mut bytes[self.offset..end],
@@ -3772,7 +3802,7 @@ impl PixelBuf {
         }
         if start_y
             .checked_add(row_count)
-            .is_none_or(|e| e > self.height)
+            .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -3796,11 +3826,11 @@ impl PixelBuf {
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -3816,25 +3846,25 @@ impl PixelBuf {
     /// tightly packed rows if desired.
     #[inline]
     pub fn into_crop(mut self, rect: PixelRect) -> Result<Self, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w), Some(h)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height)) else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
         let bpp = self.spec.layout.bytes_per_pixel();
         let delta = (rect.y as usize) * self.stride + (rect.x as usize) * bpp;
         self.offset += delta;
-        self.width = rect.width;
-        self.height = rect.height;
+        self.width = w;
+        self.height = h;
         Ok(self)
     }
 
@@ -3858,7 +3888,7 @@ impl PixelBuf {
         self.make_mut()?;
         let old_facts = core::mem::replace(&mut self.facts, SampleFacts::NONE);
         let rb = self.row_bytes();
-        let end = self.offset + required_bytes(self.height, self.stride, rb).unwrap_or(0);
+        let end = self.offset + required_bytes(self.height.get(), self.stride, rb).unwrap_or(0);
         let view = PixelViewMut {
             data: &mut self.storage.as_bytes_mut()[self.offset..end],
             width: self.width,
@@ -3891,8 +3921,8 @@ impl PixelBuf {
         let old_facts = core::mem::replace(&mut self.facts, SampleFacts::NONE);
         let active = &mut self.storage.as_bytes_mut()[self.offset..];
         let input = InPlaceTransformInput {
-            width: self.width,
-            height: self.height,
+            width: self.width.get(),
+            height: self.height.get(),
             stride_bytes: self.stride,
             format: &self.spec,
             origin: origin_ref(&self.origin),
@@ -3911,28 +3941,15 @@ impl PixelBuf {
             origin: new_origin,
             facts: new_facts,
         } = output;
-        new_spec
-            .validate()
-            .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-        let new_bpp = new_spec.layout.bytes_per_pixel();
-        let new_rb = (self.width as usize)
-            .checked_mul(new_bpp)
-            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        if new_stride < new_rb {
-            return Err(err_at(BufferError::StrideTooSmall));
-        }
-        let align = new_spec.layout.min_alignment();
-        let ptr_addr = (self.storage.as_bytes().as_ptr() as usize)
-            .checked_add(self.offset)
-            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        if align > 1 && (ptr_addr % align != 0 || (self.height > 1 && new_stride % align != 0)) {
-            return Err(err_at(BufferError::AlignmentViolation));
-        }
-        let need = required_bytes(self.height, new_stride, new_rb).map_err(err_at)?;
-        let avail = self.storage.as_bytes().len().saturating_sub(self.offset);
-        if avail < need {
-            return Err(err_at(BufferError::InsufficientData));
-        }
+        let active_slice = &self.storage.as_bytes()[self.offset..];
+        validate_geometry(
+            active_slice.len(),
+            active_slice.as_ptr(),
+            self.width.get(),
+            self.height.get(),
+            new_stride,
+            &new_spec,
+        )?;
         self.stride = new_stride;
         self.spec = new_spec;
         self.origin = box_origin(new_origin);
@@ -3953,20 +3970,20 @@ impl PixelBuf {
     #[doc(alias = "into_tight_buf")]
     pub fn into_tight_rows(mut self) -> Result<Self, At<BufferError>> {
         let rb = self.row_bytes();
+        let h = self.height.get() as usize;
         let align = self.spec.layout.min_alignment();
         let ptr_rem = (self.storage.as_bytes().as_ptr() as usize) % align;
         let target_offset = if ptr_rem == 0 { 0 } else { align - ptr_rem };
-        if self.offset == target_offset && (self.height <= 1 || self.stride == rb) {
+        if self.offset == target_offset && (h <= 1 || self.stride == rb) {
             self.stride = rb;
-            self.storage
-                .truncate_bytes(target_offset + rb * self.height as usize);
+            self.storage.truncate_bytes(target_offset + rb * h);
             return Ok(self);
         }
         self.make_mut()?;
         let ptr_rem = (self.storage.as_bytes().as_ptr() as usize) % align;
         let target_offset = if ptr_rem == 0 { 0 } else { align - ptr_rem };
         let bytes = self.storage.as_bytes_mut();
-        for y in 0..self.height as usize {
+        for y in 0..h {
             let src = self.offset + y * self.stride;
             let dst = target_offset + y * rb;
             if src != dst {
@@ -3975,8 +3992,7 @@ impl PixelBuf {
         }
         self.offset = target_offset;
         self.stride = rb;
-        self.storage
-            .truncate_bytes(target_offset + rb * self.height as usize);
+        self.storage.truncate_bytes(target_offset + rb * h);
         Ok(self)
     }
 
@@ -4017,11 +4033,11 @@ impl PixelBuf {
                     .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
                 self.make_mut()?;
                 let bpp = new_layout.bytes_per_pixel();
-                let rb = (self.width as usize) * bpp;
+                let rb = (self.width.get() as usize) * bpp;
                 let off = self.offset;
                 let stride = self.stride;
                 let bytes = self.storage.as_bytes_mut();
-                for y in 0..self.height as usize {
+                for y in 0..self.height.get() as usize {
                     let row = &mut bytes[off + y * stride..off + y * stride + rb];
                     if sz == 1 {
                         for px in row.chunks_exact_mut(bpp) {
@@ -4088,12 +4104,12 @@ impl PixelBuf {
                 );
                 let src_bpp = 4 * sz;
                 let dst_bpp = 3 * sz;
-                let w = self.width as usize;
+                let w = self.width.get() as usize;
                 let off = self.offset;
                 let stride = self.stride;
                 let bytes = self.storage.as_bytes_mut();
                 let mut tmp = [0u8; 24];
-                for y in 0..self.height as usize {
+                for y in 0..self.height.get() as usize {
                     let row_start = off + y * stride;
                     let row = &mut bytes[row_start..row_start + w * src_bpp];
                     for i in 0..w {
@@ -4125,9 +4141,10 @@ impl PixelBuf {
     /// `size_of::<P>()`. Returns `Err(self)` untouched otherwise.
     #[allow(clippy::result_large_err)]
     pub fn into_vec_zero_copy<P: bytemuck::Pod>(mut self) -> Result<Vec<P>, Self> {
-        let total = self.row_bytes() * (self.height as usize);
+        let h = self.height.get();
+        let total = self.row_bytes() * (h as usize);
         if self.offset != 0
-            || (self.height > 1 && self.stride != self.row_bytes())
+            || (h > 1 && self.stride != self.row_bytes())
             || !self.storage.can_cast_into_vec::<P>(total)
         {
             return Err(self);
@@ -4155,7 +4172,7 @@ impl PixelBuf {
         let elem = core::mem::size_of::<P>();
         let rb = self.row_bytes();
         let total = rb
-            .checked_mul(self.height as usize)
+            .checked_mul(self.height.get() as usize)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         if elem == 0 || total % elem != 0 {
             return Err(err_at(BufferError::IncompatibleLayout));
@@ -4208,8 +4225,8 @@ impl PixelBuf {
         PixelBufParts {
             storage: self.storage,
             byte_offset: self.offset,
-            width: self.width,
-            height: self.height,
+            width: self.width.get(),
+            height: self.height.get(),
             stride_bytes: self.stride,
             format: self.spec,
             facts: self.facts,
@@ -4325,25 +4342,57 @@ pub struct BandRowLocation {
 }
 
 /// Compact backing storage + geometry + per-band [`SampleFacts`] for one horizontal band
-/// inside [`BandedBuf`] (~64 B vs ~168 B for a full [`PixelBuf`], zero per-band `Arc` clones).
-#[derive(Clone, Debug)]
+/// inside [`BandedBuf`] (~64 B vs ~136 B for a full [`PixelBuf`], zero per-band `Arc` clones).
+#[derive(Debug)]
 struct BandChunk {
     storage: PixelStorage,
     offset: usize,
-    height: u32,
+    height: NonZeroU32,
     stride: usize,
     facts: SampleFacts,
 }
 
 impl BandChunk {
+    /// Fallibly clone this band while guaranteeing sample alignment even under odd-byte allocators.
+    fn try_clone(&self, layout: SampleLayout, row_bytes: usize) -> Result<Self, At<BufferError>> {
+        let align = layout.min_alignment();
+        let cloned_storage = self.storage.try_clone().map_err(|e| err_at(e.into()))?;
+        let (storage, offset, stride) = if align > 1
+            && ((cloned_storage.as_bytes().as_ptr() as usize + self.offset) % align != 0
+                || self.stride % align != 0)
+        {
+            let h = self.height.get();
+            let total = row_bytes
+                .checked_mul(h as usize)
+                .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
+            let native = PixelStorage::from_rows(
+                layout.sample,
+                total,
+                (0..h).map(|y| self.row(y, row_bytes)),
+            )
+            .map_err(|e| err_at(e.into()))?;
+            (native, 0, row_bytes)
+        } else {
+            (cloned_storage, self.offset, self.stride)
+        };
+        Ok(Self {
+            storage,
+            offset,
+            height: self.height,
+            stride,
+            facts: self.facts,
+        })
+    }
+
     #[inline]
     fn make_mut(&mut self, layout: SampleLayout, row_bytes: usize) -> Result<(), At<BufferError>> {
         if !matches!(self.storage, PixelStorage::External(_)) {
             return Ok(());
         }
         let align = layout.min_alignment();
-        let req = required_bytes(self.height, self.stride, row_bytes).map_err(err_at)?;
-        if self.offset == 0 && (self.height <= 1 || self.stride % align == 0) {
+        let h = self.height.get();
+        let req = required_bytes(h, self.stride, row_bytes).map_err(err_at)?;
+        if self.offset == 0 && self.stride % align == 0 {
             let mut aligned = AlignedSamples::zeroed_bytes(req).map_err(|e| err_at(e.into()))?;
             aligned
                 .as_bytes_mut()
@@ -4351,7 +4400,7 @@ impl BandChunk {
             self.storage = PixelStorage::Aligned64(aligned);
         } else {
             let total = row_bytes
-                .checked_mul(self.height as usize)
+                .checked_mul(h as usize)
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             let bytes = self.storage.as_bytes();
             let offset = self.offset;
@@ -4359,7 +4408,7 @@ impl BandChunk {
             let native = PixelStorage::from_rows(
                 layout.sample,
                 total,
-                (0..self.height).map(|y| {
+                (0..h).map(|y| {
                     let s = offset + (y as usize) * stride;
                     &bytes[s..s + row_bytes]
                 }),
@@ -4374,7 +4423,7 @@ impl BandChunk {
 
     #[inline]
     fn row(&self, local_y: u32, row_bytes: usize) -> &[u8] {
-        debug_assert!(local_y < self.height);
+        debug_assert!(local_y < self.height.get());
         let start = self.offset + (local_y as usize) * self.stride;
         &self.storage.as_bytes()[start..start + row_bytes]
     }
@@ -4498,11 +4547,11 @@ impl<'a> BandMut<'a> {
 /// [`Orientation`] across all bands (zero per-band `Arc` clones or duplicated format headers)
 /// while tracking independent per-band [`SampleFacts`] for localized mutation and parallel
 /// band processing. Implements both [`PixelSource`] and [`PixelSink`].
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BandedBuf {
-    width: u32,
-    height: u32,
-    band_rows: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
+    band_rows: NonZeroU32,
     bands: Vec<BandChunk>,
     spec: PixelFormat,
     facts: SampleFacts,
@@ -4511,7 +4560,45 @@ pub struct BandedBuf {
     orientation: Orientation,
 }
 
+impl Clone for BandedBuf {
+    /// Clone this banded buffer, preserving alignment, per-band facts, metadata, origin, and
+    /// orientation even under odd-byte allocators.
+    ///
+    /// # Panics
+    ///
+    /// Panics on allocation failure; use [`BandedBuf::try_clone`] for fallible cloning.
+    fn clone(&self) -> Self {
+        self.try_clone()
+            .expect("cloning BandedBuf into native-aligned storage failed")
+    }
+}
+
 impl BandedBuf {
+    /// Fallibly clone this banded buffer, preserving sample alignment, per-band [`SampleFacts`],
+    /// metadata, origin, and orientation even under odd-byte allocators.
+    pub fn try_clone(&self) -> Result<Self, At<BufferError>> {
+        let rb = self.row_bytes();
+        let layout = self.spec.layout;
+        let mut bands = Vec::new();
+        bands
+            .try_reserve_exact(self.bands.len())
+            .map_err(|_| err_at(BufferError::AllocationFailed))?;
+        for band in &self.bands {
+            bands.push(band.try_clone(layout, rb)?);
+        }
+        Ok(Self {
+            width: self.width,
+            height: self.height,
+            band_rows: self.band_rows,
+            bands,
+            spec: self.spec.clone(),
+            facts: self.facts,
+            hdr: self.hdr.clone(),
+            origin: self.origin.clone(),
+            orientation: self.orientation,
+        })
+    }
+
     /// Recompute cached whole-image [`SampleFacts`] from per-band facts via
     /// [`SampleFacts::union_disjoint_regions`].
     #[inline]
@@ -4530,7 +4617,7 @@ impl BandedBuf {
 
     #[inline]
     fn row_bytes(&self) -> usize {
-        (self.width as usize) * self.spec.layout.bytes_per_pixel()
+        (self.width.get() as usize) * self.spec.layout.bytes_per_pixel()
     }
 
     /// Fallibly allocate a black-filled banded image partitioned according to `sizing`
@@ -4558,9 +4645,10 @@ impl BandedBuf {
         let spec = format.into();
         spec.validate()
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-        if width == 0 || height == 0 {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         let stride = spec
             .layout
             .aligned_stride(width, align)
@@ -4569,6 +4657,8 @@ impl BandedBuf {
             .checked_mul(spec.layout.bytes_per_pixel())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let rows_per_band = sizing.resolve_rows(stride, height)?;
+        let band_rows_nz =
+            NonZeroU32::new(rows_per_band).ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let band_count = height.div_ceil(rows_per_band) as usize;
         let mut bands = Vec::new();
         bands
@@ -4578,6 +4668,7 @@ impl BandedBuf {
         let mut y = 0u32;
         while y < height {
             let h = (height - y).min(rows_per_band);
+            let h_nz = NonZeroU32::new(h).expect("band height > 0");
             let total = match align {
                 RowAlign::Cache64 | RowAlign::PixelCache64 => stride
                     .checked_mul(h as usize)
@@ -4597,16 +4688,16 @@ impl BandedBuf {
             bands.push(BandChunk {
                 storage,
                 offset: 0,
-                height: h,
+                height: h_nz,
                 stride,
                 facts,
             });
             y += h;
         }
         Ok(Self {
-            width,
-            height,
-            band_rows: rows_per_band,
+            width: width_nz,
+            height: height_nz,
+            band_rows: band_rows_nz,
             bands,
             spec,
             facts,
@@ -4624,6 +4715,8 @@ impl BandedBuf {
         let row_bytes = buf.row_bytes();
         let rows_per_band = sizing.resolve_rows(row_bytes, height)?;
         if height <= rows_per_band {
+            let width_nz = NonZeroU32::new(width).expect("PixelBuf width > 0");
+            let height_nz = NonZeroU32::new(height).expect("PixelBuf height > 0");
             let mut bands = Vec::new();
             bands
                 .try_reserve_exact(1)
@@ -4631,14 +4724,14 @@ impl BandedBuf {
             bands.push(BandChunk {
                 storage: buf.storage,
                 offset: buf.offset,
-                height,
+                height: height_nz,
                 stride: buf.stride,
                 facts: buf.facts,
             });
             return Ok(Self {
-                width,
-                height,
-                band_rows: height,
+                width: width_nz,
+                height: height_nz,
+                band_rows: height_nz,
                 bands,
                 spec: buf.spec,
                 facts: buf.facts,
@@ -4655,8 +4748,12 @@ impl BandedBuf {
     pub fn from_view(view: &PixelView<'_>, sizing: BandSizing) -> Result<Self, At<BufferError>> {
         let width = view.width();
         let height = view.height();
+        let width_nz = NonZeroU32::new(width).expect("PixelView width > 0");
+        let height_nz = NonZeroU32::new(height).expect("PixelView height > 0");
         let row_bytes = view.row_bytes();
         let rows_per_band = sizing.resolve_rows(row_bytes, height)?;
+        let band_rows_nz =
+            NonZeroU32::new(rows_per_band).ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let band_count = height.div_ceil(rows_per_band) as usize;
         let sample = view.format().layout.sample;
         let facts = view.facts();
@@ -4667,6 +4764,7 @@ impl BandedBuf {
         let mut y = 0u32;
         while y < height {
             let h = (height - y).min(rows_per_band);
+            let h_nz = NonZeroU32::new(h).expect("band height > 0");
             let total = row_bytes
                 .checked_mul(h as usize)
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
@@ -4675,7 +4773,7 @@ impl BandedBuf {
             bands.push(BandChunk {
                 storage,
                 offset: 0,
-                height: h,
+                height: h_nz,
                 stride: row_bytes,
                 facts,
             });
@@ -4683,9 +4781,9 @@ impl BandedBuf {
         }
         let origin = view.origin().cloned().and_then(box_origin);
         Ok(Self {
-            width,
-            height,
-            band_rows: rows_per_band,
+            width: width_nz,
+            height: height_nz,
+            band_rows: band_rows_nz,
             bands,
             spec: view.format().clone(),
             facts,
@@ -4716,18 +4814,17 @@ impl BandedBuf {
                 orientation: self.orientation,
             });
         }
-        let rb = (self.width as usize)
+        let w = self.width.get();
+        let h = self.height.get();
+        let rb = (w as usize)
             .checked_mul(self.spec.layout.bytes_per_pixel())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let total = rb
-            .checked_mul(self.height as usize)
+            .checked_mul(h as usize)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        let storage = PixelStorage::from_rows(
-            self.spec.layout.sample,
-            total,
-            (0..self.height).map(|y| self.row(y)),
-        )
-        .map_err(|e| err_at(e.into()))?;
+        let storage =
+            PixelStorage::from_rows(self.spec.layout.sample, total, (0..h).map(|y| self.row(y)))
+                .map_err(|e| err_at(e.into()))?;
         Ok(PixelBuf {
             storage,
             offset: 0,
@@ -4756,7 +4853,8 @@ impl BandedBuf {
     pub fn band_view(&self, index: usize) -> Option<PixelView<'_>> {
         let band = self.bands.get(index)?;
         let rb = self.row_bytes();
-        let end = band.offset + required_bytes(band.height, band.stride, rb).unwrap_or(0);
+        let bh = band.height.get();
+        let end = band.offset + required_bytes(bh, band.stride, rb).unwrap_or(0);
         Some(PixelView {
             data: &band.storage.as_bytes()[band.offset..end],
             width: self.width,
@@ -4784,7 +4882,7 @@ impl BandedBuf {
     #[inline]
     #[must_use]
     pub fn band_height(&self, index: usize) -> Option<u32> {
-        self.bands.get(index).map(|b| b.height)
+        self.bands.get(index).map(|b| b.height.get())
     }
 
     /// Row stride in bytes of band `index`, or `None` if out of bounds.
@@ -4805,12 +4903,13 @@ impl BandedBuf {
     #[inline]
     #[must_use]
     pub const fn locate_row(&self, y: u32) -> Option<BandRowLocation> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return None;
         }
+        let br = self.band_rows.get();
         Some(BandRowLocation {
-            band_index: (y / self.band_rows) as usize,
-            local_y: y % self.band_rows,
+            band_index: (y / br) as usize,
+            local_y: y % br,
         })
     }
 
@@ -4826,18 +4925,19 @@ impl BandedBuf {
         }
         let end_y = start_y
             .checked_add(row_count)
-            .filter(|&e| e <= self.height)
+            .filter(|&e| e <= self.height.get())
             .ok_or_else(|| err_at(BufferError::OutOfBounds))?;
-        let first_band = (start_y / self.band_rows) as usize;
-        let last_band = ((end_y - 1) / self.band_rows) as usize;
+        let br = self.band_rows.get();
+        let first_band = (start_y / br) as usize;
+        let last_band = ((end_y - 1) / br) as usize;
         let mut out = Vec::new();
         out.try_reserve_exact(last_band - first_band + 1)
             .map_err(|_| err_at(BufferError::AllocationFailed))?;
         let mut y = start_y;
         while y < end_y {
-            let b = (y / self.band_rows) as usize;
-            let ly = y % self.band_rows;
-            let band_h = self.bands[b].height;
+            let b = (y / br) as usize;
+            let ly = y % br;
+            let band_h = self.bands[b].height.get();
             let take = (end_y - y).min(band_h - ly);
             out.push(self.band_view(b).expect("valid band").sub_rows(ly, take)?);
             y += take;
@@ -4849,21 +4949,21 @@ impl BandedBuf {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Frame height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Nominal rows per band (final band may be shorter).
     #[inline]
     #[must_use]
     pub const fn rows_per_band(&self) -> u32 {
-        self.band_rows
+        self.band_rows.get()
     }
 
     /// Borrow band `index` mutably as a [`PixelViewMut`] without allowing structural
@@ -4903,7 +5003,8 @@ impl BandedBuf {
         band.make_mut(layout, rb)?;
         band.facts = SampleFacts::NONE;
         self.facts = SampleFacts::NONE;
-        let end = band.offset + required_bytes(band.height, band.stride, rb).unwrap_or(0);
+        let bh = band.height.get();
+        let end = band.offset + required_bytes(bh, band.stride, rb).unwrap_or(0);
         let bytes = band.storage.as_bytes_mut();
         Ok(PixelViewMut {
             data: &mut bytes[band.offset..end],
@@ -4937,7 +5038,8 @@ impl BandedBuf {
         band.make_mut(layout, rb)?;
         let old_band_facts = core::mem::replace(&mut band.facts, SampleFacts::NONE);
         self.facts = SampleFacts::NONE;
-        let end = band.offset + required_bytes(band.height, band.stride, rb).unwrap_or(0);
+        let bh = band.height.get();
+        let end = band.offset + required_bytes(bh, band.stride, rb).unwrap_or(0);
         let view = PixelViewMut {
             data: &mut band.storage.as_bytes_mut()[band.offset..end],
             width,
@@ -4981,13 +5083,13 @@ impl BandedBuf {
         let mut y = 0u32;
         for (index, band) in self.bands.iter_mut().enumerate() {
             let starting_facts = core::mem::replace(&mut band.facts, SampleFacts::NONE);
-            let end = band.offset + required_bytes(band.height, band.stride, rb).unwrap_or(0);
-            let band_h = band.height;
+            let band_h = band.height.get();
+            let end = band.offset + required_bytes(band_h, band.stride, rb).unwrap_or(0);
             let band_stride = band.stride;
             let view = PixelViewMut {
                 data: &mut band.storage.as_bytes_mut()[band.offset..end],
                 width,
-                height: band_h,
+                height: band.height,
                 stride_bytes: band_stride,
                 meta: FormatAndHdr::borrowed(spec_ref, hdr_ref),
                 orientation,
@@ -5095,7 +5197,8 @@ impl BandedBuf {
     #[inline]
     #[must_use]
     pub const fn display_dimensions(&self) -> (u32, u32) {
-        self.orientation.output_dimensions(self.width, self.height)
+        self.orientation
+            .output_dimensions(self.width.get(), self.height.get())
     }
 
     /// Replace pending EXIF display orientation in O(1).
@@ -5124,9 +5227,11 @@ impl BandedBuf {
     #[inline]
     #[must_use]
     pub fn row(&self, y: u32) -> &[u8] {
-        assert!(y < self.height, "row {y} out of bounds ({})", self.height);
-        let b = (y / self.band_rows) as usize;
-        let ly = y % self.band_rows;
+        let h = self.height.get();
+        assert!(y < h, "row {y} out of bounds ({h})");
+        let br = self.band_rows.get();
+        let b = (y / br) as usize;
+        let ly = y % br;
         self.bands[b].row(ly, self.row_bytes())
     }
 
@@ -5134,11 +5239,13 @@ impl BandedBuf {
     /// containing band and outer summary (untouched bands retain their proven facts).
     #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        assert!(y < self.height, "row {y} out of bounds ({})", self.height);
+        let h = self.height.get();
+        assert!(y < h, "row {y} out of bounds ({h})");
         let rb = self.row_bytes();
         let layout = self.spec.layout;
-        let b = (y / self.band_rows) as usize;
-        let ly = y % self.band_rows;
+        let br = self.band_rows.get();
+        let b = (y / br) as usize;
+        let ly = y % br;
         self.bands[b]
             .make_mut(layout, rb)
             .expect("copy-on-write promotion of external BandedBuf failed");
@@ -5156,16 +5263,61 @@ impl BandedBuf {
 // ---------------------------------------------------------------------------
 
 /// Owned single plane inside a [`PlanarBuf`] with validated geometry invariants.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlaneBuf {
     spec: PlaneFormat,
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
+    offset: usize,
     stride: usize,
     storage: PixelStorage,
 }
 
+impl Clone for PlaneBuf {
+    /// Clone this plane, preserving sample alignment even under odd-byte allocators.
+    ///
+    /// # Panics
+    ///
+    /// Panics on allocation failure when repacking misaligned backing storage; use
+    /// [`PlaneBuf::try_clone`] for fallible cloning.
+    fn clone(&self) -> Self {
+        self.try_clone()
+            .expect("cloning PlaneBuf into native-aligned storage failed")
+    }
+}
+
 impl PlaneBuf {
+    /// Fallibly clone this plane, preserving sample alignment even under odd-byte allocators.
+    pub fn try_clone(&self) -> Result<Self, At<BufferError>> {
+        let align = self.spec.sample.min_alignment();
+        let cloned_storage = self.storage.try_clone().map_err(|e| err_at(e.into()))?;
+        let (storage, offset, stride) = if align > 1
+            && ((cloned_storage.as_bytes().as_ptr() as usize + self.offset) % align != 0
+                || self.stride % align != 0)
+        {
+            let rb = self.row_bytes();
+            let h = self.height.get();
+            let total = rb
+                .checked_mul(h as usize)
+                .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
+            let view = self.as_view();
+            let native =
+                PixelStorage::from_rows(self.spec.sample, total, (0..h).map(|y| view.row(y)))
+                    .map_err(|e| err_at(e.into()))?;
+            (native, 0, rb)
+        } else {
+            (cloned_storage, self.offset, self.stride)
+        };
+        Ok(Self {
+            spec: self.spec,
+            width: self.width,
+            height: self.height,
+            offset,
+            stride,
+            storage,
+        })
+    }
+
     /// Construct a validated owned plane adopting caller-provided [`PixelStorage`] zero-copy.
     pub fn from_storage(
         storage: PixelStorage,
@@ -5174,29 +5326,38 @@ impl PlaneBuf {
         stride_bytes: usize,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
+        Self::from_storage_with_byte_offset(storage, 0, width, height, stride_bytes, format)
+    }
+
+    /// Construct a validated owned plane adopting caller-provided [`PixelStorage`] starting at
+    /// `byte_offset` bytes **zero-copy**.
+    pub fn from_storage_with_byte_offset(
+        storage: PixelStorage,
+        byte_offset: usize,
+        width: u32,
+        height: u32,
+        stride_bytes: usize,
+        format: PlaneFormat,
+    ) -> Result<Self, At<BufferError>> {
         format.validate().map_err(|e| err_at(e.into()))?;
-        if width == 0 || height == 0 {
-            return Err(err_at(BufferError::InvalidDimensions));
-        }
-        let row_bytes = (width as usize)
-            .checked_mul(format.bytes_per_element())
-            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        if stride_bytes < row_bytes {
-            return Err(err_at(BufferError::StrideTooSmall));
-        }
-        let align = format.sample.min_alignment();
-        let bytes = storage.as_bytes();
-        if (bytes.as_ptr() as usize) % align != 0 || (height > 1 && stride_bytes % align != 0) {
-            return Err(err_at(BufferError::AlignmentViolation));
-        }
-        let req = required_bytes(height, stride_bytes, row_bytes).map_err(err_at)?;
-        if bytes.len() < req {
-            return Err(err_at(BufferError::InsufficientData));
-        }
-        Ok(Self {
-            spec: format,
+        let slice = storage
+            .as_bytes()
+            .get(byte_offset..)
+            .ok_or_else(|| err_at(BufferError::InsufficientData))?;
+        let (w, h, _rb, _req) = validate_strided_geometry(
+            slice.len(),
+            slice.as_ptr(),
             width,
             height,
+            stride_bytes,
+            format.bytes_per_element(),
+            format.sample.min_alignment(),
+        )?;
+        Ok(Self {
+            spec: format,
+            width: w,
+            height: h,
+            offset: byte_offset,
             stride: stride_bytes,
             storage,
         })
@@ -5212,35 +5373,46 @@ impl PlaneBuf {
         stride_bytes: usize,
         format: PlaneFormat,
     ) -> Result<Self, (At<BufferError>, S)> {
-        let check = (|| -> Result<(), At<BufferError>> {
+        Self::from_external_with_byte_offset(storage, 0, width, height, stride_bytes, format)
+    }
+
+    /// Construct a validated owned plane adopting an immutable external owner starting at
+    /// `byte_offset` bytes **zero-copy**. Returns `Err((err, storage))` untouched on failure.
+    #[allow(clippy::result_large_err)]
+    pub fn from_external_with_byte_offset<S: ByteStorage + Send + Sync + 'static>(
+        storage: S,
+        byte_offset: usize,
+        width: u32,
+        height: u32,
+        stride_bytes: usize,
+        format: PlaneFormat,
+    ) -> Result<Self, (At<BufferError>, S)> {
+        let check = (|| -> Result<(NonZeroU32, NonZeroU32), At<BufferError>> {
             format.validate().map_err(|e| err_at(e.into()))?;
-            if width == 0 || height == 0 {
-                return Err(err_at(BufferError::InvalidDimensions));
-            }
-            let row_bytes = (width as usize)
-                .checked_mul(format.bytes_per_element())
-                .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-            if stride_bytes < row_bytes {
-                return Err(err_at(BufferError::StrideTooSmall));
-            }
-            let align = format.sample.min_alignment();
-            let bytes = storage.as_bytes();
-            if (bytes.as_ptr() as usize) % align != 0 || (height > 1 && stride_bytes % align != 0) {
-                return Err(err_at(BufferError::AlignmentViolation));
-            }
-            let req = required_bytes(height, stride_bytes, row_bytes).map_err(err_at)?;
-            if bytes.len() < req {
-                return Err(err_at(BufferError::InsufficientData));
-            }
-            Ok(())
+            let slice = storage
+                .as_bytes()
+                .get(byte_offset..)
+                .ok_or_else(|| err_at(BufferError::InsufficientData))?;
+            let (w, h, _rb, _req) = validate_strided_geometry(
+                slice.len(),
+                slice.as_ptr(),
+                width,
+                height,
+                stride_bytes,
+                format.bytes_per_element(),
+                format.sample.min_alignment(),
+            )?;
+            Ok((w, h))
         })();
-        if let Err(e) = check {
-            return Err((e, storage));
-        }
+        let (w, h) = match check {
+            Ok(dims) => dims,
+            Err(e) => return Err((e, storage)),
+        };
         Ok(Self {
             spec: format,
-            width,
-            height,
+            width: w,
+            height: h,
+            offset: byte_offset,
             stride: stride_bytes,
             storage: PixelStorage::from_external(storage),
         })
@@ -5256,38 +5428,56 @@ impl PlaneBuf {
         stride_bytes: usize,
         format: PlaneFormat,
     ) -> Result<Self, (At<BufferError>, S)> {
-        let check = (|| -> Result<(), At<BufferError>> {
+        Self::from_external_mut_with_byte_offset(storage, 0, width, height, stride_bytes, format)
+    }
+
+    /// Construct a validated owned plane adopting a mutable external owner starting at
+    /// `byte_offset` bytes **zero-copy**. Returns `Err((err, storage))` untouched on failure.
+    #[allow(clippy::result_large_err)]
+    pub fn from_external_mut_with_byte_offset<S: ByteStorageMut + Send + Sync + 'static>(
+        storage: S,
+        byte_offset: usize,
+        width: u32,
+        height: u32,
+        stride_bytes: usize,
+        format: PlaneFormat,
+    ) -> Result<Self, (At<BufferError>, S)> {
+        let check = (|| -> Result<(NonZeroU32, NonZeroU32), At<BufferError>> {
             format.validate().map_err(|e| err_at(e.into()))?;
-            if width == 0 || height == 0 {
-                return Err(err_at(BufferError::InvalidDimensions));
-            }
-            let row_bytes = (width as usize)
-                .checked_mul(format.bytes_per_element())
-                .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-            if stride_bytes < row_bytes {
-                return Err(err_at(BufferError::StrideTooSmall));
-            }
-            let align = format.sample.min_alignment();
-            let bytes = storage.as_bytes();
-            if (bytes.as_ptr() as usize) % align != 0 || (height > 1 && stride_bytes % align != 0) {
-                return Err(err_at(BufferError::AlignmentViolation));
-            }
-            let req = required_bytes(height, stride_bytes, row_bytes).map_err(err_at)?;
-            if bytes.len() < req {
-                return Err(err_at(BufferError::InsufficientData));
-            }
-            Ok(())
+            let slice = storage
+                .as_bytes()
+                .get(byte_offset..)
+                .ok_or_else(|| err_at(BufferError::InsufficientData))?;
+            let (w, h, _rb, _req) = validate_strided_geometry(
+                slice.len(),
+                slice.as_ptr(),
+                width,
+                height,
+                stride_bytes,
+                format.bytes_per_element(),
+                format.sample.min_alignment(),
+            )?;
+            Ok((w, h))
         })();
-        if let Err(e) = check {
-            return Err((e, storage));
-        }
+        let (w, h) = match check {
+            Ok(dims) => dims,
+            Err(e) => return Err((e, storage)),
+        };
         Ok(Self {
             spec: format,
-            width,
-            height,
+            width: w,
+            height: h,
+            offset: byte_offset,
             stride: stride_bytes,
             storage: PixelStorage::from_external_mut(storage),
         })
+    }
+
+    /// Byte offset of row 0 inside backing [`storage`](Self::storage).
+    #[inline]
+    #[must_use]
+    pub const fn byte_offset(&self) -> usize {
+        self.offset
     }
 
     /// Consume this plane and return its backing [`PixelStorage`].
@@ -5321,26 +5511,61 @@ impl PlaneBuf {
         }
     }
 
-    /// Fallibly borrow as a mutable [`PlaneViewMut`], performing **copy-on-write** promotion of
-    /// immutable external storage without panicking on OOM.
+    /// Ensure backing storage is mutable in place, fallibly promoting immutable external
+    /// storage ([`PixelStorage::External`]) via copy-on-write into properly aligned owned storage
+    /// covering **only the active plane extent** (never copying an entire external slab).
+    ///
+    /// No-op (zero copy, zero allocation) for native `Vec`, `Aligned64`, and `ExternalMut` planes.
+    #[doc(alias = "cow")]
+    #[doc(alias = "copy_on_write")]
+    pub fn make_mut(&mut self) -> Result<(), At<BufferError>> {
+        if !matches!(self.storage, PixelStorage::External(_)) {
+            return Ok(());
+        }
+        let align = self.spec.sample.min_alignment();
+        let rb = self.row_bytes();
+        let h = self.height.get();
+        let req = required_bytes(h, self.stride, rb).map_err(err_at)?;
+        if self.offset == 0 && self.stride % align == 0 {
+            let mut aligned = AlignedSamples::zeroed_bytes(req).map_err(|e| err_at(e.into()))?;
+            aligned
+                .as_bytes_mut()
+                .copy_from_slice(&self.storage.as_bytes()[..req]);
+            self.storage = PixelStorage::Aligned64(aligned);
+        } else {
+            let total = rb
+                .checked_mul(h as usize)
+                .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
+            let native = {
+                let view = self.as_view();
+                PixelStorage::from_rows(self.spec.sample, total, (0..h).map(|y| view.row(y)))
+                    .map_err(|e| err_at(e.into()))?
+            };
+            self.storage = native;
+            self.offset = 0;
+            self.stride = rb;
+        }
+        Ok(())
+    }
+
+    /// Fallibly borrow as a mutable [`PlaneViewMut`], performing active-extent **copy-on-write**
+    /// promotion of immutable external storage without panicking on OOM.
     #[inline]
     #[doc(alias = "try_as_view_mut")]
     #[doc(alias = "try_make_view_mut")]
     #[doc(alias = "cow")]
     #[doc(alias = "copy_on_write")]
     pub fn try_cow_view_mut(&mut self) -> Result<PlaneViewMut<'_>, At<BufferError>> {
+        self.make_mut()?;
         let rb = self.row_bytes();
-        let end = required_bytes(self.height, self.stride, rb).unwrap_or(0);
-        let bytes = self
-            .storage
-            .try_cow_bytes_mut()
-            .map_err(|e| err_at(e.into()))?;
+        let end = self.offset + required_bytes(self.height.get(), self.stride, rb).unwrap_or(0);
+        let bytes = self.storage.as_bytes_mut();
         Ok(PlaneViewMut {
             spec: self.spec,
             width: self.width,
             height: self.height,
             stride: self.stride,
-            data: &mut bytes[..end],
+            data: &mut bytes[self.offset..end],
         })
     }
 
@@ -5355,14 +5580,14 @@ impl PlaneBuf {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Plane height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Row stride in bytes.
@@ -5376,7 +5601,7 @@ impl PlaneBuf {
     #[inline]
     #[must_use]
     pub const fn row_bytes(&self) -> usize {
-        (self.width as usize) * self.spec.bytes_per_element()
+        (self.width.get() as usize) * self.spec.bytes_per_element()
     }
 
     /// Backing storage reference.
@@ -5391,62 +5616,52 @@ impl PlaneBuf {
     #[must_use]
     pub fn as_view(&self) -> PlaneView<'_> {
         let rb = self.row_bytes();
-        let end = required_bytes(self.height, self.stride, rb).unwrap_or(0);
+        let end = self.offset + required_bytes(self.height.get(), self.stride, rb).unwrap_or(0);
         PlaneView {
             spec: self.spec,
             width: self.width,
             height: self.height,
             stride: self.stride,
-            data: &self.storage.as_bytes()[..end],
+            data: &self.storage.as_bytes()[self.offset..end],
         }
     }
 
-    /// Borrow as a mutable [`PlaneViewMut`].
+    /// Borrow as a mutable [`PlaneViewMut`], copy-on-write promoting immutable external storage
+    /// covering only the active plane extent.
     #[inline]
     #[must_use]
     pub fn as_view_mut(&mut self) -> PlaneViewMut<'_> {
-        let rb = self.row_bytes();
-        let end = required_bytes(self.height, self.stride, rb).unwrap_or(0);
-        PlaneViewMut {
-            spec: self.spec,
-            width: self.width,
-            height: self.height,
-            stride: self.stride,
-            data: &mut self.storage.as_bytes_mut()[..end],
-        }
+        self.try_cow_view_mut()
+            .expect("copy-on-write promotion of external PlaneBuf failed")
     }
 
     /// Immutable active bytes of plane row `y`.
     #[inline]
     #[must_use]
     pub fn row(&self, y: u32) -> &[u8] {
-        assert!(
-            y < self.height,
-            "plane row {y} out of bounds ({})",
-            self.height
-        );
+        let h = self.height.get();
+        assert!(y < h, "plane row {y} out of bounds ({h})");
         let rb = self.row_bytes();
-        let start = (y as usize) * self.stride;
+        let start = self.offset + (y as usize) * self.stride;
         &self.storage.as_bytes()[start..start + rb]
     }
 
     /// Mutable active bytes of plane row `y`.
     #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        assert!(
-            y < self.height,
-            "plane row {y} out of bounds ({})",
-            self.height
-        );
+        let h = self.height.get();
+        assert!(y < h, "plane row {y} out of bounds ({h})");
+        self.make_mut()
+            .expect("copy-on-write promotion of external PlaneBuf failed");
         let rb = self.row_bytes();
-        let start = (y as usize) * self.stride;
+        let start = self.offset + (y as usize) * self.stride;
         &mut self.storage.as_bytes_mut()[start..start + rb]
     }
 
     /// Construct a validated owned plane adopting a tightly packed typed `Vec<S>` (`Vec<u8>`,
     /// `Vec<u16>`, `Vec<f32>`, etc.) **zero-copy**.
     ///
-    /// Row stride is derived automatically as `width * format.components` samples (e.g. `width`
+    /// Row stride is derived automatically as `width * format.components()` samples (e.g. `width`
     /// for luma `Y`, `width * 2` for semi-planar `CbCr`). For padded row strides, use
     /// [`from_samples_strided`](Self::from_samples_strided).
     pub fn from_samples<S: StorageSample>(
@@ -5457,7 +5672,7 @@ impl PlaneBuf {
     ) -> Result<Self, At<BufferError>> {
         format.validate().map_err(|e| err_at(e.into()))?;
         let tight_samples = (width as usize)
-            .checked_mul(usize::from(format.components))
+            .checked_mul(usize::from(format.components()))
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         Self::from_samples_strided(samples, width, height, SampleStride(tight_samples), format)
     }
@@ -5501,11 +5716,11 @@ impl PlaneBuf {
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -5514,7 +5729,7 @@ impl PlaneBuf {
 
     /// Zero-copy typed slice view of row `y` (e.g. `plane.row_as::<u16>(y)`).
     pub fn row_as<S: StorageSample>(&self, y: u32) -> Result<&[S], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
@@ -5530,7 +5745,7 @@ impl PlaneBuf {
 
     /// Zero-copy mutable typed slice view of row `y` (e.g. `plane.row_as_mut::<u16>(y)`).
     pub fn row_as_mut<S: StorageSample>(&mut self, y: u32) -> Result<&mut [S], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
@@ -5561,6 +5776,31 @@ fn read_sample_u32(sample: SampleType, bytes: &[u8]) -> u32 {
         SampleType::U32 => u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
         _ => 0,
     }
+}
+
+/// Plane-aware alpha association resolution shared by `PlanarBuf`, `PlanarView`, and `PlanarViewMut`.
+///
+/// Returns `None` when no `PlaneRole::Alpha` (or `PlaneRole::Packed`) plane exists, and filters out
+/// non-alpha modes (`AlphaMode::None`, `AlphaMode::Undefined`) so an attached `Alpha` plane never
+/// reports a contradictory `Some(AlphaMode::None)`.
+#[inline]
+fn resolve_planar_alpha(
+    has_alpha_plane: bool,
+    alpha_override: Option<AlphaMode>,
+    color: Option<&ColorSpace>,
+) -> Option<AlphaMode> {
+    if !has_alpha_plane {
+        return None;
+    }
+    let active = |a: AlphaMode| {
+        matches!(
+            a,
+            AlphaMode::Straight | AlphaMode::Premultiplied | AlphaMode::Opaque
+        )
+    };
+    alpha_override
+        .filter(|&a| active(a))
+        .or_else(|| color.map(ColorSpace::alpha).filter(|&a| active(a)))
 }
 
 fn validate_plane_role_set(roles: impl Iterator<Item = PlaneRole>) -> Result<(), At<BufferError>> {
@@ -5611,11 +5851,11 @@ fn validate_plane_role_set(roles: impl Iterator<Item = PlaneRole>) -> Result<(),
             PlaneRole::Depth => Some(BIT_DEPTH),
             PlaneRole::Matte => Some(BIT_MATTE),
             PlaneRole::Thermal => Some(BIT_THERMAL),
-            PlaneRole::Packed => {
+            PlaneRole::Packed(_) => {
                 has_packed = true;
                 None
             }
-            PlaneRole::Extra(id) => {
+            PlaneRole::Extra { id, .. } => {
                 if extra_ids[..extra_len].contains(&id) {
                     return Err(err_at(BufferError::IncompatibleLayout));
                 }
@@ -5673,8 +5913,8 @@ fn validate_plane_role_set(roles: impl Iterator<Item = PlaneRole>) -> Result<(),
 /// Multi-plane image (YCbCr 4:2:0/4:2:2/4:4:4, NV12, P010, planar RGB+A, planar CMYKA, JXL/TIFF extra planes).
 #[derive(Clone, Debug)]
 pub struct PlanarBuf {
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
     planes: Vec<PlaneBuf>,
     chroma_siting: ChromaSiting,
     color: Option<Arc<ColorSpace>>,
@@ -5689,6 +5929,30 @@ pub struct PlanarBuf {
 impl PlanarBuf {
     /// Maximum plane count (`64`) supported in a single [`PlanarBuf`].
     pub const MAX_PLANES: usize = 64;
+
+    /// Fallibly clone this multi-plane buffer, preserving sample alignment on every plane.
+    pub fn try_clone(&self) -> Result<Self, At<BufferError>> {
+        let mut planes = Vec::new();
+        planes
+            .try_reserve_exact(self.planes.len())
+            .map_err(|_| err_at(BufferError::AllocationFailed))?;
+        for p in &self.planes {
+            planes.push(p.try_clone()?);
+        }
+        Ok(Self {
+            width: self.width,
+            height: self.height,
+            planes,
+            chroma_siting: self.chroma_siting,
+            color: self.color.clone(),
+            matrix_coefficients: self.matrix_coefficients,
+            range: self.range,
+            alpha: self.alpha,
+            hdr: self.hdr.clone(),
+            origin: self.origin.clone(),
+            orientation: self.orientation,
+        })
+    }
 
     /// Fallibly allocate a zero-filled multi-plane buffer for `plane_formats` (`1..=64` planes).
     pub fn new(
@@ -5707,11 +5971,11 @@ impl PlanarBuf {
         plane_formats: &[PlaneFormat],
         align: RowAlign,
     ) -> Result<Self, At<BufferError>> {
-        if width == 0
-            || height == 0
-            || plane_formats.is_empty()
-            || plane_formats.len() > Self::MAX_PLANES
-        {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
+            return Err(err_at(BufferError::InvalidDimensions));
+        };
+        if plane_formats.is_empty() || plane_formats.len() > Self::MAX_PLANES {
             return Err(err_at(BufferError::InvalidDimensions));
         }
         validate_plane_role_set(plane_formats.iter().map(|s| s.role))?;
@@ -5722,6 +5986,9 @@ impl PlanarBuf {
         for &ps in plane_formats {
             ps.validate().map_err(|e| err_at(e.into()))?;
             let (pw, ph) = ps.plane_dimensions_for_frame(width, height);
+            let (Some(pw_nz), Some(ph_nz)) = (NonZeroU32::new(pw), NonZeroU32::new(ph)) else {
+                return Err(err_at(BufferError::InvalidDimensions));
+            };
             let row_bytes = (pw as usize)
                 .checked_mul(ps.bytes_per_element())
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
@@ -5743,15 +6010,16 @@ impl PlanarBuf {
             .map_err(|e| err_at(e.into()))?;
             planes.push(PlaneBuf {
                 spec: ps,
-                width: pw,
-                height: ph,
+                width: pw_nz,
+                height: ph_nz,
+                offset: 0,
                 stride,
                 storage,
             });
         }
         Ok(Self {
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             planes,
             chroma_siting: ChromaSiting::Unknown,
             color: None,
@@ -5765,24 +6033,34 @@ impl PlanarBuf {
     }
 
     /// Construct a validated [`PlanarBuf`] adopting caller-owned planes zero-copy (`1..=64` planes).
+    ///
+    /// Color, chroma, and alpha planes must match `plane_dimensions_for_frame(width, height)`;
+    /// auxiliary planes ([`PlaneRole::is_auxiliary`]: `GainMap`, `Depth`, `Matte`, `Thermal`,
+    /// `Extra`) may carry arbitrary independent positive dimensions.
     pub fn from_planes(
         width: u32,
         height: u32,
         planes: Vec<PlaneBuf>,
     ) -> Result<Self, At<BufferError>> {
-        if width == 0 || height == 0 || planes.is_empty() || planes.len() > Self::MAX_PLANES {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
+            return Err(err_at(BufferError::InvalidDimensions));
+        };
+        if planes.is_empty() || planes.len() > Self::MAX_PLANES {
             return Err(err_at(BufferError::InvalidDimensions));
         }
         validate_plane_role_set(planes.iter().map(|p| p.spec.role))?;
         for p in &planes {
-            let (ew, eh) = p.spec.plane_dimensions_for_frame(width, height);
-            if p.width != ew || p.height != eh {
-                return Err(err_at(BufferError::InvalidDimensions));
+            if !p.spec.role.is_auxiliary() {
+                let (ew, eh) = p.spec.plane_dimensions_for_frame(width, height);
+                if p.width.get() != ew || p.height.get() != eh {
+                    return Err(err_at(BufferError::InvalidDimensions));
+                }
             }
         }
         Ok(Self {
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             planes,
             chroma_siting: ChromaSiting::Unknown,
             color: None,
@@ -5799,14 +6077,14 @@ impl PlanarBuf {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Frame height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Chroma sample siting for subsampled planes.
@@ -5889,13 +6167,19 @@ impl PlanarBuf {
         self.alpha
     }
 
-    /// Effective alpha association mode, checking [`alpha_override`](Self::alpha_override) first
-    /// and falling back to [`color`](Self::color)'s alpha mode.
+    /// Plane-aware effective alpha association mode.
+    ///
+    /// Returns `None` when no [`PlaneRole::Alpha`] (or [`PlaneRole::Packed`]) plane is present.
+    /// Otherwise checks [`alpha_override`](Self::alpha_override) first and falls back to
+    /// [`color`](Self::color)'s alpha mode, ignoring `AlphaMode::None` / `AlphaMode::Undefined`.
     #[inline]
     #[must_use]
     pub fn effective_alpha(&self) -> Option<AlphaMode> {
-        self.alpha
-            .or_else(|| self.color.as_deref().map(|c| c.alpha()))
+        let has_alpha = self
+            .planes
+            .iter()
+            .any(|p| matches!(p.spec.role, PlaneRole::Alpha | PlaneRole::Packed(_)));
+        resolve_planar_alpha(has_alpha, self.alpha, self.color.as_deref())
     }
 
     /// Attach an explicit alpha association override (e.g. `AlphaMode::Straight` or `AlphaMode::Premultiplied`).
@@ -5997,7 +6281,8 @@ impl PlanarBuf {
     #[inline]
     #[must_use]
     pub const fn display_dimensions(&self) -> (u32, u32) {
-        self.orientation.output_dimensions(self.width, self.height)
+        self.orientation
+            .output_dimensions(self.width.get(), self.height.get())
     }
 
     /// Replace pending EXIF display orientation.
@@ -6027,21 +6312,13 @@ impl PlanarBuf {
 #[derive(Clone, Copy, Debug)]
 pub struct PlaneView<'a> {
     spec: PlaneFormat,
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
     stride: usize,
     data: &'a [u8],
 }
 
 impl<'a> PlaneView<'a> {
-    const EMPTY: Self = Self {
-        spec: PlaneFormat::new(crate::PlaneRole::Y, SampleType::U8),
-        width: 0,
-        height: 0,
-        stride: 0,
-        data: &[],
-    };
-
     /// Construct a validated borrowed plane view.
     pub fn new(
         data: &'a [u8],
@@ -6051,27 +6328,19 @@ impl<'a> PlaneView<'a> {
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
         format.validate().map_err(|e| err_at(e.into()))?;
-        if width == 0 || height == 0 {
-            return Err(err_at(BufferError::InvalidDimensions));
-        }
-        let rb = (width as usize)
-            .checked_mul(format.bytes_per_element())
-            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        if stride_bytes < rb {
-            return Err(err_at(BufferError::StrideTooSmall));
-        }
-        let align = format.sample.min_alignment();
-        if (data.as_ptr() as usize) % align != 0 || (height > 1 && stride_bytes % align != 0) {
-            return Err(err_at(BufferError::AlignmentViolation));
-        }
-        let req = required_bytes(height, stride_bytes, rb).map_err(err_at)?;
-        if data.len() < req {
-            return Err(err_at(BufferError::InsufficientData));
-        }
-        Ok(Self {
-            spec: format,
+        let (w, h, _rb, req) = validate_strided_geometry(
+            data.len(),
+            data.as_ptr(),
             width,
             height,
+            stride_bytes,
+            format.bytes_per_element(),
+            format.sample.min_alignment(),
+        )?;
+        Ok(Self {
+            spec: format,
+            width: w,
+            height: h,
             stride: stride_bytes,
             data: &data[..req],
         })
@@ -6080,7 +6349,7 @@ impl<'a> PlaneView<'a> {
     /// Construct a validated borrowed plane view from a tightly packed typed sample slice
     /// (`&[u8]`, `&[u16]`, `&[f32]`, etc.) **zero-copy**.
     ///
-    /// Row stride is derived automatically as `width * format.components` samples (e.g. `width`
+    /// Row stride is derived automatically as `width * format.components()` samples (e.g. `width`
     /// for luma `Y`, `width * 2` for semi-planar `CbCr`). For padded row strides, use
     /// [`from_samples_strided`](Self::from_samples_strided).
     pub fn from_samples<S: StorageSample>(
@@ -6091,7 +6360,7 @@ impl<'a> PlaneView<'a> {
     ) -> Result<Self, At<BufferError>> {
         format.validate().map_err(|e| err_at(e.into()))?;
         let tight_samples = (width as usize)
-            .checked_mul(usize::from(format.components))
+            .checked_mul(usize::from(format.components()))
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         Self::from_samples_strided(samples, width, height, SampleStride(tight_samples), format)
     }
@@ -6134,14 +6403,14 @@ impl<'a> PlaneView<'a> {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Plane height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Row stride in bytes.
@@ -6162,19 +6431,16 @@ impl<'a> PlaneView<'a> {
     #[inline]
     #[must_use]
     pub fn row(&self, y: u32) -> &'a [u8] {
-        assert!(
-            y < self.height,
-            "plane row {y} out of bounds ({})",
-            self.height
-        );
-        let rb = (self.width as usize) * self.spec.bytes_per_element();
+        let h = self.height.get();
+        assert!(y < h, "plane row {y} out of bounds ({h})");
+        let rb = (self.width.get() as usize) * self.spec.bytes_per_element();
         let start = (y as usize) * self.stride;
         &self.data[start..start + rb]
     }
 
     /// Zero-copy typed slice view of row `y` (e.g. `plane.row_as::<u16>(y)`), tied directly to `'a`.
     pub fn row_as<S: StorageSample>(&self, y: u32) -> Result<&'a [S], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
@@ -6194,7 +6460,10 @@ impl<'a> PlaneView<'a> {
     /// planes (`Y`, `Cb`, `Cr`, `R`, `G`, `B`, `Alpha`), or `0`/`1` for interleaved `CbCr`.
     #[must_use]
     pub fn code_u32(&self, x: u32, y: u32, component: usize) -> Option<u32> {
-        if x >= self.width || y >= self.height || component >= self.spec.components as usize {
+        if x >= self.width.get()
+            || y >= self.height.get()
+            || component >= self.spec.components() as usize
+        {
             return None;
         }
         let row = self.row(y);
@@ -6235,17 +6504,17 @@ impl<'a> PlaneView<'a> {
 
     /// Zero-copy rectangular crop of this single plane retaining `'a`.
     pub fn crop(&self, rect: PixelRect) -> Result<PlaneView<'a>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w), Some(h)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height)) else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -6255,8 +6524,8 @@ impl<'a> PlaneView<'a> {
             + (rect.x as usize + rect.width as usize) * elem;
         Ok(PlaneView {
             spec: self.spec,
-            width: rect.width,
-            height: rect.height,
+            width: w,
+            height: h,
             stride: self.stride,
             data: &self.data[start..end],
         })
@@ -6265,7 +6534,7 @@ impl<'a> PlaneView<'a> {
     /// Zero-copy full-width horizontal strip of this single plane retaining `'a`.
     #[inline]
     pub fn sub_rows(&self, start_y: u32, row_count: u32) -> Result<PlaneView<'a>, At<BufferError>> {
-        self.crop(PixelRect::new(0, start_y, self.width, row_count))
+        self.crop(PixelRect::new(0, start_y, self.width.get(), row_count))
     }
 }
 
@@ -6273,8 +6542,8 @@ impl<'a> PlaneView<'a> {
 #[derive(Debug)]
 pub struct PlaneViewMut<'a> {
     spec: PlaneFormat,
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
     stride: usize,
     data: &'a mut [u8],
 }
@@ -6289,27 +6558,19 @@ impl<'a> PlaneViewMut<'a> {
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
         format.validate().map_err(|e| err_at(e.into()))?;
-        if width == 0 || height == 0 {
-            return Err(err_at(BufferError::InvalidDimensions));
-        }
-        let rb = (width as usize)
-            .checked_mul(format.bytes_per_element())
-            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        if stride_bytes < rb {
-            return Err(err_at(BufferError::StrideTooSmall));
-        }
-        let align = format.sample.min_alignment();
-        if (data.as_ptr() as usize) % align != 0 || (height > 1 && stride_bytes % align != 0) {
-            return Err(err_at(BufferError::AlignmentViolation));
-        }
-        let req = required_bytes(height, stride_bytes, rb).map_err(err_at)?;
-        if data.len() < req {
-            return Err(err_at(BufferError::InsufficientData));
-        }
-        Ok(Self {
-            spec: format,
+        let (w, h, _rb, req) = validate_strided_geometry(
+            data.len(),
+            data.as_ptr(),
             width,
             height,
+            stride_bytes,
+            format.bytes_per_element(),
+            format.sample.min_alignment(),
+        )?;
+        Ok(Self {
+            spec: format,
+            width: w,
+            height: h,
             stride: stride_bytes,
             data: &mut data[..req],
         })
@@ -6318,7 +6579,7 @@ impl<'a> PlaneViewMut<'a> {
     /// Construct a validated mutable borrowed plane view from a tightly packed typed sample
     /// slice (`&mut [u8]`, `&mut [u16]`, `&mut [f32]`, etc.) **zero-copy**.
     ///
-    /// Row stride is derived automatically as `width * format.components` samples (e.g. `width`
+    /// Row stride is derived automatically as `width * format.components()` samples (e.g. `width`
     /// for luma `Y`, `width * 2` for semi-planar `CbCr`). For padded row strides, use
     /// [`from_samples_strided`](Self::from_samples_strided).
     pub fn from_samples<S: StorageSample>(
@@ -6329,7 +6590,7 @@ impl<'a> PlaneViewMut<'a> {
     ) -> Result<Self, At<BufferError>> {
         format.validate().map_err(|e| err_at(e.into()))?;
         let tight_samples = (width as usize)
-            .checked_mul(usize::from(format.components))
+            .checked_mul(usize::from(format.components()))
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         Self::from_samples_strided(samples, width, height, SampleStride(tight_samples), format)
     }
@@ -6372,14 +6633,14 @@ impl<'a> PlaneViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Plane height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Row stride in bytes.
@@ -6413,12 +6674,9 @@ impl<'a> PlaneViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn row(&self, y: u32) -> &[u8] {
-        assert!(
-            y < self.height,
-            "plane row {y} out of bounds ({})",
-            self.height
-        );
-        let rb = (self.width as usize) * self.spec.bytes_per_element();
+        let h = self.height.get();
+        assert!(y < h, "plane row {y} out of bounds ({h})");
+        let rb = (self.width.get() as usize) * self.spec.bytes_per_element();
         let start = (y as usize) * self.stride;
         &self.data[start..start + rb]
     }
@@ -6426,19 +6684,16 @@ impl<'a> PlaneViewMut<'a> {
     /// Mutable active bytes of row `y`.
     #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        assert!(
-            y < self.height,
-            "plane row {y} out of bounds ({})",
-            self.height
-        );
-        let rb = (self.width as usize) * self.spec.bytes_per_element();
+        let h = self.height.get();
+        assert!(y < h, "plane row {y} out of bounds ({h})");
+        let rb = (self.width.get() as usize) * self.spec.bytes_per_element();
         let start = (y as usize) * self.stride;
         &mut self.data[start..start + rb]
     }
 
     /// Zero-copy typed slice view of row `y` (e.g. `plane.row_as::<u16>(y)`).
     pub fn row_as<S: StorageSample>(&self, y: u32) -> Result<&[S], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
@@ -6454,7 +6709,7 @@ impl<'a> PlaneViewMut<'a> {
 
     /// Zero-copy mutable typed slice view of row `y` (e.g. `plane.row_as_mut::<u16>(y)`).
     pub fn row_as_mut<S: StorageSample>(&mut self, y: u32) -> Result<&mut [S], At<BufferError>> {
-        if y >= self.height {
+        if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
         if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
@@ -6516,17 +6771,17 @@ impl<'a> PlaneViewMut<'a> {
 
     /// Zero-copy mutable rectangular crop of this single plane.
     pub fn crop_mut(&mut self, rect: PixelRect) -> Result<PlaneViewMut<'_>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w), Some(h)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height)) else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -6536,8 +6791,8 @@ impl<'a> PlaneViewMut<'a> {
             + (rect.x as usize + rect.width as usize) * elem;
         Ok(PlaneViewMut {
             spec: self.spec,
-            width: rect.width,
-            height: rect.height,
+            width: w,
+            height: h,
             stride: self.stride,
             data: &mut self.data[start..end],
         })
@@ -6545,17 +6800,17 @@ impl<'a> PlaneViewMut<'a> {
 
     /// Consume this mutable plane view and narrow it to a rectangular crop retaining `'a`.
     pub fn into_crop(self, rect: PixelRect) -> Result<PlaneViewMut<'a>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w), Some(h)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height)) else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
+        };
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -6565,8 +6820,8 @@ impl<'a> PlaneViewMut<'a> {
             + (rect.x as usize + rect.width as usize) * elem;
         Ok(PlaneViewMut {
             spec: self.spec,
-            width: rect.width,
-            height: rect.height,
+            width: w,
+            height: h,
             stride: self.stride,
             data: &mut self.data[start..end],
         })
@@ -6579,7 +6834,7 @@ impl<'a> PlaneViewMut<'a> {
         start_y: u32,
         row_count: u32,
     ) -> Result<PlaneViewMut<'_>, At<BufferError>> {
-        self.crop_mut(PixelRect::new(0, start_y, self.width, row_count))
+        self.crop_mut(PixelRect::new(0, start_y, self.width.get(), row_count))
     }
 
     /// Consume this mutable plane view and narrow it to a full-width horizontal strip retaining `'a`.
@@ -6589,7 +6844,7 @@ impl<'a> PlaneViewMut<'a> {
         start_y: u32,
         row_count: u32,
     ) -> Result<PlaneViewMut<'a>, At<BufferError>> {
-        let width = self.width;
+        let width = self.width.get();
         self.into_crop(PixelRect::new(0, start_y, width, row_count))
     }
 }
@@ -6601,8 +6856,9 @@ fn plane_crop_rect(
     w: u32,
     h: u32,
 ) -> Result<PixelRect, At<BufferError>> {
-    let hx = spec.subsampling.0.max(1) as u32;
-    let vy = spec.subsampling.1.max(1) as u32;
+    let (hx_u8, vy_u8) = spec.subsampling_divisors();
+    let hx = u32::from(hx_u8);
+    let vy = u32::from(vy_u8);
     let base_cx = old_origin.0 / hx;
     let base_cy = old_origin.1 / vy;
     let rel_cx = (new_origin.0 / hx) - base_cx;
@@ -6613,18 +6869,78 @@ fn plane_crop_rect(
     Ok(PixelRect::new(rel_cx, rel_cy, cw, ch))
 }
 
+/// Guarded per-plane crop rect helper that refuses silent spatial misregistration when cropping
+/// a frame that contains an auxiliary plane with arbitrary independent dimensions.
+#[allow(clippy::too_many_arguments)]
+fn plane_crop_rect_checked(
+    spec: PlaneFormat,
+    plane_w: u32,
+    plane_h: u32,
+    old_origin: (u32, u32),
+    frame_w: u32,
+    frame_h: u32,
+    new_origin: (u32, u32),
+    crop_w: u32,
+    crop_h: u32,
+) -> Result<PixelRect, At<BufferError>> {
+    if spec.role.is_auxiliary() {
+        if new_origin == old_origin && crop_w == frame_w && crop_h == frame_h {
+            return Ok(PixelRect::new(0, 0, plane_w, plane_h));
+        }
+        let expected = spec.cropped_plane_dimensions(PixelRect::new(
+            old_origin.0,
+            old_origin.1,
+            frame_w,
+            frame_h,
+        ));
+        if expected != Some((plane_w, plane_h)) {
+            return Err(err_at(BufferError::IncompatibleLayout));
+        }
+    }
+    plane_crop_rect(spec, old_origin, new_origin, crop_w, crop_h)
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 enum PlanarStorage<'a> {
-    Inline {
-        planes: [PlaneView<'a>; 4],
-        len: usize,
-    },
+    One([PlaneView<'a>; 1]),
+    Two([PlaneView<'a>; 2]),
+    Three([PlaneView<'a>; 3]),
+    Four([PlaneView<'a>; 4]),
     Spill(Vec<PlaneView<'a>>),
 }
 
+impl<'a> PlanarStorage<'a> {
+    #[inline]
+    fn as_slice(&self) -> &[PlaneView<'a>] {
+        match self {
+            Self::One(p) => p,
+            Self::Two(p) => p,
+            Self::Three(p) => p,
+            Self::Four(p) => p,
+            Self::Spill(v) => v,
+        }
+    }
+
+    fn from_slice(planes: &[PlaneView<'a>]) -> Result<Self, At<BufferError>> {
+        match planes {
+            [p0] => Ok(Self::One([*p0])),
+            [p0, p1] => Ok(Self::Two([*p0, *p1])),
+            [p0, p1, p2] => Ok(Self::Three([*p0, *p1, *p2])),
+            [p0, p1, p2, p3] => Ok(Self::Four([*p0, *p1, *p2, *p3])),
+            many => {
+                let mut v = Vec::new();
+                v.try_reserve_exact(many.len())
+                    .map_err(|_| err_at(BufferError::AllocationFailed))?;
+                v.extend_from_slice(many);
+                Ok(Self::Spill(v))
+            }
+        }
+    }
+}
+
 /// 6-byte packed planar metadata flags stored inside [`ColorAndHdr`]'s enum padding so
-/// [`PlanarView`] stays `<= 280 B` and [`PlanarViewMut`] stays `<= 264 B` with zero atomic bumps.
+/// [`PlanarView`] stays `<= 240 B` and [`PlanarViewMut`] stays `<= 232 B` with zero atomic bumps.
 #[derive(Clone, Copy, Debug)]
 struct PlanarFlags {
     chroma_siting: ChromaSiting,
@@ -6789,8 +7105,8 @@ impl<'a> ColorAndHdr<'a> {
 /// crops and YCbCr decoders carry full color authority.
 #[derive(Clone, Debug)]
 pub struct PlanarView<'a> {
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
     crop_origin: (u32, u32),
     meta: ColorAndHdr<'a>,
     origin: Option<&'a ColorOrigin>,
@@ -6805,6 +7121,10 @@ impl<'a> PlanarView<'a> {
 
     /// Construct a validated multi-plane borrowed view with explicit parent-frame `crop_origin`
     /// and [`ChromaSiting`].
+    ///
+    /// Color, chroma, and alpha planes must match `cropped_plane_dimensions`; auxiliary planes
+    /// ([`PlaneRole::is_auxiliary`]: `GainMap`, `Depth`, `Matte`, `Thermal`, `Extra`) may carry
+    /// arbitrary independent positive dimensions.
     pub fn new_with_crop_origin(
         width: u32,
         height: u32,
@@ -6812,42 +7132,33 @@ impl<'a> PlanarView<'a> {
         chroma_siting: ChromaSiting,
         planes: &[PlaneView<'a>],
     ) -> Result<Self, At<BufferError>> {
-        if width == 0 || height == 0 || planes.is_empty() || planes.len() > PlanarBuf::MAX_PLANES {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
+            return Err(err_at(BufferError::InvalidDimensions));
+        };
+        if planes.is_empty() || planes.len() > PlanarBuf::MAX_PLANES {
             return Err(err_at(BufferError::InvalidDimensions));
         }
         validate_plane_role_set(planes.iter().map(|p| p.spec.role))?;
         for &p in planes {
-            let Some((ew, eh)) = p.spec.cropped_plane_dimensions(PixelRect::new(
-                crop_origin.0,
-                crop_origin.1,
-                width,
-                height,
-            )) else {
-                return Err(err_at(BufferError::InvalidDimensions));
-            };
-            if p.width != ew || p.height != eh {
-                return Err(err_at(BufferError::InvalidDimensions));
+            if !p.spec.role.is_auxiliary() {
+                let Some((ew, eh)) = p.spec.cropped_plane_dimensions(PixelRect::new(
+                    crop_origin.0,
+                    crop_origin.1,
+                    width,
+                    height,
+                )) else {
+                    return Err(err_at(BufferError::InvalidDimensions));
+                };
+                if p.width.get() != ew || p.height.get() != eh {
+                    return Err(err_at(BufferError::InvalidDimensions));
+                }
             }
         }
-        let storage = if planes.len() <= 4 {
-            let mut arr = [PlaneView::EMPTY; 4];
-            for (i, &p) in planes.iter().enumerate() {
-                arr[i] = p;
-            }
-            PlanarStorage::Inline {
-                planes: arr,
-                len: planes.len(),
-            }
-        } else {
-            let mut v = Vec::new();
-            v.try_reserve_exact(planes.len())
-                .map_err(|_| err_at(BufferError::AllocationFailed))?;
-            v.extend_from_slice(planes);
-            PlanarStorage::Spill(v)
-        };
+        let storage = PlanarStorage::from_slice(planes)?;
         Ok(Self {
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             crop_origin,
             meta: ColorAndHdr::empty(chroma_siting),
             origin: None,
@@ -6859,14 +7170,14 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Frame height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Crop origin `(x, y)` in full-resolution parent-frame coordinates.
@@ -6962,14 +7273,19 @@ impl<'a> PlanarView<'a> {
         self.meta.flags().alpha
     }
 
-    /// Effective alpha association mode ([`alpha_override`](Self::alpha_override) or [`color`](Self::color)'s alpha).
+    /// Plane-aware effective alpha association mode.
+    ///
+    /// Returns `None` when no [`PlaneRole::Alpha`] (or [`PlaneRole::Packed`]) plane is present.
+    /// Otherwise checks [`alpha_override`](Self::alpha_override) first and falls back to
+    /// [`color`](Self::color)'s alpha mode, ignoring `AlphaMode::None` / `AlphaMode::Undefined`.
     #[inline]
     #[must_use]
     pub fn effective_alpha(&self) -> Option<AlphaMode> {
-        self.meta
-            .flags()
-            .alpha
-            .or_else(|| self.meta.color().map(|c| c.alpha()))
+        let has_alpha = self
+            .planes()
+            .iter()
+            .any(|p| matches!(p.spec.role, PlaneRole::Alpha | PlaneRole::Packed(_)));
+        resolve_planar_alpha(has_alpha, self.meta.flags().alpha, self.meta.color())
     }
 
     /// Attach an explicit alpha association override.
@@ -7040,7 +7356,7 @@ impl<'a> PlanarView<'a> {
         self.meta
             .flags()
             .orientation
-            .output_dimensions(self.width, self.height)
+            .output_dimensions(self.width.get(), self.height.get())
     }
 
     /// Replace pending EXIF display orientation on this planar view.
@@ -7064,10 +7380,7 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub fn planes(&self) -> &[PlaneView<'a>] {
-        match &self.storage {
-            PlanarStorage::Inline { planes, len } => &planes[..*len],
-            PlanarStorage::Spill(v) => v.as_slice(),
-        }
+        self.storage.as_slice()
     }
 
     /// Look up the first plane matching `role` (e.g. `PlaneRole::Y`, `PlaneRole::CbCr`),
@@ -7081,17 +7394,14 @@ impl<'a> PlanarView<'a> {
     /// Zero-copy rectangular crop of all planes preserving exact parent-frame chroma phase
     /// even for odd `(x, y)` origins on 4:2:0 / 4:2:2 subsampled frames.
     pub fn crop(&self, rect: PixelRect) -> Result<PlanarView<'a>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w_nz), Some(h_nz)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height))
+        else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
-        if rect
-            .x
-            .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
-            || rect
-                .y
-                .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+        };
+        let frame_w = self.width.get();
+        let frame_h = self.height.get();
+        if rect.x.checked_add(rect.width).is_none_or(|e| e > frame_w)
+            || rect.y.checked_add(rect.height).is_none_or(|e| e > frame_h)
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -7106,38 +7416,40 @@ impl<'a> PlanarView<'a> {
             .checked_add(rect.y)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let new_origin = (new_ox, new_oy);
-        let src_planes = self.planes();
         let crop_one = |p: &PlaneView<'a>| -> Result<PlaneView<'a>, At<BufferError>> {
-            let pr = plane_crop_rect(
+            let pr = plane_crop_rect_checked(
                 p.spec,
+                p.width.get(),
+                p.height.get(),
                 self.crop_origin,
+                frame_w,
+                frame_h,
                 new_origin,
                 rect.width,
                 rect.height,
             )?;
             p.crop(pr)
         };
-        let storage = if src_planes.len() <= 4 {
-            let mut arr = [PlaneView::EMPTY; 4];
-            for (i, p) in src_planes.iter().enumerate() {
-                arr[i] = crop_one(p)?;
+        let storage = match self.planes() {
+            [p0] => PlanarStorage::One([crop_one(p0)?]),
+            [p0, p1] => PlanarStorage::Two([crop_one(p0)?, crop_one(p1)?]),
+            [p0, p1, p2] => PlanarStorage::Three([crop_one(p0)?, crop_one(p1)?, crop_one(p2)?]),
+            [p0, p1, p2, p3] => {
+                PlanarStorage::Four([crop_one(p0)?, crop_one(p1)?, crop_one(p2)?, crop_one(p3)?])
             }
-            PlanarStorage::Inline {
-                planes: arr,
-                len: src_planes.len(),
+            many => {
+                let mut v = Vec::new();
+                v.try_reserve_exact(many.len())
+                    .map_err(|_| err_at(BufferError::AllocationFailed))?;
+                for p in many {
+                    v.push(crop_one(p)?);
+                }
+                PlanarStorage::Spill(v)
             }
-        } else {
-            let mut v = Vec::new();
-            v.try_reserve_exact(src_planes.len())
-                .map_err(|_| err_at(BufferError::AllocationFailed))?;
-            for p in src_planes {
-                v.push(crop_one(p)?);
-            }
-            PlanarStorage::Spill(v)
         };
         Ok(PlanarView {
-            width: rect.width,
-            height: rect.height,
+            width: w_nz,
+            height: h_nz,
             crop_origin: new_origin,
             meta: self.meta.clone(),
             origin: self.origin,
@@ -7152,7 +7464,7 @@ impl<'a> PlanarView<'a> {
         start_y: u32,
         row_count: u32,
     ) -> Result<PlanarView<'a>, At<BufferError>> {
-        self.crop(PixelRect::new(0, start_y, self.width, row_count))
+        self.crop(PixelRect::new(0, start_y, self.width.get(), row_count))
     }
 }
 
@@ -7192,8 +7504,8 @@ impl<'a> PlanarMutStorage<'a> {
 /// cleanly for `5..=64` planes).
 #[derive(Debug)]
 pub struct PlanarViewMut<'a> {
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
     crop_origin: (u32, u32),
     meta: ColorAndHdr<'a>,
     storage: PlanarMutStorage<'a>,
@@ -7205,25 +7517,31 @@ impl<'a> PlanarViewMut<'a> {
         height: u32,
         crop_origin: (u32, u32),
         planes: &[PlaneViewMut<'a>],
-    ) -> Result<(), At<BufferError>> {
-        if width == 0 || height == 0 || planes.is_empty() || planes.len() > PlanarBuf::MAX_PLANES {
+    ) -> Result<(NonZeroU32, NonZeroU32), At<BufferError>> {
+        let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
+            return Err(err_at(BufferError::InvalidDimensions));
+        };
+        if planes.is_empty() || planes.len() > PlanarBuf::MAX_PLANES {
             return Err(err_at(BufferError::InvalidDimensions));
         }
         validate_plane_role_set(planes.iter().map(|p| p.spec.role))?;
         for p in planes {
-            let Some((ew, eh)) = p.spec.cropped_plane_dimensions(PixelRect::new(
-                crop_origin.0,
-                crop_origin.1,
-                width,
-                height,
-            )) else {
-                return Err(err_at(BufferError::InvalidDimensions));
-            };
-            if p.width != ew || p.height != eh {
-                return Err(err_at(BufferError::InvalidDimensions));
+            if !p.spec.role.is_auxiliary() {
+                let Some((ew, eh)) = p.spec.cropped_plane_dimensions(PixelRect::new(
+                    crop_origin.0,
+                    crop_origin.1,
+                    width,
+                    height,
+                )) else {
+                    return Err(err_at(BufferError::InvalidDimensions));
+                };
+                if p.width.get() != ew || p.height.get() != eh {
+                    return Err(err_at(BufferError::InvalidDimensions));
+                }
             }
         }
-        Ok(())
+        Ok((width_nz, height_nz))
     }
 
     /// Construct a validated mutable multi-plane view from caller-owned `PlaneViewMut`s.
@@ -7243,7 +7561,7 @@ impl<'a> PlanarViewMut<'a> {
         chroma_siting: ChromaSiting,
         mut planes: Vec<PlaneViewMut<'a>>,
     ) -> Result<Self, At<BufferError>> {
-        Self::validate_planes(width, height, crop_origin, &planes)?;
+        let (width_nz, height_nz) = Self::validate_planes(width, height, crop_origin, &planes)?;
         let storage = match planes.len() {
             1 => {
                 let p0 = planes.pop().unwrap();
@@ -7270,8 +7588,8 @@ impl<'a> PlanarViewMut<'a> {
             _ => PlanarMutStorage::Spill(planes),
         };
         Ok(Self {
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             crop_origin,
             meta: ColorAndHdr::empty(chroma_siting),
             storage,
@@ -7297,7 +7615,7 @@ impl<'a> PlanarViewMut<'a> {
         chroma_siting: ChromaSiting,
         planes: [PlaneViewMut<'a>; N],
     ) -> Result<Self, At<BufferError>> {
-        Self::validate_planes(width, height, crop_origin, &planes)?;
+        let (width_nz, height_nz) = Self::validate_planes(width, height, crop_origin, &planes)?;
         let mut iter = planes.into_iter();
         let storage = match N {
             1 => PlanarMutStorage::One([iter.next().unwrap()]),
@@ -7322,8 +7640,8 @@ impl<'a> PlanarViewMut<'a> {
             }
         };
         Ok(Self {
-            width,
-            height,
+            width: width_nz,
+            height: height_nz,
             crop_origin,
             meta: ColorAndHdr::empty(chroma_siting),
             storage,
@@ -7334,14 +7652,14 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
 
     /// Frame height in rows.
     #[inline]
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
 
     /// Crop origin `(x, y)` in full-resolution parent-frame coordinates.
@@ -7437,14 +7755,19 @@ impl<'a> PlanarViewMut<'a> {
         self.meta.flags().alpha
     }
 
-    /// Effective alpha association mode.
+    /// Plane-aware effective alpha association mode.
+    ///
+    /// Returns `None` when no [`PlaneRole::Alpha`] (or [`PlaneRole::Packed`]) plane is present.
+    /// Otherwise checks [`alpha_override`](Self::alpha_override) first and falls back to
+    /// [`color`](Self::color)'s alpha mode, ignoring `AlphaMode::None` / `AlphaMode::Undefined`.
     #[inline]
     #[must_use]
     pub fn effective_alpha(&self) -> Option<AlphaMode> {
-        self.meta
-            .flags()
-            .alpha
-            .or_else(|| self.meta.color().map(|c| c.alpha()))
+        let has_alpha = self
+            .planes()
+            .iter()
+            .any(|p| matches!(p.spec.role, PlaneRole::Alpha | PlaneRole::Packed(_)));
+        resolve_planar_alpha(has_alpha, self.meta.flags().alpha, self.meta.color())
     }
 
     /// Attach an explicit alpha association override.
@@ -7500,7 +7823,7 @@ impl<'a> PlanarViewMut<'a> {
         self.meta
             .flags()
             .orientation
-            .output_dimensions(self.width, self.height)
+            .output_dimensions(self.width.get(), self.height.get())
     }
 
     /// Replace pending EXIF display orientation.
@@ -7570,24 +7893,22 @@ impl<'a> PlanarViewMut<'a> {
 
     /// Fallibly borrow all planes immutably as a [`PlanarView`].
     pub fn try_as_view(&self) -> Result<PlanarView<'_>, At<BufferError>> {
-        let src = self.storage.as_slice();
-        let storage = if src.len() <= 4 {
-            let mut arr = [PlaneView::EMPTY; 4];
-            for (i, p) in src.iter().enumerate() {
-                arr[i] = p.as_view();
+        let storage = match self.storage.as_slice() {
+            [p0] => PlanarStorage::One([p0.as_view()]),
+            [p0, p1] => PlanarStorage::Two([p0.as_view(), p1.as_view()]),
+            [p0, p1, p2] => PlanarStorage::Three([p0.as_view(), p1.as_view(), p2.as_view()]),
+            [p0, p1, p2, p3] => {
+                PlanarStorage::Four([p0.as_view(), p1.as_view(), p2.as_view(), p3.as_view()])
             }
-            PlanarStorage::Inline {
-                planes: arr,
-                len: src.len(),
+            many => {
+                let mut v = Vec::new();
+                v.try_reserve_exact(many.len())
+                    .map_err(|_| err_at(BufferError::AllocationFailed))?;
+                for p in many {
+                    v.push(p.as_view());
+                }
+                PlanarStorage::Spill(v)
             }
-        } else {
-            let mut v = Vec::new();
-            v.try_reserve_exact(src.len())
-                .map_err(|_| err_at(BufferError::AllocationFailed))?;
-            for p in src {
-                v.push(p.as_view());
-            }
-            PlanarStorage::Spill(v)
         };
         Ok(PlanarView {
             width: self.width,
@@ -7602,42 +7923,17 @@ impl<'a> PlanarViewMut<'a> {
     /// Downgrade into an immutable [`PlanarView<'a>`] retaining `'a`.
     pub fn into_view(self) -> Result<PlanarView<'a>, At<BufferError>> {
         let storage = match self.storage {
-            PlanarMutStorage::One([p0]) => PlanarStorage::Inline {
-                planes: [
-                    p0.into_view(),
-                    PlaneView::EMPTY,
-                    PlaneView::EMPTY,
-                    PlaneView::EMPTY,
-                ],
-                len: 1,
-            },
-            PlanarMutStorage::Two([p0, p1]) => PlanarStorage::Inline {
-                planes: [
-                    p0.into_view(),
-                    p1.into_view(),
-                    PlaneView::EMPTY,
-                    PlaneView::EMPTY,
-                ],
-                len: 2,
-            },
-            PlanarMutStorage::Three([p0, p1, p2]) => PlanarStorage::Inline {
-                planes: [
-                    p0.into_view(),
-                    p1.into_view(),
-                    p2.into_view(),
-                    PlaneView::EMPTY,
-                ],
-                len: 3,
-            },
-            PlanarMutStorage::Four([p0, p1, p2, p3]) => PlanarStorage::Inline {
-                planes: [
-                    p0.into_view(),
-                    p1.into_view(),
-                    p2.into_view(),
-                    p3.into_view(),
-                ],
-                len: 4,
-            },
+            PlanarMutStorage::One([p0]) => PlanarStorage::One([p0.into_view()]),
+            PlanarMutStorage::Two([p0, p1]) => PlanarStorage::Two([p0.into_view(), p1.into_view()]),
+            PlanarMutStorage::Three([p0, p1, p2]) => {
+                PlanarStorage::Three([p0.into_view(), p1.into_view(), p2.into_view()])
+            }
+            PlanarMutStorage::Four([p0, p1, p2, p3]) => PlanarStorage::Four([
+                p0.into_view(),
+                p1.into_view(),
+                p2.into_view(),
+                p3.into_view(),
+            ]),
             PlanarMutStorage::Spill(v) => {
                 let mut out = Vec::new();
                 out.try_reserve_exact(v.len())
@@ -7662,17 +7958,14 @@ impl<'a> PlanarViewMut<'a> {
     /// phase even for odd `(x, y)` origins on 4:2:0 / 4:2:2 subsampled frames (zero heap
     /// allocation for `<= 4` planes).
     pub fn crop_mut(&mut self, rect: PixelRect) -> Result<PlanarViewMut<'_>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w_nz), Some(h_nz)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height))
+        else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
-        if rect
-            .x
-            .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
-            || rect
-                .y
-                .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+        };
+        let frame_w = self.width.get();
+        let frame_h = self.height.get();
+        if rect.x.checked_add(rect.width).is_none_or(|e| e > frame_w)
+            || rect.y.checked_add(rect.height).is_none_or(|e| e > frame_h)
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -7688,27 +7981,40 @@ impl<'a> PlanarViewMut<'a> {
         let new_origin = (new_ox, new_oy);
         let w = rect.width;
         let h = rect.height;
+        let crop_rect = |p: &PlaneViewMut<'a>| {
+            plane_crop_rect_checked(
+                p.spec,
+                p.width.get(),
+                p.height.get(),
+                old_origin,
+                frame_w,
+                frame_h,
+                new_origin,
+                w,
+                h,
+            )
+        };
         let storage = match self.storage.as_mut_slice() {
             [p0] => {
-                let r0 = plane_crop_rect(p0.spec, old_origin, new_origin, w, h)?;
+                let r0 = crop_rect(p0)?;
                 PlanarMutStorage::One([p0.crop_mut(r0)?])
             }
             [p0, p1] => {
-                let r0 = plane_crop_rect(p0.spec, old_origin, new_origin, w, h)?;
-                let r1 = plane_crop_rect(p1.spec, old_origin, new_origin, w, h)?;
+                let r0 = crop_rect(p0)?;
+                let r1 = crop_rect(p1)?;
                 PlanarMutStorage::Two([p0.crop_mut(r0)?, p1.crop_mut(r1)?])
             }
             [p0, p1, p2] => {
-                let r0 = plane_crop_rect(p0.spec, old_origin, new_origin, w, h)?;
-                let r1 = plane_crop_rect(p1.spec, old_origin, new_origin, w, h)?;
-                let r2 = plane_crop_rect(p2.spec, old_origin, new_origin, w, h)?;
+                let r0 = crop_rect(p0)?;
+                let r1 = crop_rect(p1)?;
+                let r2 = crop_rect(p2)?;
                 PlanarMutStorage::Three([p0.crop_mut(r0)?, p1.crop_mut(r1)?, p2.crop_mut(r2)?])
             }
             [p0, p1, p2, p3] => {
-                let r0 = plane_crop_rect(p0.spec, old_origin, new_origin, w, h)?;
-                let r1 = plane_crop_rect(p1.spec, old_origin, new_origin, w, h)?;
-                let r2 = plane_crop_rect(p2.spec, old_origin, new_origin, w, h)?;
-                let r3 = plane_crop_rect(p3.spec, old_origin, new_origin, w, h)?;
+                let r0 = crop_rect(p0)?;
+                let r1 = crop_rect(p1)?;
+                let r2 = crop_rect(p2)?;
+                let r3 = crop_rect(p3)?;
                 PlanarMutStorage::Four([
                     p0.crop_mut(r0)?,
                     p1.crop_mut(r1)?,
@@ -7721,15 +8027,15 @@ impl<'a> PlanarViewMut<'a> {
                 v.try_reserve_exact(many.len())
                     .map_err(|_| err_at(BufferError::AllocationFailed))?;
                 for p in many.iter_mut() {
-                    let r = plane_crop_rect(p.spec, old_origin, new_origin, w, h)?;
+                    let r = crop_rect(p)?;
                     v.push(p.crop_mut(r)?);
                 }
                 PlanarMutStorage::Spill(v)
             }
         };
         Ok(PlanarViewMut {
-            width: w,
-            height: h,
+            width: w_nz,
+            height: h_nz,
             crop_origin: new_origin,
             meta: self.meta.to_borrowed(),
             storage,
@@ -7739,17 +8045,14 @@ impl<'a> PlanarViewMut<'a> {
     /// Consume this mutable multi-plane view and narrow it to a rectangular crop retaining `'a`
     /// (zero heap allocation for `<= 4` planes).
     pub fn into_crop(self, rect: PixelRect) -> Result<PlanarViewMut<'a>, At<BufferError>> {
-        if rect.width == 0 || rect.height == 0 {
+        let (Some(w_nz), Some(h_nz)) = (NonZeroU32::new(rect.width), NonZeroU32::new(rect.height))
+        else {
             return Err(err_at(BufferError::InvalidDimensions));
-        }
-        if rect
-            .x
-            .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
-            || rect
-                .y
-                .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+        };
+        let frame_w = self.width.get();
+        let frame_h = self.height.get();
+        if rect.x.checked_add(rect.width).is_none_or(|e| e > frame_w)
+            || rect.y.checked_add(rect.height).is_none_or(|e| e > frame_h)
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -7765,27 +8068,40 @@ impl<'a> PlanarViewMut<'a> {
         let new_origin = (new_ox, new_oy);
         let w = rect.width;
         let h = rect.height;
+        let crop_rect = |p: &PlaneViewMut<'a>| {
+            plane_crop_rect_checked(
+                p.spec,
+                p.width.get(),
+                p.height.get(),
+                old_origin,
+                frame_w,
+                frame_h,
+                new_origin,
+                w,
+                h,
+            )
+        };
         let storage = match self.storage {
             PlanarMutStorage::One([p0]) => {
-                let r0 = plane_crop_rect(p0.spec, old_origin, new_origin, w, h)?;
+                let r0 = crop_rect(&p0)?;
                 PlanarMutStorage::One([p0.into_crop(r0)?])
             }
             PlanarMutStorage::Two([p0, p1]) => {
-                let r0 = plane_crop_rect(p0.spec, old_origin, new_origin, w, h)?;
-                let r1 = plane_crop_rect(p1.spec, old_origin, new_origin, w, h)?;
+                let r0 = crop_rect(&p0)?;
+                let r1 = crop_rect(&p1)?;
                 PlanarMutStorage::Two([p0.into_crop(r0)?, p1.into_crop(r1)?])
             }
             PlanarMutStorage::Three([p0, p1, p2]) => {
-                let r0 = plane_crop_rect(p0.spec, old_origin, new_origin, w, h)?;
-                let r1 = plane_crop_rect(p1.spec, old_origin, new_origin, w, h)?;
-                let r2 = plane_crop_rect(p2.spec, old_origin, new_origin, w, h)?;
+                let r0 = crop_rect(&p0)?;
+                let r1 = crop_rect(&p1)?;
+                let r2 = crop_rect(&p2)?;
                 PlanarMutStorage::Three([p0.into_crop(r0)?, p1.into_crop(r1)?, p2.into_crop(r2)?])
             }
             PlanarMutStorage::Four([p0, p1, p2, p3]) => {
-                let r0 = plane_crop_rect(p0.spec, old_origin, new_origin, w, h)?;
-                let r1 = plane_crop_rect(p1.spec, old_origin, new_origin, w, h)?;
-                let r2 = plane_crop_rect(p2.spec, old_origin, new_origin, w, h)?;
-                let r3 = plane_crop_rect(p3.spec, old_origin, new_origin, w, h)?;
+                let r0 = crop_rect(&p0)?;
+                let r1 = crop_rect(&p1)?;
+                let r2 = crop_rect(&p2)?;
+                let r3 = crop_rect(&p3)?;
                 PlanarMutStorage::Four([
                     p0.into_crop(r0)?,
                     p1.into_crop(r1)?,
@@ -7798,15 +8114,15 @@ impl<'a> PlanarViewMut<'a> {
                 out.try_reserve_exact(v.len())
                     .map_err(|_| err_at(BufferError::AllocationFailed))?;
                 for p in v {
-                    let r = plane_crop_rect(p.spec, old_origin, new_origin, w, h)?;
+                    let r = crop_rect(&p)?;
                     out.push(p.into_crop(r)?);
                 }
                 PlanarMutStorage::Spill(out)
             }
         };
         Ok(PlanarViewMut {
-            width: w,
-            height: h,
+            width: w_nz,
+            height: h_nz,
             crop_origin: new_origin,
             meta: self.meta,
             storage,
@@ -7821,7 +8137,7 @@ impl<'a> PlanarViewMut<'a> {
         start_y: u32,
         row_count: u32,
     ) -> Result<PlanarViewMut<'_>, At<BufferError>> {
-        self.crop_mut(PixelRect::new(0, start_y, self.width, row_count))
+        self.crop_mut(PixelRect::new(0, start_y, self.width.get(), row_count))
     }
 
     /// Consume this mutable multi-plane view and narrow it to a full-width horizontal strip
@@ -7832,7 +8148,7 @@ impl<'a> PlanarViewMut<'a> {
         start_y: u32,
         row_count: u32,
     ) -> Result<PlanarViewMut<'a>, At<BufferError>> {
-        let width = self.width;
+        let width = self.width.get();
         self.into_crop(PixelRect::new(0, start_y, width, row_count))
     }
 }
@@ -7847,23 +8163,22 @@ impl PlanarBuf {
 
     /// Fallibly borrow all planes as a [`PlanarView`] (zero-allocation for `<= 4` planes).
     pub fn try_as_view(&self) -> Result<PlanarView<'_>, At<BufferError>> {
-        let storage = if self.planes.len() <= 4 {
-            let mut arr = [PlaneView::EMPTY; 4];
-            for (i, p) in self.planes.iter().enumerate() {
-                arr[i] = p.as_view();
+        let storage = match self.planes.as_slice() {
+            [p0] => PlanarStorage::One([p0.as_view()]),
+            [p0, p1] => PlanarStorage::Two([p0.as_view(), p1.as_view()]),
+            [p0, p1, p2] => PlanarStorage::Three([p0.as_view(), p1.as_view(), p2.as_view()]),
+            [p0, p1, p2, p3] => {
+                PlanarStorage::Four([p0.as_view(), p1.as_view(), p2.as_view(), p3.as_view()])
             }
-            PlanarStorage::Inline {
-                planes: arr,
-                len: self.planes.len(),
+            many => {
+                let mut v = Vec::new();
+                v.try_reserve_exact(many.len())
+                    .map_err(|_| err_at(BufferError::AllocationFailed))?;
+                for p in many {
+                    v.push(p.as_view());
+                }
+                PlanarStorage::Spill(v)
             }
-        } else {
-            let mut v = Vec::new();
-            v.try_reserve_exact(self.planes.len())
-                .map_err(|_| err_at(BufferError::AllocationFailed))?;
-            for p in &self.planes {
-                v.push(p.as_view());
-            }
-            PlanarStorage::Spill(v)
         };
         Ok(PlanarView {
             width: self.width,
@@ -7895,11 +8210,11 @@ impl PlanarBuf {
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -7913,9 +8228,9 @@ impl PlanarBuf {
             .expect("PlanarBuf::as_view_mut allocation failed")
     }
 
-    /// Fallibly borrow all planes mutably as a [`PlanarViewMut`], performing **copy-on-write**
-    /// promotion on immutable external planes without panicking on OOM (zero heap allocation
-    /// for `<= 4` owned/mutable planes).
+    /// Fallibly borrow all planes mutably as a [`PlanarViewMut`], performing active-extent
+    /// **copy-on-write** promotion on immutable external planes without panicking on OOM
+    /// (zero heap allocation for `<= 4` owned/mutable planes).
     #[doc(alias = "try_as_view_mut")]
     #[doc(alias = "try_make_view_mut")]
     #[doc(alias = "cow")]
@@ -7980,11 +8295,11 @@ impl PlanarBuf {
         if rect
             .x
             .checked_add(rect.width)
-            .is_none_or(|e| e > self.width)
+            .is_none_or(|e| e > self.width.get())
             || rect
                 .y
                 .checked_add(rect.height)
-                .is_none_or(|e| e > self.height)
+                .is_none_or(|e| e > self.height.get())
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
@@ -8002,9 +8317,11 @@ fn validate_dual_layer_specs(
     metadata: GainMapMetadata,
     alternate_color_space: Option<&crate::ColorSpace>,
 ) -> Result<(), At<BufferError>> {
-    // Base may be RGB, Gray, or a 1/3-channel ICC-described image.
+    // Base may be RGB (standard or custom primaries), Gray, or a 1/3-channel ICC-described image.
     let base_ok = match &base_spec.color {
-        crate::ColorSpace::Rgb { .. } | crate::ColorSpace::Gray { .. } => true,
+        crate::ColorSpace::Rgb { .. }
+        | crate::ColorSpace::RgbCustom { .. }
+        | crate::ColorSpace::Gray { .. } => true,
         crate::ColorSpace::Icc { color_channels, .. } => matches!(*color_channels, 1 | 3),
         _ => false,
     };
@@ -8050,7 +8367,9 @@ fn validate_dual_layer_specs(
 
     if let Some(alt) = alternate_color_space {
         let alt_ok = match alt {
-            crate::ColorSpace::Rgb { .. } | crate::ColorSpace::Gray { .. } => true,
+            crate::ColorSpace::Rgb { .. }
+            | crate::ColorSpace::RgbCustom { .. }
+            | crate::ColorSpace::Gray { .. } => true,
             crate::ColorSpace::Icc { color_channels, .. } => matches!(*color_channels, 1 | 3),
             _ => false,
         };
@@ -8469,11 +8788,11 @@ pub trait PixelSink {
 impl PixelSource for PixelView<'_> {
     #[inline]
     fn source_width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
     #[inline]
     fn source_height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
     #[inline]
     fn source_format(&self) -> &PixelFormat {
@@ -8504,11 +8823,11 @@ impl PixelSource for PixelView<'_> {
 impl PixelSource for PixelBuf {
     #[inline]
     fn source_width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
     #[inline]
     fn source_height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
     #[inline]
     fn source_format(&self) -> &PixelFormat {
@@ -8532,7 +8851,8 @@ impl PixelSource for PixelBuf {
     }
     #[inline]
     fn source_row(&self, y: u32) -> &[u8] {
-        assert!(y < self.height, "row {y} out of bounds ({})", self.height);
+        let h = self.height.get();
+        assert!(y < h, "row {y} out of bounds ({h})");
         let start = self.offset + (y as usize) * self.stride;
         &self.storage.as_bytes()[start..start + self.row_bytes()]
     }
@@ -8541,11 +8861,11 @@ impl PixelSource for PixelBuf {
 impl PixelSource for BandedBuf {
     #[inline]
     fn source_width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
     #[inline]
     fn source_height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
     #[inline]
     fn source_format(&self) -> &PixelFormat {
@@ -8576,11 +8896,11 @@ impl PixelSource for BandedBuf {
 impl PixelSink for PixelViewMut<'_> {
     #[inline]
     fn sink_width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
     #[inline]
     fn sink_height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
     #[inline]
     fn sink_format(&self) -> &PixelFormat {
@@ -8599,11 +8919,11 @@ impl PixelSink for PixelViewMut<'_> {
 impl PixelSink for PixelBuf {
     #[inline]
     fn sink_width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
     #[inline]
     fn sink_height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
     #[inline]
     fn sink_format(&self) -> &PixelFormat {
@@ -8611,7 +8931,8 @@ impl PixelSink for PixelBuf {
     }
     #[inline]
     fn sink_row_mut(&mut self, y: u32) -> &mut [u8] {
-        assert!(y < self.height, "row {y} out of bounds ({})", self.height);
+        let h = self.height.get();
+        assert!(y < h, "row {y} out of bounds ({h})");
         self.make_mut()
             .expect("copy-on-write promotion of external PixelBuf failed");
         self.facts = SampleFacts::NONE;
@@ -8637,11 +8958,11 @@ impl PixelSink for PixelBuf {
 impl PixelSink for BandedBuf {
     #[inline]
     fn sink_width(&self) -> u32 {
-        self.width
+        self.width.get()
     }
     #[inline]
     fn sink_height(&self) -> u32 {
-        self.height
+        self.height.get()
     }
     #[inline]
     fn sink_format(&self) -> &PixelFormat {

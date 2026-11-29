@@ -9,33 +9,33 @@
 ## summary
 #
 #   pub modules                                15
-#   pub types (struct/enum/trait/alias)       235
-#   pub consts/statics                       1208
+#   pub types (struct/enum/trait/alias)       237
+#   pub consts/statics                       1283
 #   free functions                             28
-#   inherent methods                          906
-#   struct fields                             315
-#   enum variants                             542
+#   inherent methods                          948
+#   struct fields                             327
+#   enum variants                             552
 #   re-exports                                  1
-#   trait roster entries (type × trait)       680
-#   auto-trait-complete types                  92
+#   trait roster entries (type × trait)       687
+#   auto-trait-complete types                  93
 #   auto-trait exceptions                      19
 #
 # per-module pub lines:
-#   (root)                         1429
-#   buffer                          748
+#   (root)                         1506
+#   buffer                          762
 #   cicp                            102
-#   color                           486
+#   color                           519
 #   facts                            36
 #   formats                          21
 #   hdr                              31
 #   icc                              29
-#   layout                          171
+#   layout                          188
 #   orientation                      11
 #   pixel_types                      49
 #   sample                           41
 #   storage                          96
 
-## items (2697 lines)
+## items (2804 lines)
 
 pub mod zenpixels
 pub use At
@@ -119,6 +119,7 @@ pub fn buffer::BandedBuf::row_mut(&mut self, u32) -> &mut [u8]
 pub const fn buffer::BandedBuf::rows_per_band(&self) -> u32 [also: (root)]
 pub fn buffer::BandedBuf::set_orientation(&mut self, orientation::Orientation)
 pub fn buffer::BandedBuf::sub_row_views(&self, u32, u32) -> core::result::Result<alloc::vec::Vec<buffer::PixelView<'_>>, whereat::at::At<buffer::BufferError>>
+pub fn buffer::BandedBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandedBuf::try_cow_band_view_mut(&mut self, usize) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::BandedBuf::width(&self) -> u32 [also: (root)]
 pub fn buffer::BandedBuf::with_bands_mut<R, F>(&mut self, F) -> core::result::Result<R, whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(&mut [buffer::BandMut<'_>]) -> R
@@ -378,6 +379,7 @@ pub fn buffer::PlanarBuf::plane_view_mut_by_role(&mut self, layout::PlaneRole) -
 pub fn buffer::PlanarBuf::planes(&self) -> &[buffer::PlaneBuf]
 pub const fn buffer::PlanarBuf::range_override(&self) -> core::option::Option<color::SignalRange> [also: (root)]
 pub fn buffer::PlanarBuf::set_orientation(&mut self, orientation::Orientation)
+pub fn buffer::PlanarBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PlanarBuf::width(&self) -> u32 [also: (root)]
 pub const fn buffer::PlanarBuf::with_alpha_override(self, color::AlphaMode) -> Self [also: (root)]
 pub const fn buffer::PlanarBuf::with_chroma_siting(self, ChromaSiting) -> Self [also: (root)]
@@ -468,19 +470,24 @@ pub fn buffer::PlanarViewMut<'a>::with_orientation(self, orientation::Orientatio
 pub fn buffer::PlanarViewMut<'a>::with_range_override(self, color::SignalRange) -> Self
 pub fn buffer::PlaneBuf::as_view(&self) -> buffer::PlaneView<'_>
 pub fn buffer::PlaneBuf::as_view_mut(&mut self) -> buffer::PlaneViewMut<'_>
+pub const fn buffer::PlaneBuf::byte_offset(&self) -> usize [also: (root)]
 pub fn buffer::PlaneBuf::code_u32(&self, u32, u32, usize) -> core::option::Option<u32>
 pub fn buffer::PlaneBuf::crop_view(&self, layout::PixelRect) -> core::result::Result<buffer::PlaneView<'_>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::crop_view_mut(&mut self, layout::PixelRect) -> core::result::Result<buffer::PlaneViewMut<'_>, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PlaneBuf::format(&self) -> layout::PlaneFormat [also: (root)]
 pub fn buffer::PlaneBuf::from_external<S: storage::ByteStorage + core::marker::Send + core::marker::Sync + 'static>(S, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
 pub fn buffer::PlaneBuf::from_external_mut<S: storage::ByteStorageMut + core::marker::Send + core::marker::Sync + 'static>(S, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
+pub fn buffer::PlaneBuf::from_external_mut_with_byte_offset<S: storage::ByteStorageMut + core::marker::Send + core::marker::Sync + 'static>(S, usize, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
+pub fn buffer::PlaneBuf::from_external_with_byte_offset<S: storage::ByteStorage + core::marker::Send + core::marker::Sync + 'static>(S, usize, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
 pub fn buffer::PlaneBuf::from_samples<S: storage::StorageSample>(alloc::vec::Vec<S>, u32, u32, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::from_samples_strided<S: storage::StorageSample>(alloc::vec::Vec<S>, u32, u32, layout::SampleStride, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::from_storage(storage::PixelStorage, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PlaneBuf::from_storage_with_byte_offset(storage::PixelStorage, usize, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PlaneBuf::height(&self) -> u32 [also: (root)]
 pub fn buffer::PlaneBuf::into_external<S: 'static>(self) -> core::result::Result<S, Self>
 pub fn buffer::PlaneBuf::into_external_mut<S: 'static>(self) -> core::result::Result<S, Self>
 pub fn buffer::PlaneBuf::into_storage(self) -> storage::PixelStorage
+pub fn buffer::PlaneBuf::make_mut(&mut self) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::row(&self, u32) -> &[u8]
 pub fn buffer::PlaneBuf::row_as<S: storage::StorageSample>(&self, u32) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::row_as_mut<S: storage::StorageSample>(&mut self, u32) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
@@ -488,6 +495,7 @@ pub const fn buffer::PlaneBuf::row_bytes(&self) -> usize [also: (root)]
 pub fn buffer::PlaneBuf::row_mut(&mut self, u32) -> &mut [u8]
 pub fn buffer::PlaneBuf::storage(&self) -> &storage::PixelStorage
 pub const fn buffer::PlaneBuf::stride_bytes(&self) -> usize [also: (root)]
+pub fn buffer::PlaneBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::try_cow_view_mut(&mut self) -> core::result::Result<buffer::PlaneViewMut<'_>, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PlaneBuf::width(&self) -> u32 [also: (root)]
 pub fn buffer::PlaneView<'a>::as_code_plane(self, usize) -> core::result::Result<CodePlane<'a>, CodePlaneError>
@@ -600,6 +608,7 @@ pub const cicp::CicpTag::BASE_TAG_LEN: usize
 pub const cicp::CicpTag::EXTENDED_TAG_LEN: usize
 pub const fn cicp::CicpTag::cicp(self) -> cicp::Cicp [also: (root)]
 pub const fn cicp::CicpTag::custom_primaries(self) -> core::option::Option<color::CustomPrimaries> [also: (root)]
+pub const fn cicp::CicpTag::effective_custom_primaries(self) -> core::option::Option<color::CustomPrimaries> [also: (root)]
 pub const fn cicp::CicpTag::encoded_len(self) -> usize [also: (root)]
 pub const fn cicp::CicpTag::from_cicp(cicp::Cicp) -> Self [also: (root)]
 pub fn cicp::CicpTag::from_color_space(&color::ColorSpace) -> core::result::Result<Self, cicp::CicpProjectionError>
@@ -648,7 +657,7 @@ pub color::ColorError::Layout(layout::LayoutError)
 pub color::ColorError::NarrowRangeRequiresInteger
 pub color::ColorSpace::Cmyk
 pub color::ColorSpace::Cmyk::alpha: color::AlphaMode
-pub color::ColorSpace::Cmyk::icc: core::option::Option<alloc::sync::Arc<[u8]>>
+pub color::ColorSpace::Cmyk::icc: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub color::ColorSpace::Cmyk::inverted: bool
 pub color::ColorSpace::Gray
 pub color::ColorSpace::Gray::alpha: color::AlphaMode
@@ -659,7 +668,7 @@ pub color::ColorSpace::Icc
 pub color::ColorSpace::Icc::alpha: color::AlphaMode
 pub color::ColorSpace::Icc::color_channels: u8
 pub color::ColorSpace::Icc::intent: color::RenderingIntent
-pub color::ColorSpace::Icc::profile: alloc::sync::Arc<[u8]>
+pub color::ColorSpace::Icc::profile: alloc::rcs::arc::Arc<[u8]>
 pub color::ColorSpace::Oklab
 pub color::ColorSpace::Oklab::alpha: color::AlphaMode
 pub color::ColorSpace::Perceptual
@@ -671,6 +680,12 @@ pub color::ColorSpace::Rgb::primaries: color::Primaries
 pub color::ColorSpace::Rgb::range: color::SignalRange
 pub color::ColorSpace::Rgb::transfer: color::Transfer
 pub color::ColorSpace::Rgb::white: core::option::Option<hdr::DiffuseWhite>
+pub color::ColorSpace::RgbCustom
+pub color::ColorSpace::RgbCustom::alpha: color::AlphaMode
+pub color::ColorSpace::RgbCustom::primaries: alloc::rcs::arc::Arc<color::CustomPrimaries>
+pub color::ColorSpace::RgbCustom::range: color::SignalRange
+pub color::ColorSpace::RgbCustom::transfer: color::Transfer
+pub color::ColorSpace::RgbCustom::white: core::option::Option<hdr::DiffuseWhite>
 pub color::ColorSpace::Untagged
 pub color::ColorSpace::Untagged::alpha: color::AlphaMode
 pub color::ColorSpace::Untagged::total_channels: u8
@@ -692,25 +707,40 @@ pub const color::ColorSpace::OKLABA: Self
 pub const color::ColorSpace::SRGB: Self
 pub const color::ColorSpace::SRGB_ALPHA: Self
 pub const fn color::ColorSpace::alpha(&self) -> color::AlphaMode [also: (root)]
+pub fn color::ColorSpace::custom_primaries(&self) -> core::option::Option<&color::CustomPrimaries>
+pub fn color::ColorSpace::effective_custom_primaries(&self) -> core::option::Option<color::CustomPrimaries>
+pub fn color::ColorSpace::gamut_matrix_to(&self, &Self) -> core::option::Option<[[f32; 3]; 3]>
 pub const fn color::ColorSpace::is_hdr(&self) -> bool [also: (root)]
+pub const fn color::ColorSpace::is_rgb(&self) -> bool [also: (root)]
+pub const fn color::ColorSpace::primaries(&self) -> core::option::Option<color::Primaries> [also: (root)]
 pub fn color::ColorSpace::project_cicp(&self) -> core::result::Result<cicp::Cicp, cicp::CicpProjectionError>
 pub fn color::ColorSpace::project_cicp_tag(&self) -> core::result::Result<cicp::CicpTag, cicp::CicpProjectionError>
 pub const fn color::ColorSpace::range(&self) -> core::option::Option<color::SignalRange> [also: (root)]
+pub fn color::ColorSpace::rgb_custom(color::CustomPrimaries, color::Transfer, color::SignalRange, color::AlphaMode, core::option::Option<hdr::DiffuseWhite>) -> Self
+pub const fn color::ColorSpace::rgb_custom_arc(alloc::rcs::arc::Arc<color::CustomPrimaries>, color::Transfer, color::SignalRange, color::AlphaMode, core::option::Option<hdr::DiffuseWhite>) -> Self [also: (root)]
+pub fn color::ColorSpace::rgb_to_xyz_f32(&self, color::WhitePoint) -> core::option::Option<[[f32; 3]; 3]>
+pub fn color::ColorSpace::rgb_to_xyz_f64(&self) -> core::option::Option<[[f64; 3]; 3]>
+pub fn color::ColorSpace::same_rgb_chromaticity(&self, &Self) -> bool
 pub fn color::ColorSpace::to_cicp_lossy(&self) -> core::option::Option<cicp::Cicp>
+pub const fn color::ColorSpace::transfer(&self) -> core::option::Option<color::Transfer> [also: (root)]
+pub fn color::ColorSpace::try_luma_weights(&self) -> core::option::Option<[f32; 3]>
+pub fn color::ColorSpace::try_with_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<Self>
 pub fn color::ColorSpace::try_with_primaries(self, color::Primaries) -> core::option::Option<Self>
 pub fn color::ColorSpace::try_with_range(self, color::SignalRange) -> core::option::Option<Self>
 pub fn color::ColorSpace::try_with_transfer(self, color::Transfer) -> core::option::Option<Self>
 pub fn color::ColorSpace::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self>
 pub const fn color::ColorSpace::white(&self) -> core::option::Option<hdr::DiffuseWhite> [also: (root)]
 pub fn color::ColorSpace::with_alpha(self, color::AlphaMode) -> Self
+pub fn color::ColorSpace::with_custom_primaries(self, color::CustomPrimaries) -> Self
 pub fn color::ColorSpace::with_primaries(self, color::Primaries) -> Self
 pub fn color::ColorSpace::with_range(self, color::SignalRange) -> Self
 pub fn color::ColorSpace::with_transfer(self, color::Transfer) -> Self
 pub fn color::ColorSpace::with_white(self, hdr::DiffuseWhite) -> Self
+pub fn color::ColorSpace::xyz_to_rgb_f32(&self, color::WhitePoint) -> core::option::Option<[[f32; 3]; 3]>
 pub color::FormatCow::Borrowed(&'a color::PixelFormat)
-pub color::FormatCow::Owned(alloc::sync::Arc<color::PixelFormat>)
+pub color::FormatCow::Owned(alloc::rcs::arc::Arc<color::PixelFormat>)
 pub fn color::FormatCow<'a>::as_format(&self) -> &color::PixelFormat
-pub const fn color::FormatCow<'a>::from_arc(alloc::sync::Arc<color::PixelFormat>) -> Self [also: (root)]
+pub const fn color::FormatCow<'a>::from_arc(alloc::rcs::arc::Arc<color::PixelFormat>) -> Self [also: (root)]
 pub fn color::FormatCow<'a>::from_owned(color::PixelFormat) -> Self
 pub fn color::FormatCow<'a>::from_parametric(color::ParametricFormat) -> Self
 pub fn color::FormatCow<'a>::into_owned(self) -> color::PixelFormat
@@ -806,7 +836,6 @@ pub color::Primaries::Bt470Bg
 pub color::Primaries::Bt470M
 pub color::Primaries::Bt601
 pub color::Primaries::Bt709
-pub color::Primaries::Custom(color::CustomPrimaries)
 pub color::Primaries::DciP3
 pub color::Primaries::DisplayP3
 pub color::Primaries::Ebu3213
@@ -888,27 +917,36 @@ pub color::Color::rgb_linear: [f32; 3]
 pub const color::Color::BLACK: Self
 pub const color::Color::WHITE: Self
 pub const fn color::Color::linear([f32; 3], color::Primaries) -> Self [also: (root)]
+pub fn color::Color::to_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<[f32; 3]>
 pub fn color::Color::to_primaries(self, color::Primaries) -> core::option::Option<[f32; 3]>
 pub color::ColorOrigin::cicp: core::option::Option<cicp::Cicp>
-pub color::ColorOrigin::icc: core::option::Option<alloc::sync::Arc<[u8]>>
+pub color::ColorOrigin::icc: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub color::ColorOrigin::kind: color::OriginKind
 pub const fn color::ColorOrigin::assumed() -> Self [also: (root)]
 pub const fn color::ColorOrigin::from_cicp(cicp::Cicp) -> Self [also: (root)]
-pub fn color::ColorOrigin::from_icc(alloc::sync::Arc<[u8]>) -> Self
-pub fn color::ColorOrigin::from_icc_and_cicp(alloc::sync::Arc<[u8]>, cicp::Cicp) -> Self
+pub fn color::ColorOrigin::from_icc(alloc::rcs::arc::Arc<[u8]>) -> Self
+pub fn color::ColorOrigin::from_icc_and_cicp(alloc::rcs::arc::Arc<[u8]>, cicp::Cicp) -> Self
 pub const color::CustomPrimaries::ACES_AP0: Self
 pub const color::CustomPrimaries::ACES_CG: Self
 pub const color::CustomPrimaries::PROPHOTO_RGB: Self
 pub const fn color::CustomPrimaries::blue(self) -> color::Chromaticity [also: (root)]
+pub const fn color::CustomPrimaries::chromaticity(self) -> ((f32, f32), (f32, f32), (f32, f32)) [also: (root)]
 pub const fn color::CustomPrimaries::from_cicp_extension_bytes([u8; 32]) -> core::option::Option<Self> [also: (root)]
 pub const fn color::CustomPrimaries::from_s15fixed16([i32; 8]) -> core::option::Option<Self> [also: (root)]
+pub const fn color::CustomPrimaries::gamut_matrix_to(self, Self) -> core::option::Option<[[f32; 3]; 3]> [also: (root)]
 pub const fn color::CustomPrimaries::green(self) -> color::Chromaticity [also: (root)]
+pub const fn color::CustomPrimaries::luma_weights(self) -> [f32; 3] [also: (root)]
 pub const fn color::CustomPrimaries::new((f32, f32), (f32, f32), (f32, f32), (f32, f32)) -> core::option::Option<Self> [also: (root)]
 pub const fn color::CustomPrimaries::red(self) -> color::Chromaticity [also: (root)]
+pub const fn color::CustomPrimaries::rgb_to_xyz_f32(self, color::WhitePoint) -> core::option::Option<[[f32; 3]; 3]> [also: (root)]
+pub const fn color::CustomPrimaries::rgb_to_xyz_f64(self) -> core::option::Option<[[f64; 3]; 3]> [also: (root)]
+pub const fn color::CustomPrimaries::same_chromaticity(self, Self) -> bool [also: (root)]
 pub const fn color::CustomPrimaries::to_cicp_extension_bytes(self) -> [u8; 32] [also: (root)]
 pub const fn color::CustomPrimaries::to_icc_d50_matrix_f64(self) -> core::option::Option<[[f64; 3]; 3]> [also: (root)]
 pub const fn color::CustomPrimaries::to_s15fixed16(self) -> [i32; 8] [also: (root)]
+pub const fn color::CustomPrimaries::try_luma_weights(self) -> core::option::Option<[f32; 3]> [also: (root)]
 pub const fn color::CustomPrimaries::white_point(self) -> color::Chromaticity [also: (root)]
+pub const fn color::CustomPrimaries::xyz_to_rgb_f32(self, color::WhitePoint) -> core::option::Option<[[f32; 3]; 3]> [also: (root)]
 pub color::GainMapComponent::alternate_offset: color::SignedFraction
 pub color::GainMapComponent::base_offset: color::SignedFraction
 pub color::GainMapComponent::gamma: color::UnsignedFraction
@@ -999,17 +1037,19 @@ pub const color::PixelFormat::RGBX8_SRGB: Self
 pub const fn color::PixelFormat::as_parametric(&self) -> core::option::Option<color::ParametricFormat> [also: (root)]
 pub fn color::PixelFormat::as_static_ref(&self) -> core::option::Option<&'static Self>
 pub fn color::PixelFormat::can_represent_hdr(&self) -> bool
-pub const fn color::PixelFormat::cmyk8(core::option::Option<alloc::sync::Arc<[u8]>>) -> Self [also: (root)]
+pub const fn color::PixelFormat::cmyk8(core::option::Option<alloc::rcs::arc::Arc<[u8]>>) -> Self [also: (root)]
 pub fn color::PixelFormat::from_layout_assuming_color(layout::SampleLayout) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub const fn color::PixelFormat::from_parametric(color::ParametricFormat) -> Self [also: (root)]
 pub const fn color::PixelFormat::new(layout::SampleLayout, color::ColorSpace) -> Self [also: (root)]
 pub fn color::PixelFormat::supports_interop(&self, layout::InteropTarget) -> bool
+pub fn color::PixelFormat::try_with_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_primaries(self, color::Primaries) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_range(self, color::SignalRange) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_transfer(self, color::Transfer) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self>
 pub fn color::PixelFormat::validate(&self) -> core::result::Result<(), whereat::at::At<color::ColorError>>
 pub fn color::PixelFormat::with_alpha(self, color::AlphaMode) -> Self
+pub fn color::PixelFormat::with_custom_primaries(self, color::CustomPrimaries) -> Self
 pub fn color::PixelFormat::with_primaries(self, color::Primaries) -> Self
 pub fn color::PixelFormat::with_range(self, color::SignalRange) -> Self
 pub fn color::PixelFormat::with_transfer(self, color::Transfer) -> Self
@@ -1196,22 +1236,26 @@ pub layout::BitPacking::Bitfields::bits: [u8; 4]
 pub layout::BitPacking::Bitfields::shifts: [u8; 4]
 pub layout::BitPacking::Full
 pub layout::BitPacking::Lsb
-pub layout::BitPacking::Lsb::bits: u8
+pub layout::BitPacking::Lsb::bits: core::num::nonzero::NonZeroU8
 pub layout::BitPacking::Msb
-pub layout::BitPacking::Msb::bits: u8
+pub layout::BitPacking::Msb::bits: core::num::nonzero::NonZeroU8
 pub layout::BitPacking::Shifted
-pub layout::BitPacking::Shifted::bits: u8
-pub layout::BitPacking::Shifted::shift: u8
+pub layout::BitPacking::Shifted::bits: core::num::nonzero::NonZeroU8
+pub layout::BitPacking::Shifted::shift: core::num::nonzero::NonZeroU8
 pub const layout::BitPacking::P010: Self
 pub const layout::BitPacking::RGB10A2: Self
 pub const layout::BitPacking::RGB565: Self
 pub const layout::BitPacking::U10_LSB: Self
 pub const layout::BitPacking::U12_LSB: Self
+pub const fn layout::BitPacking::canonicalize(self, layout::SampleType) -> Self [also: (root)]
 pub const fn layout::BitPacking::extract_code(self, layout::SampleType, usize, u32) -> u32 [also: (root)]
 pub const fn layout::BitPacking::is_full(self) -> bool [also: (root)]
 pub const fn layout::BitPacking::is_packed_word(self) -> bool [also: (root)]
+pub const fn layout::BitPacking::lsb(u8) -> core::option::Option<Self> [also: (root)]
 pub const fn layout::BitPacking::max_code(self, layout::SampleType, usize) -> u32 [also: (root)]
+pub const fn layout::BitPacking::msb(u8) -> core::option::Option<Self> [also: (root)]
 pub const fn layout::BitPacking::pack_code(self, layout::SampleType, usize, u32) -> u32 [also: (root)]
+pub const fn layout::BitPacking::shifted(u8, u8) -> core::option::Option<Self> [also: (root)]
 pub const fn layout::BitPacking::validate(self, layout::SampleType, usize) -> core::result::Result<(), layout::LayoutError> [also: (root)]
 pub layout::ChannelOrder::Bgr
 pub layout::ChannelOrder::Bgra
@@ -1250,7 +1294,14 @@ pub layout::LayoutError::GeometryOverflow
 pub layout::LayoutError::InvalidBitDepth
 pub layout::LayoutError::InvalidChannelCount
 pub layout::LayoutError::InvalidSubsampling
+pub layout::LayoutError::NonCanonicalBitPacking
 pub layout::LayoutError::UnsupportedBitPacking
+pub layout::PlaneComponents::Four = 4
+pub layout::PlaneComponents::One = 1
+pub layout::PlaneComponents::Three = 3
+pub layout::PlaneComponents::Two = 2
+pub const fn layout::PlaneComponents::from_u8(u8) -> core::option::Option<Self> [also: (root)]
+pub const fn layout::PlaneComponents::get(self) -> u8 [also: (root)]
 pub layout::PlaneRole::Alpha
 pub layout::PlaneRole::B
 pub layout::PlaneRole::Cb
@@ -1259,17 +1310,23 @@ pub layout::PlaneRole::Cr
 pub layout::PlaneRole::CrCb
 pub layout::PlaneRole::Cyan
 pub layout::PlaneRole::Depth
-pub layout::PlaneRole::Extra(u16)
+pub layout::PlaneRole::Extra
+pub layout::PlaneRole::Extra::components: layout::PlaneComponents
+pub layout::PlaneRole::Extra::id: u16
 pub layout::PlaneRole::G
 pub layout::PlaneRole::GainMap
 pub layout::PlaneRole::Key
 pub layout::PlaneRole::Magenta
 pub layout::PlaneRole::Matte
-pub layout::PlaneRole::Packed
+pub layout::PlaneRole::Packed(layout::PlaneComponents)
 pub layout::PlaneRole::R
 pub layout::PlaneRole::Thermal
 pub layout::PlaneRole::Y
 pub layout::PlaneRole::Yellow
+pub const fn layout::PlaneRole::components(self) -> u8 [also: (root)]
+pub const fn layout::PlaneRole::extra(u16) -> Self [also: (root)]
+pub const fn layout::PlaneRole::extra_multi(u16, layout::PlaneComponents) -> Self [also: (root)]
+pub const fn layout::PlaneRole::is_auxiliary(self) -> bool [also: (root)]
 pub layout::RowAlign::Cache64
 pub layout::RowAlign::PixelCache64
 pub layout::RowAlign::Samples(u16)
@@ -1298,20 +1355,32 @@ pub layout::PixelRect::width: u32
 pub layout::PixelRect::x: u32
 pub layout::PixelRect::y: u32
 pub const fn layout::PixelRect::new(u32, u32, u32, u32) -> Self [also: (root)]
-pub layout::PlaneFormat::components: u8
 pub layout::PlaneFormat::packing: layout::BitPacking
 pub layout::PlaneFormat::role: layout::PlaneRole
 pub layout::PlaneFormat::sample: layout::SampleType
-pub layout::PlaneFormat::subsampling: (u8, u8)
+pub layout::PlaneFormat::subsampling: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_411: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_420: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_422: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_440: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_444: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
 pub const fn layout::PlaneFormat::aligned_stride_for_plane_width(self, u32, layout::RowAlign) -> core::result::Result<usize, layout::LayoutError> [also: (root)]
 pub const fn layout::PlaneFormat::bytes_per_element(self) -> usize [also: (root)]
+pub const fn layout::PlaneFormat::components(self) -> u8 [also: (root)]
 pub const fn layout::PlaneFormat::cropped_plane_dimensions(self, layout::PixelRect) -> core::option::Option<(u32, u32)> [also: (root)]
 pub const fn layout::PlaneFormat::new(layout::PlaneRole, layout::SampleType) -> Self [also: (root)]
 pub const fn layout::PlaneFormat::plane_dimensions_for_frame(self, u32, u32) -> (u32, u32) [also: (root)]
 pub const fn layout::PlaneFormat::sample_encoding(self) -> core::option::Option<sample::SampleEncoding> [also: (root)]
+pub const fn layout::PlaneFormat::subsampling_divisors(self) -> (u8, u8) [also: (root)]
+pub const fn layout::PlaneFormat::try_with_subsampling(self, u8, u8) -> core::option::Option<Self> [also: (root)]
 pub const fn layout::PlaneFormat::validate(self) -> core::result::Result<(), layout::LayoutError> [also: (root)]
 pub const fn layout::PlaneFormat::with_packing(self, layout::BitPacking) -> Self [also: (root)]
 pub const fn layout::PlaneFormat::with_subsampling(self, u8, u8) -> Self [also: (root)]
+pub const fn layout::PlaneFormat::with_subsampling_411(self) -> Self [also: (root)]
+pub const fn layout::PlaneFormat::with_subsampling_420(self) -> Self [also: (root)]
+pub const fn layout::PlaneFormat::with_subsampling_422(self) -> Self [also: (root)]
+pub const fn layout::PlaneFormat::with_subsampling_440(self) -> Self [also: (root)]
+pub const fn layout::PlaneFormat::with_subsampling_nz(self, core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8) -> Self [also: (root)]
 pub layout::SampleLayout::order: layout::ChannelOrder
 pub layout::SampleLayout::packing: layout::BitPacking
 pub layout::SampleLayout::sample: layout::SampleType
@@ -1573,12 +1642,12 @@ pub BitPacking::Bitfields::bits: [u8; 4]
 pub BitPacking::Bitfields::shifts: [u8; 4]
 pub BitPacking::Full
 pub BitPacking::Lsb
-pub BitPacking::Lsb::bits: u8
+pub BitPacking::Lsb::bits: core::num::nonzero::NonZeroU8
 pub BitPacking::Msb
-pub BitPacking::Msb::bits: u8
+pub BitPacking::Msb::bits: core::num::nonzero::NonZeroU8
 pub BitPacking::Shifted
-pub BitPacking::Shifted::bits: u8
-pub BitPacking::Shifted::shift: u8
+pub BitPacking::Shifted::bits: core::num::nonzero::NonZeroU8
+pub BitPacking::Shifted::shift: core::num::nonzero::NonZeroU8
 pub const layout::BitPacking::P010: Self
 pub const layout::BitPacking::RGB10A2: Self
 pub const layout::BitPacking::RGB565: Self
@@ -1678,7 +1747,7 @@ pub ColorError::NarrowRangeRequiresInteger
 #[non_exhaustive] pub enum ColorSpace [also: color]
 pub ColorSpace::Cmyk
 pub ColorSpace::Cmyk::alpha: color::AlphaMode
-pub ColorSpace::Cmyk::icc: core::option::Option<alloc::sync::Arc<[u8]>>
+pub ColorSpace::Cmyk::icc: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub ColorSpace::Cmyk::inverted: bool
 pub ColorSpace::Gray
 pub ColorSpace::Gray::alpha: color::AlphaMode
@@ -1689,7 +1758,7 @@ pub ColorSpace::Icc
 pub ColorSpace::Icc::alpha: color::AlphaMode
 pub ColorSpace::Icc::color_channels: u8
 pub ColorSpace::Icc::intent: color::RenderingIntent
-pub ColorSpace::Icc::profile: alloc::sync::Arc<[u8]>
+pub ColorSpace::Icc::profile: alloc::rcs::arc::Arc<[u8]>
 pub ColorSpace::Oklab
 pub ColorSpace::Oklab::alpha: color::AlphaMode
 pub ColorSpace::Perceptual
@@ -1701,6 +1770,12 @@ pub ColorSpace::Rgb::primaries: color::Primaries
 pub ColorSpace::Rgb::range: color::SignalRange
 pub ColorSpace::Rgb::transfer: color::Transfer
 pub ColorSpace::Rgb::white: core::option::Option<hdr::DiffuseWhite>
+pub ColorSpace::RgbCustom
+pub ColorSpace::RgbCustom::alpha: color::AlphaMode
+pub ColorSpace::RgbCustom::primaries: alloc::rcs::arc::Arc<color::CustomPrimaries>
+pub ColorSpace::RgbCustom::range: color::SignalRange
+pub ColorSpace::RgbCustom::transfer: color::Transfer
+pub ColorSpace::RgbCustom::white: core::option::Option<hdr::DiffuseWhite>
 pub ColorSpace::Untagged
 pub ColorSpace::Untagged::alpha: color::AlphaMode
 pub ColorSpace::Untagged::total_channels: u8
@@ -1721,18 +1796,29 @@ pub const color::ColorSpace::OKLAB: Self
 pub const color::ColorSpace::OKLABA: Self
 pub const color::ColorSpace::SRGB: Self
 pub const color::ColorSpace::SRGB_ALPHA: Self
+pub fn color::ColorSpace::custom_primaries(&self) -> core::option::Option<&color::CustomPrimaries>
+pub fn color::ColorSpace::effective_custom_primaries(&self) -> core::option::Option<color::CustomPrimaries>
+pub fn color::ColorSpace::gamut_matrix_to(&self, &Self) -> core::option::Option<[[f32; 3]; 3]>
 pub fn color::ColorSpace::project_cicp(&self) -> core::result::Result<cicp::Cicp, cicp::CicpProjectionError>
 pub fn color::ColorSpace::project_cicp_tag(&self) -> core::result::Result<cicp::CicpTag, cicp::CicpProjectionError>
+pub fn color::ColorSpace::rgb_custom(color::CustomPrimaries, color::Transfer, color::SignalRange, color::AlphaMode, core::option::Option<hdr::DiffuseWhite>) -> Self
+pub fn color::ColorSpace::rgb_to_xyz_f32(&self, color::WhitePoint) -> core::option::Option<[[f32; 3]; 3]>
+pub fn color::ColorSpace::rgb_to_xyz_f64(&self) -> core::option::Option<[[f64; 3]; 3]>
+pub fn color::ColorSpace::same_rgb_chromaticity(&self, &Self) -> bool
 pub fn color::ColorSpace::to_cicp_lossy(&self) -> core::option::Option<cicp::Cicp>
+pub fn color::ColorSpace::try_luma_weights(&self) -> core::option::Option<[f32; 3]>
+pub fn color::ColorSpace::try_with_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<Self>
 pub fn color::ColorSpace::try_with_primaries(self, color::Primaries) -> core::option::Option<Self>
 pub fn color::ColorSpace::try_with_range(self, color::SignalRange) -> core::option::Option<Self>
 pub fn color::ColorSpace::try_with_transfer(self, color::Transfer) -> core::option::Option<Self>
 pub fn color::ColorSpace::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self>
 pub fn color::ColorSpace::with_alpha(self, color::AlphaMode) -> Self
+pub fn color::ColorSpace::with_custom_primaries(self, color::CustomPrimaries) -> Self
 pub fn color::ColorSpace::with_primaries(self, color::Primaries) -> Self
 pub fn color::ColorSpace::with_range(self, color::SignalRange) -> Self
 pub fn color::ColorSpace::with_transfer(self, color::Transfer) -> Self
 pub fn color::ColorSpace::with_white(self, hdr::DiffuseWhite) -> Self
+pub fn color::ColorSpace::xyz_to_rgb_f32(&self, color::WhitePoint) -> core::option::Option<[[f32; 3]; 3]>
 #[non_exhaustive] pub enum ExactDepthError [also: sample]
 pub ExactDepthError::FormatMismatch
 pub ExactDepthError::InvalidBits
@@ -1741,7 +1827,7 @@ pub ExactDepthError::UnsupportedLayout
 pub ExactDepthError::UnsupportedStorage
 pub enum FormatCow<'a> [also: color]
 pub FormatCow::Borrowed(&'a color::PixelFormat)
-pub FormatCow::Owned(alloc::sync::Arc<color::PixelFormat>)
+pub FormatCow::Owned(alloc::rcs::arc::Arc<color::PixelFormat>)
 pub fn color::FormatCow<'a>::as_format(&self) -> &color::PixelFormat
 pub fn color::FormatCow<'a>::from_owned(color::PixelFormat) -> Self
 pub fn color::FormatCow<'a>::from_parametric(color::ParametricFormat) -> Self
@@ -1791,6 +1877,7 @@ pub LayoutError::GeometryOverflow
 pub LayoutError::InvalidBitDepth
 pub LayoutError::InvalidChannelCount
 pub LayoutError::InvalidSubsampling
+pub LayoutError::NonCanonicalBitPacking
 pub LayoutError::UnsupportedBitPacking
 #[non_exhaustive] #[repr(u8)] pub enum Orientation [also: orientation]
 pub Orientation::FlipH = 2
@@ -1896,6 +1983,11 @@ pub fn storage::PixelStorage::try_clone(&self) -> core::result::Result<Self, sto
 pub fn storage::PixelStorage::try_cow_bytes_mut(&mut self) -> core::result::Result<&mut [u8], storage::StorageError>
 pub fn storage::PixelStorage::zeroed_aligned64_bytes(usize) -> core::result::Result<Self, storage::StorageError>
 pub fn storage::PixelStorage::zeroed_bytes(layout::SampleType, usize) -> core::result::Result<Self, storage::StorageError>
+#[repr(u8)] pub enum PlaneComponents [also: layout]
+pub PlaneComponents::Four = 4
+pub PlaneComponents::One = 1
+pub PlaneComponents::Three = 3
+pub PlaneComponents::Two = 2
 #[non_exhaustive] pub enum PlaneRole [also: layout]
 pub PlaneRole::Alpha
 pub PlaneRole::B
@@ -1905,13 +1997,15 @@ pub PlaneRole::Cr
 pub PlaneRole::CrCb
 pub PlaneRole::Cyan
 pub PlaneRole::Depth
-pub PlaneRole::Extra(u16)
+pub PlaneRole::Extra
+pub PlaneRole::Extra::components: layout::PlaneComponents
+pub PlaneRole::Extra::id: u16
 pub PlaneRole::G
 pub PlaneRole::GainMap
 pub PlaneRole::Key
 pub PlaneRole::Magenta
 pub PlaneRole::Matte
-pub PlaneRole::Packed
+pub PlaneRole::Packed(layout::PlaneComponents)
 pub PlaneRole::R
 pub PlaneRole::Thermal
 pub PlaneRole::Y
@@ -1923,7 +2017,6 @@ pub Primaries::Bt470Bg
 pub Primaries::Bt470M
 pub Primaries::Bt601
 pub Primaries::Bt709
-pub Primaries::Custom(color::CustomPrimaries)
 pub Primaries::DciP3
 pub Primaries::DisplayP3
 pub Primaries::Ebu3213
@@ -2032,6 +2125,7 @@ pub fn buffer::BandedBuf::row(&self, u32) -> &[u8]
 pub fn buffer::BandedBuf::row_mut(&mut self, u32) -> &mut [u8]
 pub fn buffer::BandedBuf::set_orientation(&mut self, orientation::Orientation)
 pub fn buffer::BandedBuf::sub_row_views(&self, u32, u32) -> core::result::Result<alloc::vec::Vec<buffer::PixelView<'_>>, whereat::at::At<buffer::BufferError>>
+pub fn buffer::BandedBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandedBuf::try_cow_band_view_mut(&mut self, usize) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandedBuf::with_bands_mut<R, F>(&mut self, F) -> core::result::Result<R, whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(&mut [buffer::BandMut<'_>]) -> R
 pub fn buffer::BandedBuf::with_hdr(self, color::HdrMetadata) -> Self
@@ -2102,13 +2196,14 @@ pub Color::primaries: color::Primaries
 pub Color::rgb_linear: [f32; 3]
 pub const color::Color::BLACK: Self
 pub const color::Color::WHITE: Self
+pub fn color::Color::to_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<[f32; 3]>
 pub fn color::Color::to_primaries(self, color::Primaries) -> core::option::Option<[f32; 3]>
 #[non_exhaustive] pub struct ColorOrigin [also: color]
 pub ColorOrigin::cicp: core::option::Option<cicp::Cicp>
-pub ColorOrigin::icc: core::option::Option<alloc::sync::Arc<[u8]>>
+pub ColorOrigin::icc: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub ColorOrigin::kind: color::OriginKind
-pub fn color::ColorOrigin::from_icc(alloc::sync::Arc<[u8]>) -> Self
-pub fn color::ColorOrigin::from_icc_and_cicp(alloc::sync::Arc<[u8]>, cicp::Cicp) -> Self
+pub fn color::ColorOrigin::from_icc(alloc::rcs::arc::Arc<[u8]>) -> Self
+pub fn color::ColorOrigin::from_icc_and_cicp(alloc::rcs::arc::Arc<[u8]>, cicp::Cicp) -> Self
 pub struct ContentLightLevel [also: hdr]
 pub ContentLightLevel::max_content_light_level: u16
 pub ContentLightLevel::max_frame_average_light_level: u16
@@ -2418,12 +2513,14 @@ pub fn color::PixelFormat::as_static_ref(&self) -> core::option::Option<&'static
 pub fn color::PixelFormat::can_represent_hdr(&self) -> bool
 pub fn color::PixelFormat::from_layout_assuming_color(layout::SampleLayout) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub fn color::PixelFormat::supports_interop(&self, layout::InteropTarget) -> bool
+pub fn color::PixelFormat::try_with_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_primaries(self, color::Primaries) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_range(self, color::SignalRange) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_transfer(self, color::Transfer) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self>
 pub fn color::PixelFormat::validate(&self) -> core::result::Result<(), whereat::at::At<color::ColorError>>
 pub fn color::PixelFormat::with_alpha(self, color::AlphaMode) -> Self
+pub fn color::PixelFormat::with_custom_primaries(self, color::CustomPrimaries) -> Self
 pub fn color::PixelFormat::with_primaries(self, color::Primaries) -> Self
 pub fn color::PixelFormat::with_range(self, color::SignalRange) -> Self
 pub fn color::PixelFormat::with_transfer(self, color::Transfer) -> Self
@@ -2516,6 +2613,7 @@ pub fn buffer::PlanarBuf::plane_view_mut(&mut self, usize) -> core::option::Opti
 pub fn buffer::PlanarBuf::plane_view_mut_by_role(&mut self, layout::PlaneRole) -> core::option::Option<buffer::PlaneViewMut<'_>>
 pub fn buffer::PlanarBuf::planes(&self) -> &[buffer::PlaneBuf]
 pub fn buffer::PlanarBuf::set_orientation(&mut self, orientation::Orientation)
+pub fn buffer::PlanarBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlanarBuf::with_color(self, color::ColorSpace) -> Self
 pub fn buffer::PlanarBuf::with_hdr(self, color::HdrMetadata) -> Self
 pub fn buffer::PlanarBuf::with_origin(self, color::ColorOrigin) -> Self
@@ -2588,24 +2686,33 @@ pub fn buffer::PlaneBuf::crop_view(&self, layout::PixelRect) -> core::result::Re
 pub fn buffer::PlaneBuf::crop_view_mut(&mut self, layout::PixelRect) -> core::result::Result<buffer::PlaneViewMut<'_>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::from_external<S: storage::ByteStorage + core::marker::Send + core::marker::Sync + 'static>(S, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
 pub fn buffer::PlaneBuf::from_external_mut<S: storage::ByteStorageMut + core::marker::Send + core::marker::Sync + 'static>(S, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
+pub fn buffer::PlaneBuf::from_external_mut_with_byte_offset<S: storage::ByteStorageMut + core::marker::Send + core::marker::Sync + 'static>(S, usize, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
+pub fn buffer::PlaneBuf::from_external_with_byte_offset<S: storage::ByteStorage + core::marker::Send + core::marker::Sync + 'static>(S, usize, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
 pub fn buffer::PlaneBuf::from_samples<S: storage::StorageSample>(alloc::vec::Vec<S>, u32, u32, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::from_samples_strided<S: storage::StorageSample>(alloc::vec::Vec<S>, u32, u32, layout::SampleStride, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::from_storage(storage::PixelStorage, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PlaneBuf::from_storage_with_byte_offset(storage::PixelStorage, usize, u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::into_external<S: 'static>(self) -> core::result::Result<S, Self>
 pub fn buffer::PlaneBuf::into_external_mut<S: 'static>(self) -> core::result::Result<S, Self>
 pub fn buffer::PlaneBuf::into_storage(self) -> storage::PixelStorage
+pub fn buffer::PlaneBuf::make_mut(&mut self) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::row(&self, u32) -> &[u8]
 pub fn buffer::PlaneBuf::row_as<S: storage::StorageSample>(&self, u32) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::row_as_mut<S: storage::StorageSample>(&mut self, u32) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::row_mut(&mut self, u32) -> &mut [u8]
 pub fn buffer::PlaneBuf::storage(&self) -> &storage::PixelStorage
+pub fn buffer::PlaneBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::try_cow_view_mut(&mut self) -> core::result::Result<buffer::PlaneViewMut<'_>, whereat::at::At<buffer::BufferError>>
 #[non_exhaustive] pub struct PlaneFormat [also: layout]
-pub PlaneFormat::components: u8
 pub PlaneFormat::packing: layout::BitPacking
 pub PlaneFormat::role: layout::PlaneRole
 pub PlaneFormat::sample: layout::SampleType
-pub PlaneFormat::subsampling: (u8, u8)
+pub PlaneFormat::subsampling: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_411: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_420: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_422: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_440: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
+pub const layout::PlaneFormat::SUBSAMPLING_444: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
 pub struct PlaneView<'a> [also: buffer]
 pub fn buffer::PlaneView<'a>::as_code_plane(self, usize) -> core::result::Result<CodePlane<'a>, CodePlaneError>
 pub fn buffer::PlaneView<'a>::as_code_plane_with(self, usize, sample::SampleEncoding) -> core::result::Result<CodePlane<'a>, CodePlaneError>
@@ -2735,7 +2842,7 @@ pub const fn narrow_range_grid_nests(u8, u8) -> bool
 pub const fn transfer_characteristics_name(u8) -> core::option::Option<&'static str>
 pub fn validate_icc_structure(&[u8]) -> core::result::Result<(), color::IccValidationError> [also: color, icc]
 
-## trait impls (136 types)
+## trait impls (137 types)
 
 &[T]: storage::ByteStorage
 &mut [T]: storage::ByteStorage, storage::ByteStorageMut
@@ -2753,8 +2860,8 @@ InterleavedCodeLayout: Clone, Copy, Debug, Eq, Hash, PartialEq
 [S; 4]: buffer::TypedElement
 [S; 5]: buffer::TypedElement
 alloc::boxed::Box<[T]>: storage::ByteStorage, storage::ByteStorageMut
-alloc::sync::Arc<[T]>: storage::ByteStorage
-alloc::sync::Arc<alloc::vec::Vec<T>>: storage::ByteStorage
+alloc::rcs::arc::Arc<[T]>: storage::ByteStorage
+alloc::rcs::arc::Arc<alloc::vec::Vec<T>>: storage::ByteStorage
 alloc::vec::Vec<T>: storage::ByteStorage, storage::ByteStorageMut
 buffer::BandMut<'a>: Debug
 buffer::BandRowLocation: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -2800,7 +2907,7 @@ color::ColorError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 color::ColorOrigin: Clone, Debug, Default, Eq, PartialEq
 color::ColorSpace: Clone, Debug, Eq, From<color::ParametricColor>, Hash, PartialEq
 color::CustomPrimaries: Clone, Copy, Debug, Eq, Hash, PartialEq
-color::FormatCow<'_>: AsRef<color::PixelFormat>, Deref, Eq, From<alloc::sync::Arc<color::PixelFormat>>, Hash, PartialEq
+color::FormatCow<'_>: AsRef<color::PixelFormat>, Deref, Eq, From<alloc::rcs::arc::Arc<color::PixelFormat>>, Hash, PartialEq
 color::FormatCow<'a>: Clone, Debug, From<&'a color::PixelFormat>
 color::GainMapChannels: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::GainMapColorSpace: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
@@ -2850,6 +2957,7 @@ layout::ChannelOrder: Clone, Copy, Debug, Eq, Hash, PartialEq
 layout::InteropTarget: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 layout::LayoutError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 layout::PixelRect: Clone, Copy, Debug, Eq, Hash, PartialEq
+layout::PlaneComponents: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 layout::PlaneFormat: Clone, Copy, Debug, Eq, Hash, PartialEq
 layout::PlaneRole: Clone, Copy, Debug, Eq, Hash, PartialEq
 layout::RowAlign: Clone, Copy, Debug, Default, Eq, Hash, PartialEq

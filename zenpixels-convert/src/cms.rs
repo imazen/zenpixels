@@ -1365,9 +1365,12 @@ mod lcms_impl {
         }
     }
 
-    fn primaries_triple(primaries: Primaries) -> Option<(CiexyY, CiexyYTriple)> {
-        let (((rx, ry), (gx, gy), (bx, by)), (wx, wy)) =
-            (primaries.chromaticity()?, primaries.white_point()?);
+    fn chromaticity_triple(
+        (rx, ry): (f32, f32),
+        (gx, gy): (f32, f32),
+        (bx, by): (f32, f32),
+        (wx, wy): (f32, f32),
+    ) -> Option<(CiexyY, CiexyYTriple)> {
         // `lcms::Profile::rgb` divides by each primary's `y`, so skip `y == 0` (e.g. `Primaries::Xyz`).
         // Negative `y` (such as ACES AP0 `y_B = -0.0770`) is finite and well-defined.
         if ry == 0.0 || gy == 0.0 || by == 0.0 || wy <= 0.0 {
@@ -1397,6 +1400,18 @@ mod lcms_impl {
                 },
             },
         ))
+    }
+
+    fn primaries_triple(primaries: Primaries) -> Option<(CiexyY, CiexyYTriple)> {
+        let ((r, g, b), w) = (primaries.chromaticity()?, primaries.white_point()?);
+        chromaticity_triple(r, g, b, w)
+    }
+
+    fn custom_primaries_triple(
+        primaries: zenpixels::CustomPrimaries,
+    ) -> Option<(CiexyY, CiexyYTriple)> {
+        let (r, g, b) = primaries.chromaticity();
+        chromaticity_triple(r, g, b, primaries.white_point().xy())
     }
 
     fn profile_from_color_space(
@@ -1447,6 +1462,25 @@ mod lcms_impl {
                         SynthesizedIcc::for_cicp(Cicp::new(p_code, t_code, 0, true))
                 {
                     let p = Profile::open(&bytes)
+                        .map_err(|_| err_at(ConvertError::CmsBackendFailed))?;
+                    return Ok((p, None));
+                }
+                Err(err_at(ConvertError::UnsupportedRoute))
+            }
+            ColorSpace::RgbCustom {
+                primaries,
+                transfer,
+                range,
+                ..
+            } => {
+                if *range != SignalRange::Full || matches!(transfer, Transfer::Hlg(_)) {
+                    return Err(err_at(ConvertError::UnsupportedRoute));
+                }
+                if let (Some((wp, triple)), Some(curve)) = (
+                    custom_primaries_triple(**primaries),
+                    tone_curve_for_transfer(*transfer)?,
+                ) {
+                    let p = Profile::rgb(&wp, &triple, [&curve, &curve, &curve])
                         .map_err(|_| err_at(ConvertError::CmsBackendFailed))?;
                     return Ok((p, None));
                 }
@@ -1727,6 +1761,26 @@ mod lcms_impl {
                     );
                 }
                 false
+            }
+            ColorSpace::RgbCustom {
+                primaries,
+                transfer,
+                range,
+                ..
+            } => {
+                if *range != SignalRange::Full || matches!(transfer, Transfer::Hlg(_)) {
+                    return false;
+                }
+                custom_primaries_triple(**primaries).is_some()
+                    && matches!(
+                        transfer,
+                        Transfer::Srgb
+                            | Transfer::Linear
+                            | Transfer::Gamma22
+                            | Transfer::AdobeRgb
+                            | Transfer::Gamma(_)
+                            | Transfer::Bt709
+                    )
             }
             ColorSpace::Gray {
                 range, transfer, ..

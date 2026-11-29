@@ -209,3 +209,77 @@ fn allocating_constructors_and_into_contiguous_preserve_alignment() {
     assert_eq!(tight.as_view().row_as::<u16>(0).unwrap(), &[100, 200, 300]);
     assert_eq!(tight.as_view().row_as::<u16>(1).unwrap(), &[400, 500, 600]);
 }
+
+#[test]
+fn plane_buf_and_banded_buf_clone_preserve_alignment_under_odd_allocator() {
+    use zenpixels::{BandSizing, BandedBuf, PlaneBuf, PlaneFormat, PlaneRole};
+
+    // 1. PlaneBuf backed by odd-allocated Vec<u8> at byte_offset = 1 (even pointer for U16).
+    let mut plane_raw = vec![0u8; 1 + 2 * 6]; // 2 rows, width=2 U16 (4 B/row), stride=6 B
+    assert_eq!((plane_raw.as_ptr() as usize) % 2, 1);
+    plane_raw[1..5].copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[101u16, 202]));
+    plane_raw[7..11].copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[303u16, 404]));
+
+    let plane = PlaneBuf::from_storage_parts_or_offset(plane_raw);
+    let cloned = plane.clone();
+    assert_eq!(
+        (cloned.as_view().row(0).as_ptr() as usize) % core::mem::align_of::<u16>(),
+        0
+    );
+    assert_eq!(cloned.row_as::<u16>(0).unwrap(), &[101, 202]);
+    assert_eq!(cloned.row_as::<u16>(1).unwrap(), &[303, 404]);
+    let try_cloned = plane.try_clone().unwrap();
+    assert_eq!(try_cloned.row_as::<u16>(0).unwrap(), &[101, 202]);
+    assert_eq!(try_cloned.row_as::<u16>(1).unwrap(), &[303, 404]);
+
+    // 2. BandedBuf built zero-copy from an odd-allocated Vec<u8> at offset=1 for U16.
+    let mut band_raw = vec![0u8; 1 + 2 * 8]; // 2 rows of 1 RGB16 pixel (6 B/row), stride=8 B
+    assert_eq!((band_raw.as_ptr() as usize) % 2, 1);
+    band_raw[1..7].copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[10u16, 20, 30]));
+    band_raw[9..15].copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[40u16, 50, 60]));
+    let pbuf = PixelBuf::from_storage_parts(
+        PixelStorage::U8(band_raw),
+        1,
+        1,
+        2,
+        8,
+        PixelFormat::RGB16_SRGB,
+    )
+    .unwrap();
+    let banded = BandedBuf::from_buf(pbuf, BandSizing::RowsPerBand(4)).unwrap();
+    let b_cloned = banded.clone();
+    assert_eq!(
+        (b_cloned.row(0).as_ptr() as usize) % core::mem::align_of::<u16>(),
+        0
+    );
+    assert_eq!(
+        b_cloned.band_view(0).unwrap().row_as::<u16>(0).unwrap(),
+        &[10, 20, 30]
+    );
+    assert_eq!(
+        b_cloned.band_view(0).unwrap().row_as::<u16>(1).unwrap(),
+        &[40, 50, 60]
+    );
+    let b_try = banded.try_clone().unwrap();
+    assert_eq!(
+        b_try.band_view(0).unwrap().row_as::<u16>(1).unwrap(),
+        &[40, 50, 60]
+    );
+
+    trait HelperExt {
+        fn from_storage_parts_or_offset(raw: Vec<u8>) -> Self;
+    }
+    impl HelperExt for PlaneBuf {
+        fn from_storage_parts_or_offset(raw: Vec<u8>) -> Self {
+            PlaneBuf::from_storage_with_byte_offset(
+                PixelStorage::U8(raw),
+                1,
+                2,
+                2,
+                6,
+                PlaneFormat::new(PlaneRole::Y, SampleType::U16),
+            )
+            .unwrap()
+        }
+    }
+}

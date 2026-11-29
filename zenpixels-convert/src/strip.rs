@@ -1069,39 +1069,42 @@ pub(crate) fn detect_fast_row(
         DepthPolicy::OrderedDither => return None,
     };
 
-    // Fused U8 sRGB-TRC -> 3x3 matrix -> sRGB-TRC U8 (Display P3 <-> sRGB, BT.2020 <-> sRGB, etc.)
+    // Fused U8 sRGB-TRC -> 3x3 matrix -> sRGB-TRC U8 (Display P3 <-> sRGB, BT.2020 <-> sRGB, custom RGB, etc.)
     // Supports arbitrary U8 RGB/BGR/RGBA/BGRA/RGBX/BGRX combinations in a single pass!
+    let rgb_srgb_fields = |c: &ColorSpace| match c {
+        ColorSpace::Rgb {
+            transfer: Transfer::Srgb,
+            range: SignalRange::Full,
+            alpha,
+            white,
+            ..
+        }
+        | ColorSpace::RgbCustom {
+            transfer: Transfer::Srgb,
+            range: SignalRange::Full,
+            alpha,
+            white,
+            ..
+        } => Some((*alpha, *white)),
+        _ => None,
+    };
     if src.layout.sample == SampleType::U8
         && dst.layout.sample == SampleType::U8
         && src.layout.order.is_rgb_family()
         && dst.layout.order.is_rgb_family()
         && gamut_policy == GamutPolicy::Clip
-        && let (
-            ColorSpace::Rgb {
-                primaries: sp,
-                transfer: Transfer::Srgb,
-                range: SignalRange::Full,
-                alpha: sa,
-                white: sw,
-            },
-            ColorSpace::Rgb {
-                primaries: dp,
-                transfer: Transfer::Srgb,
-                range: SignalRange::Full,
-                alpha: da,
-                white: dw,
-            },
-        ) = (&src.color, &dst.color)
-        && sp != dp
+        && let (Some((sa, sw)), Some((da, dw))) =
+            (rgb_srgb_fields(&src.color), rgb_srgb_fields(&dst.color))
+        && !src.color.same_rgb_chromaticity(&dst.color)
         && sw == dw
-        && *sa != AlphaMode::Premultiplied
-        && *da != AlphaMode::Premultiplied
-        && let Some(matrix) = sp.gamut_matrix_to(*dp)
+        && sa != AlphaMode::Premultiplied
+        && da != AlphaMode::Premultiplied
+        && let Some(matrix) = src.color.gamut_matrix_to(&dst.color)
     {
         let fill_opaque = !src.layout.order.has_alpha_slot()
             || !dst.layout.order.has_alpha_slot()
-            || *sa == AlphaMode::Opaque
-            || *da == AlphaMode::Opaque;
+            || sa == AlphaMode::Opaque
+            || da == AlphaMode::Opaque;
         let max_row_l1 = matrix
             .iter()
             .map(|r| r[0].abs() + r[1].abs() + r[2].abs())
@@ -1145,21 +1148,35 @@ pub(crate) fn detect_fast_row(
     let (st, dt) = match (&src.color, &dst.color) {
         (
             ColorSpace::Rgb {
-                primaries: sp,
                 transfer: st,
                 range: sr,
                 alpha: sa,
                 white: sw,
+                ..
+            }
+            | ColorSpace::RgbCustom {
+                transfer: st,
+                range: sr,
+                alpha: sa,
+                white: sw,
+                ..
             },
             ColorSpace::Rgb {
-                primaries: dp,
                 transfer: dt,
                 range: dr,
                 alpha: da,
                 white: dw,
+                ..
+            }
+            | ColorSpace::RgbCustom {
+                transfer: dt,
+                range: dr,
+                alpha: da,
+                white: dw,
+                ..
             },
         ) => {
-            if !sp.same_chromaticity(*dp)
+            if !src.color.same_rgb_chromaticity(&dst.color)
                 || sr != dr
                 || *sr != SignalRange::Full
                 || sa != da
@@ -3125,7 +3142,7 @@ fn load_ordered(order: ChannelOrder, strip: &StripBuf, i: usize) -> [f32; 4] {
 #[inline]
 pub(crate) const fn resolve_luma_weights(
     coeffs: LumaCoefficients,
-    src_primaries: Primaries,
+    src_primaries: crate::plan::RgbPrimaries,
 ) -> Option<[f32; 3]> {
     match coeffs {
         LumaCoefficients::FromSourcePrimaries => src_primaries.try_luma_weights(),
@@ -3201,21 +3218,35 @@ pub(crate) fn detect_byte_fast_path(
     let colors_agree = match (&src.color, &dst.color) {
         (
             ColorSpace::Rgb {
-                primaries: sp,
                 transfer: st,
                 range: sr,
                 alpha: sa,
                 white: sw,
+                ..
+            }
+            | ColorSpace::RgbCustom {
+                transfer: st,
+                range: sr,
+                alpha: sa,
+                white: sw,
+                ..
             },
             ColorSpace::Rgb {
-                primaries: dp,
                 transfer: dt,
                 range: dr,
                 alpha: da,
                 white: dw,
+                ..
+            }
+            | ColorSpace::RgbCustom {
+                transfer: dt,
+                range: dr,
+                alpha: da,
+                white: dw,
+                ..
             },
         ) => {
-            sp.same_chromaticity(*dp)
+            src.color.same_rgb_chromaticity(&dst.color)
                 && st.same_curve(*dt)
                 && sr == dr
                 && sw == dw
@@ -3229,6 +3260,13 @@ pub(crate) fn detect_byte_fast_path(
                 white: sw,
             },
             ColorSpace::Rgb {
+                transfer: dt,
+                range: dr,
+                alpha: da,
+                white: dw,
+                ..
+            }
+            | ColorSpace::RgbCustom {
                 transfer: dt,
                 range: dr,
                 alpha: da,
@@ -3415,21 +3453,35 @@ pub(crate) fn detect_byte_fast_path(
         && matches!(src.layout.order, ChannelOrder::Rgba | ChannelOrder::Bgra)
         && let (
             ColorSpace::Rgb {
-                primaries: sp,
                 transfer: st,
                 range: sr,
                 alpha: sa,
                 white: sw,
+                ..
+            }
+            | ColorSpace::RgbCustom {
+                transfer: st,
+                range: sr,
+                alpha: sa,
+                white: sw,
+                ..
             },
             ColorSpace::Rgb {
-                primaries: dp,
                 transfer: dt,
                 range: dr,
                 alpha: da,
                 white: dw,
+                ..
+            }
+            | ColorSpace::RgbCustom {
+                transfer: dt,
+                range: dr,
+                alpha: da,
+                white: dw,
+                ..
             },
         ) = (&src.color, &dst.color)
-        && sp.same_chromaticity(*dp)
+        && src.color.same_rgb_chromaticity(&dst.color)
         && st.same_curve(*dt)
         && sr == dr
         && *sr == SignalRange::Full

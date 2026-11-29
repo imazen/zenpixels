@@ -1179,8 +1179,8 @@ impl PlanarCapturePlan {
         };
         let a_params = alpha_idx.map(|i| alpha_encode_params(self.spec.planes[i]));
 
-        let (cb_hx, cb_vy) = (cb_spec.subsampling.0.max(1), cb_spec.subsampling.1.max(1));
-        let (cr_hx, cr_vy) = (cr_spec.subsampling.0.max(1), cr_spec.subsampling.1.max(1));
+        let (cb_hx, cb_vy) = cb_spec.subsampling_divisors();
+        let (cr_hx, cr_vy) = cr_spec.subsampling_divisors();
         let full_res_chroma = cb_hx == 1 && cb_vy == 1 && cr_hx == 1 && cr_vy == 1;
 
         let (cb_w, cb_h) = cb_spec
@@ -2104,7 +2104,8 @@ fn parse_target_planes(
         if pw == 0 || ph == 0 {
             return Err(err_at(ConvertError::DimensionMismatch));
         }
-        if pf.subsampling.0 > 4 || pf.subsampling.1 > 4 {
+        let (hx, vy) = pf.subsampling_divisors();
+        if hx > 4 || vy > 4 {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         match pf.role {
@@ -2161,10 +2162,10 @@ fn parse_target_planes(
             pf.sample,
             SampleType::U8 | SampleType::U16 | SampleType::U32
         ) || (allow_f32 && pf.sample == SampleType::F32 && pf.packing.is_full());
-        if !sample_ok || pf.components != expected_comp {
+        if !sample_ok || pf.components() != expected_comp {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        if full_res && pf.subsampling != (1, 1) {
+        if full_res && pf.subsampling_divisors() != (1, 1) {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         if pf.sample == SampleType::F32 {
@@ -2219,7 +2220,8 @@ fn parse_target_planes(
         }
         let pf = planes[si];
         min_bits = min_bits.min(check_plane(pf, 2, false, false)?);
-        let any_sub = pf.subsampling.0 > 1 || pf.subsampling.1 > 1;
+        let (hx, vy) = pf.subsampling_divisors();
+        let any_sub = hx > 1 || vy > 1;
         Ok((
             TargetLayout::YcbcrSemi {
                 y_idx: yi,
@@ -2231,7 +2233,7 @@ fn parse_target_planes(
             false,
             false,
             any_sub,
-            pf.subsampling.1,
+            vy,
             min_bits,
         ))
     } else if cb_idx.is_none() && cr_idx.is_none() {
@@ -2252,8 +2254,8 @@ fn parse_target_planes(
         let cri = cr_idx.ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         min_bits = min_bits.min(check_plane(planes[cbi], 1, false, false)?);
         min_bits = min_bits.min(check_plane(planes[cri], 1, false, false)?);
-        let cb_sub = planes[cbi].subsampling;
-        let cr_sub = planes[cri].subsampling;
+        let cb_sub = planes[cbi].subsampling_divisors();
+        let cr_sub = planes[cri].subsampling_divisors();
         let any_sub = cb_sub.0 > 1 || cb_sub.1 > 1 || cr_sub.0 > 1 || cr_sub.1 > 1;
         let max_vy = cb_sub.1.max(cr_sub.1);
         Ok((
@@ -2411,24 +2413,38 @@ fn detect_direct_int_rgb(
     };
     let (
         ColorSpace::Rgb {
-            primaries: sp,
             transfer: st,
             alpha: sa,
             range: SignalRange::Full,
             white: sw,
+            ..
+        }
+        | ColorSpace::RgbCustom {
+            transfer: st,
+            alpha: sa,
+            range: SignalRange::Full,
+            white: sw,
+            ..
         },
         ColorSpace::Rgb {
-            primaries: dp,
             transfer: dt,
             alpha: da,
             range: SignalRange::Full,
             white: dw,
+            ..
+        }
+        | ColorSpace::RgbCustom {
+            transfer: dt,
+            alpha: da,
+            range: SignalRange::Full,
+            white: dw,
+            ..
         },
     ) = (&src.color, &inter_fmt.color)
     else {
         return None;
     };
-    if sp != dp || st != dt || sw != dw {
+    if !src.color.same_rgb_chromaticity(&inter_fmt.color) || st != dt || sw != dw {
         return None;
     }
     if has_alpha {

@@ -89,12 +89,12 @@ fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassoc
     // while LSB4 -> U8 (255 % 15 == 0) succeeds exact!
     let lsb3 = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::Rgb)
-            .with_packing(BitPacking::Lsb { bits: 3 }),
+            .with_packing(BitPacking::lsb(3).unwrap()),
         ColorSpace::SRGB,
     );
     let lsb4 = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::Rgb)
-            .with_packing(BitPacking::Lsb { bits: 4 }),
+            .with_packing(BitPacking::lsb(4).unwrap()),
         ColorSpace::SRGB,
     );
     assert_eq!(
@@ -660,13 +660,11 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
 
     // B33: Narrow-range BT.2100-3 Table 9 bit-shift preserves footroom & headroom!
     let n12 = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
-            .with_packing(BitPacking::Lsb { bits: 12 }),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::U12_LSB),
         ColorSpace::SRGB.with_range(SignalRange::Narrow),
     );
     let n10 = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
-            .with_packing(BitPacking::Lsb { bits: 10 }),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::U10_LSB),
         ColorSpace::SRGB.with_range(SignalRange::Narrow),
     );
     let p_12_10 = RowPlan::build(n12, n10, &ConvertPolicy::permissive(), None).unwrap();

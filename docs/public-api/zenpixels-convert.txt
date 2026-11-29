@@ -12,7 +12,7 @@
 #   pub types (struct/enum/trait/alias)       118
 #   pub consts/statics                        191
 #   free functions                             76
-#   inherent methods                          280
+#   inherent methods                          282
 #   struct fields                             194
 #   enum variants                             206
 #   re-exports                                  4
@@ -27,12 +27,12 @@
 #   codes                            41
 #   compact                          15
 #   error                            23
-#   gainmap                          96
+#   gainmap                          97
 #   gamut                            11
 #   icc_profiles                     10
 #   measure                          30
 #   negotiate                        21
-#   oklab                             8
+#   oklab                             9
 #   orient                            8
 #   output                           32
 #   plan                             53
@@ -43,7 +43,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (937 lines)
+## items (939 lines)
 
 pub mod zenpixels_convert
 pub use <<zenpixels::*>>
@@ -85,10 +85,10 @@ pub cms::CmsChoice::StrictNoIcc
 pub cms::CmsChoice::Use(cms::CmsBinding)
 pub fn cms::CmsChoice::binding(&self) -> core::option::Option<&cms::CmsBinding>
 pub const fn cms::CmsChoice::is_frozen(&self) -> bool [also: (root)]
-pub fn cms::CmsBinding::backend(&self) -> &alloc::sync::Arc<dyn cms::CmsBackend>
+pub fn cms::CmsBinding::backend(&self) -> &alloc::rcs::arc::Arc<dyn cms::CmsBackend>
 pub fn cms::CmsBinding::cache_key(&self) -> (&str, &str)
 pub fn cms::CmsBinding::id(&self) -> &str
-pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::sync::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
+pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::rcs::arc::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
 pub const fn cms::CmsBinding::quote(&self) -> cms::CmsQuote [also: (root)]
 pub fn cms::CmsBinding::revision(&self) -> &str
 pub cms::CmsQuote::apply_scratch_bytes: core::option::Option<u64>
@@ -119,7 +119,7 @@ pub const fn cms::CmsQuote::with_transform_memory_bytes(self, core::option::Opti
 pub const fn cms::CmsQuote::with_u16(self, bool) -> Self [also: (root)]
 pub const fn cms::CmsQuote::with_u8(self, bool) -> Self [also: (root)]
 pub cms::ColorServices::cms: cms::CmsChoice
-pub cms::ColorServices::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub cms::ColorServices::tone_mapper: core::option::Option<alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn cms::ColorServices::cms_binding(&self) -> core::option::Option<&cms::CmsBinding>
 pub const fn cms::ColorServices::cms_choice(&self) -> &cms::CmsChoice [also: (root)]
 pub fn cms::ColorServices::freeze_or_strict(&self, core::option::Option<&cms::CmsBinding>) -> Self
@@ -127,11 +127,11 @@ pub fn cms::ColorServices::inherit() -> Self
 pub const fn cms::ColorServices::is_frozen(&self) -> bool [also: (root)]
 pub fn cms::ColorServices::resolve_against(&self, &Self) -> Self
 pub fn cms::ColorServices::strict_no_icc() -> Self
-pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn cms::ColorServices::with_cms(self, cms::CmsChoice) -> Self
 pub fn cms::ColorServices::with_cms_binding(cms::CmsBinding) -> Self
-pub fn cms::ColorServices::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
-pub fn cms::CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> core::result::Result<alloc::sync::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
+pub fn cms::ColorServices::with_tone_mapper(self, alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
+pub fn cms::CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> core::result::Result<alloc::rcs::arc::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
 pub fn cms::CmsBackend::supports_formats(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> bool
 pub fn cms::CmsTransform::transform_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub mod codes
@@ -299,6 +299,7 @@ pub fn gainmap::GainMapRowExtractor::encode_row_linear_f32(&mut self, &[f32], &[
 pub fn gainmap::GainMapRowExtractor::from_config(&gainmap::GainMapExtractConfig, zenpixels::color::Primaries) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn gainmap::GainMapRowExtractor::metadata(&self) -> zenpixels::color::GainMapMetadata
 pub fn gainmap::GainMapRowExtractor::new(zenpixels::color::GainMapMetadata, zenpixels::color::Primaries) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn gainmap::GainMapRowExtractor::new_custom(zenpixels::color::GainMapMetadata, zenpixels::color::CustomPrimaries) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn gainmap::GainMapRowExtractor::observed_gain_stops(&self) -> core::option::Option<(f32, f32)>
 pub const gainmap::CONTENT_FIT_MIN_SPAN_STOPS: f32
 pub fn gainmap::apply_gain_map_oriented(&zenpixels::buffer::DualLayerHdrView<'_>, &gainmap::GainMapApplyConfig, &dyn enough::Stop) -> core::result::Result<(zenpixels::buffer::PixelBuf, zenpixels::orientation::Orientation), whereat::at::At<error::ConvertError>>
@@ -370,6 +371,7 @@ pub negotiate::NegotiatedFormat::index: usize
 pub negotiate::NegotiatedFormat::loss: negotiate::LossKind
 pub mod oklab
 pub struct oklab::OklabSpace
+pub fn oklab::OklabSpace::for_custom_primaries(zenpixels::color::CustomPrimaries) -> core::option::Option<Self>
 pub fn oklab::OklabSpace::for_primaries(zenpixels::color::Primaries) -> core::option::Option<Self>
 pub fn oklab::OklabSpace::from_rgb(&self, [f32; 3]) -> [f32; 3]
 pub const fn oklab::OklabSpace::lms_to_rgb(&self) -> &gamut::GamutMatrix
@@ -384,7 +386,7 @@ pub mod orient
 pub mod output
 pub output::OutputSignaling::Auto
 pub output::OutputSignaling::CicpOnly
-pub output::OutputSignaling::CustomIcc(alloc::sync::Arc<[u8]>)
+pub output::OutputSignaling::CustomIcc(alloc::rcs::arc::Arc<[u8]>)
 pub output::OutputSignaling::EmbedIcc
 pub output::OutputSignaling::SameAsOrigin
 pub output::OutputSignaling::Strip
@@ -502,7 +504,7 @@ pub policy::ConvertPolicy::accelerators: core::option::Option<accelerators::Acce
 pub policy::ConvertPolicy::allow_approximate: bool
 pub policy::ConvertPolicy::allow_icc_substitution: bool
 pub policy::ConvertPolicy::alpha: policy::AlphaPolicy
-pub policy::ConvertPolicy::cms: core::option::Option<alloc::sync::Arc<dyn cms::CmsBackend>>
+pub policy::ConvertPolicy::cms: core::option::Option<alloc::rcs::arc::Arc<dyn cms::CmsBackend>>
 pub policy::ConvertPolicy::depth: policy::DepthPolicy
 pub policy::ConvertPolicy::gamut: policy::GamutPolicy
 pub policy::ConvertPolicy::hlg_rendering: core::option::Option<zenpixels::hdr::HlgRendering>
@@ -513,14 +515,14 @@ pub policy::ConvertPolicy::sdr_peak: zenpixels::hdr::Nits
 pub policy::ConvertPolicy::sdr_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
 pub policy::ConvertPolicy::source_facts: zenpixels::facts::SampleFacts
 pub policy::ConvertPolicy::tone_map_hdr_to_sdr: bool
-pub policy::ConvertPolicy::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub policy::ConvertPolicy::tone_mapper: core::option::Option<alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn policy::ConvertPolicy::display_sdr(zenpixels::hdr::DiffuseWhite, zenpixels::hdr::Nits) -> Self
 pub fn policy::ConvertPolicy::lossless() -> Self
 pub fn policy::ConvertPolicy::permissive() -> Self
 pub fn policy::ConvertPolicy::with_accelerators(self, accelerators::Accelerators) -> Self
 pub fn policy::ConvertPolicy::with_alpha(self, policy::AlphaPolicy) -> Self
 pub fn policy::ConvertPolicy::with_approximate(self, bool) -> Self
-pub fn policy::ConvertPolicy::with_cms(self, alloc::sync::Arc<dyn cms::CmsBackend>) -> Self
+pub fn policy::ConvertPolicy::with_cms(self, alloc::rcs::arc::Arc<dyn cms::CmsBackend>) -> Self
 pub fn policy::ConvertPolicy::with_color_services(self, &cms::ColorServices) -> Self
 pub fn policy::ConvertPolicy::with_depth(self, policy::DepthPolicy) -> Self
 pub fn policy::ConvertPolicy::with_gamut(self, policy::GamutPolicy) -> Self
@@ -532,7 +534,7 @@ pub fn policy::ConvertPolicy::with_range(self, policy::RangePolicy) -> Self
 pub fn policy::ConvertPolicy::with_sdr_peak(self, zenpixels::hdr::Nits) -> Self
 pub fn policy::ConvertPolicy::with_sdr_white(self, zenpixels::hdr::DiffuseWhite) -> Self
 pub fn policy::ConvertPolicy::with_source_facts(self, zenpixels::facts::SampleFacts) -> Self
-pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
+pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapping(self, bool) -> Self
 pub fn policy::ConvertPolicy::working_linear() -> Self
 pub mod scan
@@ -711,7 +713,7 @@ pub LumaDomain::LinearLight
 #[non_exhaustive] pub enum OutputSignaling [also: output]
 pub OutputSignaling::Auto
 pub OutputSignaling::CicpOnly
-pub OutputSignaling::CustomIcc(alloc::sync::Arc<[u8]>)
+pub OutputSignaling::CustomIcc(alloc::rcs::arc::Arc<[u8]>)
 pub OutputSignaling::EmbedIcc
 pub OutputSignaling::SameAsOrigin
 pub OutputSignaling::Strip
@@ -746,10 +748,10 @@ pub fn planar_capture::CaptureScratch<'static>::with_capacity_f64s(usize) -> cor
 pub fn planar_capture::CaptureScratch<'a>::from_f64_slice(&'a mut [f64]) -> Self
 pub fn planar_capture::CaptureScratch<'a>::len_f64s(&self) -> usize
 pub struct CmsBinding [also: cms]
-pub fn cms::CmsBinding::backend(&self) -> &alloc::sync::Arc<dyn cms::CmsBackend>
+pub fn cms::CmsBinding::backend(&self) -> &alloc::rcs::arc::Arc<dyn cms::CmsBackend>
 pub fn cms::CmsBinding::cache_key(&self) -> (&str, &str)
 pub fn cms::CmsBinding::id(&self) -> &str
-pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::sync::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
+pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::rcs::arc::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
 pub fn cms::CmsBinding::revision(&self) -> &str
 #[non_exhaustive] pub struct CmsQuote [also: cms]
 pub CmsQuote::apply_scratch_bytes: core::option::Option<u64>
@@ -769,16 +771,16 @@ pub struct CodeMap [also: codes]
 pub fn codes::CodeMap::map_words(&self, &[u16], &mut [u16]) -> core::result::Result<(), codes::CodeMapError>
 #[non_exhaustive] pub struct ColorServices [also: cms]
 pub ColorServices::cms: cms::CmsChoice
-pub ColorServices::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub ColorServices::tone_mapper: core::option::Option<alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn cms::ColorServices::cms_binding(&self) -> core::option::Option<&cms::CmsBinding>
 pub fn cms::ColorServices::freeze_or_strict(&self, core::option::Option<&cms::CmsBinding>) -> Self
 pub fn cms::ColorServices::inherit() -> Self
 pub fn cms::ColorServices::resolve_against(&self, &Self) -> Self
 pub fn cms::ColorServices::strict_no_icc() -> Self
-pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn cms::ColorServices::with_cms(self, cms::CmsChoice) -> Self
 pub fn cms::ColorServices::with_cms_binding(cms::CmsBinding) -> Self
-pub fn cms::ColorServices::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
+pub fn cms::ColorServices::with_tone_mapper(self, alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 #[non_exhaustive] pub struct CompactionReport [also: compact]
 pub CompactionReport::requires_alpha: core::option::Option<bool>
 pub CompactionReport::requires_chroma: core::option::Option<bool>
@@ -789,7 +791,7 @@ pub ConvertPolicy::accelerators: core::option::Option<accelerators::Accelerators
 pub ConvertPolicy::allow_approximate: bool
 pub ConvertPolicy::allow_icc_substitution: bool
 pub ConvertPolicy::alpha: policy::AlphaPolicy
-pub ConvertPolicy::cms: core::option::Option<alloc::sync::Arc<dyn cms::CmsBackend>>
+pub ConvertPolicy::cms: core::option::Option<alloc::rcs::arc::Arc<dyn cms::CmsBackend>>
 pub ConvertPolicy::depth: policy::DepthPolicy
 pub ConvertPolicy::gamut: policy::GamutPolicy
 pub ConvertPolicy::hlg_rendering: core::option::Option<zenpixels::hdr::HlgRendering>
@@ -800,14 +802,14 @@ pub ConvertPolicy::sdr_peak: zenpixels::hdr::Nits
 pub ConvertPolicy::sdr_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
 pub ConvertPolicy::source_facts: zenpixels::facts::SampleFacts
 pub ConvertPolicy::tone_map_hdr_to_sdr: bool
-pub ConvertPolicy::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub ConvertPolicy::tone_mapper: core::option::Option<alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn policy::ConvertPolicy::display_sdr(zenpixels::hdr::DiffuseWhite, zenpixels::hdr::Nits) -> Self
 pub fn policy::ConvertPolicy::lossless() -> Self
 pub fn policy::ConvertPolicy::permissive() -> Self
 pub fn policy::ConvertPolicy::with_accelerators(self, accelerators::Accelerators) -> Self
 pub fn policy::ConvertPolicy::with_alpha(self, policy::AlphaPolicy) -> Self
 pub fn policy::ConvertPolicy::with_approximate(self, bool) -> Self
-pub fn policy::ConvertPolicy::with_cms(self, alloc::sync::Arc<dyn cms::CmsBackend>) -> Self
+pub fn policy::ConvertPolicy::with_cms(self, alloc::rcs::arc::Arc<dyn cms::CmsBackend>) -> Self
 pub fn policy::ConvertPolicy::with_color_services(self, &cms::ColorServices) -> Self
 pub fn policy::ConvertPolicy::with_depth(self, policy::DepthPolicy) -> Self
 pub fn policy::ConvertPolicy::with_gamut(self, policy::GamutPolicy) -> Self
@@ -819,7 +821,7 @@ pub fn policy::ConvertPolicy::with_range(self, policy::RangePolicy) -> Self
 pub fn policy::ConvertPolicy::with_sdr_peak(self, zenpixels::hdr::Nits) -> Self
 pub fn policy::ConvertPolicy::with_sdr_white(self, zenpixels::hdr::DiffuseWhite) -> Self
 pub fn policy::ConvertPolicy::with_source_facts(self, zenpixels::facts::SampleFacts) -> Self
-pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
+pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapping(self, bool) -> Self
 pub fn policy::ConvertPolicy::working_linear() -> Self
 #[non_exhaustive] pub struct EncodeReady<'a> [also: output]
@@ -931,7 +933,7 @@ pub ToneMapContext::source_peak_nits: f32
 pub ToneMapContext::target_peak_nits: f32
 pub ToneMapContext::working_primaries: zenpixels::color::Primaries
 pub trait CmsBackend: core::marker::Send + core::marker::Sync + core::fmt::Debug [also: cms]
-pub fn CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> core::result::Result<alloc::sync::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
+pub fn CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> core::result::Result<alloc::rcs::arc::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
 pub fn CmsBackend::supports_formats(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> bool
 pub trait CmsTransform: core::marker::Send + core::marker::Sync [also: cms]
 pub fn CmsTransform::transform_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>

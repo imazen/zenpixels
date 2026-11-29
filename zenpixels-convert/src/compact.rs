@@ -101,17 +101,31 @@ impl CompactionReport {
             }
         }
 
-        // 3. Chroma drop (for structured D65 ColorSpace::Rgb; ColorSpace::Icc requires explicit swap,
-        // and non-D65 / Unknown RGB primaries cannot collapse to D65 Gray without shifting white point).
-        if matches!(self.requires_chroma, Some(false))
-            && let ColorSpace::Rgb {
+        // 3. Chroma drop (for structured D65 ColorSpace::Rgb / RgbCustom; ColorSpace::Icc requires
+        // explicit swap, and non-D65 / Unknown RGB primaries cannot collapse to D65 Gray without shifting white point).
+        let d65_rgb_parts = match &color {
+            ColorSpace::Rgb {
                 primaries,
                 transfer,
                 range,
                 alpha,
                 white,
-            } = color
-            && primaries.white_point() == Some(Primaries::WHITE_D65)
+            } if primaries.white_point() == Some(Primaries::WHITE_D65) => {
+                Some((*transfer, *range, *alpha, *white))
+            }
+            ColorSpace::RgbCustom {
+                primaries,
+                transfer,
+                range,
+                alpha,
+                white,
+            } if is_d65_white(primaries.white_point().xy()) => {
+                Some((*transfer, *range, *alpha, *white))
+            }
+            _ => None,
+        };
+        if matches!(self.requires_chroma, Some(false))
+            && let Some((transfer, range, alpha, white)) = d65_rgb_parts
         {
             let (next_order, next_alpha) = match order {
                 ChannelOrder::Rgb | ChannelOrder::Bgr => (ChannelOrder::Gray, AlphaMode::None),
@@ -167,24 +181,25 @@ fn is_d65_white(wp: (f32, f32)) -> bool {
 }
 
 fn plan_chroma_collapse_for_icc(icc: &[u8]) -> GraySignalPlan {
-    let (cicp, primaries) = if let Some(id) = zenpixels::icc::IccIdentification::from_icc(icc)
+    let (cicp, wp) = if let Some(id) = zenpixels::icc::IccIdentification::from_icc(icc)
         .filter(|id| id.valid_use == zenpixels::icc::IdentificationUse::MatrixTrcSubstitution)
     {
         let Some(c) = id.to_cicp() else {
             return GraySignalPlan::Suppress;
         };
-        (c, Some(id.primaries))
+        (c, id.primaries.white_point())
     } else if let Some(tag) = zenpixels::CicpTag::from_icc(icc)
         .filter(|t| t.cicp().matrix_coefficients == 0 && t.cicp().full_range)
     {
-        (tag.cicp(), tag.primaries())
+        let wp = tag
+            .custom_primaries()
+            .map(|cp| cp.white_point().xy())
+            .or_else(|| tag.primaries().and_then(Primaries::white_point));
+        (tag.cicp(), wp)
     } else {
         return GraySignalPlan::Suppress;
     };
-    if !primaries
-        .and_then(Primaries::white_point)
-        .is_some_and(is_d65_white)
-    {
+    if !wp.is_some_and(is_d65_white) {
         return GraySignalPlan::Suppress;
     }
     match synthesize_gray_icc_for_cicp(cicp) {
@@ -205,6 +220,13 @@ fn plan_chroma_collapse(spec: &PixelFormat) -> GraySignalPlan {
         } => plan_chroma_collapse_for_icc(profile),
         ColorSpace::Rgb { primaries, .. } => {
             if primaries.white_point() == Some(Primaries::WHITE_D65) {
+                GraySignalPlan::Carry
+            } else {
+                GraySignalPlan::Suppress
+            }
+        }
+        ColorSpace::RgbCustom { primaries, .. } => {
+            if is_d65_white(primaries.white_point().xy()) {
                 GraySignalPlan::Carry
             } else {
                 GraySignalPlan::Suppress

@@ -477,11 +477,12 @@ impl CicpTag {
         }
     }
 
-    /// Construct a `cicpType` tag from any known [`Primaries`] (emitting the 12-byte form
-    /// when standardized in H.273 Table 2, or the 44-byte custom-primaries form for
-    /// [`Primaries::AdobeRgb`] and [`Primaries::Custom`]).
+    /// Construct a `cicpType` tag from any known standardized [`Primaries`] (emitting the 12-byte
+    /// form when standardized in H.273 Table 2, or the 44-byte custom-primaries form for
+    /// [`Primaries::AdobeRgb`]).
     ///
-    /// Returns `None` for [`Primaries::Unknown`].
+    /// Returns `None` for [`Primaries::Unknown`]. For arbitrary [`CustomPrimaries`], use
+    /// [`Self::with_custom_primaries`].
     #[inline]
     #[must_use]
     pub const fn from_primaries_and_cicp(
@@ -509,14 +510,14 @@ impl CicpTag {
         ))
     }
 
-    /// Losslessly project an RGB [`ColorSpace`] to an ICC `cicpType` tag, using the
-    /// 12-byte enumerated form when standardized or the 44-byte custom-primaries form
-    /// for [`Primaries::AdobeRgb`] and [`Primaries::Custom`].
+    /// Losslessly project an RGB [`ColorSpace`] (`Rgb` or `RgbCustom`) to an ICC `cicpType` tag,
+    /// using the 12-byte enumerated form when standardized or the 44-byte custom-primaries form
+    /// for [`Primaries::AdobeRgb`] and [`ColorSpace::RgbCustom`].
     ///
     /// Refuses [`HlgMode::Display`], explicit [`DiffuseWhite`](crate::DiffuseWhite),
     /// non-RGB color spaces, [`Primaries::Unknown`], and non-H.273 transfers.
     pub fn from_color_space(color: &ColorSpace) -> Result<Self, CicpProjectionError> {
-        match *color {
+        match color {
             ColorSpace::Rgb {
                 primaries,
                 transfer,
@@ -533,8 +534,31 @@ impl CicpTag {
                 let tc = transfer
                     .to_cicp()
                     .ok_or(CicpProjectionError::UnmappedTransfer)?;
-                Self::from_primaries_and_cicp(primaries, tc, 0, range == SignalRange::Full)
+                Self::from_primaries_and_cicp(*primaries, tc, 0, *range == SignalRange::Full)
                     .ok_or(CicpProjectionError::UnmappedPrimaries)
+            }
+            ColorSpace::RgbCustom {
+                primaries,
+                transfer,
+                range,
+                white,
+                ..
+            } => {
+                if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
+                    return Err(CicpProjectionError::HlgDisplayRenderingLost);
+                }
+                if white.is_some() {
+                    return Err(CicpProjectionError::DiffuseWhiteLost);
+                }
+                let tc = transfer
+                    .to_cicp()
+                    .ok_or(CicpProjectionError::UnmappedTransfer)?;
+                Ok(Self::with_custom_primaries(
+                    **primaries,
+                    tc,
+                    0,
+                    *range == SignalRange::Full,
+                ))
             }
             _ => Err(CicpProjectionError::NotRgb),
         }
@@ -554,14 +578,29 @@ impl CicpTag {
         self.custom_primaries
     }
 
-    /// Resolved [`Primaries`]: [`Primaries::Custom`] when the 32-byte extension is present,
-    /// otherwise [`Primaries::from_cicp`] on the H.273 `ColourPrimaries` code.
+    /// Standardized [`Primaries`] from the H.273 `ColourPrimaries` code when no custom-primaries
+    /// extension is present (`None` when extended with custom primaries or unmapped).
     #[inline]
     #[must_use]
     pub const fn primaries(self) -> Option<Primaries> {
+        if self.custom_primaries.is_some() {
+            None
+        } else {
+            Primaries::from_cicp(self.cicp.color_primaries)
+        }
+    }
+
+    /// Resolved explicit [`CustomPrimaries`]: returns the embedded 32-byte extension directly
+    /// when present, or converts standardized H.273 primaries via [`Primaries::to_custom`].
+    #[inline]
+    #[must_use]
+    pub const fn effective_custom_primaries(self) -> Option<CustomPrimaries> {
         match self.custom_primaries {
-            Some(cp) => Some(Primaries::Custom(cp)),
-            None => Primaries::from_cicp(self.cicp.color_primaries),
+            Some(cp) => Some(cp),
+            None => match Primaries::from_cicp(self.cicp.color_primaries) {
+                Some(p) => p.to_custom(),
+                None => None,
+            },
         }
     }
 
@@ -576,31 +615,34 @@ impl CicpTag {
         }
     }
 
-    /// Project an Identity-matrix (`MC == 0`) `cicpType` tag into [`ColorSpace::Rgb`],
-    /// resolving the 32-byte custom-primaries extension into [`Primaries::Custom`] when present.
+    /// Project an Identity-matrix (`MC == 0`) `cicpType` tag into [`ColorSpace::Rgb`] or
+    /// [`ColorSpace::RgbCustom`] (when the 32-byte custom-primaries extension is present).
     pub fn to_color_space(self, alpha: AlphaMode) -> Result<ColorSpace, At<CicpError>> {
         if self.cicp.matrix_coefficients != 0 {
             return Err(whereat::at!(CicpError::NonIdentityMatrix(
                 self.cicp.matrix_coefficients
             )));
         }
-        let primaries = self
-            .primaries()
-            .ok_or_else(|| whereat::at!(CicpError::UnmappedPrimaries(self.cicp.color_primaries)))?;
         let transfer =
             Transfer::from_cicp(self.cicp.transfer_characteristics).ok_or_else(|| {
                 whereat::at!(CicpError::UnmappedTransfer(
                     self.cicp.transfer_characteristics
                 ))
             })?;
+        let range = if self.cicp.full_range {
+            SignalRange::Full
+        } else {
+            SignalRange::Narrow
+        };
+        if let Some(cp) = self.custom_primaries {
+            return Ok(ColorSpace::rgb_custom(cp, transfer, range, alpha, None));
+        }
+        let primaries = Primaries::from_cicp(self.cicp.color_primaries)
+            .ok_or_else(|| whereat::at!(CicpError::UnmappedPrimaries(self.cicp.color_primaries)))?;
         Ok(ColorSpace::Rgb {
             primaries,
             transfer,
-            range: if self.cicp.full_range {
-                SignalRange::Full
-            } else {
-                SignalRange::Narrow
-            },
+            range,
             alpha,
             white: None,
         })

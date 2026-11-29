@@ -55,8 +55,8 @@ Start with a **struct or enum name** below to see how it fits into the `zenpixel
 | `PlanarBuf` | `struct` | Owned multi-plane image (`Vec<PlaneBuf>`, e.g. YCbCr 4:2:0, P010, planar RGB+A) + frame-level color/matrix/siting | [Drilldown 3](#drilldown-3-planar-and-bit-packed-types) |
 | `PlanarView<'a>` / `PlanarViewMut<'a>` | `struct` | Borrowed multi-plane image or chroma-phase-exact crop (inline for `<= 4` planes, zero alloc) | [Drilldown 3](#drilldown-3-planar-and-bit-packed-types) |
 | `PlaneBuf` / `PlaneView<'a>` / `PlaneViewMut<'a>` | `struct` | Single plane (owned or borrowed) pairing `PlaneFormat` + `(width, height, stride_bytes)` + storage/bytes | [Drilldown 3](#anatomy-of-planarbuf-and-planeformat) |
-| `PlaneFormat` | `struct` (`Copy`) | Per-plane descriptor: `role: PlaneRole`, `sample: SampleType`, `components: u8`, `packing: BitPacking`, `subsampling: (u8, u8)` | [Drilldown 3](#anatomy-of-planarbuf-and-planeformat) |
-| `PlaneRole` | `enum` (`Copy`) | Semantic role: `Y`, `Cb`, `Cr`, `CbCr`, `CrCb`, `R`, `G`, `B`, `Alpha`, `Cyan`, `Magenta`, `Yellow`, `Key`, `Depth`, `GainMap`, `Matte`, `Thermal`, `Packed`, `Extra(u16)` | [Drilldown 3](#anatomy-of-planarbuf-and-planeformat) |
+| `PlaneFormat` | `struct` (`Copy`) | Per-plane descriptor: `role: PlaneRole`, `sample: SampleType`, `packing: BitPacking`, `subsampling: (NonZeroU8, NonZeroU8)` (`components()` derived from `role`) | [Drilldown 3](#anatomy-of-planarbuf-and-planeformat) |
+| `PlaneRole` | `enum` (`Copy`) | Semantic role: `Y`, `Cb`, `Cr`, `CbCr`, `CrCb`, `R`, `G`, `B`, `Alpha`, `Cyan`, `Magenta`, `Yellow`, `Key`, `Depth`, `GainMap`, `Matte`, `Thermal`, `Packed(PlaneComponents)`, `Extra { id: u16, components: PlaneComponents }` | [Drilldown 3](#anatomy-of-planarbuf-and-planeformat) |
 | `SampleStride` | `struct` (`Copy`) | Newtype `SampleStride(usize)` expressing a plane stride in scalar elements `S` (not bytes) | [Drilldown 3](#plane-stride-rules-bytes-vs-samples) |
 | `CodePlane<'a>` / `CodePlaneMut<'a>` / `InterleavedCodeLayout` | `struct` | Zero-copy reader/writer for raw N-bit integer codes (`0..=1023`, etc.) and interleaved component layout | [Drilldown 3](#codeplane-and-sampleencoding) |
 | `SampleEncoding` | `struct` (`Copy`) | Integer word bit-layout for `CodePlane` / `CodeMap`: `(storage: SampleType, code_bits: u8, bit_shift: u8)` | [Drilldown 3](#codeplane-and-sampleencoding) |
@@ -440,11 +440,10 @@ PlanarBuf (owned) / PlanarView<'a> (inline <= 4 planes, 0-alloc) / PlanarViewMut
 ├── orientation:         Orientation
 └── planes:              [PlaneBuf | PlaneView<'a> | PlaneViewMut<'a>] (1..=MAX_PLANES)
     ├── format: PlaneFormat (Copy, const)
-    │   ├── role:        PlaneRole                // Y | Cb | Cr | CbCr | CrCb | R | G | B | Alpha | ...
+    │   ├── role:        PlaneRole                // Y | Cb | Cr | CbCr | CrCb | R | G | B | Alpha | Packed(PlaneComponents) | Extra { id, components }
     │   ├── sample:      SampleType               // U8 | U16 | F32 | ...
-    │   ├── components:  u8                       // 1 for Y/Cb/Cr/R/G/B/Alpha; 2 for CbCr/CrCb
     │   ├── packing:     BitPacking               // Full | U10_LSB | U12_LSB | P010 | ...
-    │   └── subsampling: (u8, u8)                 // (hx, vy): (1,1)=4:4:4, (2,1)=4:2:2, (2,2)=4:2:0
+    │   └── subsampling: (NonZeroU8, NonZeroU8)   // (hx, vy): (1,1)=4:4:4, (2,1)=4:2:2, (2,2)=4:2:0 (components() derived from role)
     ├── width, height:   u32                      // THIS plane's element dimensions (post-subsampling!)
     ├── stride_bytes:    usize                    // Row stride in BYTES
     └── storage / data:  PixelStorage / &'a [u8] / &'a mut [u8]

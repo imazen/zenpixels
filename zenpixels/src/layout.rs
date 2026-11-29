@@ -6,6 +6,13 @@
 //! [`PixelFormat`](crate::PixelFormat) to describe real pixels.
 
 use core::fmt;
+use core::num::NonZeroU8;
+
+const NZ1: NonZeroU8 = NonZeroU8::new(1).unwrap();
+const NZ2: NonZeroU8 = NonZeroU8::new(2).unwrap();
+const NZ4: NonZeroU8 = NonZeroU8::new(4).unwrap();
+const NZ10: NonZeroU8 = NonZeroU8::new(10).unwrap();
+const NZ12: NonZeroU8 = NonZeroU8::new(12).unwrap();
 
 /// Native numeric type of each stored channel sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,20 +123,21 @@ pub enum BitPacking {
     /// Right-aligned `bits`-wide unsigned code in each `U8`/`U16`/`U32` sample (unused high bits ignored on read).
     Lsb {
         /// Significant bit depth (`1..=8` for `U8`, `1..=16` for `U16`, `1..=31` for `U32`).
-        bits: u8,
+        bits: NonZeroU8,
     },
     /// Left-aligned `bits`-wide unsigned code in each `U8`/`U16`/`U32` sample (e.g., P010: 10-bit code shifted left by 6).
     Msb {
         /// Significant bit depth (`1..=8` for `U8`, `1..=16` for `U16`, `1..=31` for `U32`).
-        bits: u8,
+        bits: NonZeroU8,
     },
-    /// Arbitrary bit-shifted `bits`-wide unsigned code sitting at bit offset `shift` in each
-    /// `U8`/`U16`/`U32` sample (`bits >= 1`, `bits + shift <= sample.bits()`).
+    /// Strictly interior bit-shifted `bits`-wide unsigned code sitting at bit offset `shift >= 1`
+    /// in each `U8`/`U16`/`U32` sample (`bits + shift < sample.bits()`; use [`Self::Lsb`] for
+    /// `shift == 0` and [`Self::Msb`] for `bits + shift == sample.bits()`).
     Shifted {
         /// Significant bit depth (`1..=8` for `U8`, `1..=16` for `U16`, `1..=31` for `U32`).
-        bits: u8,
-        /// Number of low padding bits below the code.
-        shift: u8,
+        bits: NonZeroU8,
+        /// Number of low padding bits below the code (`>= 1`).
+        shift: NonZeroU8,
     },
     /// Multiple channels bit-packed into a single [`SampleType`] word (e.g. `RGB565` in `U16`, `RGB10A1` in `U32`).
     Bitfields {
@@ -142,11 +150,11 @@ pub enum BitPacking {
 
 impl BitPacking {
     /// P010 / 10-bit MSB-aligned code in `U16` (code sits in bits `6..16`).
-    pub const P010: Self = Self::Msb { bits: 10 };
+    pub const P010: Self = Self::Msb { bits: NZ10 };
     /// 10-bit LSB-aligned code in `U16` (code sits in bits `0..10`).
-    pub const U10_LSB: Self = Self::Lsb { bits: 10 };
+    pub const U10_LSB: Self = Self::Lsb { bits: NZ10 };
     /// 12-bit LSB-aligned code in `U16` (code sits in bits `0..12`).
-    pub const U12_LSB: Self = Self::Lsb { bits: 12 };
+    pub const U12_LSB: Self = Self::Lsb { bits: NZ12 };
     /// 16-bit `RGB565`: R in `11..16`, G in `5..11`, B in `0..5`.
     pub const RGB565: Self = Self::Bitfields {
         bits: [5, 6, 5, 0],
@@ -157,6 +165,54 @@ impl BitPacking {
         bits: [10, 10, 10, 2],
         shifts: [0, 10, 20, 30],
     };
+
+    /// Construct [`Self::Lsb`] from a non-zero bit depth, returning `None` if `bits == 0`.
+    #[inline]
+    #[must_use]
+    pub const fn lsb(bits: u8) -> Option<Self> {
+        match NonZeroU8::new(bits) {
+            Some(bits) => Some(Self::Lsb { bits }),
+            None => None,
+        }
+    }
+
+    /// Construct [`Self::Msb`] from a non-zero bit depth, returning `None` if `bits == 0`.
+    #[inline]
+    #[must_use]
+    pub const fn msb(bits: u8) -> Option<Self> {
+        match NonZeroU8::new(bits) {
+            Some(bits) => Some(Self::Msb { bits }),
+            None => None,
+        }
+    }
+
+    /// Construct [`Self::Shifted`] from non-zero `bits` and `shift`, returning `None` if either is `0`.
+    #[inline]
+    #[must_use]
+    pub const fn shifted(bits: u8, shift: u8) -> Option<Self> {
+        match (NonZeroU8::new(bits), NonZeroU8::new(shift)) {
+            (Some(bits), Some(shift)) => Some(Self::Shifted { bits, shift }),
+            _ => None,
+        }
+    }
+
+    /// Fold equivalent representations into canonical form for `sample`:
+    /// - `Lsb { bits == word_bits }` and `Msb { bits == word_bits }` → [`Self::Full`]
+    /// - `Shifted { bits, shift }` with `bits + shift == word_bits` → [`Self::Msb`]
+    #[inline]
+    #[must_use]
+    pub const fn canonicalize(self, sample: SampleType) -> Self {
+        let word_bits = sample.bits();
+        match self {
+            Self::Lsb { bits } | Self::Msb { bits } if bits.get() == word_bits => Self::Full,
+            Self::Shifted { bits, shift }
+                if (bits.get() as u16) + (shift.get() as u16) == word_bits as u16 =>
+            {
+                Self::Msb { bits }
+            }
+            other => other,
+        }
+    }
 
     /// Whether every bit of every sample word is a full-width value.
     #[inline]
@@ -172,7 +228,7 @@ impl BitPacking {
         matches!(self, Self::Bitfields { .. })
     }
 
-    /// Validate that this packing fits inside `sample` and matches `channels`.
+    /// Validate that this packing fits inside `sample`, is canonical, and matches `channels`.
     pub const fn validate(self, sample: SampleType, channels: usize) -> Result<(), LayoutError> {
         let word_bits = sample.bits();
         match self {
@@ -186,7 +242,7 @@ impl BitPacking {
                 } else {
                     word_bits
                 };
-                if bits == 0 || bits > max_bits {
+                if bits.get() > max_bits {
                     return Err(LayoutError::InvalidBitDepth);
                 }
                 Ok(())
@@ -200,9 +256,14 @@ impl BitPacking {
                 } else {
                     word_bits
                 };
-                if bits == 0 || bits > max_bits || (bits as u16) + (shift as u16) > word_bits as u16
-                {
+                let b = bits.get();
+                let s = shift.get();
+                if b > max_bits || (b as u16) + (s as u16) > word_bits as u16 {
                     return Err(LayoutError::InvalidBitDepth);
+                }
+                // `bits + shift == word_bits` duplicates `BitPacking::Msb { bits }`; refuse non-canonical form.
+                if (b as u16) + (s as u16) == word_bits as u16 {
+                    return Err(LayoutError::NonCanonicalBitPacking);
                 }
                 Ok(())
             }
@@ -250,41 +311,27 @@ impl BitPacking {
         match self {
             Self::Full => word,
             Self::Lsb { bits } => {
-                if bits == 0 {
-                    return 0;
-                }
-                let mask = if bits >= 32 {
-                    u32::MAX
-                } else {
-                    (1u32 << bits) - 1
-                };
+                let b = bits.get();
+                let mask = if b >= 32 { u32::MAX } else { (1u32 << b) - 1 };
                 word & mask
             }
             Self::Msb { bits } => {
-                if bits == 0 {
-                    return 0;
-                }
-                let shift = sample.bits().saturating_sub(bits);
+                let b = bits.get();
+                let shift = sample.bits().saturating_sub(b);
                 if shift >= 32 {
                     return 0;
                 }
-                let mask = if bits >= 32 {
-                    u32::MAX
-                } else {
-                    (1u32 << bits) - 1
-                };
+                let mask = if b >= 32 { u32::MAX } else { (1u32 << b) - 1 };
                 (word >> shift) & mask
             }
             Self::Shifted { bits, shift } => {
-                if bits == 0 || shift >= 32 {
+                let b = bits.get();
+                let s = shift.get();
+                if s >= 32 {
                     return 0;
                 }
-                let mask = if bits >= 32 {
-                    u32::MAX
-                } else {
-                    (1u32 << bits) - 1
-                };
-                (word >> shift) & mask
+                let mask = if b >= 32 { u32::MAX } else { (1u32 << b) - 1 };
+                (word >> s) & mask
             }
             Self::Bitfields { bits, shifts } => {
                 if component >= 4 {
@@ -312,15 +359,12 @@ impl BitPacking {
         match self {
             Self::Full | Self::Lsb { .. } => clamped,
             Self::Msb { bits } => {
-                let shift = sample.bits().saturating_sub(bits);
+                let shift = sample.bits().saturating_sub(bits.get());
                 if shift >= 32 { 0 } else { clamped << shift }
             }
             Self::Shifted { shift, .. } => {
-                if shift >= 32 {
-                    0
-                } else {
-                    clamped << shift
-                }
+                let s = shift.get();
+                if s >= 32 { 0 } else { clamped << s }
             }
             Self::Bitfields { shifts, .. } => {
                 if component >= 4 || shifts[component] >= 32 {
@@ -338,7 +382,7 @@ impl BitPacking {
     pub const fn max_code(self, sample: SampleType, component: usize) -> u32 {
         let b = match self {
             Self::Full => sample.bits(),
-            Self::Lsb { bits } | Self::Msb { bits } | Self::Shifted { bits, .. } => bits,
+            Self::Lsb { bits } | Self::Msb { bits } | Self::Shifted { bits, .. } => bits.get(),
             Self::Bitfields { bits, .. } => {
                 if component < 4 {
                     bits[component]
@@ -730,12 +774,57 @@ const fn round_up_checked(val: usize, step: usize) -> Option<usize> {
     }
 }
 
+/// Validated interleaved component count (`1..=4`) for variable-arity plane roles
+/// ([`PlaneRole::Packed`] and [`PlaneRole::Extra`]).
+///
+/// Makes `0` or `> 4` components unrepresentable at compile time while keeping
+/// [`PlaneFormat`] 16 bytes (zero wasted alignment padding inside [`PlaneView`](crate::PlaneView)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum PlaneComponents {
+    /// 1 component per element.
+    #[default]
+    One = 1,
+    /// 2 interleaved components per element.
+    Two = 2,
+    /// 3 interleaved components per element.
+    Three = 3,
+    /// 4 interleaved components per element.
+    Four = 4,
+}
+
+impl PlaneComponents {
+    /// Construct from `1..=4`, returning `None` for `0` or `> 4`.
+    #[inline]
+    #[must_use]
+    pub const fn from_u8(n: u8) -> Option<Self> {
+        match n {
+            1 => Some(Self::One),
+            2 => Some(Self::Two),
+            3 => Some(Self::Three),
+            4 => Some(Self::Four),
+            _ => None,
+        }
+    }
+
+    /// Numeric component count (`1`, `2`, `3`, or `4`).
+    #[inline]
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self as u8
+    }
+}
+
 /// Role of a single plane inside a multi-plane image ([`PlanarBuf`](crate::PlanarBuf)).
+///
+/// Fixed-arity roles (`Y`/`Cb`/`Cr`/`R`/`G`/`B`/`Cyan`/`Magenta`/`Yellow`/`Key`/`Alpha`/
+/// `GainMap`/`Depth`/`Matte`/`Thermal` = 1 component; `CbCr`/`CrCb` = 2 components) encode
+/// their arity implicitly so mismatched component counts are unrepresentable at compile time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PlaneRole {
-    /// Interleaved packed plane.
-    Packed,
+    /// Interleaved packed plane (`1..=4` components).
+    Packed(PlaneComponents),
     /// Luma (`Y'`).
     Y,
     /// Blue-difference chroma (`Cb` / `U`).
@@ -771,7 +860,53 @@ pub enum PlaneRole {
     /// Thermal / infrared radiance plane.
     Thermal,
     /// Indexed auxiliary / extra channel plane (JXL extra channels, TIFF extra/multispectral bands).
-    Extra(u16),
+    Extra {
+        /// Zero-based extra-channel identifier (must be unique within one [`PlanarBuf`](crate::PlanarBuf)).
+        id: u16,
+        /// Interleaved component count per element (`1..=4`).
+        components: PlaneComponents,
+    },
+}
+
+impl PlaneRole {
+    /// Convenience constructor for a single-component indexed extra plane (`Extra { id, components: One }`).
+    #[inline]
+    #[must_use]
+    pub const fn extra(id: u16) -> Self {
+        Self::Extra {
+            id,
+            components: PlaneComponents::One,
+        }
+    }
+
+    /// Convenience constructor for a multi-component indexed extra plane (`1..=4` components).
+    #[inline]
+    #[must_use]
+    pub const fn extra_multi(id: u16, components: PlaneComponents) -> Self {
+        Self::Extra { id, components }
+    }
+
+    /// Number of interleaved components per plane element (`1..=4`), guaranteed valid by type.
+    #[inline]
+    #[must_use]
+    pub const fn components(self) -> u8 {
+        match self {
+            Self::CbCr | Self::CrCb => 2,
+            Self::Packed(c) | Self::Extra { components: c, .. } => c.get(),
+            _ => 1,
+        }
+    }
+
+    /// Whether this role is an auxiliary plane (`GainMap`, `Depth`, `Matte`, `Thermal`, `Extra`)
+    /// whose dimensions may differ independently from the primary luma/color frame divisor grid.
+    #[inline]
+    #[must_use]
+    pub const fn is_auxiliary(self) -> bool {
+        matches!(
+            self,
+            Self::GainMap | Self::Depth | Self::Matte | Self::Thermal | Self::Extra { .. }
+        )
+    }
 }
 
 /// Rectangular pixel region specified by top-left origin `(x, y)` and `(width, height)` in pixels.
@@ -801,39 +936,57 @@ impl PixelRect {
     }
 }
 
-/// Storage specification for one plane in a multi-plane image.
+/// Storage specification for one plane in a multi-plane image (`16 B`, zero invalid arity or zero subsampling).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[doc(alias = "PlaneSpec")]
 pub struct PlaneFormat {
-    /// Semantic role of this plane.
+    /// Semantic role of this plane (carries component arity by construction).
     pub role: PlaneRole,
     /// Sample numeric storage type.
     pub sample: SampleType,
-    /// Number of interleaved components per position (1 for `Y`/`Cb`/`Cr`, 2 for `CbCr`/`CrCb`).
-    pub components: u8,
     /// Bit packing within each sample word.
     pub packing: BitPacking,
-    /// Horizontal and vertical subsampling divisors `(hx, vy)` relative to frame dimensions.
-    pub subsampling: (u8, u8),
+    /// Non-zero horizontal and vertical subsampling divisors `(hx, vy)` relative to frame dimensions.
+    pub subsampling: (NonZeroU8, NonZeroU8),
 }
 
 impl PlaneFormat {
-    /// Construct a full-resolution single-component plane specification.
+    /// Full-resolution `(1, 1)` subsampling divisors (4:4:4).
+    pub const SUBSAMPLING_444: (NonZeroU8, NonZeroU8) = (NZ1, NZ1);
+    /// Horizontal-half `(2, 1)` subsampling divisors (4:2:2).
+    pub const SUBSAMPLING_422: (NonZeroU8, NonZeroU8) = (NZ2, NZ1);
+    /// Half-both-axes `(2, 2)` subsampling divisors (4:2:0).
+    pub const SUBSAMPLING_420: (NonZeroU8, NonZeroU8) = (NZ2, NZ2);
+    /// Vertical-half `(1, 2)` subsampling divisors (4:4:0).
+    pub const SUBSAMPLING_440: (NonZeroU8, NonZeroU8) = (NZ1, NZ2);
+    /// Quarter-horizontal `(4, 1)` subsampling divisors (4:1:1).
+    pub const SUBSAMPLING_411: (NonZeroU8, NonZeroU8) = (NZ4, NZ1);
+
+    /// Construct a full-resolution plane specification (`subsampling = (1, 1)`, `BitPacking::Full`).
     #[inline]
     #[must_use]
     pub const fn new(role: PlaneRole, sample: SampleType) -> Self {
-        let components = match role {
-            PlaneRole::CbCr | PlaneRole::CrCb => 2,
-            _ => 1,
-        };
         Self {
             role,
             sample,
-            components,
             packing: BitPacking::Full,
-            subsampling: (1, 1),
+            subsampling: Self::SUBSAMPLING_444,
         }
+    }
+
+    /// Number of interleaved components per element (`1..=4`), derived from [`PlaneRole`].
+    #[inline]
+    #[must_use]
+    pub const fn components(self) -> u8 {
+        self.role.components()
+    }
+
+    /// Subsampling divisors `(hx, vy)` as plain `u8` values (both guaranteed `>= 1`).
+    #[inline]
+    #[must_use]
+    pub const fn subsampling_divisors(self) -> (u8, u8) {
+        (self.subsampling.0.get(), self.subsampling.1.get())
     }
 
     /// Set bit packing (e.g. [`BitPacking::P010`]).
@@ -844,11 +997,88 @@ impl PlaneFormat {
         self
     }
 
-    /// Set subsampling divisors `(horizontal_divisor, vertical_divisor)` (e.g. `(2, 2)` for 4:2:0 chroma).
+    /// Set non-zero subsampling divisors `(horizontal_divisor, vertical_divisor)` infallibly.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_nz(
+        mut self,
+        horizontal_divisor: NonZeroU8,
+        vertical_divisor: NonZeroU8,
+    ) -> Self {
+        self.subsampling = (horizontal_divisor, vertical_divisor);
+        self
+    }
+
+    /// Fallibly set subsampling divisors `(horizontal_divisor, vertical_divisor)`, returning
+    /// `None` if either divisor is `0`.
+    #[inline]
+    #[must_use]
+    pub const fn try_with_subsampling(
+        mut self,
+        horizontal_divisor: u8,
+        vertical_divisor: u8,
+    ) -> Option<Self> {
+        match (
+            NonZeroU8::new(horizontal_divisor),
+            NonZeroU8::new(vertical_divisor),
+        ) {
+            (Some(hx), Some(vy)) => {
+                self.subsampling = (hx, vy);
+                Some(self)
+            }
+            _ => None,
+        }
+    }
+
+    /// Set subsampling divisors `(horizontal_divisor, vertical_divisor)` (panics if either is `0`;
+    /// prefer [`try_with_subsampling`](Self::try_with_subsampling), [`with_subsampling_nz`](Self::with_subsampling_nz),
+    /// or [`with_subsampling_420`](Self::with_subsampling_420) for infallible/fallible callers).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `horizontal_divisor == 0` or `vertical_divisor == 0`.
     #[inline]
     #[must_use]
     pub const fn with_subsampling(mut self, horizontal_divisor: u8, vertical_divisor: u8) -> Self {
-        self.subsampling = (horizontal_divisor, vertical_divisor);
+        let Some(hx) = NonZeroU8::new(horizontal_divisor) else {
+            panic!("horizontal subsampling divisor must be non-zero");
+        };
+        let Some(vy) = NonZeroU8::new(vertical_divisor) else {
+            panic!("vertical subsampling divisor must be non-zero");
+        };
+        self.subsampling = (hx, vy);
+        self
+    }
+
+    /// Set 4:2:0 `(2, 2)` subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_420(mut self) -> Self {
+        self.subsampling = Self::SUBSAMPLING_420;
+        self
+    }
+
+    /// Set 4:2:2 `(2, 1)` subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_422(mut self) -> Self {
+        self.subsampling = Self::SUBSAMPLING_422;
+        self
+    }
+
+    /// Set 4:4:0 `(1, 2)` subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_440(mut self) -> Self {
+        self.subsampling = Self::SUBSAMPLING_440;
+        self
+    }
+
+    /// Set 4:1:1 `(4, 1)` subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_411(mut self) -> Self {
+        self.subsampling = Self::SUBSAMPLING_411;
         self
     }
 
@@ -859,7 +1089,7 @@ impl PlaneFormat {
         if self.packing.is_packed_word() {
             self.sample.byte_size()
         } else {
-            (self.components as usize) * self.sample.byte_size()
+            (self.components() as usize) * self.sample.byte_size()
         }
     }
 
@@ -871,16 +1101,8 @@ impl PlaneFormat {
         frame_width: u32,
         frame_height: u32,
     ) -> (u32, u32) {
-        let hx = if self.subsampling.0 == 0 {
-            1
-        } else {
-            self.subsampling.0 as u32
-        };
-        let vy = if self.subsampling.1 == 0 {
-            1
-        } else {
-            self.subsampling.1 as u32
-        };
+        let hx = self.subsampling.0.get() as u32;
+        let vy = self.subsampling.1.get() as u32;
         (frame_width.div_ceil(hx), frame_height.div_ceil(vy))
     }
 
@@ -894,16 +1116,8 @@ impl PlaneFormat {
     #[inline]
     #[must_use]
     pub const fn cropped_plane_dimensions(self, crop: PixelRect) -> Option<(u32, u32)> {
-        let hx = if self.subsampling.0 == 0 {
-            1
-        } else {
-            self.subsampling.0 as u32
-        };
-        let vy = if self.subsampling.1 == 0 {
-            1
-        } else {
-            self.subsampling.1 as u32
-        };
+        let hx = self.subsampling.0.get() as u32;
+        let vy = self.subsampling.1.get() as u32;
         let Some(end_x) = crop.x.checked_add(crop.width) else {
             return None;
         };
@@ -984,14 +1198,15 @@ impl PlaneFormat {
         let word_bits = self.sample.bits();
         let (code_bits, bit_shift) = match self.packing {
             BitPacking::Full => (word_bits, 0),
-            BitPacking::Lsb { bits } => (bits, 0),
+            BitPacking::Lsb { bits } => (bits.get(), 0),
             BitPacking::Msb { bits } => {
-                if bits > word_bits {
+                let b = bits.get();
+                if b > word_bits {
                     return None;
                 }
-                (bits, word_bits - bits)
+                (b, word_bits - b)
             }
-            BitPacking::Shifted { bits, shift } => (bits, shift),
+            BitPacking::Shifted { bits, shift } => (bits.get(), shift.get()),
             BitPacking::Bitfields { .. } => return None,
         };
         match crate::SampleEncoding::new(self.sample, code_bits, bit_shift) {
@@ -1000,38 +1215,12 @@ impl PlaneFormat {
         }
     }
 
-    /// Validate component count (including role arity), subsampling, and bit packing.
+    /// Validate bit packing compatibility with `sample` and `components()`.
+    ///
+    /// Role component arity (`1..=4`) and non-zero subsampling divisors are guaranteed by type.
     pub const fn validate(self) -> Result<(), LayoutError> {
-        let expected_arity = match self.role {
-            PlaneRole::CbCr | PlaneRole::CrCb => Some(2u8),
-            PlaneRole::Y
-            | PlaneRole::Cb
-            | PlaneRole::Cr
-            | PlaneRole::R
-            | PlaneRole::G
-            | PlaneRole::B
-            | PlaneRole::Cyan
-            | PlaneRole::Magenta
-            | PlaneRole::Yellow
-            | PlaneRole::Key
-            | PlaneRole::Alpha
-            | PlaneRole::GainMap
-            | PlaneRole::Depth
-            | PlaneRole::Matte
-            | PlaneRole::Thermal => Some(1u8),
-            PlaneRole::Packed | PlaneRole::Extra(_) => None,
-        };
-        if let Some(want) = expected_arity {
-            if self.components != want {
-                return Err(LayoutError::InvalidChannelCount);
-            }
-        } else if self.components == 0 || self.components > 4 {
-            return Err(LayoutError::InvalidChannelCount);
-        }
-        if self.subsampling.0 == 0 || self.subsampling.1 == 0 {
-            return Err(LayoutError::InvalidSubsampling);
-        }
-        self.packing.validate(self.sample, self.components as usize)
+        self.packing
+            .validate(self.sample, self.components() as usize)
     }
 }
 
@@ -1133,6 +1322,8 @@ pub enum LayoutError {
     InvalidBitDepth,
     /// Bit packing is not supported for the chosen [`SampleType`].
     UnsupportedBitPacking,
+    /// Bit packing is redundant with a canonical variant (e.g. `Shifted` with `bits + shift == sample.bits()`, which must use `Msb`).
+    NonCanonicalBitPacking,
     /// Plane subsampling divisor is zero.
     InvalidSubsampling,
     /// Stride or byte-size computation overflowed `usize`.
@@ -1145,6 +1336,9 @@ impl fmt::Display for LayoutError {
             Self::InvalidChannelCount => "invalid channel count for layout",
             Self::InvalidBitDepth => "bit-packing depth or shift exceeds storage word",
             Self::UnsupportedBitPacking => "bit packing is unsupported for this sample type",
+            Self::NonCanonicalBitPacking => {
+                "non-canonical bit packing (use BitPacking::Msb when bits + shift == sample width)"
+            }
             Self::InvalidSubsampling => "plane subsampling divisor must be non-zero",
             Self::GeometryOverflow => "row stride or byte size overflow",
         })

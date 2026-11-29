@@ -122,10 +122,10 @@ fn validate_plane(
     if !sample_ok {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
-    if spec.components != expected_components {
+    if spec.components() != expected_components {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
-    if require_full_res && spec.subsampling != (1, 1) {
+    if require_full_res && spec.subsampling_divisors() != (1, 1) {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
     let (ew, eh) = spec
@@ -454,6 +454,40 @@ fn resolve_planar_source(
             );
             (color, planar_f32)
         }
+        (
+            _,
+            Some(ColorSpace::RgbCustom {
+                primaries,
+                transfer,
+                white,
+                ..
+            }),
+        ) => {
+            let color = if is_gray_dst {
+                ColorSpace::Gray {
+                    transfer: *transfer,
+                    range: SignalRange::Full,
+                    alpha: dst_alpha,
+                    white: *white,
+                }
+            } else {
+                ColorSpace::RgbCustom {
+                    primaries: alloc::sync::Arc::clone(primaries),
+                    transfer: *transfer,
+                    range: SignalRange::Full,
+                    alpha: dst_alpha,
+                    white: *white,
+                }
+            };
+            let planar_f32 = matches!(
+                parsed,
+                ParsedPlanar::PlanarRgb { r, g, b, .. }
+                    if r.format().sample == SampleType::F32
+                        && g.format().sample == SampleType::F32
+                        && b.format().sample == SampleType::F32
+            );
+            (color, planar_f32)
+        }
         _ => return Err(err_at(ConvertError::UnsupportedRoute)),
     };
 
@@ -513,6 +547,28 @@ fn validate_dst_color_compatible(
                 white: ew,
             },
             ColorSpace::Rgb {
+                primaries: ap,
+                transfer: at,
+                range: ar,
+                alpha: aa,
+                white: aw,
+            },
+        ) => {
+            ep == ap
+                && et == at
+                && er == ar
+                && ew == aw
+                && alpha_compatible(*ea, *aa, has_alpha, dst_layout)
+        }
+        (
+            ColorSpace::RgbCustom {
+                primaries: ep,
+                transfer: et,
+                range: er,
+                alpha: ea,
+                white: ew,
+            },
+            ColorSpace::RgbCustom {
                 primaries: ap,
                 transfer: at,
                 range: ar,
@@ -802,8 +858,8 @@ fn reconstruct_ycbcr_planes(
     let cr_spec = cr_plane.format();
     let (y_off, y_span) = luma_scale_params(y_spec, range)?;
 
-    let (cb_hx, cb_vy) = (cb_spec.subsampling.0.max(1), cb_spec.subsampling.1.max(1));
-    let (cr_hx, cr_vy) = (cr_spec.subsampling.0.max(1), cr_spec.subsampling.1.max(1));
+    let (cb_hx, cb_vy) = cb_spec.subsampling_divisors();
+    let (cr_hx, cr_vy) = cr_spec.subsampling_divisors();
     let any_subsampled = cb_hx > 1 || cb_vy > 1 || cr_hx > 1 || cr_vy > 1;
 
     let effective_siting = if options.upsample == ChromaUpsample::Bilinear && any_subsampled {

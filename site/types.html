@@ -512,7 +512,7 @@ const TYPES = [
     summary: 'The complete shipping label for a packed image: pairs physical memory shape (SampleLayout) with algebraic color interpretation (ColorSpace). Use owned PixelFormat::RGB8_SRGB for buffers, or &formats::RGB8_SRGB (&\'static) for zero-allocation views and plans.',
     anatomy: [
       ['layout: SampleLayout', 'Physical SampleType, ChannelOrder, and BitPacking (U8/U16/F16/F32, RGB/RGBA/BGR/Gray/CMYK, Full/U10_LSB/RGB565)'],
-      ['color: ColorSpace', 'Algebraic color space (Rgb, Gray, Oklab, Xyz, Perceptual, Cmyk, Icc { Arc<[u8]> }, Untagged)'],
+      ['color: ColorSpace', 'Algebraic color space (Rgb, RgbCustom { Arc<CustomPrimaries> }, Gray, Oklab, Xyz, Perceptual, Cmyk, Icc { Arc<[u8]> }, Untagged)'],
       ['as_parametric() -> Option<ParametricFormat>', 'Projects to Copy + const ParametricFormat when no heap ICC profile is attached'],
       ['formats::*', '&\'static PixelFormat statics (&formats::RGB8_SRGB, &formats::RGBF32_LINEAR) so PixelView never allocates'],
     ],
@@ -570,7 +570,8 @@ assert_eq!(pq10.min_alignment(), 2);`,
     badges: ['Algebraic enum', 'No impossible states', 'Primaries + Transfer'],
     summary: 'Algebraic enum stating what pixel numbers mean right now. Primaries live only on Rgb, white point lives on Xyz, ICC bytes live on Icc/Cmyk, and HLG separates Scene vs Display(HlgRendering).',
     anatomy: [
-      ['Rgb { primaries, transfer, range, alpha, white }', 'Primaries (BT.709/P3/BT.2020/Adobe/CustomPrimaries), Transfer, SignalRange, AlphaMode, optional DiffuseWhite'],
+      ['Rgb { primaries, transfer, range, alpha, white }', '1-byte named Primaries (BT.709/P3/BT.2020/Adobe/...) + Transfer, SignalRange, AlphaMode, optional DiffuseWhite'],
+      ['RgbCustom { primaries: Arc<CustomPrimaries>, ... }', 'Arbitrary CIE xy chromaticities boxed in Arc so ColorSpace stays 32 B and Primaries stays 1 B Copy+const'],
       ['Gray { transfer, range, alpha, white }', 'Single-channel luminance with Transfer, SignalRange, AlphaMode, optional DiffuseWhite'],
       ['Oklab / Xyz / Perceptual', 'CIE XYZ D65-anchored Oklab, CIE XYZ (WhitePoint), and PerceptualSpace (CieLab/Lch/Oklch/Jzazbz/HSL/HSV)'],
       ['Cmyk / Icc / Untagged', 'CMYK inks, arbitrary ICC profile (Arc<[u8]> + RenderingIntent), or untagged raw channels'],
@@ -670,7 +671,7 @@ assert_eq!(view.row(0), &[10, 20, 30]);`,
       'Stored directly inside ParametricFormat so codec capability tables remain Copy + const in ROM.',
     ],
     gotchas: [
-      'ParametricColor::from_color_space returns None for ColorSpace::Icc and for ColorSpace::Cmyk { icc: Some(_), .. } because ICC bytes are heap-owned Arc<[u8]>.',
+      'ParametricColor::from_color_space returns None for ColorSpace::Icc, ColorSpace::RgbCustom, and ColorSpace::Cmyk { icc: Some(_), .. } because ICC bytes and custom primaries are heap-owned Arc values.',
     ],
     rustdoc: 'rustdoc/zenpixels/enum.ParametricColor.html',
     drilldown: 'types-and-relationships.html#pixelformat-vs-parametricformat-vs-formatcow-vs-formats',
@@ -797,7 +798,7 @@ assert_eq!(PixelFormat::RGB8_SRGB.color.range(), Some(SignalRange::Full));`,
       ['facts, hdr, origin, orientation', 'SampleFacts, Option<Arc<HdrMetadata>>, Option<Arc<ColorOrigin>>, Orientation'],
     ],
     contracts: [
-      'size_of::<PixelBuf>() <= 168 B (hdr and origin are Option<Arc<...>>, 0 heap alloc when None).',
+      'size_of::<PixelBuf>() <= 136 B (hdr and origin are Option<Arc<...>>, 0 heap alloc when None; ColorSpace::RgbCustom keeps common ColorSpace <= 32 B).',
       'Every row start is guaranteed aligned to format.layout.min_alignment(); row_as::<P>(y) / row_samples::<S>(y) / try_cow_row_as_mut(y) validate sample type, channel order, and BitPacking::Full semantically (supporting rgb::Rgb<S>/Rgba<S>/Bgra<S>/GrayAlpha<S>).',
       'into_crop(PixelRect) runs in O(1); mutate_with_facts() and transform_in_place() pass starting SampleFacts and commit updated facts atomically (panic- and error-safe).',
     ],
@@ -1062,10 +1063,10 @@ assert_eq!(frame.planes().len(), 3);`,
     badges: ['Copy + const', 'Per-plane spec', 'Semi-planar CbCr'],
     summary: 'Describes one plane inside PlanarBuf / PlanarView: its semantic PlaneRole (Y, Cb, Cr, CbCr, R, G, B, Alpha, Depth, GainMap, ...), SampleType, component count (1 or 2), BitPacking, and (hx, vy) subsampling.',
     anatomy: [
-      ['role: PlaneRole', 'Y, Cb, Cr, CbCr, CrCb, R, G, B, Alpha, Cyan..Key, Depth, GainMap, Matte, Thermal, Packed, Extra(u16)'],
-      ['sample: SampleType + components: u8', '1 component for Y/Cb/Cr/R/G/B; 2 components for semi-planar CbCr/CrCb'],
-      ['packing: BitPacking', 'Full, U10_LSB, U12_LSB, P010, etc.'],
-      ['subsampling: (u8, u8)', '(1, 1) = 4:4:4, (2, 1) = 4:2:2, (2, 2) = 4:2:0'],
+      ['role: PlaneRole', 'Y, Cb, Cr, CbCr, CrCb, R, G, B, Alpha, Cyan..Key, Depth, GainMap, Matte, Thermal, Packed(PlaneComponents), Extra { id, components }'],
+      ['sample: SampleType (components() from role)', '1 component for Y/Cb/Cr/R/G/B; 2 components for semi-planar CbCr/CrCb; 1..=4 for Packed/Extra'],
+      ['packing: BitPacking', 'Full, U10_LSB, U12_LSB, P010, etc. (NonZeroU8 active bits)'],
+      ['subsampling: (NonZeroU8, NonZeroU8)', '(1, 1) = 4:4:4, (2, 1) = 4:2:2, (2, 2) = 4:2:0 — zero divisors unrepresentable'],
     ],
     contracts: [
       'PlaneBuf / PlaneView / PlaneViewMut expose typed row_as::<S: StorageSample>(y) and row_as_mut::<S>(y) directly, validating S::SAMPLE_TYPE == format.sample.',
@@ -1081,8 +1082,8 @@ assert_eq!(frame.planes().len(), 3);`,
 let p010_uv = PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
     .with_packing(BitPacking::P010)
     .with_subsampling(2, 2);
-assert_eq!(p010_uv.components, 2);
-assert_eq!(p010_uv.subsampling, (2, 2));`,
+assert_eq!(p010_uv.components(), 2);
+assert_eq!(p010_uv.subsampling_divisors(), (2, 2));`,
   },
   {
     id: 'CodePlane', name: 'CodePlane / SampleEncoding', kind: 'struct', crate: 'zenpixels', layer: 3,

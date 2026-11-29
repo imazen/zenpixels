@@ -893,16 +893,16 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
     );
 
     // 3. CMS interop (MoxCms & Lcms): both parse the 44-byte cicp ICC profile cleanly AND match
-    //    native `Primaries::Custom(ACES_CG)` -> linear sRGB!
+    //    native `ColorSpace::rgb_custom(ACES_CG, ...)` -> linear sRGB!
     let native_acescg_spec = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: Primaries::Custom(CustomPrimaries::ACES_CG),
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            white: None,
-        },
+        ColorSpace::rgb_custom(
+            CustomPrimaries::ACES_CG,
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     );
     let icc_acescg_spec = PixelFormat::new(
         SampleLayout::RGBF32,

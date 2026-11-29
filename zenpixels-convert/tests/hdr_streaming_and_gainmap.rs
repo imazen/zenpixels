@@ -782,15 +782,15 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         "uniform content_fit span {span} must be >= {CONTENT_FIT_MIN_SPAN_STOPS}"
     );
 
-    // 3. 10-bit BitPacking::Lsb { bits: 10 } U16 gain map round-trip!
+    // 3. 10-bit BitPacking::U10_LSB U16 gain map round-trip!
     let cfg_10 = GainMapExtractConfig::default()
-        .with_sample_storage(SampleType::U16, BitPacking::Lsb { bits: 10 })
+        .with_sample_storage(SampleType::U16, BitPacking::U10_LSB)
         .with_gain_range_stops(0.0, 2.5)
         .with_headroom_stops(0.0, 2.5);
     let (gm_10, meta_10) =
         extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg_10, &Unstoppable).unwrap();
     assert_eq!(gm_10.format().layout.sample, SampleType::U16);
-    assert_eq!(gm_10.format().layout.packing, BitPacking::Lsb { bits: 10 });
+    assert_eq!(gm_10.format().layout.packing, BitPacking::U10_LSB);
     // Verify top 6 bits are strictly zero on every 10-bit code!
     for y in 0..h {
         for &code in gm_10
@@ -1313,16 +1313,19 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         .is_err(),
         "mismatched base/alt slice lengths must be rejected"
     );
+    // 0-bit Lsb packing is unrepresentable via NonZeroU8 (`BitPacking::lsb(0) == None`),
+    // and oversized bit width (10-bit on U8) must be rejected by encode_row_linear_f32.
+    assert!(BitPacking::lsb(0).is_none());
     assert!(
         ext1.encode_row_linear_f32(
             &[0.5, 0.5, 0.5],
             &[1.0, 1.0, 1.0],
             zenpixels_convert::gainmap::LinearInputChannels::Rgb,
-            SampleLayout::GRAY8.with_packing(BitPacking::Lsb { bits: 0 }),
+            SampleLayout::GRAY8.with_packing(BitPacking::U10_LSB),
             &mut buf16
         )
         .is_err(),
-        "0-bit packing must be rejected"
+        "out-of-range bit packing on U8 must be rejected"
     );
     let mut ext3 = GainMapRowExtractor::from_config(
         &GainMapExtractConfig::default().with_multi_channel(true),

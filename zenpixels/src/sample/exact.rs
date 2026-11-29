@@ -451,7 +451,9 @@ impl Roles {
             _ => return Err(ExactDepthError::UnsupportedLayout),
         };
         let narrow = match spec.color {
-            ColorSpace::Rgb { range, .. } | ColorSpace::Gray { range, .. } => {
+            ColorSpace::Rgb { range, .. }
+            | ColorSpace::RgbCustom { range, .. }
+            | ColorSpace::Gray { range, .. } => {
                 matches!(range, SignalRange::Narrow)
             }
             ColorSpace::Icc { .. } => false,

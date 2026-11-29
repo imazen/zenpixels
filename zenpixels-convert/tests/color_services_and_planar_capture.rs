@@ -105,9 +105,9 @@ fn gbr_identity_8_10_12_16_bit_exact_roundtrip_odd_dims() {
 
     for (sample, packing) in [
         (SampleType::U8, BitPacking::Full),
-        (SampleType::U16, BitPacking::Lsb { bits: 10 }),
-        (SampleType::U16, BitPacking::Msb { bits: 10 }),
-        (SampleType::U16, BitPacking::Lsb { bits: 12 }),
+        (SampleType::U16, BitPacking::U10_LSB),
+        (SampleType::U16, BitPacking::P010),
+        (SampleType::U16, BitPacking::U12_LSB),
         (SampleType::U16, BitPacking::Full),
     ] {
         let planes = [
@@ -164,7 +164,7 @@ fn ycbcr_444_narrow_and_full_match_exact_rational_reference_zero_bit_exact() {
         (
             10u32,
             SampleType::U16,
-            BitPacking::Lsb { bits: 10 },
+            BitPacking::U10_LSB,
             false,
             1u8,
             2126,
@@ -173,7 +173,7 @@ fn ycbcr_444_narrow_and_full_match_exact_rational_reference_zero_bit_exact() {
         (
             10u32,
             SampleType::U16,
-            BitPacking::Lsb { bits: 10 },
+            BitPacking::U10_LSB,
             true,
             1u8,
             2126,
@@ -182,7 +182,7 @@ fn ycbcr_444_narrow_and_full_match_exact_rational_reference_zero_bit_exact() {
         (
             10u32,
             SampleType::U16,
-            BitPacking::Msb { bits: 10 },
+            BitPacking::P010,
             false,
             9u8,
             2627,
@@ -191,7 +191,7 @@ fn ycbcr_444_narrow_and_full_match_exact_rational_reference_zero_bit_exact() {
         (
             12u32,
             SampleType::U16,
-            BitPacking::Lsb { bits: 12 },
+            BitPacking::U12_LSB,
             true,
             1u8,
             2126,
@@ -200,7 +200,7 @@ fn ycbcr_444_narrow_and_full_match_exact_rational_reference_zero_bit_exact() {
         (
             12u32,
             SampleType::U16,
-            BitPacking::Lsb { bits: 12 },
+            BitPacking::U12_LSB,
             false,
             1u8,
             2126,
@@ -1078,14 +1078,13 @@ fn monochrome_planar_rgb_f32_hdr_pq_hlg_and_hdr_metadata_clearing() {
     #[cfg(feature = "hdr-transfers")]
     {
         let pq_planes = [
-            PlaneFormat::new(PlaneRole::Y, SampleType::U16)
-                .with_packing(BitPacking::Lsb { bits: 10 }),
+            PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB),
             PlaneFormat::new(PlaneRole::Cb, SampleType::U16)
-                .with_packing(BitPacking::Lsb { bits: 10 })
-                .with_subsampling(2, 2),
+                .with_packing(BitPacking::U10_LSB)
+                .with_subsampling_420(),
             PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
-                .with_packing(BitPacking::Lsb { bits: 10 })
-                .with_subsampling(2, 2),
+                .with_packing(BitPacking::U10_LSB)
+                .with_subsampling_420(),
         ];
         let pq_spec = PlanarCaptureSpec::full_frame(
             2,

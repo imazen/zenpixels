@@ -1212,7 +1212,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             1,
             1,
             PixelFormat::new(
-                SampleLayout::GRAY16.with_packing(BitPacking::Lsb { bits: 10 }),
+                SampleLayout::GRAY16.with_packing(BitPacking::U10_LSB),
                 untagged_1.clone(),
             ),
         )

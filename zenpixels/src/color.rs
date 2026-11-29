@@ -381,13 +381,149 @@ impl CustomPrimaries {
     pub const fn white_point(self) -> Chromaticity {
         self.white
     }
+
+    /// CIE 1931 `(x, y)` coordinates of `(R, G, B)` primaries.
+    #[allow(clippy::type_complexity)]
+    #[inline]
+    #[must_use]
+    pub const fn chromaticity(self) -> ((f32, f32), (f32, f32), (f32, f32)) {
+        (self.r.xy(), self.g.xy(), self.b.xy())
+    }
+
+    /// Linear RGB → CIE XYZ (`Y_white = 1.0`, relative to `self.white_point()`) 3×3 matrix in `f64`.
+    #[inline]
+    #[must_use]
+    pub const fn rgb_to_xyz_f64(self) -> Option<[[f64; 3]; 3]> {
+        rgb_to_xyz_from_xy(self.r.xy(), self.g.xy(), self.b.xy(), self.white.xy())
+    }
+
+    /// Linear-light luminance weights `[Yr, Yg, Yb]` derived from the RGB→XYZ `Y` row.
+    #[inline]
+    #[must_use]
+    pub const fn try_luma_weights(self) -> Option<[f32; 3]> {
+        match self.rgb_to_xyz_f64() {
+            Some(m) => Some([m[1][0] as f32, m[1][1] as f32, m[1][2] as f32]),
+            None => None,
+        }
+    }
+
+    /// Linear-light luminance weights `[Yr, Yg, Yb]` (BT.709 fallback only if degenerate).
+    #[inline]
+    #[must_use]
+    pub const fn luma_weights(self) -> [f32; 3] {
+        match self.try_luma_weights() {
+            Some(w) => w,
+            None => [0.2126, 0.7152, 0.0722],
+        }
+    }
+
+    /// Whether `self` and `other` have bit-exact identical CIE 1931 primaries and white point.
+    #[inline]
+    #[must_use]
+    pub const fn same_chromaticity(self, other: Self) -> bool {
+        let (ar, ag, ab) = self.chromaticity();
+        let (br, bg, bb) = other.chromaticity();
+        let aw = self.white.xy();
+        let bw = other.white.xy();
+        ar.0.to_bits() == br.0.to_bits()
+            && ar.1.to_bits() == br.1.to_bits()
+            && ag.0.to_bits() == bg.0.to_bits()
+            && ag.1.to_bits() == bg.1.to_bits()
+            && ab.0.to_bits() == bb.0.to_bits()
+            && ab.1.to_bits() == bb.1.to_bits()
+            && aw.0.to_bits() == bw.0.to_bits()
+            && aw.1.to_bits() == bw.1.to_bits()
+    }
+
+    /// Exact 3×3 linear-light gamut conversion matrix from `self` to `dst`, applying
+    /// Bradford chromatic adaptation automatically when `self.white_point() != dst.white_point()`.
+    #[must_use]
+    pub const fn gamut_matrix_to(self, dst: Self) -> Option<[[f32; 3]; 3]> {
+        if self.same_chromaticity(dst) {
+            return Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        }
+        let (Some(src_xyz), Some(dst_xyz)) = (self.rgb_to_xyz_f64(), dst.rgb_to_xyz_f64()) else {
+            return None;
+        };
+        let Some(dst_inv) = inv3_f64(dst_xyz) else {
+            return None;
+        };
+        let sw = self.white.xy();
+        let dw = dst.white.xy();
+        let adapted_src = if sw.0.to_bits() == dw.0.to_bits() && sw.1.to_bits() == dw.1.to_bits() {
+            src_xyz
+        } else {
+            let Some(bradford) = bradford_adapt_f64(sw, dw) else {
+                return None;
+            };
+            mul3_mat_f64(bradford, src_xyz)
+        };
+        let m = mul3_mat_f64(dst_inv, adapted_src);
+        Some([
+            [m[0][0] as f32, m[0][1] as f32, m[0][2] as f32],
+            [m[1][0] as f32, m[1][1] as f32, m[1][2] as f32],
+            [m[2][0] as f32, m[2][1] as f32, m[2][2] as f32],
+        ])
+    }
+
+    /// Bradford-adapted 3×3 matrix converting CIE XYZ (at `src_white`) → linear RGB in `self`.
+    #[must_use]
+    pub const fn xyz_to_rgb_f32(self, src_white: WhitePoint) -> Option<[[f32; 3]; 3]> {
+        let Some(dst_xyz) = self.rgb_to_xyz_f64() else {
+            return None;
+        };
+        let Some(dst_inv) = inv3_f64(dst_xyz) else {
+            return None;
+        };
+        let sw = src_white.xy();
+        let dw = self.white.xy();
+        let m = if sw.0.to_bits() == dw.0.to_bits() && sw.1.to_bits() == dw.1.to_bits() {
+            dst_inv
+        } else {
+            let Some(adapt) = bradford_adapt_f64(sw, dw) else {
+                return None;
+            };
+            mul3_mat_f64(dst_inv, adapt)
+        };
+        Some([
+            [m[0][0] as f32, m[0][1] as f32, m[0][2] as f32],
+            [m[1][0] as f32, m[1][1] as f32, m[1][2] as f32],
+            [m[2][0] as f32, m[2][1] as f32, m[2][2] as f32],
+        ])
+    }
+
+    /// Bradford-adapted 3×3 matrix converting linear RGB in `self` → CIE XYZ (at `dst_white`).
+    #[must_use]
+    pub const fn rgb_to_xyz_f32(self, dst_white: WhitePoint) -> Option<[[f32; 3]; 3]> {
+        let Some(src_xyz) = self.rgb_to_xyz_f64() else {
+            return None;
+        };
+        let sw = self.white.xy();
+        let dw = dst_white.xy();
+        let m = if sw.0.to_bits() == dw.0.to_bits() && sw.1.to_bits() == dw.1.to_bits() {
+            src_xyz
+        } else {
+            let Some(adapt) = bradford_adapt_f64(sw, dw) else {
+                return None;
+            };
+            mul3_mat_f64(adapt, src_xyz)
+        };
+        Some([
+            [m[0][0] as f32, m[0][1] as f32, m[0][2] as f32],
+            [m[1][0] as f32, m[1][1] as f32, m[1][2] as f32],
+            [m[2][0] as f32, m[2][1] as f32, m[2][2] as f32],
+        ])
+    }
 }
 
-/// Chromaticity primaries (and reference white point) for tristimulus RGB color spaces.
+/// Standardized 1-byte `Copy + const` chromaticity primaries (and reference white point) for
+/// tristimulus RGB color spaces.
 ///
 /// Covers all 11 standardized ITU-T H.273 Table 2 `ColourPrimaries` codes losslessly
-/// (`Primaries::from_cicp(cp)?.to_cicp() == Some(cp)`), plus Adobe RGB (1998) and
-/// validated arbitrary [`CustomPrimaries`].
+/// (`Primaries::from_cicp(cp)?.to_cicp() == Some(cp)`), plus Adobe RGB (1998) and `Unknown`.
+/// Arbitrary custom chromaticities (PNG `cHRM`, OpenEXR, JXL custom primaries, ACES AP0/AP1)
+/// live in [`ColorSpace::RgbCustom`] via [`Arc<CustomPrimaries>`] so `Primaries` stays 1 byte,
+/// `ParametricColor` stays 24 B, and `ColorSpace` stays 32 B.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Primaries {
@@ -416,8 +552,6 @@ pub enum Primaries {
     Ebu3213,
     /// Adobe RGB (1998) primaries, D65 white (no standard H.273 code).
     AdobeRgb,
-    /// Validated custom CIE 1931 primaries + white point (JXL, OpenEXR, PNG `cHRM`).
-    Custom(CustomPrimaries),
     /// Unspecified / unknown primaries.
     Unknown,
 }
@@ -448,7 +582,6 @@ impl Primaries {
             Self::DciP3 | Self::DisplayP3 => Some(((0.680, 0.320), (0.265, 0.690), (0.150, 0.060))),
             Self::Ebu3213 => Some(((0.630, 0.340), (0.295, 0.605), (0.155, 0.077))),
             Self::AdobeRgb => Some(((0.64, 0.33), (0.21, 0.71), (0.15, 0.06))),
-            Self::Custom(c) => Some((c.r.xy(), c.g.xy(), c.b.xy())),
             Self::Unknown => None,
         }
     }
@@ -469,7 +602,6 @@ impl Primaries {
             Self::Bt470M | Self::GenericFilm => Some(Self::WHITE_C),
             Self::Xyz => Some(Self::WHITE_E),
             Self::DciP3 => Some(Self::WHITE_DCI),
-            Self::Custom(c) => Some(c.white.xy()),
             Self::Unknown => None,
         }
     }
@@ -481,7 +613,6 @@ impl Primaries {
     #[must_use]
     pub const fn to_custom(self) -> Option<CustomPrimaries> {
         match self {
-            Self::Custom(cp) => Some(cp),
             Self::Unknown => None,
             other => {
                 let (Some((r, g, b)), Some(w)) = (other.chromaticity(), other.white_point()) else {
@@ -509,8 +640,8 @@ impl Primaries {
     }
 
     /// Whether `self` and `other` have identical CIE 1931 primaries and white point
-    /// (for example [`Self::Bt601`] and [`Self::Smpte240M`], or a [`Self::Custom`] matching
-    /// a named variant). Returns `false` if either side is [`Self::Unknown`] unless both are `Unknown`.
+    /// (for example [`Self::Bt601`] and [`Self::Smpte240M`]). Returns `false` if either side
+    /// is [`Self::Unknown`] unless both are `Unknown`.
     #[inline]
     #[must_use]
     pub const fn same_chromaticity(self, other: Self) -> bool {
@@ -555,7 +686,7 @@ impl Primaries {
             Self::DciP3 => Some(11),
             Self::DisplayP3 => Some(12),
             Self::Ebu3213 => Some(22),
-            Self::AdobeRgb | Self::Custom(_) | Self::Unknown => None,
+            Self::AdobeRgb | Self::Unknown => None,
         }
     }
 
@@ -576,8 +707,7 @@ impl Primaries {
             | Self::Smpte240M
             | Self::GenericFilm
             | Self::DciP3
-            | Self::Ebu3213
-            | Self::Custom(_) => match self.rgb_to_xyz_f64() {
+            | Self::Ebu3213 => match self.rgb_to_xyz_f64() {
                 Some(m) => Some([m[1][0] as f32, m[1][1] as f32, m[1][2] as f32]),
                 None => None,
             },
@@ -1286,10 +1416,27 @@ pub enum IccColorSpace {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ColorSpace {
-    /// Standard tristimulus RGB color space.
+    /// Standard tristimulus RGB color space (standardized 1-byte [`Primaries`]).
     Rgb {
-        /// Chromaticity primaries (D65).
+        /// Chromaticity primaries.
         primaries: Primaries,
+        /// Non-linear or linear transfer function.
+        transfer: Transfer,
+        /// Full or narrow studio signal range.
+        range: SignalRange,
+        /// Alpha or padding interpretation.
+        alpha: AlphaMode,
+        /// Luminance of relative-linear `1.0` in cd/m² (required when crossing PQ ↔ relative light).
+        white: Option<DiffuseWhite>,
+    },
+    /// Tristimulus RGB with validated custom CIE 1931 primaries + white point
+    /// (PNG `cHRM`, OpenEXR chromaticities, JXL custom primaries, ACES AP0/AP1, extended ICC `cicp`).
+    ///
+    /// Stored behind [`Arc<CustomPrimaries>`] so `ColorSpace` stays 32 B and cloning is zero-allocation
+    /// while keeping standard [`Primaries`] a 1-byte `Copy + const` enum.
+    RgbCustom {
+        /// Validated custom CIE 1931 primaries and white point.
+        primaries: Arc<CustomPrimaries>,
         /// Non-linear or linear transfer function.
         transfer: Transfer,
         /// Full or narrow studio signal range.
@@ -1468,12 +1615,51 @@ impl ColorSpace {
         alpha: AlphaMode::Straight,
     };
 
+    /// Construct an [`Self::RgbCustom`] color space from validated [`CustomPrimaries`].
+    #[inline]
+    #[must_use]
+    pub fn rgb_custom(
+        primaries: CustomPrimaries,
+        transfer: Transfer,
+        range: SignalRange,
+        alpha: AlphaMode,
+        white: Option<DiffuseWhite>,
+    ) -> Self {
+        Self::RgbCustom {
+            primaries: Arc::new(primaries),
+            transfer,
+            range,
+            alpha,
+            white,
+        }
+    }
+
+    /// Construct an [`Self::RgbCustom`] color space from an existing shared [`Arc<CustomPrimaries>`].
+    #[inline]
+    #[must_use]
+    pub const fn rgb_custom_arc(
+        primaries: Arc<CustomPrimaries>,
+        transfer: Transfer,
+        range: SignalRange,
+        alpha: AlphaMode,
+        white: Option<DiffuseWhite>,
+    ) -> Self {
+        Self::RgbCustom {
+            primaries,
+            transfer,
+            range,
+            alpha,
+            white,
+        }
+    }
+
     /// Return the alpha mode of this color space.
     #[inline]
     #[must_use]
     pub const fn alpha(&self) -> AlphaMode {
         match *self {
             Self::Rgb { alpha, .. }
+            | Self::RgbCustom { alpha, .. }
             | Self::Gray { alpha, .. }
             | Self::Xyz { alpha, .. }
             | Self::Oklab { alpha }
@@ -1490,6 +1676,7 @@ impl ColorSpace {
     pub fn with_alpha(mut self, alpha: AlphaMode) -> Self {
         match &mut self {
             Self::Rgb { alpha: a, .. }
+            | Self::RgbCustom { alpha: a, .. }
             | Self::Gray { alpha: a, .. }
             | Self::Xyz { alpha: a, .. }
             | Self::Oklab { alpha: a }
@@ -1501,33 +1688,264 @@ impl ColorSpace {
         self
     }
 
-    /// Set primaries on an [`Self::Rgb`] color space (no-op on non-RGB variants).
+    /// Set standardized primaries on an RGB color space (`Rgb` or `RgbCustom`, no-op on non-RGB variants).
     ///
     /// Prefer [`try_with_primaries`](Self::try_with_primaries) when applying to an unknown variant
     /// should be detected rather than silently ignored.
     #[inline]
     #[must_use]
-    pub fn with_primaries(mut self, primaries: Primaries) -> Self {
-        if let Self::Rgb { primaries: p, .. } = &mut self {
-            *p = primaries;
+    pub fn with_primaries(self, primaries: Primaries) -> Self {
+        match self {
+            Self::Rgb {
+                transfer,
+                range,
+                alpha,
+                white,
+                ..
+            }
+            | Self::RgbCustom {
+                transfer,
+                range,
+                alpha,
+                white,
+                ..
+            } => Self::Rgb {
+                primaries,
+                transfer,
+                range,
+                alpha,
+                white,
+            },
+            other => other,
         }
-        self
     }
 
-    /// Set primaries on an [`Self::Rgb`] color space, returning `None` on non-RGB variants.
+    /// Set standardized primaries on an RGB color space (`Rgb` or `RgbCustom`), returning `None` on non-RGB variants.
     #[inline]
     #[must_use]
-    pub fn try_with_primaries(mut self, primaries: Primaries) -> Option<Self> {
-        match &mut self {
-            Self::Rgb { primaries: p, .. } => {
-                *p = primaries;
-                Some(self)
+    pub fn try_with_primaries(self, primaries: Primaries) -> Option<Self> {
+        match self {
+            Self::Rgb {
+                transfer,
+                range,
+                alpha,
+                white,
+                ..
             }
+            | Self::RgbCustom {
+                transfer,
+                range,
+                alpha,
+                white,
+                ..
+            } => Some(Self::Rgb {
+                primaries,
+                transfer,
+                range,
+                alpha,
+                white,
+            }),
             _ => None,
         }
     }
 
-    /// Set transfer on an [`Self::Rgb`] or [`Self::Gray`] color space (no-op on other variants).
+    /// Set custom CIE 1931 primaries on an RGB color space (`Rgb` or `RgbCustom`, no-op on non-RGB variants).
+    ///
+    /// Prefer [`try_with_custom_primaries`](Self::try_with_custom_primaries) when applying to a non-RGB
+    /// variant should be detected rather than silently ignored.
+    #[inline]
+    #[must_use]
+    pub fn with_custom_primaries(self, primaries: CustomPrimaries) -> Self {
+        match self {
+            Self::Rgb {
+                transfer,
+                range,
+                alpha,
+                white,
+                ..
+            }
+            | Self::RgbCustom {
+                transfer,
+                range,
+                alpha,
+                white,
+                ..
+            } => Self::RgbCustom {
+                primaries: Arc::new(primaries),
+                transfer,
+                range,
+                alpha,
+                white,
+            },
+            other => other,
+        }
+    }
+
+    /// Set custom CIE 1931 primaries on an RGB color space (`Rgb` or `RgbCustom`), returning `None` on non-RGB variants.
+    #[inline]
+    #[must_use]
+    pub fn try_with_custom_primaries(self, primaries: CustomPrimaries) -> Option<Self> {
+        match self {
+            Self::Rgb {
+                transfer,
+                range,
+                alpha,
+                white,
+                ..
+            }
+            | Self::RgbCustom {
+                transfer,
+                range,
+                alpha,
+                white,
+                ..
+            } => Some(Self::RgbCustom {
+                primaries: Arc::new(primaries),
+                transfer,
+                range,
+                alpha,
+                white,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Return standardized [`Primaries`] for [`Self::Rgb`], or `None` for [`Self::RgbCustom`] and non-RGB models.
+    #[inline]
+    #[must_use]
+    pub const fn primaries(&self) -> Option<Primaries> {
+        match *self {
+            Self::Rgb { primaries, .. } => Some(primaries),
+            _ => None,
+        }
+    }
+
+    /// Return custom primaries reference for [`Self::RgbCustom`], or `None` otherwise.
+    #[inline]
+    #[must_use]
+    pub fn custom_primaries(&self) -> Option<&CustomPrimaries> {
+        match self {
+            Self::RgbCustom { primaries, .. } => Some(primaries),
+            _ => None,
+        }
+    }
+
+    /// Return explicit [`CustomPrimaries`] for any known RGB space (`Rgb` or `RgbCustom`),
+    /// or `None` for [`Primaries::Unknown`] and non-RGB models.
+    #[inline]
+    #[must_use]
+    pub fn effective_custom_primaries(&self) -> Option<CustomPrimaries> {
+        match self {
+            Self::Rgb { primaries, .. } => primaries.to_custom(),
+            Self::RgbCustom { primaries, .. } => Some(**primaries),
+            _ => None,
+        }
+    }
+
+    /// Whether this color space is an RGB space (`Rgb` or `RgbCustom`).
+    #[inline]
+    #[must_use]
+    pub const fn is_rgb(&self) -> bool {
+        matches!(self, Self::Rgb { .. } | Self::RgbCustom { .. })
+    }
+
+    /// Return the transfer function of an RGB (`Rgb` or `RgbCustom`) or `Gray` color space.
+    #[inline]
+    #[must_use]
+    pub const fn transfer(&self) -> Option<Transfer> {
+        match *self {
+            Self::Rgb { transfer, .. }
+            | Self::RgbCustom { transfer, .. }
+            | Self::Gray { transfer, .. } => Some(transfer),
+            _ => None,
+        }
+    }
+
+    /// Linear RGB → CIE XYZ (`Y_white = 1.0`) 3×3 matrix for any known RGB space (`Rgb` or `RgbCustom`).
+    #[inline]
+    #[must_use]
+    pub fn rgb_to_xyz_f64(&self) -> Option<[[f64; 3]; 3]> {
+        match self {
+            Self::Rgb { primaries, .. } => primaries.rgb_to_xyz_f64(),
+            Self::RgbCustom { primaries, .. } => primaries.rgb_to_xyz_f64(),
+            _ => None,
+        }
+    }
+
+    /// Linear-light luminance weights `[Yr, Yg, Yb]` for any known RGB space (`Rgb` or `RgbCustom`).
+    #[inline]
+    #[must_use]
+    pub fn try_luma_weights(&self) -> Option<[f32; 3]> {
+        match self {
+            Self::Rgb { primaries, .. } => primaries.try_luma_weights(),
+            Self::RgbCustom { primaries, .. } => primaries.try_luma_weights(),
+            _ => None,
+        }
+    }
+
+    /// Bradford-adapted 3×3 matrix converting linear RGB in `self` (`Rgb` or `RgbCustom`) → CIE XYZ (at `dst_white`).
+    #[inline]
+    #[must_use]
+    pub fn rgb_to_xyz_f32(&self, dst_white: WhitePoint) -> Option<[[f32; 3]; 3]> {
+        match self {
+            Self::Rgb { primaries, .. } => primaries.rgb_to_xyz_f32(dst_white),
+            Self::RgbCustom { primaries, .. } => primaries.rgb_to_xyz_f32(dst_white),
+            _ => None,
+        }
+    }
+
+    /// Bradford-adapted 3×3 matrix converting CIE XYZ (at `src_white`) → linear RGB in `self` (`Rgb` or `RgbCustom`).
+    #[inline]
+    #[must_use]
+    pub fn xyz_to_rgb_f32(&self, src_white: WhitePoint) -> Option<[[f32; 3]; 3]> {
+        match self {
+            Self::Rgb { primaries, .. } => primaries.xyz_to_rgb_f32(src_white),
+            Self::RgbCustom { primaries, .. } => primaries.xyz_to_rgb_f32(src_white),
+            _ => None,
+        }
+    }
+
+    /// Exact 3×3 linear-light gamut conversion matrix between any two RGB color spaces
+    /// (`Rgb` or `RgbCustom`), with automatic Bradford chromatic adaptation across white points.
+    #[must_use]
+    pub fn gamut_matrix_to(&self, dst: &Self) -> Option<[[f32; 3]; 3]> {
+        match (self, dst) {
+            (Self::Rgb { primaries: sp, .. }, Self::Rgb { primaries: dp, .. }) => {
+                sp.gamut_matrix_to(*dp)
+            }
+            _ => {
+                let sc = self.effective_custom_primaries()?;
+                let dc = dst.effective_custom_primaries()?;
+                sc.gamut_matrix_to(dc)
+            }
+        }
+    }
+
+    /// Whether two RGB color spaces (`Rgb` or `RgbCustom`) share identical CIE 1931 primaries
+    /// and white point (including when both are `Rgb { primaries: Primaries::Unknown, .. }`).
+    #[must_use]
+    pub fn same_rgb_chromaticity(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Rgb { primaries: a, .. }, Self::Rgb { primaries: b, .. }) => {
+                a.same_chromaticity(*b)
+            }
+            (
+                Self::Rgb { .. } | Self::RgbCustom { .. },
+                Self::Rgb { .. } | Self::RgbCustom { .. },
+            ) => {
+                match (
+                    self.effective_custom_primaries(),
+                    other.effective_custom_primaries(),
+                ) {
+                    (Some(a), Some(b)) => a.same_chromaticity(b),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Set transfer on an RGB (`Rgb` or `RgbCustom`) or `Gray` color space (no-op on other variants).
     ///
     /// Prefer [`try_with_transfer`](Self::try_with_transfer) when applying to an incompatible
     /// variant should be detected rather than silently ignored.
@@ -1535,18 +1953,22 @@ impl ColorSpace {
     #[must_use]
     pub fn with_transfer(mut self, transfer: Transfer) -> Self {
         match &mut self {
-            Self::Rgb { transfer: t, .. } | Self::Gray { transfer: t, .. } => *t = transfer,
+            Self::Rgb { transfer: t, .. }
+            | Self::RgbCustom { transfer: t, .. }
+            | Self::Gray { transfer: t, .. } => *t = transfer,
             _ => {}
         }
         self
     }
 
-    /// Set transfer on an [`Self::Rgb`] or [`Self::Gray`] color space, returning `None` on other variants.
+    /// Set transfer on an RGB (`Rgb` or `RgbCustom`) or `Gray` color space, returning `None` on other variants.
     #[inline]
     #[must_use]
     pub fn try_with_transfer(mut self, transfer: Transfer) -> Option<Self> {
         match &mut self {
-            Self::Rgb { transfer: t, .. } | Self::Gray { transfer: t, .. } => {
+            Self::Rgb { transfer: t, .. }
+            | Self::RgbCustom { transfer: t, .. }
+            | Self::Gray { transfer: t, .. } => {
                 *t = transfer;
                 Some(self)
             }
@@ -1554,17 +1976,19 @@ impl ColorSpace {
         }
     }
 
-    /// Return the signal range of an RGB or Gray color space (`None` for non-range-bearing models).
+    /// Return the signal range of an RGB (`Rgb` or `RgbCustom`) or Gray color space (`None` for non-range-bearing models).
     #[inline]
     #[must_use]
     pub const fn range(&self) -> Option<SignalRange> {
         match *self {
-            Self::Rgb { range, .. } | Self::Gray { range, .. } => Some(range),
+            Self::Rgb { range, .. } | Self::RgbCustom { range, .. } | Self::Gray { range, .. } => {
+                Some(range)
+            }
             _ => None,
         }
     }
 
-    /// Set signal range on an [`Self::Rgb`] or [`Self::Gray`] color space (no-op on other variants).
+    /// Set signal range on an RGB (`Rgb` or `RgbCustom`) or `Gray` color space (no-op on other variants).
     ///
     /// Prefer [`try_with_range`](Self::try_with_range) when applying to an incompatible variant
     /// should be detected rather than silently ignored.
@@ -1572,18 +1996,22 @@ impl ColorSpace {
     #[must_use]
     pub fn with_range(mut self, range: SignalRange) -> Self {
         match &mut self {
-            Self::Rgb { range: r, .. } | Self::Gray { range: r, .. } => *r = range,
+            Self::Rgb { range: r, .. }
+            | Self::RgbCustom { range: r, .. }
+            | Self::Gray { range: r, .. } => *r = range,
             _ => {}
         }
         self
     }
 
-    /// Set signal range on an [`Self::Rgb`] or [`Self::Gray`] color space, returning `None` on other variants.
+    /// Set signal range on an RGB (`Rgb` or `RgbCustom`) or `Gray` color space, returning `None` on other variants.
     #[inline]
     #[must_use]
     pub fn try_with_range(mut self, range: SignalRange) -> Option<Self> {
         match &mut self {
-            Self::Rgb { range: r, .. } | Self::Gray { range: r, .. } => {
+            Self::Rgb { range: r, .. }
+            | Self::RgbCustom { range: r, .. }
+            | Self::Gray { range: r, .. } => {
                 *r = range;
                 Some(self)
             }
@@ -1591,7 +2019,7 @@ impl ColorSpace {
         }
     }
 
-    /// Attach a [`DiffuseWhite`] luminance anchor to an [`Self::Rgb`], [`Self::Gray`], or [`Self::Xyz`] space
+    /// Attach a [`DiffuseWhite`] luminance anchor to an RGB (`Rgb` or `RgbCustom`), `Gray`, or `Xyz` space
     /// (no-op on other variants).
     ///
     /// Prefer [`try_with_white`](Self::try_with_white) when applying to an incompatible variant
@@ -1601,6 +2029,7 @@ impl ColorSpace {
     pub fn with_white(mut self, white: DiffuseWhite) -> Self {
         match &mut self {
             Self::Rgb { white: w, .. }
+            | Self::RgbCustom { white: w, .. }
             | Self::Gray { white: w, .. }
             | Self::Xyz { white: w, .. } => *w = Some(white),
             _ => {}
@@ -1608,13 +2037,14 @@ impl ColorSpace {
         self
     }
 
-    /// Attach a [`DiffuseWhite`] luminance anchor to an [`Self::Rgb`], [`Self::Gray`], or [`Self::Xyz`]
+    /// Attach a [`DiffuseWhite`] luminance anchor to an RGB (`Rgb` or `RgbCustom`), `Gray`, or `Xyz`
     /// color space, returning `None` on other variants.
     #[inline]
     #[must_use]
     pub fn try_with_white(mut self, white: DiffuseWhite) -> Option<Self> {
         match &mut self {
             Self::Rgb { white: w, .. }
+            | Self::RgbCustom { white: w, .. }
             | Self::Gray { white: w, .. }
             | Self::Xyz { white: w, .. } => {
                 *w = Some(white);
@@ -1629,7 +2059,10 @@ impl ColorSpace {
     #[must_use]
     pub const fn white(&self) -> Option<DiffuseWhite> {
         match *self {
-            Self::Rgb { white, .. } | Self::Gray { white, .. } | Self::Xyz { white, .. } => white,
+            Self::Rgb { white, .. }
+            | Self::RgbCustom { white, .. }
+            | Self::Gray { white, .. }
+            | Self::Xyz { white, .. } => white,
             _ => None,
         }
     }
@@ -1661,7 +2094,7 @@ impl ColorSpace {
 
     /// Losslessly project this color space to an ITU-T H.273 [`Cicp`] tuple, refusing when
     /// CICP cannot represent semantics carried on `self` (such as [`HlgMode::Display`] rendering
-    /// parameters or an explicit [`DiffuseWhite`] anchor).
+    /// parameters, custom primaries, or an explicit [`DiffuseWhite`] anchor).
     pub fn project_cicp(&self) -> Result<Cicp, CicpProjectionError> {
         match *self {
             Self::Rgb {
@@ -1685,6 +2118,17 @@ impl ColorSpace {
                     .ok_or(CicpProjectionError::UnmappedTransfer)?;
                 Ok(Cicp::new(cp, tc, 0, range == SignalRange::Full))
             }
+            Self::RgbCustom {
+                transfer, white, ..
+            } => {
+                if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
+                    return Err(CicpProjectionError::HlgDisplayRenderingLost);
+                }
+                if white.is_some() {
+                    return Err(CicpProjectionError::DiffuseWhiteLost);
+                }
+                Err(CicpProjectionError::UnmappedPrimaries)
+            }
             _ => Err(CicpProjectionError::NotRgb),
         }
     }
@@ -1692,7 +2136,7 @@ impl ColorSpace {
     /// Losslessly project this color space to an ICC.1 `cicpType` tag ([`CicpTag`]),
     /// emitting the 12-byte base form for standardized H.273 primaries or the 44-byte
     /// custom-primaries extension (ICC `cicpType` Amendment, 2026-10-19) for
-    /// [`Primaries::AdobeRgb`] and [`Primaries::Custom`].
+    /// [`Primaries::AdobeRgb`] and [`Self::RgbCustom`].
     pub fn project_cicp_tag(&self) -> Result<CicpTag, CicpProjectionError> {
         CicpTag::from_color_space(self)
     }
@@ -1702,7 +2146,9 @@ impl ColorSpace {
     #[must_use]
     pub const fn is_hdr(&self) -> bool {
         match *self {
-            Self::Rgb { transfer, .. } | Self::Gray { transfer, .. } => transfer.is_hdr(),
+            Self::Rgb { transfer, .. }
+            | Self::RgbCustom { transfer, .. }
+            | Self::Gray { transfer, .. } => transfer.is_hdr(),
             _ => false,
         }
     }
@@ -2049,7 +2495,9 @@ impl ParametricColor {
                 alpha,
                 icc: None,
             } => Some(Self::Cmyk { inverted, alpha }),
-            ColorSpace::Cmyk { icc: Some(_), .. } | ColorSpace::Icc { .. } => None,
+            ColorSpace::Cmyk { icc: Some(_), .. }
+            | ColorSpace::Icc { .. }
+            | ColorSpace::RgbCustom { .. } => None,
             ColorSpace::Untagged {
                 total_channels,
                 alpha,
@@ -2787,6 +3235,22 @@ impl PixelFormat {
         Some(self)
     }
 
+    /// Replace primaries on an RGB spec with validated [`CustomPrimaries`] (no-op on non-RGB).
+    #[inline]
+    #[must_use]
+    pub fn with_custom_primaries(mut self, primaries: CustomPrimaries) -> Self {
+        self.color = self.color.with_custom_primaries(primaries);
+        self
+    }
+
+    /// Replace primaries on an RGB spec with validated [`CustomPrimaries`], returning `None` on non-RGB variants.
+    #[inline]
+    #[must_use]
+    pub fn try_with_custom_primaries(mut self, primaries: CustomPrimaries) -> Option<Self> {
+        self.color = self.color.try_with_custom_primaries(primaries)?;
+        Some(self)
+    }
+
     /// Replace transfer on an RGB or Gray spec (no-op on other variants).
     #[inline]
     #[must_use]
@@ -2852,7 +3316,9 @@ impl PixelFormat {
     #[must_use]
     pub fn can_represent_hdr(&self) -> bool {
         match &self.color {
-            ColorSpace::Rgb { transfer, .. } | ColorSpace::Gray { transfer, .. } => {
+            ColorSpace::Rgb { transfer, .. }
+            | ColorSpace::RgbCustom { transfer, .. }
+            | ColorSpace::Gray { transfer, .. } => {
                 matches!(transfer, Transfer::Pq | Transfer::Hlg(_))
                     || (self.layout.sample.is_float() && transfer.is_linear())
             }
@@ -2985,6 +3451,21 @@ impl PixelFormat {
                 if matches!(transfer, Transfer::Hlg(HlgMode::Display(_)))
                     && (*primaries != Primaries::Bt2020 || *range != SignalRange::Full)
                 {
+                    return Err(whereat::at!(ColorError::HlgDisplayRequiresBt2020Full));
+                }
+            }
+            ColorSpace::RgbCustom {
+                transfer, range, ..
+            } => {
+                if !order.is_rgb_family() {
+                    return Err(whereat::at!(ColorError::ColorLayoutMismatch));
+                }
+                if *range == SignalRange::Narrow
+                    && !matches!(sample, SampleType::U8 | SampleType::U16)
+                {
+                    return Err(whereat::at!(ColorError::NarrowRangeRequiresInteger));
+                }
+                if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
                     return Err(whereat::at!(ColorError::HlgDisplayRequiresBt2020Full));
                 }
             }
@@ -3792,6 +4273,20 @@ impl Color {
     #[must_use]
     pub fn to_primaries(self, dst: Primaries) -> Option<[f32; 3]> {
         let m = self.primaries.gamut_matrix_to(dst)?;
+        let [r, g, b] = self.rgb_linear;
+        Some([
+            m[0][0] * r + m[0][1] * g + m[0][2] * b,
+            m[1][0] * r + m[1][1] * g + m[1][2] * b,
+            m[2][0] * r + m[2][1] * g + m[2][2] * b,
+        ])
+    }
+
+    /// Convert this linear matte color into validated [`CustomPrimaries`], applying Bradford
+    /// chromatic adaptation automatically if white points differ.
+    #[must_use]
+    pub fn to_custom_primaries(self, dst: CustomPrimaries) -> Option<[f32; 3]> {
+        let src = self.primaries.to_custom()?;
+        let m = src.gamut_matrix_to(dst)?;
         let [r, g, b] = self.rgb_linear;
         Some([
             m[0][0] * r + m[0][1] * g + m[0][2] * b,

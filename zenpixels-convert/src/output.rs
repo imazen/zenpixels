@@ -356,7 +356,9 @@ fn validate_custom_icc_for_dst(
         return Err(err_at(ConvertError::OutputSignalingMismatch));
     };
     let matches_model = match dst_color {
-        ColorSpace::Rgb { .. } => sig == zenpixels::IccColorSpace::Rgb,
+        ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } => {
+            sig == zenpixels::IccColorSpace::Rgb
+        }
         ColorSpace::Gray { .. } => sig == zenpixels::IccColorSpace::Gray,
         ColorSpace::Cmyk { icc: Some(p), .. } => {
             sig == zenpixels::IccColorSpace::Cmyk && zenpixels::icc::normalized_eq(p, bytes)
@@ -399,6 +401,31 @@ fn validate_custom_icc_for_dst(
                 return Err(err_at(ConvertError::OutputSignalingMismatch));
             }
             Ok(())
+        }
+        ColorSpace::RgbCustom {
+            primaries,
+            transfer,
+            ..
+        } => {
+            if let Some(tag) = zenpixels::CicpTag::from_icc(bytes)
+                && let Some(tag_cp) = tag.effective_custom_primaries()
+                && tag_cp.same_chromaticity(**primaries)
+                && Transfer::from_cicp(tag.cicp().transfer_characteristics)
+                    .is_some_and(|t| t.same_curve(*transfer))
+            {
+                return Ok(());
+            }
+            if let Some(id) = zenpixels::icc::IccIdentification::from_icc(bytes)
+                && id.valid_use == zenpixels::icc::IdentificationUse::MatrixTrcSubstitution
+                && id
+                    .primaries
+                    .to_custom()
+                    .is_some_and(|c| c.same_chromaticity(**primaries))
+                && id.transfer.same_curve(*transfer)
+            {
+                return Ok(());
+            }
+            Err(err_at(ConvertError::OutputSignalingMismatch))
         }
         ColorSpace::Gray { transfer, .. } => {
             let Some(id) = zenpixels::icc::IccIdentification::from_icc(bytes) else {
@@ -494,6 +521,9 @@ fn resolve_output_signaling(
             if matches!(
                 dst_color,
                 ColorSpace::Rgb {
+                    transfer: Transfer::Hlg(HlgMode::Display(_)),
+                    ..
+                } | ColorSpace::RgbCustom {
                     transfer: Transfer::Hlg(HlgMode::Display(_)),
                     ..
                 }

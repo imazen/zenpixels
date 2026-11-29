@@ -305,7 +305,9 @@ impl SampleFacts {
             && all_grayscale
         {
             let range = match spec.color {
-                ColorSpace::Rgb { range, .. } | ColorSpace::Gray { range, .. } => range,
+                ColorSpace::Rgb { range, .. }
+                | ColorSpace::RgbCustom { range, .. }
+                | ColorSpace::Gray { range, .. } => range,
                 ColorSpace::Icc { .. } => SignalRange::Full,
                 _ => {
                     return Self {
@@ -353,7 +355,10 @@ impl SampleFacts {
         if sample.is_float() {
             let float = if matches!(
                 spec.color,
-                ColorSpace::Rgb { .. } | ColorSpace::Gray { .. } | ColorSpace::Icc { .. }
+                ColorSpace::Rgb { .. }
+                    | ColorSpace::RgbCustom { .. }
+                    | ColorSpace::Gray { .. }
+                    | ColorSpace::Icc { .. }
             ) {
                 FloatFacts::NORMAL_UNIT_INTERVAL.union(FloatFacts::POSITIVE)
             } else {
@@ -373,7 +378,9 @@ impl SampleFacts {
             && all_grayscale
         {
             let range = match spec.color {
-                ColorSpace::Rgb { range, .. } | ColorSpace::Gray { range, .. } => range,
+                ColorSpace::Rgb { range, .. }
+                | ColorSpace::RgbCustom { range, .. }
+                | ColorSpace::Gray { range, .. } => range,
                 ColorSpace::Icc { .. } => SignalRange::Full,
                 _ => {
                     return Self {

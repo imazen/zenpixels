@@ -120,6 +120,19 @@ impl OklabSpace {
         })
     }
 
+    /// The space for validated [`zenpixels::CustomPrimaries`] (Bradford-adapted to D65).
+    #[must_use]
+    pub fn for_custom_primaries(primaries: zenpixels::CustomPrimaries) -> Option<Self> {
+        let to_xyz = GamutMatrix::from_rows(primaries.rgb_to_xyz_f32(zenpixels::WhitePoint::D65)?);
+        let from_xyz =
+            GamutMatrix::from_rows(primaries.xyz_to_rgb_f32(zenpixels::WhitePoint::D65)?);
+        Some(Self {
+            primaries: Primaries::Unknown,
+            rgb_to_lms: to_xyz.then(&LMS_FROM_XYZ),
+            lms_to_rgb: XYZ_FROM_LMS.then(&from_xyz),
+        })
+    }
+
     /// The primaries this space is relative to.
     #[inline]
     #[must_use]

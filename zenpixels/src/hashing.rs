@@ -270,7 +270,7 @@ fn hash_plane_into<H: Hasher>(plane: &PlaneView<'_>, inclusions: HashInclusions,
         plane.width().hash(&mut p);
         plane.height().hash(&mut p);
         spec.sample.hash(&mut p);
-        spec.components.hash(&mut p);
+        spec.components().hash(&mut p);
         spec.packing.hash(&mut p);
         if !matches!(inclusions, HashInclusions::SamplesAndLayout) {
             spec.role.hash(&mut p);
@@ -278,7 +278,7 @@ fn hash_plane_into<H: Hasher>(plane: &PlaneView<'_>, inclusions: HashInclusions,
         }
     }
     let elem_size = spec.sample.byte_size();
-    let comps = spec.components as usize;
+    let comps = spec.components() as usize;
     let elem_bytes = spec.bytes_per_element();
     for y in 0..plane.height() {
         let row = plane.row(y);
@@ -304,6 +304,35 @@ fn hash_plane_into<H: Hasher>(plane: &PlaneView<'_>, inclusions: HashInclusions,
     }
 }
 
+fn hash_planar_color_normalized<H: Hasher>(
+    color: &crate::ColorSpace,
+    effective_range: Option<crate::SignalRange>,
+    effective_alpha: Option<crate::AlphaMode>,
+    p: &mut Portable<'_, H>,
+) {
+    let norm_alpha = effective_alpha.unwrap_or(crate::AlphaMode::None);
+    let mut normalized = color.clone();
+    match &mut normalized {
+        crate::ColorSpace::Rgb { range, alpha, .. }
+        | crate::ColorSpace::RgbCustom { range, alpha, .. }
+        | crate::ColorSpace::Gray { range, alpha, .. } => {
+            if let Some(r) = effective_range {
+                *range = r;
+            }
+            *alpha = norm_alpha;
+        }
+        crate::ColorSpace::Cmyk { alpha, .. }
+        | crate::ColorSpace::Xyz { alpha, .. }
+        | crate::ColorSpace::Oklab { alpha, .. }
+        | crate::ColorSpace::Perceptual { alpha, .. }
+        | crate::ColorSpace::Icc { alpha, .. }
+        | crate::ColorSpace::Untagged { alpha, .. } => {
+            *alpha = norm_alpha;
+        }
+    }
+    normalized.hash(p);
+}
+
 fn hash_planar_into<H: Hasher>(view: &PlanarView<'_>, inclusions: HashInclusions, state: &mut H) {
     begin(state, b"planar\0", inclusions);
     {
@@ -314,12 +343,22 @@ fn hash_planar_into<H: Hasher>(view: &PlanarView<'_>, inclusions: HashInclusions
         if !matches!(inclusions, HashInclusions::SamplesAndLayout) {
             view.crop_origin().hash(&mut p);
             view.chroma_siting().hash(&mut p);
-            view.color().hash(&mut p);
+            let eff_range = view.effective_range();
+            let eff_alpha = view.effective_alpha();
+            match view.color() {
+                Some(c) => {
+                    true.hash(&mut p);
+                    hash_planar_color_normalized(c, eff_range, eff_alpha, &mut p);
+                }
+                None => {
+                    false.hash(&mut p);
+                }
+            }
             view.matrix_coefficients()
                 .map(crate::MatrixCoefficients::code)
                 .hash(&mut p);
-            view.range_override().hash(&mut p);
-            view.alpha_override().hash(&mut p);
+            eff_range.hash(&mut p);
+            eff_alpha.hash(&mut p);
         }
     }
     for plane in view.planes() {

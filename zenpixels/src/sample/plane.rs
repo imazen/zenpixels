@@ -344,7 +344,7 @@ impl<'a> CodePlane<'a> {
         if spec.packing.is_packed_word() {
             return Err(CodePlaneError::StorageMismatch);
         }
-        let components = spec.components as usize;
+        let components = spec.components() as usize;
         if components == 0 || index >= components {
             return Err(CodePlaneError::Components);
         }
@@ -640,7 +640,7 @@ impl<'a> CodePlaneMut<'a> {
         if spec.packing.is_packed_word() {
             return Err(CodePlaneError::StorageMismatch);
         }
-        let components = spec.components as usize;
+        let components = spec.components() as usize;
         if components == 0 || index >= components {
             return Err(CodePlaneError::Components);
         }

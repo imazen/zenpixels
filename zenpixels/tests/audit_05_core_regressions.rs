@@ -567,8 +567,8 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
         Chromaticity::D50.xy(),
     )
     .unwrap();
-    let pp_to_srgb = Primaries::Custom(prophoto)
-        .gamut_matrix_to(Primaries::Bt709)
+    let pp_to_srgb = prophoto
+        .gamut_matrix_to(Primaries::Bt709.to_custom().unwrap())
         .unwrap();
     for row in pp_to_srgb {
         let sum = row[0] + row[1] + row[2];
@@ -605,12 +605,14 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     assert!(cmyka_spec.validate().is_ok());
     assert_eq!(ChannelOrder::Cmyka.channels(), 5);
     assert!(
-        BitPacking::Lsb { bits: 20 }
+        BitPacking::lsb(20)
+            .unwrap()
             .validate(SampleType::U32, 3)
             .is_ok()
     );
     assert!(
-        BitPacking::Lsb { bits: 32 }
+        BitPacking::lsb(32)
+            .unwrap()
             .validate(SampleType::U32, 3)
             .is_err()
     );
@@ -632,13 +634,13 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
         PlaneFormat::new(PlaneRole::Yellow, SampleType::U8),
         PlaneFormat::new(PlaneRole::Key, SampleType::U8),
         PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
-        PlaneFormat::new(PlaneRole::Extra(0), SampleType::U16),
+        PlaneFormat::new(PlaneRole::extra(0), SampleType::U16),
     ];
     let six_buf = PlanarBuf::new(4, 2, &six_specs).unwrap();
     assert_eq!(six_buf.planes().len(), 6);
     let six_view = six_buf.as_view();
     assert_eq!(six_view.planes().len(), 6);
-    assert_eq!(six_view.planes()[5].format().role, PlaneRole::Extra(0));
+    assert_eq!(six_view.planes()[5].format().role, PlaneRole::extra(0));
 }
 
 #[cfg(feature = "image")]
