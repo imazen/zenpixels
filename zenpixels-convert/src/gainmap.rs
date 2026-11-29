@@ -80,6 +80,29 @@ pub enum GainMapTarget {
     BaseRendition,
 }
 
+impl GainMapTarget {
+    /// Compute the signed application weight for this target.
+    ///
+    /// Exact rendition endpoints retain weights of zero (base) and ±1 (alternate).
+    /// Returns `None` when the metadata does not establish a gain-map direction
+    /// or the requested headroom is non-finite.
+    #[inline]
+    #[must_use]
+    pub fn signed_weight(self, metadata: &GainMapMetadata) -> Option<f32> {
+        match self {
+            Self::HeadroomStops(stops) => signed_weight(metadata, stops),
+            Self::BaseRendition => {
+                metadata.direction()?;
+                Some(0.0)
+            }
+            Self::AlternateRendition => Some(match metadata.direction()? {
+                GainMapDirection::Forward => 1.0,
+                GainMapDirection::Reverse => -1.0,
+            }),
+        }
+    }
+}
+
 /// Policy controlling how pending EXIF [`Orientation`] on a [`DualLayerHdrBuf`] /
 /// [`DualLayerHdrView`] is handled during whole-image gain-map reconstruction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -161,21 +184,11 @@ pub fn signed_weight(metadata: &GainMapMetadata, display_headroom_stops: f32) ->
     })
 }
 
-/// Compute the signed application weight for any [`GainMapTarget`].
+/// Compute a target's signed application weight. See [`GainMapTarget::signed_weight`].
 #[inline]
 #[must_use]
 pub fn signed_weight_for_target(metadata: &GainMapMetadata, target: GainMapTarget) -> Option<f32> {
-    match target {
-        GainMapTarget::HeadroomStops(stops) => signed_weight(metadata, stops),
-        GainMapTarget::BaseRendition => {
-            metadata.direction()?;
-            Some(0.0)
-        }
-        GainMapTarget::AlternateRendition => Some(match metadata.direction()? {
-            GainMapDirection::Forward => 1.0,
-            GainMapDirection::Reverse => -1.0,
-        }),
-    }
+    target.signed_weight(metadata)
 }
 
 // ---------------------------------------------------------------------------
@@ -993,7 +1006,9 @@ impl GainMapApplier {
         if !metadata.is_valid() {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        let sw = signed_weight_for_target(&metadata, config.target)
+        let sw = config
+            .target
+            .signed_weight(&metadata)
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         validate_gain_map_spec(&gm_spec)?;
 

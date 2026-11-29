@@ -1194,23 +1194,23 @@ assert_eq!(MatrixCoefficients::BT709.code(), 1);`,
   {
     id: 'PlanarReconstruction', name: 'PlanarReconstructionOptions', kind: 'struct', crate: 'zenpixels-convert', layer: 3, hub: 'PlanarBuf',
     badges: ['Copy + const', 'Nearest / Bilinear', 'Planar -> Packed'],
-    summary: 'Settings for planar YCbCr / GBR / RGB / monochrome reconstruction via reconstruct_planar_to_buf, reconstruct_planar_into, and reconstruct_planar_f32.',
+    summary: 'Settings for planar YCbCr / GBR / RGB / monochrome reconstruction via PlanarConvertExt methods reconstruct_to_buf, reconstruct_into, and reconstruct_f32.',
     anatomy: [
       ['upsample: ChromaUpsample', 'Nearest or Bilinear (siting-aware phase reconstruction honoring crop_origin)'],
       ['unknown_siting_fallback', 'Optional fallback ChromaSiting when source declares Unknown'],
     ],
     contracts: [
-      'reconstruct_planar_into writes directly into a pre-allocated PixelViewMut with zero output allocation and validates that dst.format().color matches the derived color space.',
+      'reconstruct_into writes directly into a pre-allocated PixelViewMut with zero output allocation and validates that dst.format().color matches the derived color space.',
     ],
     gotchas: [
-      'All reconstruction functions place &PlanarReconstructionOptions LAST: reconstruct_planar_to_buf(&src, dst_layout, &opts) and reconstruct_planar_into(&src, &mut dst, &opts).',
+      'All reconstruction methods place &PlanarReconstructionOptions LAST: src.reconstruct_to_buf(dst_layout, &opts) and src.reconstruct_into(&mut dst, &opts).',
     ],
     rustdoc: 'rustdoc/zenpixels_convert/struct.PlanarReconstructionOptions.html',
     drilldown: 'types-and-relationships.html#constructing-and-reconstructing-planar-images',
     keywords: 'reconstruct planar ycbcr rgb bilinear nearest upsample decode',
     code: `use zenpixels_convert::{
     ChromaSiting, ColorSpace, MatrixCoefficients, PlanarReconstructionOptions, PlanarView,
-    PlaneFormat, PlaneRole, PlaneView, SampleLayout, SampleType, reconstruct_planar_to_buf,
+    PlaneFormat, PlaneRole, PlaneView, SampleLayout, SampleType, PlanarConvertExt,
 };
 
 let y = [128u8; 4]; let cb = [128u8; 1]; let cr = [128u8; 1];
@@ -1220,7 +1220,7 @@ let planes = [
     PlaneView::from_samples(&cr, 1, 1, PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2))?,
 ];
 let pv = PlanarView::new(2, 2, &planes)?.with_color(ColorSpace::SRGB).with_matrix_coefficients(MatrixCoefficients::BT709).with_chroma_siting(ChromaSiting::Center);
-let rgb = reconstruct_planar_to_buf(&pv, SampleLayout::RGB8, &PlanarReconstructionOptions::bilinear())?;
+let rgb = pv.reconstruct_to_buf(SampleLayout::RGB8, &PlanarReconstructionOptions::bilinear())?;
 assert_eq!(rgb.width(), 2);`,
   },
   {
@@ -1503,7 +1503,7 @@ assert!(!q.supports_absolute_colorimetric);`,
     badges: ['Send + Sync', 'PeakSource', 'View / Buf / Banded'],
     summary: 'Compiled, reusable whole-image conversion plan plus unified one-shot associated functions (ImagePlan::convert, ImagePlan::convert_into, ImagePlan::to_rgba8) and method syntax via PixelConvertExt. Internally type-erased over &dyn PixelSource / &mut dyn PixelSink so calling across PixelBuf, PixelView, PixelViewMut, and BandedBuf incurs zero monomorphization bloat.',
     anatomy: [
-      ['ImagePlan::convert(&src, dst, &policy) / convert_into(&src, &mut dst, &policy)', 'Unified one-shot conversion over any PixelSource (PixelBuf, PixelView, BandedBuf) — no .as_view() needed'],
+      ['ImagePlan::convert(&src, dst, &policy) / src.convert_into(&mut dst, &policy)', 'Unified one-shot conversion over any PixelSource (PixelBuf, PixelView, BandedBuf) — no .as_view() needed'],
       ['PixelConvertExt', 'Blanket extension trait adding .convert_to(...), .convert_into(&mut dst, ...), .to_rgba8(), .to_rgb8_if_opaque() directly on every PixelSource'],
       ['ImagePlan::build(src, dst, &policy, peak)', 'Reusable compiled plan validating formats, loss gates, HDR anchors, and CMS upfront'],
       ['execute(&src) / execute_into(&src, &mut dst)', 'Executes a built plan into a new PixelBuf or existing PixelSink with O(1) row scratch'],
@@ -1574,7 +1574,7 @@ for y in 0..src.height() {
     summary: 'Encoder-side bridge combining format negotiation (Negotiate), pixel conversion, and container signaling (OutputSignaling). Returns EncodeReady { pixels: PixelCow, cicp, icc, hdr } so emitted CICP/ICC chunks match encoded pixels atomically.',
     anatomy: [
       ['OutputPlan::build(src, dst, &policy, peak, signaling)', 'Validates destination signaling capability eagerly at plan time'],
-      ['adapt_for_encode_parametric(...)', 'One-shot Negotiate + OutputPlan over &[ParametricFormat]'],
+      ['OutputPlan::adapt_for_encode_parametric(...)', 'One-shot Negotiate + OutputPlan over &[ParametricFormat]'],
       ['EncodeReady<\'a>', 'pixels: PixelCow<\'a> (Borrowed on identity!), cicp: Option<Cicp>, icc: Option<Arc<[u8]>>, hdr'],
     ],
     contracts: [
@@ -1589,12 +1589,12 @@ for y in 0..src.height() {
     keywords: 'outputplan encodeready negotiate encoder cicp icc signaling adapt',
     code: `use zenpixels_convert::{
     ConvertPolicy, OutputSignaling, ParametricFormat, PeakSource, PixelBuf, PixelCow,
-    PixelFormat, adapt_for_encode_parametric,
+    PixelFormat, OutputPlan,
 };
 
 const SUPPORTED: &[ParametricFormat] = &[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB];
 let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
-let (chosen, ready) = adapt_for_encode_parametric(
+let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     buf.as_view(), buf.origin(), SUPPORTED,
     &ConvertPolicy::permissive(), PeakSource::Measured, OutputSignaling::Auto,
 )?;
@@ -1631,14 +1631,14 @@ assert_eq!(pick.index, 1);`,
     anatomy: [
       ['SCALAR / LAYOUT / WEB_SDR / WEB_HDR / HDR', 'Focused const bundles (WEB_HDR covers modern AVIF/JXL/UltraHDR = WEB_SDR + HDR + GAINMAP)'],
       ['ROW_PIPELINE / ALL', 'ROW_PIPELINE accelerates RowPlan/ImagePlan (+0 B gainmap); ALL adds gainmap SIMD'],
-      ['accelerators::enable_web_hdr() / enable_web_sdr() / enable_all()', 'One-line process-wide startup opt-in for binaries (never call in library crates)'],
+      ['Accelerators::WEB_HDR.install_global() / Accelerators::WEB_SDR.install_global() / Accelerators::ALL.install_global()', 'One-line process-wide startup opt-in for binaries (never call in library crates)'],
     ],
     contracts: [
       'Every SIMD slot matches Accelerators::SCALAR bit-for-bit (0-bit parity).',
       'Passing .with_accelerators(Accelerators::SCALAR) on ConvertPolicy overrides global registration hermetically.',
     ],
     gotchas: [
-      'Never enable the `fast` Cargo feature or call accelerators::enable_all() inside reusable library/codec crates — let the top-level binary choose its SIMD/size budget.',
+      'Never enable the `fast` Cargo feature or call Accelerators::ALL.install_global() inside reusable library/codec crates — let the top-level binary choose its SIMD/size budget.',
     ],
     rustdoc: 'rustdoc/zenpixels_convert/struct.Accelerators.html',
     drilldown: 'speed-and-size.html',
@@ -1679,7 +1679,7 @@ assert!(policy.tone_map_hdr_to_sdr);`,
   {
     id: 'CompactionReport', name: 'CompactionReport & LightLevelHistogram', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'OutputPlan',
     badges: ['Lossless shrink', 'In-place RGBA->RGB', 'MaxCLL / MaxFALL'],
-    summary: 'Content analysis and HDR measurement helpers: analyze_compaction + compact_to_buf / compact_in_place shrink opaque/gray/8-bit-in-16 buffers losslessly; measure_histogram / measure_content_light_level compute HDR MaxCLL, MaxFALL, and robust quantiles.',
+    summary: 'Content analysis and HDR measurement helpers: CompactionReport::measure + compact_to_buf / compact_in_place shrink opaque/gray/8-bit-in-16 buffers losslessly; measure_histogram / measure_content_light_level compute HDR MaxCLL, MaxFALL, and robust quantiles.',
     anatomy: [
       ['CompactionReport', 'requires_alpha, requires_chroma, requires_u16_precision + candidate_format()'],
       ['compact_in_place', 'RetagOpaque or DropUnusedLanes reusing the exact same allocation'],
@@ -1694,10 +1694,10 @@ assert!(policy.tone_map_hdr_to_sdr);`,
     rustdoc: 'rustdoc/zenpixels_convert/struct.CompactionReport.html',
     drilldown: 'types-and-relationships.html#gain-maps-compaction-and-measurement',
     keywords: 'compact shrink opaque gray histogram maxcll maxfall measure hdr quantile',
-    code: `use zenpixels_convert::{PixelBuf, PixelFormat, SampleLayout, analyze_compaction, compact_to_buf};
+    code: `use zenpixels_convert::{PixelBuf, PixelFormat, SampleLayout, CompactionReport, compact_to_buf};
 
 let neutral = PixelBuf::new_white(2, 2, PixelFormat::RGBA16_SRGB)?;
-let report = analyze_compaction(&neutral.as_view());
+let report = CompactionReport::measure(&neutral.as_view());
 assert_eq!(report.requires_chroma, Some(false));
 let small = compact_to_buf(&neutral.as_view())?.unwrap();
 assert_eq!(small.format().layout, SampleLayout::GRAY8);`,
@@ -1720,10 +1720,10 @@ assert_eq!(small.format().layout, SampleLayout::GRAY8);`,
     rustdoc: 'rustdoc/zenpixels_convert/enum.ConvertError.html',
     drilldown: 'guide.html#2-error-handling-3-exact-shapes',
     keywords: 'error whereat at refusal buffererror converterror recover result',
-    code: `use zenpixels_convert::{ConvertError, ConvertPolicy, PixelBuf, PixelFormat, convert_to_buf, formats};
+    code: `use zenpixels_convert::{ConvertError, ConvertPolicy, PixelBuf, PixelFormat, PixelConvertExt, formats};
 
 let rgba = PixelBuf::new(2, 2, PixelFormat::RGBA8_SRGB)?;
-let err = convert_to_buf(&rgba.as_view(), &formats::RGB8_SRGB, &ConvertPolicy::lossless()).unwrap_err();
+let err = rgba.convert_to(&formats::RGB8_SRGB, &ConvertPolicy::lossless()).unwrap_err();
 assert_eq!(*err.error(), ConvertError::AlphaLossForbidden);`,
   },
 ];
@@ -1771,7 +1771,7 @@ const EXTRA_RELATIONS = [
   ['ParametricFormat', 'ParametricColor', 'color field'],
   ['ParametricFormat', 'FormatCow', 'from_parametric()'],
   ['ParametricFormat', 'Negotiate', 'select_parametric()'],
-  ['ParametricFormat', 'OutputPlan', 'adapt_for_encode_parametric()'],
+  ['ParametricFormat', 'OutputPlan', 'OutputPlan::adapt_for_encode_parametric()'],
   ['ParametricColor', 'Primaries', 'Rgb.primaries'],
   ['ParametricColor', 'Transfer', 'Rgb/Gray.transfer'],
   ['ParametricColor', 'AlphaMode', 'alpha'],
@@ -1886,7 +1886,7 @@ const ROLES = [
   },
   {
     id: 'encoder', label: 'Writing an Encoder',
-    summary: '<strong>Encoder flow:</strong> Declare supported formats in a const &[ParametricFormat] table (pairing SampleLayout + ParametricColor), call adapt_for_encode_parametric (or reusable OutputPlan), and emit EncodeReady pixels + matching CICP/ICC atomically.',
+    summary: '<strong>Encoder flow:</strong> Declare supported formats in a const &[ParametricFormat] table (pairing SampleLayout + ParametricColor), call OutputPlan::adapt_for_encode_parametric (or reusable OutputPlan), and emit EncodeReady pixels + matching CICP/ICC atomically.',
     nodes: ['ParametricFormat', 'SampleLayout', 'PixelFormat', 'PixelView', 'PixelCow', 'ColorOrigin', 'ConvertPolicy', 'OutputPlan'],
     steps: [
       { n: 'Step 1', t: 'ParametricFormat', d: 'List encoder capabilities in a Copy + const slice using ParametricColor.' },

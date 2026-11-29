@@ -271,16 +271,66 @@ impl OutputPlan {
             resolved_source_peak,
         )
     }
+
+    /// One-shot encoder preparation: negotiate the lowest-loss, lowest-effort format from
+    /// `supported` under `policy`, convert (or borrow **zero-copy** on identity), and resolve
+    /// guaranteed-matching container color signaling (`cicp`, `icc`, `hdr`).
+    ///
+    /// Thin wrapper combining [`Negotiate::select`](crate::Negotiate::select),
+    /// [`OutputPlan::build`], and [`OutputPlan::execute_view`], automatically merging
+    /// `src.facts()` into `policy.source_facts` before negotiation. Returns
+    /// [`ConvertError::UnsupportedRoute`] if no candidate in `supported` satisfies `policy`.
+    pub fn adapt_for_encode<'a>(
+        src: PixelView<'a>,
+        origin: &ColorOrigin,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+        signaling: OutputSignaling,
+    ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
+        let mut eff_policy = policy.clone();
+        eff_policy.source_facts = crate::plan::merge_facts(policy.source_facts, src.facts());
+        let negotiated = crate::negotiate::Negotiate::select(src.format(), supported, &eff_policy)
+            .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+        let plan = Self::build(
+            src.format(),
+            &negotiated.format,
+            &eff_policy,
+            peak,
+            signaling,
+        )?;
+        let ready = plan.execute_view(src, origin)?;
+        Ok((negotiated, ready))
+    }
+
+    /// One-shot encoder preparation selecting from a `Copy`/`const` [`ParametricFormat`] capability table.
+    pub fn adapt_for_encode_parametric<'a>(
+        src: PixelView<'a>,
+        origin: &ColorOrigin,
+        supported: &[ParametricFormat],
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+        signaling: OutputSignaling,
+    ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
+        let mut eff_policy = policy.clone();
+        eff_policy.source_facts = crate::plan::merge_facts(policy.source_facts, src.facts());
+        let negotiated =
+            crate::negotiate::Negotiate::select_parametric(src.format(), supported, &eff_policy)
+                .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+        let plan = Self::build(
+            src.format(),
+            &negotiated.format,
+            &eff_policy,
+            peak,
+            signaling,
+        )?;
+        let ready = plan.execute_view(src, origin)?;
+        Ok((negotiated, ready))
+    }
 }
 
-/// One-shot encoder preparation: negotiate the lowest-loss, lowest-effort format from
-/// `supported` under `policy`, convert (or borrow **zero-copy** on identity), and resolve
-/// guaranteed-matching container color signaling (`cicp`, `icc`, `hdr`).
-///
-/// Thin wrapper combining [`Negotiate::select`](crate::Negotiate::select),
-/// [`OutputPlan::build`], and [`OutputPlan::execute_view`], automatically merging
-/// `src.facts()` into `policy.source_facts` before negotiation. Returns
-/// [`ConvertError::UnsupportedRoute`] if no candidate in `supported` satisfies `policy`.
+/// One-shot encoder preparation. See [`OutputPlan::adapt_for_encode`].
+#[inline]
 pub fn adapt_for_encode<'a>(
     src: PixelView<'a>,
     origin: &ColorOrigin,
@@ -289,22 +339,12 @@ pub fn adapt_for_encode<'a>(
     peak: PeakSource,
     signaling: OutputSignaling,
 ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
-    let mut eff_policy = policy.clone();
-    eff_policy.source_facts = crate::plan::merge_facts(policy.source_facts, src.facts());
-    let negotiated = crate::negotiate::Negotiate::select(src.format(), supported, &eff_policy)
-        .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-    let plan = OutputPlan::build(
-        src.format(),
-        &negotiated.format,
-        &eff_policy,
-        peak,
-        signaling,
-    )?;
-    let ready = plan.execute_view(src, origin)?;
-    Ok((negotiated, ready))
+    OutputPlan::adapt_for_encode(src, origin, supported, policy, peak, signaling)
 }
 
-/// One-shot encoder preparation selecting from a `Copy`/`const` [`ParametricFormat`] capability table.
+/// One-shot encoder preparation using a const-friendly capability table.
+/// See [`OutputPlan::adapt_for_encode_parametric`].
+#[inline]
 pub fn adapt_for_encode_parametric<'a>(
     src: PixelView<'a>,
     origin: &ColorOrigin,
@@ -313,20 +353,7 @@ pub fn adapt_for_encode_parametric<'a>(
     peak: PeakSource,
     signaling: OutputSignaling,
 ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
-    let mut eff_policy = policy.clone();
-    eff_policy.source_facts = crate::plan::merge_facts(policy.source_facts, src.facts());
-    let negotiated =
-        crate::negotiate::Negotiate::select_parametric(src.format(), supported, &eff_policy)
-            .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-    let plan = OutputPlan::build(
-        src.format(),
-        &negotiated.format,
-        &eff_policy,
-        peak,
-        signaling,
-    )?;
-    let ready = plan.execute_view(src, origin)?;
-    Ok((negotiated, ready))
+    OutputPlan::adapt_for_encode_parametric(src, origin, supported, policy, peak, signaling)
 }
 
 fn try_clone_bytes(bytes: &[u8]) -> Result<alloc::vec::Vec<u8>, At<ConvertError>> {
@@ -352,7 +379,7 @@ fn validate_custom_icc_for_dst(
     if is_narrow {
         return Err(err_at(ConvertError::OutputSignalingMismatch));
     }
-    let Some(sig) = zenpixels::icc::profile_color_space(bytes) else {
+    let Some(sig) = zenpixels::IccColorSpace::from_icc(bytes) else {
         return Err(err_at(ConvertError::OutputSignalingMismatch));
     };
     let matches_model = match dst_color {

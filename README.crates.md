@@ -72,16 +72,16 @@ See [docs/guide.md](docs/guide.md) for copy-pasteable recipes covering every are
 ## Conversion
 
 ```rust
-use zenpixels_convert::{PixelFormat, PixelBuf, to_rgba8};
+use zenpixels_convert::{PixelFormat, PixelBuf, PixelConvertExt};
 
 let src = PixelBuf::from_typed(vec![128u8, 128, 128], 1, 1, PixelFormat::RGB8_SRGB)?;
-let rgba = to_rgba8(&src.as_view())?;
+let rgba = src.to_rgba8()?;
 assert_eq!(rgba.row(0), &[128, 128, 128, 255]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 For custom destinations, linear-light working spaces, HDR tone mapping, or ICC
-profiles, use `convert_to_buf`, `ImagePlan`, `RowPlan`, or `OutputPlan` — see
+profiles, use `PixelConvertExt::convert_to`, `ImagePlan`, `RowPlan`, or `OutputPlan` — see
 [docs/guide.md](docs/guide.md) and [zenpixels-convert/README.md](zenpixels-convert/README.md).
 
 ## Features (`zenpixels`)

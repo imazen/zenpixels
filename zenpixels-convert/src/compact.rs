@@ -290,169 +290,185 @@ fn apply_icc_chroma_collapse(
     }
 }
 
-/// Measure which dimensions of `view`'s spec are actually required by its pixel values.
-#[must_use]
-pub fn analyze_compaction(view: &PixelView<'_>) -> CompactionReport {
-    let spec = view.format();
-    if !spec.layout.packing.is_full() {
-        return CompactionReport::default();
-    }
-    let order = spec.layout.order;
-    let sample = spec.layout.sample;
-
-    let alpha_structural: Option<Option<bool>> = if order.has_padding_slot() {
-        Some(Some(false))
-    } else if order.has_alpha_slot() {
-        match spec.color.alpha() {
-            AlphaMode::Undefined | AlphaMode::Opaque => Some(Some(false)),
-            _ => None,
+impl CompactionReport {
+    /// Measure which dimensions of `view`'s spec are actually required by its pixel values.
+    #[must_use]
+    pub fn measure(view: &PixelView<'_>) -> Self {
+        let spec = view.format();
+        if !spec.layout.packing.is_full() {
+            return Self::default();
         }
-    } else {
-        None
-    };
-    let scan_alpha = alpha_structural.is_none();
+        let order = spec.layout.order;
+        let sample = spec.layout.sample;
 
-    // Fused U16 single-pass scan (opacity + chroma + bit-replication, ignoring RGBX padding).
-    if sample == SampleType::U16
-        && matches!(
-            order,
-            ChannelOrder::Rgba
-                | ChannelOrder::Bgra
-                | ChannelOrder::Rgbx
-                | ChannelOrder::Bgrx
-                | ChannelOrder::Rgb
-                | ChannelOrder::Bgr
-                | ChannelOrder::GrayAlpha
-                | ChannelOrder::Gray
-        )
-    {
-        let has_alpha = order.has_alpha_slot();
-        let has_chroma = order.is_rgb_family();
-        let padding = order.has_padding_slot();
-        let is_narrow = spec.color.range() == Some(SignalRange::Narrow);
-        let ch = order.channels();
-        let mut flags = [false, false, is_narrow];
-        for y in 0..view.height() {
-            let row = view.row(y);
-            if let Ok(s16) = bytemuck::try_cast_slice::<u8, u16>(row) {
-                flags =
-                    scan::fused_u16(s16, ch, has_alpha && scan_alpha, has_chroma, padding, flags);
-            } else {
-                for px in row.chunks_exact(ch * 2) {
-                    if has_alpha && scan_alpha && !flags[0] {
-                        let a = u16::from_ne_bytes([px[(ch - 1) * 2], px[(ch - 1) * 2 + 1]]);
-                        if a != u16::MAX {
-                            flags[0] = true;
+        let alpha_structural: Option<Option<bool>> = if order.has_padding_slot() {
+            Some(Some(false))
+        } else if order.has_alpha_slot() {
+            match spec.color.alpha() {
+                AlphaMode::Undefined | AlphaMode::Opaque => Some(Some(false)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let scan_alpha = alpha_structural.is_none();
+
+        // Fused U16 single-pass scan (opacity + chroma + bit-replication, ignoring RGBX padding).
+        if sample == SampleType::U16
+            && matches!(
+                order,
+                ChannelOrder::Rgba
+                    | ChannelOrder::Bgra
+                    | ChannelOrder::Rgbx
+                    | ChannelOrder::Bgrx
+                    | ChannelOrder::Rgb
+                    | ChannelOrder::Bgr
+                    | ChannelOrder::GrayAlpha
+                    | ChannelOrder::Gray
+            )
+        {
+            let has_alpha = order.has_alpha_slot();
+            let has_chroma = order.is_rgb_family();
+            let padding = order.has_padding_slot();
+            let is_narrow = spec.color.range() == Some(SignalRange::Narrow);
+            let ch = order.channels();
+            let mut flags = [false, false, is_narrow];
+            for y in 0..view.height() {
+                let row = view.row(y);
+                if let Ok(s16) = bytemuck::try_cast_slice::<u8, u16>(row) {
+                    flags = scan::fused_u16(
+                        s16,
+                        ch,
+                        has_alpha && scan_alpha,
+                        has_chroma,
+                        padding,
+                        flags,
+                    );
+                } else {
+                    for px in row.chunks_exact(ch * 2) {
+                        if has_alpha && scan_alpha && !flags[0] {
+                            let a = u16::from_ne_bytes([px[(ch - 1) * 2], px[(ch - 1) * 2 + 1]]);
+                            if a != u16::MAX {
+                                flags[0] = true;
+                            }
                         }
-                    }
-                    if has_chroma && !flags[1] {
-                        let s0 = u16::from_ne_bytes([px[0], px[1]]);
-                        let s1 = u16::from_ne_bytes([px[2], px[3]]);
-                        let s2 = u16::from_ne_bytes([px[4], px[5]]);
-                        if s0 != s1 || s1 != s2 {
-                            flags[1] = true;
+                        if has_chroma && !flags[1] {
+                            let s0 = u16::from_ne_bytes([px[0], px[1]]);
+                            let s1 = u16::from_ne_bytes([px[2], px[3]]);
+                            let s2 = u16::from_ne_bytes([px[4], px[5]]);
+                            if s0 != s1 || s1 != s2 {
+                                flags[1] = true;
+                            }
                         }
-                    }
-                    if !flags[2] {
-                        let data_ch = if padding { ch - 1 } else { ch };
-                        for c in 0..data_ch {
-                            let v = u16::from_ne_bytes([px[c * 2], px[c * 2 + 1]]);
-                            if (v >> 8) != (v & 0xFF) {
-                                flags[2] = true;
-                                break;
+                        if !flags[2] {
+                            let data_ch = if padding { ch - 1 } else { ch };
+                            for c in 0..data_ch {
+                                let v = u16::from_ne_bytes([px[c * 2], px[c * 2 + 1]]);
+                                if (v >> 8) != (v & 0xFF) {
+                                    flags[2] = true;
+                                    break;
+                                }
                             }
                         }
                     }
                 }
+                if (!has_alpha || !scan_alpha || flags[0]) && (!has_chroma || flags[1]) && flags[2]
+                {
+                    break;
+                }
             }
-            if (!has_alpha || !scan_alpha || flags[0]) && (!has_chroma || flags[1]) && flags[2] {
-                break;
-            }
+            return CompactionReport {
+                requires_alpha: Some(flags[0]),
+                requires_chroma: Some(flags[1]),
+                requires_u16_precision: if is_narrow { None } else { Some(flags[2]) },
+            };
         }
-        return CompactionReport {
-            requires_alpha: Some(flags[0]),
-            requires_chroma: Some(flags[1]),
-            requires_u16_precision: if is_narrow { None } else { Some(flags[2]) },
+
+        let (mut requires_alpha, requires_chroma) = match (order, sample) {
+            (
+                ChannelOrder::Rgba | ChannelOrder::Bgra | ChannelOrder::Rgbx | ChannelOrder::Bgrx,
+                SampleType::U8,
+            ) => {
+                let fused = fused_rgba8_over_rows(
+                    view,
+                    FusedRequest {
+                        check_opaque: scan_alpha,
+                        check_grayscale: true,
+                    },
+                );
+                (Some(!fused.is_opaque), Some(!fused.is_grayscale))
+            }
+            (ChannelOrder::Rgb | ChannelOrder::Bgr, SampleType::U8) => {
+                let gray = if let Some(b) = view.as_contiguous_bytes() {
+                    scan::is_grayscale_rgb8(b)
+                } else {
+                    (0..view.height()).all(|y| scan::is_grayscale_rgb8(view.row(y)))
+                };
+                (Some(false), Some(!gray))
+            }
+            (ChannelOrder::GrayAlpha, SampleType::U8) => {
+                let op = if !scan_alpha {
+                    true
+                } else if let Some(b) = view.as_contiguous_bytes() {
+                    scan::is_opaque_ga8(b)
+                } else {
+                    (0..view.height()).all(|y| scan::is_opaque_ga8(view.row(y)))
+                };
+                (Some(!op), Some(false))
+            }
+            (ChannelOrder::Gray, _) => (Some(false), Some(false)),
+            (
+                ChannelOrder::Rgba | ChannelOrder::Bgra | ChannelOrder::Rgbx | ChannelOrder::Bgrx,
+                SampleType::F32,
+            ) => {
+                let op = if !scan_alpha {
+                    true
+                } else {
+                    rows_all_f32(view, scan::is_opaque_rgba_f32)
+                };
+                let gr = rows_all_f32(view, scan::is_grayscale_rgba_f32);
+                (Some(!op), Some(!gr))
+            }
+            (ChannelOrder::Rgb | ChannelOrder::Bgr, SampleType::F32) => (
+                Some(false),
+                Some(!rows_all_f32(view, scan::is_grayscale_rgb_f32)),
+            ),
+            (ChannelOrder::GrayAlpha, SampleType::F32) => {
+                let op = if !scan_alpha {
+                    true
+                } else {
+                    rows_all_f32(view, scan::is_opaque_ga_f32)
+                };
+                (Some(!op), Some(false))
+            }
+            _ => (None, None),
         };
+
+        if let Some(structural) = alpha_structural
+            && requires_alpha.is_some()
+        {
+            requires_alpha = structural;
+        }
+
+        let requires_u16_precision = match sample {
+            SampleType::U8 => Some(false),
+            SampleType::U16 => Some(!rows_all_u16(view, scan::bit_replication_lossless_u16)),
+            _ => None,
+        };
+
+        Self {
+            requires_alpha,
+            requires_chroma,
+            requires_u16_precision,
+        }
     }
+}
 
-    let (mut requires_alpha, requires_chroma) = match (order, sample) {
-        (
-            ChannelOrder::Rgba | ChannelOrder::Bgra | ChannelOrder::Rgbx | ChannelOrder::Bgrx,
-            SampleType::U8,
-        ) => {
-            let fused = fused_rgba8_over_rows(
-                view,
-                FusedRequest {
-                    check_opaque: scan_alpha,
-                    check_grayscale: true,
-                },
-            );
-            (Some(!fused.is_opaque), Some(!fused.is_grayscale))
-        }
-        (ChannelOrder::Rgb | ChannelOrder::Bgr, SampleType::U8) => {
-            let gray = if let Some(b) = view.as_contiguous_bytes() {
-                scan::is_grayscale_rgb8(b)
-            } else {
-                (0..view.height()).all(|y| scan::is_grayscale_rgb8(view.row(y)))
-            };
-            (Some(false), Some(!gray))
-        }
-        (ChannelOrder::GrayAlpha, SampleType::U8) => {
-            let op = if !scan_alpha {
-                true
-            } else if let Some(b) = view.as_contiguous_bytes() {
-                scan::is_opaque_ga8(b)
-            } else {
-                (0..view.height()).all(|y| scan::is_opaque_ga8(view.row(y)))
-            };
-            (Some(!op), Some(false))
-        }
-        (ChannelOrder::Gray, _) => (Some(false), Some(false)),
-        (
-            ChannelOrder::Rgba | ChannelOrder::Bgra | ChannelOrder::Rgbx | ChannelOrder::Bgrx,
-            SampleType::F32,
-        ) => {
-            let op = if !scan_alpha {
-                true
-            } else {
-                rows_all_f32(view, scan::is_opaque_rgba_f32)
-            };
-            let gr = rows_all_f32(view, scan::is_grayscale_rgba_f32);
-            (Some(!op), Some(!gr))
-        }
-        (ChannelOrder::Rgb | ChannelOrder::Bgr, SampleType::F32) => (
-            Some(false),
-            Some(!rows_all_f32(view, scan::is_grayscale_rgb_f32)),
-        ),
-        (ChannelOrder::GrayAlpha, SampleType::F32) => {
-            let op = if !scan_alpha {
-                true
-            } else {
-                rows_all_f32(view, scan::is_opaque_ga_f32)
-            };
-            (Some(!op), Some(false))
-        }
-        _ => (None, None),
-    };
-
-    if let Some(structural) = alpha_structural
-        && requires_alpha.is_some()
-    {
-        requires_alpha = structural;
-    }
-
-    let requires_u16_precision = match sample {
-        SampleType::U8 => Some(false),
-        SampleType::U16 => Some(!rows_all_u16(view, scan::bit_replication_lossless_u16)),
-        _ => None,
-    };
-
-    CompactionReport {
-        requires_alpha,
-        requires_chroma,
-        requires_u16_precision,
-    }
+/// Measure the pixel format requirements. See [`CompactionReport::measure`].
+#[inline]
+#[must_use]
+pub fn analyze_compaction(view: &PixelView<'_>) -> CompactionReport {
+    CompactionReport::measure(view)
 }
 
 /// Analyze `view` and compact into a newly allocated [`PixelBuf`] if a narrower bit-exact
@@ -461,7 +477,7 @@ pub fn analyze_compaction(view: &PixelView<'_>) -> CompactionReport {
 #[doc(alias = "shrink")]
 pub fn compact_to_buf(view: &PixelView<'_>) -> Result<Option<PixelBuf>, At<ConvertError>> {
     let src = view.format().clone();
-    let mut report = analyze_compaction(view);
+    let mut report = CompactionReport::measure(view);
     let plan = plan_chroma_collapse(&src);
     if matches!(plan, GraySignalPlan::Suppress) {
         report.requires_chroma = None;

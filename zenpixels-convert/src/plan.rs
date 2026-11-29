@@ -2196,7 +2196,7 @@ pub(crate) fn try_substitute_icc(
             intent,
         } => {
             // Check ICC header color-space signature matches carrier channel count.
-            let sig = zenpixels::icc::profile_color_space(profile)?;
+            let sig = zenpixels::IccColorSpace::from_icc(profile)?;
             if (*color_channels == 1 && sig != zenpixels::IccColorSpace::Gray)
                 || (*color_channels == 3 && sig != zenpixels::IccColorSpace::Rgb)
             {

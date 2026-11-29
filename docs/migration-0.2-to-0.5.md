@@ -25,8 +25,8 @@ Both crates remain `#![forbid(unsafe_code)]` and support `no_std + alloc` (disab
 | Dual-layer gain maps | `DualLayerHdrBuf` / `DualLayerHdrView` / `DualLayerHdrBufParts` | Unified base + gain-map + ISO 21496-1 metadata + orientation carrier (`new_with_alternate_color` for `Alternate` space) |
 | `ConvertOptions` (0.2/0.4) + `ConversionSpec` (0.4) | `ConvertPolicy` | `Default` is **`lossless()`** (never silently drops alpha/depth/range); explicit `permissive()`, `working_linear()`, `display_sdr(...)`. All planners borrow `&ConvertPolicy` |
 | `RowConverter` (0.2) / `ConvertPlan` + `RowConverter` (0.4) | `RowPlan` + `ImagePlan` | `RowPlan` is stateless, `Send + Sync`, zero heap allocation per `convert_row` / `convert_row_at`, takes resolved `Option<Nits>`; `ImagePlan` takes `PeakSource` |
-| `buf.to_rgb8()` / `slice.convert_to(...)` | `to_rgb8_if_opaque(&view)?` / `convert_to_buf(&view, &dst, &policy)?` | `to_rgb8_if_opaque` / `to_gray8_if_opaque` use `DiscardIfOpaque` (refuse unproven alpha discard); `convert_to_buf`/`convert_into` default to `PeakSource::Measured` when HDR needs it (`*_with_peak` for explicit `PeakSource`) |
-| `OutputPlan` / `adapt_for_encode` | `OutputPlan` / `adapt_for_encode` / `adapt_for_encode_parametric` (`OutputSignaling`, `ResolvedSignaling`) | Canonicalizes unverified `AlphaMode::Opaque`; rejects `MetadataOnly` ICC on structured RGB/Gray; rejects `HlgMode::Display` on `dst` under `CicpOnly`/`Auto` |
+| `buf.to_rgb8()` / `slice.convert_to(...)` | `view.to_rgb8_if_opaque()?` / `view.convert_to(&dst, &policy)?` | `to_rgb8_if_opaque` / `to_gray8_if_opaque` use `DiscardIfOpaque` (refuse unproven alpha discard); `convert_to_buf`/`convert_into` default to `PeakSource::Measured` when HDR needs it (`*_with_peak` for explicit `PeakSource`) |
+| `OutputPlan` / `adapt_for_encode` | `OutputPlan::adapt_for_encode` / `OutputPlan::adapt_for_encode_parametric` (`OutputSignaling`, `ResolvedSignaling`) | Canonicalizes unverified `AlphaMode::Opaque`; rejects `MetadataOnly` ICC on structured RGB/Gray; rejects `HlgMode::Display` on `dst` under `CicpOnly`/`Auto` |
 | `PluggableCms` + `RowTransformMut` | `CmsBackend` + `CmsTransform` | Stateless `Send + Sync` row transforms; built-in `MoxCms` and `Lcms` |
 | `CllMeasure` / `LightLevelHistogram` | `measure_content_light_level`, `measure_histogram`, `measure_max_smoothed` | `LightLevelHistogram::{bins, merge, quantile_nits, to_robust_content_light_level}` + 3-tap smoothed peak |
 
@@ -148,15 +148,15 @@ let plan = RowPlan::build(
 plan.convert_row(src.row(0), dst_row, w)?;
 ```
 
-For whole-image conversion, use `convert_to_buf` (defaults to `PeakSource::Measured` only when HDR tone mapping needs a peak; use `convert_to_buf_with_peak` for explicit `PeakSource`) or the safe 8-bit helpers:
+For whole-image conversion, import `PixelConvertExt` and use `src.convert_to(...)` (defaults to `PeakSource::Measured` only when HDR tone mapping needs a peak; use `convert_to_with_peak` for explicit `PeakSource`) or the safe 8-bit helpers:
 ```rust
-let linear = zenpixels_convert::convert_to_buf(
-    &src.as_view(),
+use zenpixels_convert::PixelConvertExt;
+let linear = src.convert_to(
     &zenpixels_convert::formats::RGBF32_LINEAR,
     &ConvertPolicy::lossless(),
 )?;
-let rgb = zenpixels_convert::to_rgb8_if_opaque(&linear.as_view())?;
-let gray = zenpixels_convert::to_gray8_if_opaque(&linear.as_view())?;
+let rgb = linear.to_rgb8_if_opaque()?;
+let gray = linear.to_gray8_if_opaque()?;
 ```
 
 ### Zero-Allocation Borrowed Views (`&'a PixelFormat` vs `FormatCow`)
@@ -221,16 +221,16 @@ use zenpixels_convert::{ConvertPolicy, LumaDomain};
 let policy = ConvertPolicy::permissive().with_luma_domain(LumaDomain::LinearLight);
 ```
 
-### Encoder Output Adaptation (`OutputPlan` / `adapt_for_encode`)
+### Encoder Output Adaptation (`OutputPlan`)
 
 ```rust
 use zenpixels::{ParametricFormat, formats};
 use zenpixels_convert::{
-    ConvertPolicy, OutputPlan, OutputSignaling, PeakSource, adapt_for_encode_parametric,
+    ConvertPolicy, OutputSignaling, PeakSource, OutputPlan,
 };
 
 // Quick one-shot adaptation over Copy `ParametricFormat` slices (borrows zero-copy when compatible):
-let (chosen, ready) = adapt_for_encode_parametric(
+let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     buf.as_view(),
     buf.origin(),
     &[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB],
@@ -284,7 +284,7 @@ use zenpixels::{
 use zenpixels_convert::{
     AlphaCompaction, PlanarReconstructionOptions, apply_orientation_banded,
     apply_orientation_banded_into, bake_orientation_owned, compact_in_place,
-    reconstruct_planar_f32, reconstruct_planar_to_buf,
+    PlanarConvertExt,
 };
 
 // Borrow codec-native typed planes zero-copy: tight 4-arg `from_samples(samples, w, h, spec)` or
@@ -299,8 +299,8 @@ let planar = PlanarView::new(w, h, &[py, pcb, pcr])?
     .with_chroma_siting(ChromaSiting::Center);
 
 // Reconstruct directly to RGB8/RGBA8/BGR8/RGB16/RGBF32 with siting-exact Bilinear upsampling:
-let rgb8 = reconstruct_planar_to_buf(&planar, SampleLayout::RGB8, &PlanarReconstructionOptions::bilinear())?;
-let rgbf32 = reconstruct_planar_f32(&planar, &PlanarReconstructionOptions::bilinear())?;
+let rgb8 = planar.reconstruct_to_buf(SampleLayout::RGB8, &PlanarReconstructionOptions::bilinear())?;
+let rgbf32 = planar.reconstruct_f32(&PlanarReconstructionOptions::bilinear())?;
 
 // Bake pending buffer orientation (zero-copy when already Identity) or rotate banded buffers:
 let mut display_buf = bake_orientation_owned(rgb8)?;
@@ -316,6 +316,6 @@ apply_orientation_banded_into(&src_bands, orient, &mut dst_bands)?;
 - **HLG display signaling:** `OutputPlan` refuses `Transfer::Hlg(HlgMode::Display(_))` on `dst` under `OutputSignaling::CicpOnly` and `OutputSignaling::Auto` (`ConvertError::OutputSignalingUnavailable`) because CICP cannot signal display rendering parameters (converting *from* display HLG to sRGB/PQ succeeds).
 - **`CicpTag` 44-byte custom primaries:** Encodes `(x, y)` in signed `s15Fixed16Number` (`1 / 65536`); compare tag bytes or `CustomPrimaries::to_s15fixed16()` after wire round-trip rather than raw decimal `f32` presets.
 - **`DualLayerHdrBuf`:** Use `DualLayerHdrBuf::new_with_alternate_color(base, gain_map, metadata, color)` for `GainMapColorSpace::Alternate` (inherits layer orientation). Rebuilding via `DualLayerHdrBuf::from_parts(DualLayerHdrBufParts)` requires `base.orientation()` and `gain_map.orientation()` to match `parts.orientation` (or both `Identity`). Gain-map conversion/extraction APIs are namespaced under `zenpixels_convert::gainmap::*`: apply via `gainmap::apply_gain_map_with` / `gainmap::apply_gain_map_oriented` with `&zenpixels_convert::Unstoppable` (re-exported from `enough`) and explicit `gainmap::GainMapApplyConfig::from_headroom_stops` (stops) or `from_display_boost_linear` (linear multiplier).
-- **Content compaction (`compact`):** Free functions `analyze_compaction(&view)` → `CompactionReport { requires_alpha, requires_chroma, requires_u16_precision }` (`candidate_format`), `compact_to_buf(&view)`, and fallible `compact_in_place(&mut buf, AlphaCompaction::{RetagOpaque, DropUnusedLanes}) -> Result<CompactOutcome, At<ConvertError>>` (`CompactOutcome::{Compacted, Unchanged}` with `.is_compacted()`). `RetagOpaque` retags provably opaque alpha zero-move (while still compacting depth/chroma in-place); `DropUnusedLanes` also drops unused alpha/padding lanes in place.
+- **Content compaction (`compact`):** `CompactionReport::measure(&view)` → `CompactionReport { requires_alpha, requires_chroma, requires_u16_precision }` (`candidate_format`), `compact_to_buf(&view)`, and fallible `compact_in_place(&mut buf, AlphaCompaction::{RetagOpaque, DropUnusedLanes}) -> Result<CompactOutcome, At<ConvertError>>` (`CompactOutcome::{Compacted, Unchanged}` with `.is_compacted()`). `RetagOpaque` retags provably opaque alpha zero-move (while still compacting depth/chroma in-place); `DropUnusedLanes` also drops unused alpha/padding lanes in place.
 - **`Bt2446A` / `Bt2446APipelineManaged`:** Use `Bt2446A::pipeline_managed()` (returns `Bt2446APipelineManaged`) for planner-resolved peaks or `Bt2446A::with_peaks(Nits::new_positive(hdr).unwrap(), Nits::new_positive(sdr).unwrap())` for baked typed peaks (`map_rgb_bt2020_peak_normalized` / `map_strip_bt2020_peak_normalized`).
 - **`imgref` & `image` interop:** `imgref::ImgVec::new(pixels, width, height)` takes `(pixels, w, h)` and indexes via `img[(x_usize, y_usize)]`; `PixelView` exposes `height()` and `stride_bytes()`; explicit-color `image` adapters are named `from_dynamic_image_with_color` / `from_rgb8_image_with_color` / `from_rgba8_image_with_color` and typed `rgb` crate adapters `from_pixels_with_color`.

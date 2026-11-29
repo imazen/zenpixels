@@ -305,7 +305,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
           <option value="web_sdr" selected>const Accelerators::WEB_SDR</option>
           <option value="custom">Custom const (.with_byte_layout().with_srgb())</option>
           <option value="all">Accelerators::ALL (full SIMD)</option>
-          <option value="enable_all">accelerators::enable_all() (process-wide)</option>
+          <option value="enable_all">Accelerators::ALL.install_global() (process-wide)</option>
         </select></div>
     </div>
 
@@ -1019,7 +1019,7 @@ function updateCodegen() {
   if (dpol !== 'Forbid') imports.add('DepthPolicy');
   if (dropsAlpha) imports.add('AlphaPolicy');
   if (ap === 'web_sdr' || ap === 'custom' || ap === 'all') imports.add('Accelerators');
-  if (ap === 'enable_all') imports.add('accelerators');
+  if (ap === 'enable_all') imports.add('Accelerators');
   if (needsPqWhite || isHdrToSdr || needsHlgRender) imports.add('DiffuseWhite');
   if (isHdrToSdr) { imports.add('Bt2446A'); imports.add('Nits'); }
   if (needsHlgRender) {
@@ -1043,7 +1043,7 @@ function updateCodegen() {
   lines.push('');
   if (ap === 'enable_all') {
     lines.push('// Call once at application startup for full SIMD everywhere:');
-    lines.push('let _ = accelerators::enable_all();');
+    lines.push('let _ = Accelerators::ALL.install_global();');
     lines.push('');
   }
   if (ap === 'custom') {

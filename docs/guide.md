@@ -10,7 +10,7 @@ If you want an interactive visual diagram & inspector, open the **[Data Structur
 
 ```rust
 use zenpixels_convert::{
-    ConvertPolicy, PixelBuf, PixelFormat, PixelRect, convert_to_buf, formats, to_rgba8,
+    ConvertPolicy, PixelBuf, PixelFormat, PixelRect, formats, PixelConvertExt,
 };
 
 // 1. Own tightly packed sRGB RGB8 pixels (annotate literals so Rust infers u8):
@@ -25,10 +25,10 @@ let right_col = img.crop_view(PixelRect::new(1, 0, 1, 2))?;
 assert_eq!(right_col.row(0), &[0, 255, 0]);
 
 // 3. Convert to straight-alpha RGBA8 in one call, or widen losslessly to linear F32:
-let rgba = to_rgba8(&right_col)?;
+let rgba = right_col.to_rgba8()?;
 assert_eq!(rgba.row(0), &[0, 255, 0, 255]);
 
-let linear = convert_to_buf(&right_col, &formats::RGBF32_LINEAR, &ConvertPolicy::lossless())?;
+let linear = right_col.convert_to(&formats::RGBF32_LINEAR, &ConvertPolicy::lossless())?;
 assert_eq!(linear.format(), &formats::RGBF32_LINEAR);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -229,13 +229,13 @@ assert_eq!(back.as_ptr(), ptr);
 
 | Task | Function / Type | Policy & Peak |
 |---|---|---|
-| Quick full-range sRGB 8-bit output | `to_rgb8_if_opaque(&view)`, `to_gray8_if_opaque(&view)` | `permissive().with_alpha(DiscardIfOpaque)` (refuses unproven alpha loss!) |
-| Quick straight-alpha sRGB 8-bit output | `to_rgba8(&view)`, `to_bgra8(&view)` | `permissive()` |
-| One-shot conversion into a new `PixelBuf` | `convert_to_buf(&view, destination_format, &policy)` | Defaults to `PeakSource::Measured` (measured **only when HDR tone mapping needs a peak**); use `convert_to_buf_with_peak` for explicit `PeakSource` |
-| One-shot conversion into an existing sink | `convert_into(&src, &mut dst, &policy)` | Works with `PixelBuf`, `PixelViewMut`, `BandedBuf`; use `convert_into_with_peak` for explicit `PeakSource` |
+| Quick full-range sRGB 8-bit output | `view.to_rgb8_if_opaque()`, `view.to_gray8_if_opaque()` | `permissive().with_alpha(DiscardIfOpaque)` (refuses unproven alpha loss!) |
+| Quick straight-alpha sRGB 8-bit output | `view.to_rgba8()`, `view.to_bgra8()` | `permissive()` |
+| One-shot conversion into a new `PixelBuf` | `view.convert_to(destination_format, &policy)` | Defaults to `PeakSource::Measured` (measured **only when HDR tone mapping needs a peak**); use `convert_to_with_peak` for explicit `PeakSource` |
+| One-shot conversion into an existing sink | `src.convert_into(&mut dst, &policy)` | Works with `PixelBuf`, `PixelViewMut`, `BandedBuf`; use `convert_into_with_peak` for explicit `PeakSource` |
 | Reusable whole-image converter | `ImagePlan::build(src, dst, &policy, peak)` | `.execute(&src)` or `.execute_into(&src, &mut dst)` |
 | Streaming row-by-row converter (zero heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` | Takes `Option<Nits>` (cannot measure a whole image from one row); `plan.convert_row(src_row, dst_row, width_pixels)` (or `convert_row_at(row_index, ...)` for ordered dithering) |
-| Negotiate + convert + resolve CICP/ICC for an encoder | `adapt_for_encode_parametric` / `adapt_for_encode` / `OutputPlan` | Returns `EncodeReady { pixels: PixelCow, cicp, icc, hdr }` under `OutputSignaling` |
+| Negotiate + convert + resolve CICP/ICC for an encoder | `OutputPlan::adapt_for_encode_parametric` / `OutputPlan::adapt_for_encode` / `OutputPlan` | Returns `EncodeReady { pixels: PixelCow, cicp, icc, hdr }` under `OutputSignaling` |
 
 ### `ConvertPolicy` Presets (Safe by Default)
 
@@ -301,7 +301,7 @@ Enable Cargo features `cms-moxcms` and/or `cms-lcms` on `zenpixels-convert`:
 use std::sync::Arc;
 use zenpixels_convert::{
     AlphaMode, ColorSpace, ConvertPolicy, Lcms, MoxCms, PixelBuf, PixelFormat, RenderingIntent,
-    SampleLayout, convert_to_buf, formats, icc_profiles,
+    SampleLayout, PixelConvertExt, formats, icc_profiles,
 };
 
 let adobe_spec = PixelFormat::new(
@@ -323,25 +323,25 @@ let lcms_pol = ConvertPolicy::permissive()
     .with_icc_substitution(false)
     .with_cms(Arc::new(Lcms));
 
-let out_mox = convert_to_buf(&src.as_view(), &formats::RGB8_SRGB, &mox_pol)?;
-let out_lcms = convert_to_buf(&src.as_view(), &formats::RGB8_SRGB, &lcms_pol)?;
+let out_mox = src.convert_to(&formats::RGB8_SRGB, &mox_pol)?;
+let out_lcms = src.convert_to(&formats::RGB8_SRGB, &lcms_pol)?;
 # assert_eq!(out_mox.row(0), out_lcms.row(0));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-### Encoder Format Negotiation & Output Signaling (`OutputPlan` / `adapt_for_encode_parametric`)
+### Encoder Format Negotiation & Output Signaling (`OutputPlan`)
 
 ```rust
 use zenpixels_convert::{
     ConvertError, ConvertPolicy, OutputPlan, OutputSignaling, ParametricFormat, PeakSource,
-    PixelBuf, PixelCow, PixelFormat, adapt_for_encode_parametric, formats,
+    PixelBuf, PixelCow, PixelFormat, formats,
 };
 
 # let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
 const SUPPORTED: &[ParametricFormat] = &[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB];
 
 // Borrows zero-copy (`PixelCow::Borrowed`) when input already matches a supported format:
-let (chosen, ready) = adapt_for_encode_parametric(
+let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     buf.as_view(),
     buf.origin(),
     SUPPORTED,
@@ -387,7 +387,7 @@ Plane constructors (`PlaneView`, `PlaneViewMut`, `PlaneBuf`) keep byte vs. sampl
 - **Strided typed samples (5 args):** `from_samples_strided(samples, width, height, SampleStride(stride_samples), plane_spec)` takes an explicit [`SampleStride`] measured in **`S` elements** (not bytes).
 - **Strided raw bytes (5 args):** `new` / `from_external` take `(data, width, height, stride_bytes, plane_spec)`; `.stride_bytes()` always returns **bytes**.
 - `code_u32(x, y, component)` and `as_code_plane(component)` take `component = 0` for 1-channel planes (`Y`, `Cb`, `Cr`, `R`, `G`, `B`, `Alpha`) and `0` or `1` for semi-planar `CbCr`/`CrCb`.
-- All three reconstruction functions (`reconstruct_planar_to_buf`, `reconstruct_planar_into`, `reconstruct_planar_f32`) read source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`, `effective_alpha()`, `chroma_siting()`, `crop_origin()`) **identically** from `PlanarView`. `reconstruct_planar_into` validates that `dst.format().color` matches the derived destination color space (refusing mismatched primaries/transfer/range/alpha rather than silently converting) and sets `dst.set_orientation(src.orientation())`.
+- `PlanarConvertExt` methods (`reconstruct_to_buf`, `reconstruct_into`, `reconstruct_f32`) read source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`, `effective_alpha()`, `chroma_siting()`, `crop_origin()`) **identically** from `PlanarView`. `reconstruct_into` validates that `dst.format().color` matches the derived destination color space (refusing mismatched primaries/transfer/range/alpha rather than silently converting) and sets `dst.set_orientation(src.orientation())`.
 
 ### 10-bit 4:2:0 YCbCr → Pre-Allocated `BGRA8` (Zero Allocation)
 
@@ -395,7 +395,7 @@ Plane constructors (`PlaneView`, `PlaneViewMut`, `PlaneBuf`) keep byte vs. sampl
 use zenpixels_convert::{
     BitPacking, ChromaSiting, ColorSpace, PixelFormat, MatrixCoefficients, PixelBuf,
     PlanarReconstructionOptions, PlanarView, PlaneRole, PlaneFormat, PlaneView, SampleType,
-    SignalRange, reconstruct_planar_into,
+    SignalRange, PlanarConvertExt,
 };
 
 let y_spec = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB);
@@ -428,8 +428,7 @@ assert_eq!(code_plane.code(0, 0), Some(code as u16));
 
 // Zero-alloc reconstruction into pre-allocated BGRA8 buffer (source metadata drives range/matrix):
 let mut dst = PixelBuf::new(4, 4, PixelFormat::BGRA8_SRGB)?;
-reconstruct_planar_into(
-    &planar,
+planar.reconstruct_into(
     &mut dst.as_view_mut(),
     &PlanarReconstructionOptions::bilinear(),
 )?;
@@ -441,7 +440,7 @@ reconstruct_planar_into(
 ```rust
 use zenpixels_convert::{
     ColorSpace, Orientation, PlanarBuf, PlanarReconstructionOptions, PlaneRole, PlaneFormat,
-    SampleLayout, SampleType, bake_orientation_owned, reconstruct_planar_to_buf,
+    SampleLayout, SampleType, bake_orientation_owned, PlanarConvertExt,
 };
 
 let specs = [
@@ -458,8 +457,7 @@ let mut planar = PlanarBuf::new(4, 2, &specs)?
 planar.plane_view_mut_by_role(PlaneRole::R).unwrap().row_as_mut::<f32>(0)?[0] = 1.0;
 
 // Reconstruct to interleaved RGBA8 (preserves Orientation::Rotate90):
-let rgba = reconstruct_planar_to_buf(
-    &planar.as_view(),
+let rgba = planar.as_view().reconstruct_to_buf(
     SampleLayout::RGBA8,
     &PlanarReconstructionOptions::nearest(),
 )?;
@@ -592,13 +590,13 @@ Inspect actual pixel data to find whether alpha, chroma, or full U16 precision a
 ```rust
 use zenpixels_convert::{
     AlphaCompaction, AlphaMode, CompactOutcome, PixelBuf, PixelFormat, SampleLayout,
-    analyze_compaction, compact_in_place, compact_to_buf,
+    CompactionReport, compact_in_place, compact_to_buf,
 };
 
 # let rgba16_neutral = PixelBuf::new_white(2, 2, PixelFormat::RGBA16_SRGB)?;
 # let mut rgba8_opaque = PixelBuf::from_typed(vec![200u8, 100, 50, 255, 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255], 2, 2, PixelFormat::RGBA8_SRGB)?;
 // Inspect & allocating compaction (e.g. neutral opaque RGBA16 -> GRAY8):
-let report = analyze_compaction(&rgba16_neutral.as_view());
+let report = CompactionReport::measure(&rgba16_neutral.as_view());
 assert_eq!(report.requires_alpha, Some(false));
 assert_eq!(report.requires_chroma, Some(false));
 assert_eq!(report.requires_u16_precision, Some(false));

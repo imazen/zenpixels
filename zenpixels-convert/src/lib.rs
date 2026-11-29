@@ -26,13 +26,13 @@
 //! - **Streaming row loop (zero heap scratch):** [`RowPlan::build`] (accepts
 //!   resolved `Option<Nits>` and executes rows via `convert_row` / `convert_row_at`).
 //! - **Planar YCbCr / GBR / RGB / monochrome reconstruction:**
-//!   [`reconstruct_planar_to_buf`], [`reconstruct_planar_into`], [`reconstruct_planar_f32`].
+//!   [`PlanarConvertExt`] on [`PlanarView`].
 //! - **ISO 21496-1 / UltraHDR gain maps (`gainmap` feature):**
 //!   `gainmap::apply_gain_map_with`, `gainmap::extract_gain_map_only`,
 //!   `gainmap::GainMapApplier`, `gainmap::GainMapRowExtractor`.
-//! - **Content compaction:** [`analyze_compaction`], [`compact_to_buf`], [`compact_in_place`].
-//! - **Encoder output + CICP/ICC signaling:** [`adapt_for_encode_parametric`],
-//!   [`adapt_for_encode`], or reusable [`OutputPlan::build`] with [`OutputSignaling`].
+//! - **Content compaction:** [`CompactionReport::measure`], [`compact_to_buf`], [`compact_in_place`].
+//! - **Encoder output + CICP/ICC signaling:** [`OutputPlan::adapt_for_encode_parametric`],
+//!   [`OutputPlan::adapt_for_encode`], or reusable [`OutputPlan::build`] with [`OutputSignaling`].
 //!
 //! [`ConvertPolicy::default()`] equals [`ConvertPolicy::lossless()`], a strict permission
 //! preset that forbids lossy depth, gamut, range, and alpha changes. Opt in explicitly to
@@ -53,9 +53,8 @@
 //! ## Opt-in SIMD (`const` [`Accelerators`])
 //!
 //! Native pairs default to a compact scalar core with verified 0-bit parity
-//! against SIMD kernels. Opt into SIMD globally via [`accelerators::enable_web_sdr`],
-//! [`accelerators::enable_web_hdr`], or [`accelerators::enable_all`], or per-policy via
-//! [`ConvertPolicy::with_accelerators`].
+//! against SIMD kernels. Use [`Accelerators::install_global`] to install a bundle
+//! process-wide, or [`ConvertPolicy::with_accelerators`] to set it per policy.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -134,8 +133,8 @@ pub use plan::{
     convert_to_buf_with_peak, to_bgra8, to_gray8_if_opaque, to_rgb8_if_opaque, to_rgba8,
 };
 pub use planar::{
-    ChromaUpsample, PlanarReconstructionOptions, reconstruct_planar_f32, reconstruct_planar_into,
-    reconstruct_planar_to_buf,
+    ChromaUpsample, PlanarConvertExt, PlanarReconstructionOptions, reconstruct_planar_f32,
+    reconstruct_planar_into, reconstruct_planar_to_buf,
 };
 pub use planar_capture::{
     CaptureScratch, ChromaDownsample, PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec,

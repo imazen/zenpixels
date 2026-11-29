@@ -318,7 +318,7 @@ pub enum IccMatchTolerance {
     RelaxedTrc,
 }
 
-/// Pair of normalized ICC fingerprints returned by [`normalized_hash`].
+/// Pair of normalized ICC fingerprints returned by [`Self::from_icc`].
 ///
 /// Combines FNV-1a64 and MurmurHash3_x86_32 (seed `3_242_157_231`, explicit little-endian
 /// words on every target) over the profile with non-colorimetric metadata header fields zeroed.
@@ -346,6 +346,73 @@ impl IccFingerprint {
     #[must_use]
     pub const fn to_pair(self) -> (u64, u32) {
         (self.fnv1a64, self.murmur3_32)
+    }
+
+    /// Compute the normalized fingerprint of ICC bytes.
+    ///
+    /// Both components must match for identification or known-profile normalization.
+    /// Murmur3 uses seed `3_242_157_231` and explicit little-endian words on every
+    /// target.
+    ///
+    /// Zeroes metadata-only header fields before hashing so that functionally
+    /// identical profiles (same colorants + TRC) produce the same hash even if
+    /// they differ in creation date, CMM, platform, creator, or profile ID.
+    ///
+    /// Zeroed ranges (all non-colorimetric per ICC spec v2.0–v5/iccMAX):
+    /// - bytes  4– 7: preferred CMM type (advisory hint)
+    /// - bytes 24–35: creation date/time (metadata)
+    /// - bytes 40–43: primary platform (advisory hint)
+    /// - bytes 48–55: device manufacturer + device model (identification)
+    /// - bytes 80–99: profile creator + profile ID (reserved in v2, MD5 in v4)
+    ///
+    /// This is the fingerprint used by the committed identification tables and by
+    /// `zenpixels-convert`'s explicit known-profile normalization. It is not a
+    /// cryptographic digest, validation, or a proof of colorimetric equivalence.
+    /// Bytes outside the listed header fields (including every tag) are hashed.
+    /// Matching a table's approximate color identification does not make profiles
+    /// interchangeable without a pixel conversion.
+    pub const fn from_icc(data: &[u8]) -> Self {
+        const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+        const FNV_PRIME: u64 = 0x100000001b3;
+        let mut hash = FNV_OFFSET;
+        let mut header = [0u8; ICC_HEADER_NORMALIZE_END];
+
+        // Phase 1: header bytes — zero metadata fields.
+        let header_len = if data.len() < ICC_HEADER_NORMALIZE_END {
+            data.len()
+        } else {
+            ICC_HEADER_NORMALIZE_END
+        };
+        let mut i = 0;
+        while i < header_len {
+            let b = if is_metadata_field(i) { 0u8 } else { data[i] };
+            header[i] = b;
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(FNV_PRIME);
+            i += 1;
+        }
+
+        // Phase 2: remaining bytes — straight hash, no conditionals.
+        while i < data.len() {
+            hash ^= data[i] as u64;
+            hash = hash.wrapping_mul(FNV_PRIME);
+            i += 1;
+        }
+        // Fixed Quickwit seed and x86_32 variant, including on 64-bit targets.
+        const SEED: u32 = 3_242_157_231;
+        let normalized_header = header.split_at(header_len).0;
+        let murmur = if data.len() == header_len {
+            murmur::murmur3_32(normalized_header, SEED)
+        } else {
+            let mut state = murmur::Murmur3_32::with_seed(SEED);
+            state.update(normalized_header);
+            state.update(data.split_at(header_len).1);
+            state.digest()
+        };
+        Self {
+            fnv1a64: hash,
+            murmur3_32: murmur,
+        }
     }
 }
 
@@ -573,7 +640,7 @@ pub(crate) fn identify_common(icc_bytes: &[u8]) -> Option<IccIdentification> {
 /// [`IccIdentification::is_common_srgb`]) to dead-strip the metadata-only table.
 #[inline(never)]
 pub(crate) fn identify_substitutable(icc_bytes: &[u8]) -> Option<IccIdentification> {
-    let hash = normalized_hash(icc_bytes).to_pair();
+    let hash = IccFingerprint::from_icc(icc_bytes).to_pair();
     let meta = lookup_substitutable_hash(hash)?;
     if unpack_err(meta) <= Tolerance::Intent as u8 && unpack_mask(meta) == Safe::AnyIntent {
         Some(IccIdentification::new(
@@ -588,7 +655,7 @@ pub(crate) fn identify_substitutable(icc_bytes: &[u8]) -> Option<IccIdentificati
 
 /// Internal identification with configurable tolerance.
 fn identify_common_at(icc_bytes: &[u8], tolerance: Tolerance) -> Option<IccIdentification> {
-    let hash = normalized_hash(icc_bytes).to_pair();
+    let hash = IccFingerprint::from_icc(icc_bytes).to_pair();
     let meta = lookup_substitutable_hash(hash).or_else(|| lookup_metadata_only_hash(hash))?;
     if unpack_err(meta) <= tolerance as u8 {
         Some(IccIdentification::new(
@@ -638,7 +705,7 @@ pub(crate) fn identify_common_for(
     if matches!(use_for, CoalesceForUse::AbsoluteColorimetric) {
         return None;
     }
-    let hash = normalized_hash(icc_bytes).to_pair();
+    let hash = IccFingerprint::from_icc(icc_bytes).to_pair();
     let required = use_for.required_mask();
 
     // Metadata-only entries have intent_mask == 0 and can never satisfy a
@@ -683,71 +750,11 @@ mod murmur3_tests;
 
 // ── Hash function ────────────────────────────────────────────────────────
 
-/// Pair of normalized ICC fingerprints: FNV-1a64 and MurmurHash3_x86_32.
-///
-/// Both components must match for identification or known-profile normalization.
-/// Murmur3 uses seed `3_242_157_231` and explicit little-endian words on every
-/// target. The return type changed from `u64` in the authorized 0.3.1 break.
-///
-/// Zeroes metadata-only header fields before hashing so that functionally
-/// identical profiles (same colorants + TRC) produce the same hash even if
-/// they differ in creation date, CMM, platform, creator, or profile ID.
-///
-/// Zeroed ranges (all non-colorimetric per ICC spec v2.0–v5/iccMAX):
-/// - bytes  4– 7: preferred CMM type (advisory hint)
-/// - bytes 24–35: creation date/time (metadata)
-/// - bytes 40–43: primary platform (advisory hint)
-/// - bytes 48–55: device manufacturer + device model (identification)
-/// - bytes 80–99: profile creator + profile ID (reserved in v2, MD5 in v4)
-///
-/// This is the fingerprint used by the committed identification tables and by
-/// `zenpixels-convert`'s explicit known-profile normalization. It is not a
-/// cryptographic digest, validation, or a proof of colorimetric equivalence.
-/// Bytes outside the listed header fields (including every tag) are hashed.
-/// Matching a table's approximate color identification does not make profiles
-/// interchangeable without a pixel conversion.
+/// Fingerprint ICC bytes after header normalization. See [`IccFingerprint::from_icc`].
+#[inline]
+#[must_use]
 pub const fn normalized_hash(data: &[u8]) -> IccFingerprint {
-    const FNV_OFFSET: u64 = 0xcbf29ce484222325;
-    const FNV_PRIME: u64 = 0x100000001b3;
-    let mut hash = FNV_OFFSET;
-    let mut header = [0u8; ICC_HEADER_NORMALIZE_END];
-
-    // Phase 1: header bytes — zero metadata fields.
-    let header_len = if data.len() < ICC_HEADER_NORMALIZE_END {
-        data.len()
-    } else {
-        ICC_HEADER_NORMALIZE_END
-    };
-    let mut i = 0;
-    while i < header_len {
-        let b = if is_metadata_field(i) { 0u8 } else { data[i] };
-        header[i] = b;
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-        i += 1;
-    }
-
-    // Phase 2: remaining bytes — straight hash, no conditionals.
-    while i < data.len() {
-        hash ^= data[i] as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-        i += 1;
-    }
-    // Fixed Quickwit seed and x86_32 variant, including on 64-bit targets.
-    const SEED: u32 = 3_242_157_231;
-    let normalized_header = header.split_at(header_len).0;
-    let murmur = if data.len() == header_len {
-        murmur::murmur3_32(normalized_header, SEED)
-    } else {
-        let mut state = murmur::Murmur3_32::with_seed(SEED);
-        state.update(normalized_header);
-        state.update(data.split_at(header_len).1);
-        state.digest()
-    };
-    IccFingerprint {
-        fnv1a64: hash,
-        murmur3_32: murmur,
-    }
+    IccFingerprint::from_icc(data)
 }
 
 /// Compare every byte except the metadata-only header fields ignored by
@@ -1296,7 +1303,7 @@ mod tests {
             *slot = (i.wrapping_mul(37).wrapping_add(11)) as u8;
         }
         const EXPECTED: IccFingerprint = IccFingerprint::new(0x63a0_c773_7e54_3275, 0x103a_ebf3);
-        assert_eq!(normalized_hash(&fixture), EXPECTED);
+        assert_eq!(IccFingerprint::from_icc(&fixture), EXPECTED);
 
         // Editing an allowed metadata header byte (creation date byte 30) keeps the pair identical.
         let mut meta_edited = fixture;

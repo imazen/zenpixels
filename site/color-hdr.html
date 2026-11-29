@@ -589,7 +589,7 @@ $('cicp-preset').addEventListener('change', updateCicp);
 const HDR_SCENARIOS = {
   p3_soft: `use zenpixels_convert::{
     Accelerators, ConvertPolicy, DepthPolicy, GamutPolicy, PixelBuf, PixelFormat, Primaries,
-    convert_to_buf, formats,
+    PixelConvertExt, formats,
 };
 
 let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
@@ -600,11 +600,11 @@ let policy = ConvertPolicy::lossless()
     .with_depth(DepthPolicy::Round)
     .with_gamut(GamutPolicy::SoftCompress)
     .with_accelerators(Accelerators::ALL);
-let dst = convert_to_buf(&src.as_view(), &formats::RGB8_SRGB, &policy)?;
+let dst = src.convert_to(&formats::RGB8_SRGB, &policy)?;
 assert_eq!(dst.format(), &formats::RGB8_SRGB);`,
 
   p3_oklab: `use zenpixels_convert::{
-    ConvertPolicy, DepthPolicy, PixelBuf, PixelFormat, Primaries, convert_to_buf, formats,
+    ConvertPolicy, DepthPolicy, PixelBuf, PixelFormat, Primaries, PixelConvertExt, formats,
 };
 
 let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
@@ -612,13 +612,13 @@ let src = PixelBuf::from_typed(vec![0u8, 255, 128], 1, 1, p3.clone())?;
 
 // Oklab is CIE XYZ D65-anchored: P3 -> OKLAB_F32 -> P3 uses P3's RGB<->LMS matrix directly (bit-exact):
 let policy = ConvertPolicy::lossless().with_depth(DepthPolicy::Round);
-let lab = convert_to_buf(&src.as_view(), &formats::OKLAB_F32, &policy)?;
-let back = convert_to_buf(&lab.as_view(), &p3, &policy)?;
+let lab = src.convert_to(&formats::OKLAB_F32, &policy)?;
+let back = lab.convert_to(&p3, &policy)?;
 assert_eq!(back.row(0), &[0, 255, 128]);`,
 
   lin_pq: `use zenpixels_convert::{
     ConvertPolicy, DepthPolicy, DiffuseWhite, PixelBuf, PixelFormat, Primaries,
-    convert_to_buf, formats,
+    PixelConvertExt, formats,
 };
 
 let lin_2020 = PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::Bt2020);
@@ -628,7 +628,7 @@ let src = PixelBuf::new(4, 1, lin_2020)?;
 let policy = ConvertPolicy::lossless()
     .with_depth(DepthPolicy::Round)
     .with_sdr_white(DiffuseWhite::BT2408);
-let dst = convert_to_buf(&src.as_view(), &formats::RGB16_BT2100_PQ, &policy)?;
+let dst = src.convert_to(&formats::RGB16_BT2100_PQ, &policy)?;
 assert_eq!(dst.format(), &formats::RGB16_BT2100_PQ);`,
 
   pq_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.5.0", features = ["bt2446a"] }

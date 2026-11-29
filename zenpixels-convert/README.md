@@ -14,13 +14,13 @@ This is the **0.5.0 greenfield candidate**. Start with the
 | Need | API |
 |---|---|
 | Unified one-shot conversion (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::convert(&src, dst, &policy)`, `ImagePlan::convert_into(&src, &mut dst, &policy)`, or method syntax via `PixelConvertExt` (`src.convert_to(...)`, `src.convert_into(&mut dst, ...)`, `src.to_rgba8()`, `src.to_rgb8_if_opaque()`) — add `_with_peak` for explicit `PeakSource` |
-| Quick 8-bit sRGB output | `ImagePlan::to_rgb8_if_opaque(&src)`, `ImagePlan::to_gray8_if_opaque(&src)` (refuse unproven alpha discard), `ImagePlan::to_rgba8(&src)`, `ImagePlan::to_bgra8(&src)` (or `PixelConvertExt` methods / free shims `to_rgba8(&view)`) |
+| Quick 8-bit sRGB output | `ImagePlan::to_rgb8_if_opaque(&src)`, `ImagePlan::to_gray8_if_opaque(&src)` (refuse unproven alpha discard), `ImagePlan::to_rgba8(&src)`, `ImagePlan::to_bgra8(&src)` (also available through `PixelConvertExt`) |
 | Reusable whole-image plan (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::build(src, dst, &policy, peak)` → `.execute(&src)` / `.execute_into(&src, &mut dst)` |
 | Streaming row loop (zero per-row heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` → `.convert_row(src_row, dst_row, width_pixels)` (or `.convert_row_at(row_index, ...)` for ordered dithering) |
-| Planar YCbCr / GBR / RGB / monochrome reconstruction | `reconstruct_planar_to_buf(&planar, layout, &opts)` / `reconstruct_planar_into(&planar, &mut dst, &opts)` / `reconstruct_planar_f32(&planar, &opts)` |
+| Planar YCbCr / GBR / RGB / monochrome reconstruction | `planar.reconstruct_to_buf(layout, &opts)` / `planar.reconstruct_into(&mut dst, &opts)` / `planar.reconstruct_f32(&opts)` |
 | ISO 21496-1 / UltraHDR gain maps (`gainmap` module) | `gainmap::apply_gain_map_with`, `gainmap::apply_gain_map_oriented`, `gainmap::extract_gain_map_only`, `gainmap::GainMapApplier`, `gainmap::GainMapRowExtractor` |
-| Content compaction (alpha, chroma, U16→U8) | `analyze_compaction(&view)`, `compact_to_buf(&view)`, `compact_in_place(&mut buf, mode)?` |
-| Encoder negotiation + CICP/ICC signaling | `adapt_for_encode_parametric(view, origin, &[ParametricFormat], &policy, peak, signaling)` or reusable `OutputPlan::build(...)` |
+| Content compaction (alpha, chroma, U16→U8) | `CompactionReport::measure(&view)`, `compact_to_buf(&view)`, `compact_in_place(&mut buf, mode)?` |
+| Encoder negotiation + CICP/ICC signaling | `OutputPlan::adapt_for_encode_parametric(view, origin, &[ParametricFormat], &policy, peak, signaling)` or reusable `OutputPlan::build(...)` |
 
 ## Quick start
 
@@ -70,7 +70,7 @@ for y in 0..src.height() {
 
 By default, every native pair runs on a compact scalar core with 0-bit parity
 against x86-64/AArch64 SIMD kernels so libraries and Wasm builds stay small.
-Enable SIMD globally (`accelerators::enable_web_sdr()`, `accelerators::enable_web_hdr()`, or `accelerators::enable_all()`) or
+Enable SIMD globally (`Accelerators::WEB_SDR.install_global()`, `Accelerators::WEB_HDR.install_global()`, or `Accelerators::ALL.install_global()`) or
 per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
 
 ## Key capabilities (see [docs/guide.md](../docs/guide.md) for recipes)
@@ -91,7 +91,7 @@ per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
   `Bt2446A::with_peaks(hdr_peak, sdr_peak)`) with streaming `PeakSource::Measured`,
   plus pure-Rust `MoxCms` and `Lcms` CMS backends (`with_icc_substitution(false)`
   forces CMS execution).
-- **Content compaction (`compact`):** `analyze_compaction(&view)` returns
+- **Content compaction (`compact`):** `CompactionReport::measure(&view)` returns
   `CompactionReport { requires_alpha, requires_chroma, requires_u16_precision }`,
   with `compact_to_buf(&view)` and fallible zero-reallocation
   `compact_in_place(&mut buf, AlphaCompaction::RetagOpaque | DropUnusedLanes)?`.

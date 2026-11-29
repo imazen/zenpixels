@@ -22,13 +22,13 @@ helpers.
 
 | What you are building | Recommended setup | Why |
 |---|---|---|
-| **App, CLI, server, or benchmark** | Call `accelerators::enable_all()` once in `main()` | Unlocks every compiled SIMD family (including gain-map SIMD) across the process and inside codecs |
-| **Image pipeline without gain maps** | `accelerators::enable_row_pipeline()` or `Accelerators::ROW_PIPELINE` | Full `RowPlan` / `ImagePlan` SIMD while dead-stripping gain-map SIMD (`+0 B`) |
-| **Web SDR image service** | `accelerators::enable_web_sdr()` or `Accelerators::WEB_SDR` | Accelerates byte layout, strip SIMD, sRGB, 3×3 gamut, and fused U8 sRGB-matrix; BT.709, Gamma 2.2, F16, PQ, HLG, Oklab, and GainMap SIMD dead-strip |
-| **Modern Web HDR (AVIF / JXL / UltraHDR)** | `accelerators::enable_web_hdr()` or `Accelerators::WEB_HDR` | `WEB_SDR` + `HDR` (F16, PQ, HLG) + `GAINMAP` (when compiled); dead-strips BT.709, Gamma 2.2, and Oklab |
+| **App, CLI, server, or benchmark** | Call `Accelerators::ALL.install_global()` once in `main()` | Unlocks every compiled SIMD family (including gain-map SIMD) across the process and inside codecs |
+| **Image pipeline without gain maps** | `Accelerators::ROW_PIPELINE.install_global()` | Full `RowPlan` / `ImagePlan` SIMD while dead-stripping gain-map SIMD (`+0 B`) |
+| **Web SDR image service** | `Accelerators::WEB_SDR.install_global()` | Accelerates byte layout, strip SIMD, sRGB, 3×3 gamut, and fused U8 sRGB-matrix; BT.709, Gamma 2.2, F16, PQ, HLG, Oklab, and GainMap SIMD dead-strip |
+| **Modern Web HDR (AVIF / JXL / UltraHDR)** | `Accelerators::WEB_HDR.install_global()` | `WEB_SDR` + `HDR` (F16, PQ, HLG) + `GAINMAP` (when compiled); dead-strips BT.709, Gamma 2.2, and Oklab |
 | **Tiny Wasm or embedded module** | Leave default `SCALAR`, or pass a custom `const Accelerators` + `default-features = false` | Links `0 B` of unused SIMD kernels while keeping full format coverage |
 | **Reusable codec or library crate** | Never call `enable_*()` and never enable Cargo feature `fast` | Stays tiny for downstream callers; automatically speeds up when the host binary opts in |
-| **Bit-exact parity test suite** | `.with_accelerators(Accelerators::SCALAR)` vs `Accelerators::ALL` | Forces scalar execution hermetically even if `enable_all()` ran earlier |
+| **Bit-exact parity test suite** | `.with_accelerators(Accelerators::SCALAR)` vs `Accelerators::ALL` | Forces scalar execution hermetically even if `Accelerators::ALL.install_global()` ran earlier |
 
 ## How the 4 opt-in levels work
 
@@ -38,14 +38,14 @@ Do nothing special in library crates, codecs, or size-sensitive tools:
 
 ```rust
 use zenpixels_convert::{
-    AlphaPolicy, ConvertPolicy, PixelBuf, PixelFormat, convert_into,
+    AlphaPolicy, ConvertPolicy, PixelBuf, PixelConvertExt, PixelFormat,
 };
 
 let src = PixelBuf::from_typed(vec![64u8, 128, 192, 255], 1, 1, PixelFormat::RGBA8_SRGB)?;
 let mut dst = PixelBuf::new(1, 1, PixelFormat::RGBF32_LINEAR)?;
 
 let policy = ConvertPolicy::lossless().with_alpha(AlphaPolicy::DiscardUnchecked);
-convert_into(&src, &mut dst, &policy)?;
+src.convert_into(&mut dst, &policy)?;
 assert_eq!(dst.row(0).len(), 12);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -54,25 +54,25 @@ Every native format pair succeeds with zero heap scratch and matches the SIMD
 kernels bit-for-bit (`0-bit` parity). Unused SIMD kernels are never referenced,
 so LTO dead-strips them to `0 B`.
 
-### Level 2: One-line startup opt-in (`accelerators::enable_*`)
+### Level 2: One-line startup opt-in
 
 In an application's `main()` (or benchmark setup), install SIMD accelerators
 into the lock-free process registry once. Every subsequent `RowPlan::build`,
 `ImagePlan::build`, `OutputPlan::build`, `PlanarCapturePlan::build`, and
-`convert_to_buf` call — including calls deep inside codecs — immediately uses
+`convert_to` call — including calls deep inside codecs — immediately uses
 them:
 
 ```rust
-use zenpixels_convert::{Accelerators, accelerators};
+use zenpixels_convert::Accelerators;
 
 // Turn on every compiled SIMD kernel (row pipeline + gain-map SIMD):
-let _ = accelerators::enable_all();
+let _ = Accelerators::ALL.install_global();
 
-// Or install a targeted preset (install() is a one-shot OnceBox; call once at startup):
-let _ = accelerators::enable_row_pipeline(); // Full row/image SIMD, dead-strips gainmap SIMD
-let _ = accelerators::enable_web_hdr();      // Modern AVIF/JXL/UltraHDR: WEB_SDR + HDR + GAINMAP
-let _ = accelerators::enable_web_sdr();      // Byte layout + strip SIMD + sRGB + 3x3 gamut + srgb8 matrix
-let _ = accelerators::install(Accelerators::LAYOUT); // Any const Accelerators value
+// Or install a targeted preset (the first installation wins):
+let _ = Accelerators::ROW_PIPELINE.install_global(); // Full row/image SIMD, dead-strips gainmap SIMD
+let _ = Accelerators::WEB_HDR.install_global();      // Modern AVIF/JXL/UltraHDR: WEB_SDR + HDR + GAINMAP
+let _ = Accelerators::WEB_SDR.install_global();      // Byte layout + strip SIMD + sRGB + 3x3 gamut + srgb8 matrix
+let _ = Accelerators::LAYOUT.install_global(); // Any const Accelerators value
 ```
 
 All `enable_*` / `install` helpers are thread-safe (`no_std + alloc` via
@@ -88,7 +88,7 @@ the `const` presets and builders and pass it by value to
 
 ```rust
 use zenpixels_convert::{
-    Accelerators, ConvertPolicy, PixelBuf, PixelFormat, convert_to_buf, formats,
+    Accelerators, ConvertPolicy, PixelBuf, PixelFormat, PixelConvertExt, formats,
 };
 
 // Built-in const presets:
@@ -117,8 +117,8 @@ let src = PixelBuf::from_typed(vec![64u8, 128, 192], 1, 1, PixelFormat::RGB8_SRG
 let simd_policy = ConvertPolicy::lossless().with_accelerators(THUMBNAIL_SIMD);
 let scalar_policy = ConvertPolicy::lossless().with_accelerators(Accelerators::SCALAR);
 
-let dst_simd = convert_to_buf(&src.as_view(), &formats::RGBF32_LINEAR, &simd_policy)?;
-let dst_scalar = convert_to_buf(&src.as_view(), &formats::RGBF32_LINEAR, &scalar_policy)?;
+let dst_simd = src.convert_to(&formats::RGBF32_LINEAR, &simd_policy)?;
+let dst_scalar = src.convert_to(&formats::RGBF32_LINEAR, &scalar_policy)?;
 
 // 0-bit identical output across SIMD and scalar:
 assert_eq!(dst_simd.row(0), dst_scalar.row(0));
@@ -146,7 +146,7 @@ crate graph, LLVM never emits or links the SIMD dispatch functions behind it.
 
 **Hermetic override:** passing `.with_accelerators(...)` completely bypasses the
 global registry — so `Accelerators::SCALAR` always runs scalar even if another
-library or test called `accelerators::enable_all()` or enabled `fast`.
+library or test called `Accelerators::ALL.install_global()` or enabled `fast`.
 
 ### Level 4: Default-off `fast` Cargo feature (top-level binaries only)
 

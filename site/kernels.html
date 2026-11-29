@@ -150,7 +150,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
 
   <section class="sec" aria-labelledby="h-matrix">
     <div class="sec-head"><span class="num">02</span><h2 id="h-matrix">Exact <code>const Accelerators</code> preset composition</h2></div>
-    <p class="sub">Every SIMD slot is an <code>Option&lt;fn(...)&gt;</code> inside <code>Accelerators</code>. Without <code>feature = "fast"</code>, <code>Accelerators::default()</code> is <code>SCALAR</code> (0 B linked SIMD); with <code>feature = "fast"</code>, default is <code>ROW_PIPELINE</code>. Modern AVIF/JXL/UltraHDR web services can call <code>accelerators::enable_web_hdr()</code> (or use <code>Accelerators::WEB_HDR</code>) to link SDR + F16 + PQ/HLG + GainMap SIMD while dead-stripping BT.709, Gamma 2.2, and Oklab.</p>
+    <p class="sub">Every SIMD slot is an <code>Option&lt;fn(...)&gt;</code> inside <code>Accelerators</code>. Without <code>feature = "fast"</code>, <code>Accelerators::default()</code> is <code>SCALAR</code> (0 B linked SIMD); with <code>feature = "fast"</code>, default is <code>ROW_PIPELINE</code>. Modern AVIF/JXL/UltraHDR web services can call <code>Accelerators::WEB_HDR.install_global()</code> (or use <code>Accelerators::WEB_HDR</code>) to link SDR + F16 + PQ/HLG + GainMap SIMD while dead-stripping BT.709, Gamma 2.2, and Oklab.</p>
     <div class="tbl-scroll">
       <table class="matrix">
         <thead>
@@ -169,13 +169,13 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
         <tbody>
           <tr><td><code>SCALAR</code> (default w/o <code>fast</code>)</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td></tr>
           <tr><td><code>LAYOUT</code></td><td class="c yes">✓</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td></tr>
-          <tr><td><code>WEB_SDR</code> / <code>enable_web_sdr()</code></td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td></tr>
-          <tr><td><code>WEB_HDR</code> / <code>enable_web_hdr()</code></td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c">pow only*</td><td class="c yes">✓*</td><td class="c no">—</td><td class="c yes">✓*</td></tr>
+          <tr><td><code>WEB_SDR</code></td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td></tr>
+          <tr><td><code>WEB_HDR</code></td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c">pow only*</td><td class="c yes">✓*</td><td class="c no">—</td><td class="c yes">✓*</td></tr>
           <tr><td><code>HDR</code></td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c yes">✓*</td><td class="c no">—</td><td class="c no">—</td></tr>
           <tr><td><code>OKLAB</code> (<code>feature = "oklab"</code>)</td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td></tr>
           <tr><td><code>GAINMAP</code> (<code>feature = "gainmap"</code>)</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c">pow only</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td></tr>
           <tr><td><code>ROW_PIPELINE</code> (default w/ <code>fast</code>)</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓*</td><td class="c no">—</td></tr>
-          <tr><td><code>ALL</code> / <code>enable_all()</code></td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓*</td><td class="c yes">✓*</td></tr>
+          <tr><td><code>ALL</code></td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓*</td><td class="c yes">✓*</td></tr>
         </tbody>
       </table>
     </div>

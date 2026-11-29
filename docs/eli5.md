@@ -46,8 +46,8 @@ Converting pixels separates **policy** (what lossy changes are allowed) from **p
    - `ConvertPolicy::default()` equals **`ConvertPolicy::lossless()`** — it refuses silent depth reduction, alpha loss, gamut clipping, and Narrow↔Full range rescaling.
    - Opt into lossy rules explicitly with `ConvertPolicy::permissive()`, `ConvertPolicy::working_linear()`, or `ConvertPolicy::display_sdr(white, peak)` (or chain `.with_depth(...)`, `.with_alpha(...)`, `.with_gamut(...)`, `.with_range(...)`, `.with_color_services(&services)`).
 2. **Pick the entry point that matches your loop:**
-   - **One-liner 8-bit sRGB:** `to_rgb8_if_opaque(&view)`, `to_gray8_if_opaque(&view)`, `to_rgba8(&view)`, `to_bgra8(&view)`.
-   - **One-shot arbitrary format:** `convert_to_buf(&view, &formats::RGBF32_LINEAR, &policy)` or `convert_into(&src, &mut dst, &policy)`.
+   - **One-liner 8-bit sRGB:** `view.to_rgb8_if_opaque()`, `view.to_gray8_if_opaque()`, `view.to_rgba8()`, `view.to_bgra8()`.
+   - **One-shot arbitrary format:** `view.convert_to(&formats::RGBF32_LINEAR, &policy)` or `src.convert_into(&mut dst, &policy)`.
    - **Reusable whole-image plan:** `ImagePlan::build(src_fmt, dst_fmt, &policy, PeakSource::Measured)` works on `PixelView`, `PixelBuf`, and `BandedBuf` via `PixelSource` / `PixelSink`.
    - **Streaming row loop (zero per-row heap allocation):** `RowPlan::build(src_fmt, dst_fmt, &policy, resolved_peak)` executes via `convert_row` / `convert_row_at` over a 1 KiB stack-allocated SoA `StripBuf`.
    - **Encoder adaptation + CICP/ICC signaling:** `adapt_for_encode_parametric` / `OutputPlan::build` returns `EncodeReady<'a>` (`PixelCow::Borrowed` on identity with zero copy!) whose `cicp` and `icc` match the converted pixels atomically.
@@ -61,8 +61,8 @@ Instead, `zenpixels-convert` 0.5 separates **correctness** from **SIMD codegen**
 
 - **Zero config (default):** Every valid native pair runs on a compact, zero-heap-scratch **64-pixel L1 strip engine** (`Accelerators::SCALAR`) that produces **0-bit identical output** to the x86-64/AArch64/WASM128 SIMD kernels. Libraries never fail for missing SIMD knobs, and unused SIMD kernels dead-strip to `0 B`.
 - **Opt in at your exact boundary:**
-  - `accelerators::enable_all()` once in `main()` installs every compiled SIMD accelerator (including gain-map SIMD) across the process, including inside codec crates.
-  - Selective startup: `accelerators::enable_row_pipeline()` (everything except gain-map SIMD), `accelerators::enable_web_sdr()`, or `accelerators::install(MY_CONST_ACCEL)`.
+  - `Accelerators::ALL.install_global()` once in `main()` installs every compiled SIMD accelerator (including gain-map SIMD) across the process, including inside codec crates.
+  - Selective startup: `Accelerators::ROW_PIPELINE.install_global()` (everything except gain-map SIMD), `Accelerators::WEB_SDR.install_global()`, or `MY_CONST_ACCEL.install_global()`.
   - Compile-time `const Accelerators` presets and builders (`SCALAR`, `LAYOUT`, `WEB_SDR`, `HDR`, `GAINMAP`, `OKLAB`, `ROW_PIPELINE`, `ALL`, `.with_*()`, `.merge_prefer_self(...)`) passed to `ConvertPolicy::with_accelerators(...)` with zero global state.
   - Top-level binary Cargo feature `fast` (never enable in library crates — it unifies globally across Cargo's dependency graph, though per-policy `.with_accelerators(Accelerators::SCALAR)` still overrides it hermetically).
 
@@ -70,7 +70,7 @@ Instead, `zenpixels-convert` 0.5 separates **correctness** from **SIMD codegen**
 use zenpixels_convert::{Accelerators, ConvertPolicy, accelerators};
 
 // Full SIMD for apps/CLIs/servers (returns true on first install, false if already installed):
-let _ = accelerators::enable_all();
+let _ = Accelerators::ALL.install_global();
 
 // Compile-time scoped subset (dead-strips unused SIMD families):
 const LAYOUT_AND_SRGB: Accelerators = Accelerators::SCALAR
@@ -98,7 +98,7 @@ Untrusted `f32` buffers can contain `NaN`, `±inf`, subnormals, negatives, or va
 
 ```rust
 use zenpixels_convert::{
-    ConvertPolicy, DepthPolicy, FloatFacts, PixelBuf, PixelFormat, SampleFacts, convert_to_buf,
+    ConvertPolicy, DepthPolicy, FloatFacts, PixelBuf, PixelFormat, SampleFacts, PixelConvertExt,
     formats, scan_facts,
 };
 
@@ -111,7 +111,7 @@ buf.assume_facts(facts);
 let policy = ConvertPolicy::lossless()
     .with_depth(DepthPolicy::Round)
     .with_source_facts(facts);
-let srgb = convert_to_buf(&buf.as_view(), &formats::RGB8_SRGB, &policy)?;
+let srgb = buf.convert_to(&formats::RGB8_SRGB, &policy)?;
 assert_eq!(srgb.row(0), &[0; 12]);
 
 // Any mutable borrow automatically clears cached facts so stale proofs never lie:
@@ -127,15 +127,15 @@ assert_eq!(buf.facts(), SampleFacts::NONE);
 
   ```rust
   use zenpixels_convert::{
-      ConvertPolicy, DepthPolicy, PixelBuf, PixelFormat, Primaries, convert_to_buf, formats,
+      ConvertPolicy, DepthPolicy, PixelBuf, PixelFormat, Primaries, PixelConvertExt, formats,
   };
 
   let p3_srgb = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
   let src = PixelBuf::from_typed(vec![0u8, 255, 128], 1, 1, p3_srgb.clone())?;
   let policy = ConvertPolicy::lossless().with_depth(DepthPolicy::Round);
 
-  let oklab = convert_to_buf(&src.as_view(), &formats::OKLAB_F32, &policy)?;
-  let back = convert_to_buf(&oklab.as_view(), &p3_srgb, &policy)?;
+  let oklab = src.convert_to(&formats::OKLAB_F32, &policy)?;
+  let back = oklab.convert_to(&p3_srgb, &policy)?;
   assert_eq!(back.row(0), &[0, 255, 128]);
   # Ok::<(), Box<dyn std::error::Error>>(())
   ```

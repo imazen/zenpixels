@@ -459,7 +459,7 @@ assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
     types: ['PixelBuf', 'ParametricFormat', 'ColorOrigin', 'OutputSignaling', 'EncodeReady'],
     code: `use zenpixels_convert::{
     Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling, ParametricFormat,
-    PeakSource, PixelBuf, PixelFormat, Primaries, adapt_for_encode_parametric,
+    PeakSource, PixelBuf, PixelFormat, Primaries, OutputPlan,
     bake_orientation_owned, scan_facts,
 };
 
@@ -487,7 +487,7 @@ const JPEG_ENCODER_SUPPORTED: &[ParametricFormat] = &[
 // 5. Negotiate lowest-loss format, convert (or borrow zero-copy on identity), and
 //    resolve matching CICP + ICC container tags atomically:
 let policy = ConvertPolicy::permissive();
-let (chosen, ready) = adapt_for_encode_parametric(
+let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     oriented.as_view(),
     oriented.origin(),
     JPEG_ENCODER_SUPPORTED,
@@ -602,7 +602,7 @@ assert_eq!(dst.format(), &formats::RGB8_SRGB);`,
     code: `use zenpixels_convert::{
     CaptureScratch, ChromaSiting, Cicp, ConvertPolicy, PixelBuf, PixelFormat,
     PlanarCapturePlan, PlanarCaptureSpec, PlanarReconstructionOptions, PlaneFormat,
-    PlaneRole, SampleLayout, SampleType, reconstruct_planar_to_buf,
+    PlaneRole, SampleLayout, SampleType, PlanarConvertExt,
 };
 
 // 1. Source packed sRGB 4x4 image
@@ -623,8 +623,7 @@ let planar = plan.capture_to_buf(src.as_view(), &mut scratch)?;
 assert_eq!(planar.planes().len(), 3);
 
 // 4. Inverse reconstruction back to packed RGB8 honoring chroma siting
-let reconstructed = reconstruct_planar_to_buf(
-    &planar.as_view(),
+let reconstructed = planar.as_view().reconstruct_to_buf(
     SampleLayout::RGB8,
     &PlanarReconstructionOptions::bilinear(),
 )?;
@@ -638,7 +637,7 @@ assert_eq!((reconstructed.width(), reconstructed.height()), (4, 4));`,
     summary: 'Borrow sub-rectangles with parent stride in O(1), read CPU-native &[u16] rows with zero byte-swaps or allocation, and shrink RGBA16 down to RGB8 automatically when content fits losslessly.',
     types: ['PixelBuf', 'PixelView', 'PixelRect', 'SampleFacts', 'CompactionReport'],
     code: `use zenpixels_convert::{
-    PixelBuf, PixelFormat, PixelRect, analyze_compaction, compact_to_buf,
+    PixelBuf, PixelFormat, PixelRect, CompactionReport, compact_to_buf,
 };
 
 // 16-bit RGBA where every pixel is opaque and exact U8-equivalent (v * 257):
@@ -657,7 +656,7 @@ assert_eq!(&row0_u16[0..4], &px);
 assert_eq!(row0_px[0], rgb::Rgba::new(px[0], px[1], px[2], px[3]));
 
 // 3. Lossless content compaction (detects opaque alpha + U8-exact 16-bit samples):
-let report = analyze_compaction(&buf.as_view());
+let report = CompactionReport::measure(&buf.as_view());
 assert_eq!(report.requires_alpha, Some(false));
 assert_eq!(report.requires_u16_precision, Some(false));
 let compact = compact_to_buf(&buf.as_view())?.expect("shrinks RGBA16 -> RGB8");
@@ -670,11 +669,11 @@ assert_eq!(compact.format(), &PixelFormat::RGB8_SRGB);`,
     feature: 'default',
     summary: 'Library crates stay lean by default (0 B linked SIMD unless feature = "fast" is set). Applications opt in once at startup — or pass a hermetic const Accelerators bundle per ConvertPolicy.',
     types: ['Accelerators', 'ConvertPolicy', 'RowPlan'],
-    code: `use zenpixels_convert::{Accelerators, ConvertPolicy, RowPlan, accelerators, formats};
+    code: `use zenpixels_convert::{Accelerators, ConvertPolicy, RowPlan, formats};
 
 // Option 1: Process-wide registration at startup (lock-free, first call wins)
 // enable_web_hdr() covers AVIF/JXL/UltraHDR (WEB_SDR + F16 + PQ/HLG + GainMap)
-let _installed = accelerators::enable_web_hdr();
+let _installed = Accelerators::WEB_HDR.install_global();
 
 // Option 2: Hermetic const bundle per ConvertPolicy
 // (dead-strips BT.709, Gamma 2.2, and Oklab when using WEB_HDR)

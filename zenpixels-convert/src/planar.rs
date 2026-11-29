@@ -612,89 +612,146 @@ fn attach_planar_metadata(mut out: PixelBuf, src: &PlanarView<'_>) -> PixelBuf {
     out
 }
 
-/// Reconstruct a full-range `RGBF32` / `RGBAF32` [`PixelBuf`] directly from a tagged
-/// [`PlanarView`] (`color()`, `effective_range()`, `matrix_coefficients()`,
-/// `effective_alpha()`, `hdr()`, `origin()`, and `orientation()`).
-///
-/// Handles 3-plane YCbCr (`Y`, `Cb`, `Cr`), 2-plane semi-planar YCbCr (`Y`, `CbCr` / `CrCb`,
-/// e.g. NV12 / P010), 3-plane RGB (`R`, `G`, `B`), and 1-plane monochrome (`Y`), each with
-/// optional `Alpha` plane, using caller-chosen [`PlanarReconstructionOptions`] (e.g.
-/// [`PlanarReconstructionOptions::bilinear()`] or [`PlanarReconstructionOptions::nearest()`]).
-///
-/// Refuses views missing required range, color space (`Rgb` / `Gray`), or (for YCbCr chroma
-/// views) recognized ITU-T H.273 [`MatrixCoefficients`](zenpixels::MatrixCoefficients) with
-/// [`ConvertError::UnsupportedRoute`].
+mod sealed {
+    pub trait Sealed {}
+
+    impl Sealed for zenpixels::PlanarView<'_> {}
+}
+
+/// Reconstruct interleaved pixels from a tagged [`PlanarView`].
+pub trait PlanarConvertExt: sealed::Sealed {
+    /// Reconstruct a full-range `RGBF32` / `RGBAF32` [`PixelBuf`] directly from a tagged
+    /// [`PlanarView`] (`color()`, `effective_range()`, `matrix_coefficients()`,
+    /// `effective_alpha()`, `hdr()`, `origin()`, and `orientation()`).
+    ///
+    /// Handles 3-plane YCbCr (`Y`, `Cb`, `Cr`), 2-plane semi-planar YCbCr (`Y`, `CbCr` / `CrCb`,
+    /// e.g. NV12 / P010), 3-plane RGB (`R`, `G`, `B`), and 1-plane monochrome (`Y`), each with
+    /// optional `Alpha` plane, using caller-chosen [`PlanarReconstructionOptions`] (e.g.
+    /// [`PlanarReconstructionOptions::bilinear()`] or [`PlanarReconstructionOptions::nearest()`]).
+    ///
+    /// Refuses views missing required range, color space (`Rgb` / `Gray`), or (for YCbCr chroma
+    /// views) recognized ITU-T H.273 [`MatrixCoefficients`](zenpixels::MatrixCoefficients) with
+    /// [`ConvertError::UnsupportedRoute`].
+    fn reconstruct_f32(
+        &self,
+        options: &PlanarReconstructionOptions,
+    ) -> Result<PixelBuf, At<ConvertError>>;
+
+    /// Reconstruct an interleaved [`PixelBuf`] with caller-chosen [`SampleLayout`] (`RGB8`, `RGBA8`,
+    /// `BGR8`, `BGRA8`, `RGBX8`, `BGRX8`, `RGB16`, `RGBA16`, `RGBF32`, `RGBAF32`, `GRAY8`, `GRAYA8`,
+    /// `GRAY16`, `GRAYA16`, `GRAYF32`, `GRAYAF32`) directly from a tagged [`PlanarView`] using
+    /// explicit [`PlanarReconstructionOptions`] (e.g. siting-exact [`ChromaUpsample::Bilinear`]).
+    ///
+    /// Reads source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`,
+    /// `effective_alpha()`) from `self`, derives the output [`ColorSpace`], and propagates
+    /// `self.hdr()`, `self.origin()`, and `self.orientation()` onto the returned [`PixelBuf`].
+    #[doc(alias = "ycbcr_to_rgb")]
+    #[doc(alias = "yuv_to_rgb")]
+    #[doc(alias = "interleave")]
+    fn reconstruct_to_buf(
+        &self,
+        dst_layout: SampleLayout,
+        options: &PlanarReconstructionOptions,
+    ) -> Result<PixelBuf, At<ConvertError>>;
+
+    /// Reconstruct a tagged [`PlanarView`] (YCbCr, GBR, planar RGB/RGBA, or monochrome) directly
+    /// into a caller-provided strided `U8`, `U16`, or `F32` [`PixelViewMut`] (`RGB`, `RGBA`, `BGR`,
+    /// `BGRA`, `RGBX`, `BGRX`, `Gray`, `GrayAlpha`) with **zero heap allocation**.
+    ///
+    /// Uses the exact same source interpretation metadata as [`Self::reconstruct_to_buf`]
+    /// (`color()`, `effective_range()`, `matrix_coefficients()`, `effective_alpha()`), and
+    /// validates that `dst.format().color` matches the derived full-range destination color space
+    /// (refusing mismatched primaries, transfer, white point, narrow range, or conflicting alpha
+    /// semantics rather than silently converting). Sets `dst.set_orientation(src.orientation())`;
+    /// `hdr()` and `origin()` remain caller-managed on the destination storage.
+    #[doc(alias = "ycbcr_to_rgb_into")]
+    #[doc(alias = "yuv_to_rgb")]
+    #[doc(alias = "interleave")]
+    fn reconstruct_into(
+        &self,
+        dst: &mut PixelViewMut<'_>,
+        options: &PlanarReconstructionOptions,
+    ) -> Result<(), At<ConvertError>>;
+}
+
+impl PlanarConvertExt for PlanarView<'_> {
+    fn reconstruct_f32(
+        &self,
+        options: &PlanarReconstructionOptions,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        let parsed = parse_planar(self)?;
+        let layout = if parsed.alpha_plane().is_some() {
+            SampleLayout::RGBAF32
+        } else {
+            SampleLayout::RGBF32
+        };
+        self.reconstruct_to_buf(layout, options)
+    }
+
+    fn reconstruct_to_buf(
+        &self,
+        dst_layout: SampleLayout,
+        options: &PlanarReconstructionOptions,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        let parsed = parse_planar(self)?;
+        let resolved = resolve_planar_source(self, &parsed, dst_layout)?;
+        let destination_format = PixelFormat::new(dst_layout, resolved.dst_color.clone());
+        let mut out = PixelBuf::new(self.width(), self.height(), destination_format)
+            .map_err(|e| err_at((*e.error()).into()))?;
+        reconstruct_parsed_into(self, &parsed, &resolved, options, &mut out.as_view_mut())?;
+        Ok(attach_planar_metadata(out, self))
+    }
+
+    fn reconstruct_into(
+        &self,
+        dst: &mut PixelViewMut<'_>,
+        options: &PlanarReconstructionOptions,
+    ) -> Result<(), At<ConvertError>> {
+        let parsed = parse_planar(self)?;
+        let w = self.width();
+        let h = self.height();
+        let dst_layout = dst.format().layout;
+        if dst.width() != w || dst.height() != h {
+            return Err(err_at(ConvertError::DimensionMismatch));
+        }
+        let resolved = resolve_planar_source(self, &parsed, dst_layout)?;
+        validate_dst_color_compatible(
+            &resolved.dst_color,
+            &dst.format().color,
+            resolved.has_alpha,
+            dst_layout,
+        )?;
+        reconstruct_parsed_into(self, &parsed, &resolved, options, dst)
+    }
+}
+
+/// Reconstruct an RGB or RGBA float buffer. See [`PlanarConvertExt::reconstruct_f32`].
+#[inline]
 pub fn reconstruct_planar_f32(
     src: &PlanarView<'_>,
     options: &PlanarReconstructionOptions,
 ) -> Result<PixelBuf, At<ConvertError>> {
-    let parsed = parse_planar(src)?;
-    let layout = if parsed.alpha_plane().is_some() {
-        SampleLayout::RGBAF32
-    } else {
-        SampleLayout::RGBF32
-    };
-    reconstruct_planar_to_buf(src, layout, options)
+    src.reconstruct_f32(options)
 }
 
-/// Reconstruct an interleaved [`PixelBuf`] with caller-chosen [`SampleLayout`] (`RGB8`, `RGBA8`,
-/// `BGR8`, `BGRA8`, `RGBX8`, `BGRX8`, `RGB16`, `RGBA16`, `RGBF32`, `RGBAF32`, `GRAY8`, `GRAYA8`,
-/// `GRAY16`, `GRAYA16`, `GRAYF32`, `GRAYAF32`) directly from a tagged [`PlanarView`] using
-/// explicit [`PlanarReconstructionOptions`] (e.g. siting-exact [`ChromaUpsample::Bilinear`]).
-///
-/// Reads source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`,
-/// `effective_alpha()`) from `src`, derives the output [`ColorSpace`], and propagates
-/// `src.hdr()`, `src.origin()`, and `src.orientation()` onto the returned [`PixelBuf`].
-#[doc(alias = "ycbcr_to_rgb")]
-#[doc(alias = "yuv_to_rgb")]
-#[doc(alias = "interleave")]
+/// Reconstruct into a new interleaved buffer. See [`PlanarConvertExt::reconstruct_to_buf`].
+#[inline]
 pub fn reconstruct_planar_to_buf(
     src: &PlanarView<'_>,
     dst_layout: SampleLayout,
     options: &PlanarReconstructionOptions,
 ) -> Result<PixelBuf, At<ConvertError>> {
-    let parsed = parse_planar(src)?;
-    let resolved = resolve_planar_source(src, &parsed, dst_layout)?;
-    let destination_format = PixelFormat::new(dst_layout, resolved.dst_color.clone());
-    let mut out = PixelBuf::new(src.width(), src.height(), destination_format)
-        .map_err(|e| err_at((*e.error()).into()))?;
-    reconstruct_parsed_into(src, &parsed, &resolved, options, &mut out.as_view_mut())?;
-    Ok(attach_planar_metadata(out, src))
+    src.reconstruct_to_buf(dst_layout, options)
 }
 
-/// Reconstruct a tagged [`PlanarView`] (YCbCr, GBR, planar RGB/RGBA, or monochrome) directly
-/// into a caller-provided strided `U8`, `U16`, or `F32` [`PixelViewMut`] (`RGB`, `RGBA`, `BGR`,
-/// `BGRA`, `RGBX`, `BGRX`, `Gray`, `GrayAlpha`) with **zero heap allocation**.
-///
-/// Uses the exact same source interpretation metadata as [`reconstruct_planar_to_buf`]
-/// (`color()`, `effective_range()`, `matrix_coefficients()`, `effective_alpha()`), and
-/// validates that `dst.format().color` matches the derived full-range destination color space
-/// (refusing mismatched primaries, transfer, white point, narrow range, or conflicting alpha
-/// semantics rather than silently converting). Sets `dst.set_orientation(src.orientation())`;
-/// `hdr()` and `origin()` remain caller-managed on the destination storage.
-#[doc(alias = "ycbcr_to_rgb_into")]
-#[doc(alias = "yuv_to_rgb")]
-#[doc(alias = "interleave")]
+/// Reconstruct into an existing view. See [`PlanarConvertExt::reconstruct_into`].
+#[inline]
 pub fn reconstruct_planar_into(
     src: &PlanarView<'_>,
     dst: &mut PixelViewMut<'_>,
     options: &PlanarReconstructionOptions,
 ) -> Result<(), At<ConvertError>> {
-    let parsed = parse_planar(src)?;
-    let w = src.width();
-    let h = src.height();
-    let dst_layout = dst.format().layout;
-    if dst.width() != w || dst.height() != h {
-        return Err(err_at(ConvertError::DimensionMismatch));
-    }
-    let resolved = resolve_planar_source(src, &parsed, dst_layout)?;
-    validate_dst_color_compatible(
-        &resolved.dst_color,
-        &dst.format().color,
-        resolved.has_alpha,
-        dst_layout,
-    )?;
-    reconstruct_parsed_into(src, &parsed, &resolved, options, dst)
+    src.reconstruct_into(dst, options)
 }
 
 fn reconstruct_parsed_into(

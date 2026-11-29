@@ -10,18 +10,17 @@ use zenpixels_convert::gainmap::{
     extract_gain_map_only,
 };
 use zenpixels_convert::{
-    AlphaMode, BandMut, BandSizing, BandedBuf, Bgrx, BitPacking, BitPackingAccess, BitPackingRead,
-    BitPackingTransform, CaptureScratch, ChannelOrder, ChromaDownsample, ChromaSiting,
-    ChromaUpsample, Cicp, CicpTag, ColorOrigin, ColorSpace, ContentLightLevel, ConvertPolicy,
-    CustomPrimaries, DualLayerHdrBuf, DualLayerHdrView, FormatCow, GainMapMetadata, HdrMetadata,
-    ImagePlan, MatrixCoefficients, Orientation, OutputPlan, OutputSignaling, ParametricFormat,
-    PeakSource, PerceptualSpace, PixelBuf, PixelConvertExt, PixelCow, PixelFormat, PixelRect,
-    PixelSink, PixelSource, PixelView, PixelViewMut, PlanarBuf, PlanarCapturePlan,
-    PlanarCaptureSpec, PlanarReconstructionOptions, PlanarView, PlanarViewMut, PlaneBuf,
-    PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, Primaries, RenderingIntent, RowAlign, RowPlan,
-    SampleEncoding, SampleFacts, SampleLayout, SampleStride, SampleType, SignalRange, Transfer,
-    accelerators, adapt_for_encode, convert_into, convert_to_buf, formats, reconstruct_planar_into,
-    reconstruct_planar_to_buf,
+    Accelerators, AlphaMode, BandMut, BandSizing, BandedBuf, Bgrx, BitPacking, BitPackingAccess,
+    BitPackingRead, BitPackingTransform, CaptureScratch, ChannelOrder, ChromaDownsample,
+    ChromaSiting, ChromaUpsample, Cicp, CicpTag, ColorOrigin, ColorSpace, ContentLightLevel,
+    ConvertPolicy, CustomPrimaries, DualLayerHdrBuf, DualLayerHdrView, FormatCow, GainMapMetadata,
+    HdrMetadata, ImagePlan, MatrixCoefficients, Orientation, OutputPlan, OutputSignaling,
+    ParametricFormat, PeakSource, PerceptualSpace, PixelBuf, PixelConvertExt, PixelCow,
+    PixelFormat, PixelRect, PixelSink, PixelSource, PixelView, PixelViewMut, PlanarBuf,
+    PlanarCapturePlan, PlanarCaptureSpec, PlanarConvertExt, PlanarReconstructionOptions,
+    PlanarView, PlanarViewMut, PlaneBuf, PlaneFormat, PlaneRole, PlaneView, PlaneViewMut,
+    Primaries, RenderingIntent, RowAlign, RowPlan, SampleEncoding, SampleFacts, SampleLayout,
+    SampleStride, SampleType, SignalRange, Transfer, convert_into, convert_to_buf, formats,
 };
 #[cfg(feature = "gainmap")]
 use zenpixels_convert::{BufFill, Unstoppable};
@@ -344,7 +343,7 @@ fn color_metadata_provenance_custom_primaries_cicp_hdr_and_orientation() {
         Orientation::Rotate90.then(Orientation::FlipH)
     );
     assert_eq!(rotated.display_dimensions(), (1, 1));
-    let _web_hdr_simd_was_already_installed = accelerators::enable_web_hdr();
+    let _web_hdr_simd_was_already_installed = Accelerators::WEB_HDR.install_global();
 }
 
 #[test]
@@ -546,22 +545,16 @@ fn planar_capture_reconstruction_and_streaming_conversion_surfaces() {
     let planar_view = planar.as_view();
     assert_eq!(planar_view.planes().len(), 3);
 
-    let reconstructed = reconstruct_planar_to_buf(
-        &planar_view,
-        SampleLayout::RGB8,
-        &PlanarReconstructionOptions::nearest(),
-    )
-    .unwrap();
+    let reconstructed = planar_view
+        .reconstruct_to_buf(SampleLayout::RGB8, &PlanarReconstructionOptions::nearest())
+        .unwrap();
     assert_eq!((reconstructed.width(), reconstructed.height()), (4, 2));
     let mut into = PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB).unwrap();
     {
         let mut into_view = into.as_view_mut();
-        reconstruct_planar_into(
-            &planar_view,
-            &mut into_view,
-            &PlanarReconstructionOptions::nearest(),
-        )
-        .unwrap();
+        planar_view
+            .reconstruct_into(&mut into_view, &PlanarReconstructionOptions::nearest())
+            .unwrap();
     }
     assert_eq!(into.row(0).len(), 12);
 
@@ -800,7 +793,7 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
     let ready = output.execute_view(src.as_view(), &origin).unwrap();
     assert!(matches!(ready.pixels, PixelCow::Borrowed(_)));
     let supported = [PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
-    let (_choice, adapted) = adapt_for_encode(
+    let (_choice, adapted) = OutputPlan::adapt_for_encode(
         src.as_view(),
         &origin,
         &supported,

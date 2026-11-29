@@ -263,6 +263,13 @@ impl Default for Accelerators {
 }
 
 impl Accelerators {
+    /// Install this bundle process-wide. Returns whether this call installed it.
+    ///
+    /// The first call wins. Later calls leave the installed bundle in place.
+    pub fn install_global(self) -> bool {
+        GLOBAL_ACCEL.set(Box::new(self)).is_ok()
+    }
+
     /// Pure scalar baseline — zero SIMD code linked, exact parity oracle.
     pub const SCALAR: Self = Self {
         byte_layout_exec: None,
@@ -613,29 +620,29 @@ static GLOBAL_ACCEL: OnceBox<Accelerators> = OnceBox::new();
 ///
 /// Returns `true` if installed, `false` if already initialized.
 pub fn install(accel: Accelerators) -> bool {
-    GLOBAL_ACCEL.set(Box::new(accel)).is_ok()
+    accel.install_global()
 }
 
 /// Enable all compiled SIMD accelerators process-wide (including gain-map SIMD if compiled).
 pub fn enable_all() -> bool {
-    install(Accelerators::ALL)
+    Accelerators::ALL.install_global()
 }
 
 /// Enable all compiled `RowPlan` / `ImagePlan` SIMD accelerators process-wide (excluding gain-map SIMD).
 pub fn enable_row_pipeline() -> bool {
-    install(Accelerators::ROW_PIPELINE)
+    Accelerators::ROW_PIPELINE.install_global()
 }
 
 /// Enable common web SDR accelerators (`garb` layouts + strip SIMD + sRGB + 3×3 gamut) process-wide.
 pub fn enable_web_sdr() -> bool {
-    install(Accelerators::WEB_SDR)
+    Accelerators::WEB_SDR.install_global()
 }
 
 /// Enable modern web HDR accelerators (`WEB_SDR` + `HDR` + `GAINMAP` when compiled) process-wide.
 ///
 /// Recommended one-call startup preset for modern AVIF, JPEG XL, and UltraHDR web pipelines.
 pub fn enable_web_hdr() -> bool {
-    install(Accelerators::WEB_HDR)
+    Accelerators::WEB_HDR.install_global()
 }
 
 /// Resolve the active [`Accelerators`] bundle (policy override → global registry → feature default).
