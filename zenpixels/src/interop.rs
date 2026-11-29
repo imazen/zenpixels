@@ -40,7 +40,7 @@ mod rgb_impls {
     use crate::layout::{ChannelOrder, SampleLayout};
     use crate::pixel_types::{GrayAlpha8, GrayAlpha16, GrayAlphaF16, GrayAlphaF32};
     use crate::storage::StorageSample;
-    use rgb::{Bgr, Bgra, Gray, GrayA, GrayAlpha, Rgb, Rgba};
+    use rgb::{Bgr, Bgra, Gray, GrayAlpha, Rgb, Rgba};
 
     impl PixelType for Rgbx {
         const LAYOUT: SampleLayout = SampleLayout::RGBX8;
@@ -71,10 +71,11 @@ mod rgb_impls {
         };
     }
 
+    // Note: `rgb::GrayA` is intentionally omitted on rgb 0.8.53 because `rgb`'s default
+    // `as-bytes` feature omits `Pod` for `GrayA` (see docs/rgb-interop.md).
     impl_rgb_pixel_types!(
         Gray => Gray,
         GrayAlpha => GrayAlpha,
-        GrayA => GrayAlpha,
         Rgb => Rgb,
         Rgba => Rgba,
         Bgr => Bgr,

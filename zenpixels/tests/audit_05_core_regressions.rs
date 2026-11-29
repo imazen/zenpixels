@@ -1142,10 +1142,10 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
     ext.try_cow_row_as_mut::<u16>(0).unwrap()[1] = 99;
     assert_eq!(ext.row_samples::<u16>(0).unwrap()[1], 99);
 
-    // Full rgb::Rgb<S>, Rgba<S>, Bgr<S>, Bgra<S>, Gray<S>, GrayAlpha<S>, GrayA<S> support via row_as!
+    // Full rgb::Rgb<S>, Rgba<S>, Bgr<S>, Bgra<S>, Gray<S>, GrayAlpha<S> support via row_as!
     #[cfg(feature = "rgb")]
     {
-        use rgb::{Bgr, Bgra, Gray, GrayA, GrayAlpha, Rgb, Rgba};
+        use rgb::{Bgr, Bgra, Gray, GrayAlpha, Rgb, Rgba};
 
         let mut rgb16 = PixelBuf::from_typed(
             vec![Rgb::new(10u16, 20, 30), Rgb::new(40, 50, 60)],
@@ -1248,7 +1248,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         );
 
         let gaf32 = PixelBuf::from_typed(
-            vec![GrayA { v: 0.5f32, a: 1.0 }],
+            vec![GrayAlpha(0.5f32, 1.0)],
             1,
             1,
             PixelFormat::new(
@@ -1257,7 +1257,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
             ),
         )
         .unwrap();
-        assert_eq!(gaf32.row_as::<GrayA<f32>>(0).unwrap()[0].v, 0.5);
+        assert_eq!(gaf32.row_as::<GrayAlpha<f32>>(0).unwrap()[0].v, 0.5);
     }
 }
 

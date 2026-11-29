@@ -14,7 +14,7 @@
 #   pub consts/statics                          4
 #   inherent methods                           78
 #   enum variants                               6
-#   trait roster entries (type × trait)        32
+#   trait roster entries (type × trait)        30
 #   auto-trait-complete types                   1
 #
 # per-module pub lines:
@@ -116,7 +116,7 @@ pub fn buffer::PlaneViewMut<'_>::hash_with(&self, hashing::HashInclusions) -> u6
 pub trait PixelType: bytemuck::pod::Pod [also: interop]
 pub const PixelType::LAYOUT: layout::SampleLayout
 
-## trait impls (19 types)
+## trait impls (18 types)
 
 buffer::Bgrx: interop::PixelType
 buffer::PixelBuf: TryFrom<image::images::dynimage::DynamicImage>
@@ -133,7 +133,6 @@ pixel_types::GrayAlphaF32: interop::PixelType
 rgb::formats::bgr::Bgr<S>: buffer::TypedElement, interop::PixelType
 rgb::formats::bgra::Bgra<S>: buffer::TypedElement, interop::PixelType
 rgb::formats::gray::Gray_v08<S>: buffer::TypedElement, interop::PixelType
-rgb::formats::gray_a::GrayA<S>: buffer::TypedElement, interop::PixelType
 rgb::formats::gray_alpha::GrayAlpha_v08<S>: buffer::TypedElement, interop::PixelType
 rgb::formats::rgb::Rgb<S>: buffer::TypedElement, interop::PixelType
 rgb::formats::rgba::Rgba<S>: buffer::TypedElement, interop::PixelType

@@ -248,7 +248,7 @@ impl_typed_exact_layout!(
 mod rgb_typed_impls {
     use super::{BitPackingAccess, SampleLayout, StorageSample, TypedElement, sealed};
     use crate::layout::ChannelOrder;
-    use rgb::{Bgr, Bgra, Gray, GrayA, GrayAlpha, Rgb, Rgba};
+    use rgb::{Bgr, Bgra, Gray, GrayAlpha, Rgb, Rgba};
 
     macro_rules! impl_rgb_typed_generic {
         ($($ty:ident => $order:ident),+ $(,)?) => {
@@ -273,10 +273,12 @@ mod rgb_typed_impls {
         };
     }
 
+    // Note: `rgb::GrayA` is intentionally omitted on rgb 0.8.53 because `rgb`'s default
+    // `as-bytes` feature disables `bytemuck_impl` and omits `Pod` for `GrayA` (non-additive
+    // feature bug; see docs/rgb-interop.md). Use `rgb::GrayAlpha` or `zenpixels::GrayAlpha*`.
     impl_rgb_typed_generic!(
         Gray => Gray,
         GrayAlpha => GrayAlpha,
-        GrayA => GrayAlpha,
         Rgb => Rgb,
         Rgba => Rgba,
         Bgr => Bgr,
