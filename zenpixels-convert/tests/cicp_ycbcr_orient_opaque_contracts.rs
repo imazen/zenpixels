@@ -246,7 +246,10 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
     assert_eq!(out.orientation(), Orientation::Rotate90);
     assert!(out.facts().all_opaque);
     let expected_word = poisoned_word | (3u32 << 30);
-    let out_words: &[u32] = out.as_view().row_as(0).unwrap();
+    let out_words: &[u32] = out
+        .as_view()
+        .row_as_with(0, zenpixels::BitPackingAccess::PassThrough)
+        .unwrap();
     assert_eq!(out_words, &[expected_word; 4]);
 
     // 2. Orientation propagates through BandedBuf conversion and load_bearing compaction.

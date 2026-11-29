@@ -9,12 +9,12 @@
 
 ## summary
 #
-#   inherent methods                           74
-#   trait roster entries (type × trait)        82
+#   inherent methods                           75
+#   trait roster entries (type × trait)        83
 #
 # per-module pub lines:
 #   (root)                            6
-#   buffer                            6
+#   buffer                            7
 #   cicp                              5
 #   color                            26
 #   facts                             2
@@ -27,7 +27,7 @@
 #   sample                            2
 #   storage                           1
 
-## items (74 lines)
+## items (75 lines)
 
 pub fn ChromaSiting::assert_fields_are_eq(&self)
 pub fn ChromaSubsampling::assert_fields_are_eq(&self)
@@ -38,6 +38,7 @@ pub fn InterleavedCodeLayout::assert_fields_are_eq(&self)
 pub fn buffer::BandRowLocation::assert_fields_are_eq(&self)
 pub fn buffer::BandSizing::assert_fields_are_eq(&self)
 pub fn buffer::Bgrx::assert_fields_are_eq(&self)
+pub fn buffer::BitPackingAccess::assert_fields_are_eq(&self)
 pub fn buffer::BufFill::assert_fields_are_eq(&self)
 pub fn buffer::BufferError::assert_fields_are_eq(&self)
 pub fn buffer::Rgbx::assert_fields_are_eq(&self)
@@ -104,7 +105,7 @@ pub fn sample::SampleEncoding::assert_fields_are_eq(&self)
 pub fn sample::SampleEncodingError::assert_fields_are_eq(&self)
 pub fn storage::StorageError::assert_fields_are_eq(&self)
 
-## trait impls (82 types)
+## trait impls (83 types)
 
 ChromaSiting: TrivialClone
 ChromaSubsampling: TrivialClone
@@ -116,6 +117,7 @@ InterleavedCodeLayout: TrivialClone
 buffer::BandRowLocation: TrivialClone
 buffer::BandSizing: TrivialClone
 buffer::Bgrx: TrivialClone
+buffer::BitPackingAccess: TrivialClone
 buffer::BufFill: TrivialClone
 buffer::BufferError: TrivialClone
 buffer::InPlaceTransformInput<'a>: TrivialClone

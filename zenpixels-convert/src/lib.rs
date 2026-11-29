@@ -10,11 +10,17 @@
 //!
 //! ## Which Entry Point Should I Use?
 //!
-//! - **Quick 8-bit sRGB:** [`to_rgb8_if_opaque`], [`to_gray8_if_opaque`] (both refuse
-//!   unproven alpha discard via [`AlphaPolicy::DiscardIfOpaque`]), [`to_rgba8`], [`to_bgra8`].
-//! - **One-shot image conversion:** [`convert_to_buf`] or [`convert_into`] (defaults to
-//!   [`PeakSource::Measured`] only when HDR tone mapping needs a peak; use
-//!   [`convert_to_buf_with_peak`] / [`convert_into_with_peak`] for explicit [`PeakSource`]).
+//! - **Unified one-shot conversion (recommended):** [`ImagePlan::convert`],
+//!   [`ImagePlan::convert_into`], [`ImagePlan::to_rgba8`], [`ImagePlan::to_rgb8_if_opaque`],
+//!   [`ImagePlan::to_gray8_if_opaque`], [`ImagePlan::to_bgra8`] — or the matching method syntax
+//!   via [`PixelConvertExt`] (`src.convert_to(...)`, `src.convert_into(&mut dst, ...)`,
+//!   `src.to_rgba8()`, etc.). Works uniformly on [`PixelBuf`], [`PixelView`], and [`BandedBuf`]
+//!   without `.as_view()` and with zero monomorphization bloat across carrier combinations.
+//!   Defaults to [`PeakSource::Measured`] only when HDR tone mapping needs a peak; use
+//!   `*_with_peak` for explicit [`PeakSource`].
+//! - **Free-function shims:** [`to_rgb8_if_opaque`], [`to_gray8_if_opaque`] (both refuse
+//!   unproven alpha discard via [`AlphaPolicy::DiscardIfOpaque`]), [`to_rgba8`], [`to_bgra8`],
+//!   [`convert_to_buf`], and [`convert_into`].
 //! - **Reusable image plan:** [`ImagePlan::build`] (accepts [`PeakSource`], works on
 //!   [`PixelView`], [`PixelBuf`], and [`BandedBuf`]).
 //! - **Streaming row loop (zero heap scratch):** [`RowPlan::build`] (accepts
@@ -36,14 +42,10 @@
 //! ## Quick Example
 //!
 //! ```rust
-//! use zenpixels_convert::{ConvertPolicy, PixelFormat, PixelBuf, convert_to_buf, formats};
+//! use zenpixels_convert::{ConvertPolicy, PixelBuf, PixelConvertExt, PixelFormat, formats};
 //!
 //! let src = PixelBuf::from_typed(vec![255u8, 0, 0, 0, 255, 0], 2, 1, PixelFormat::RGB8_SRGB)?;
-//! let linear = convert_to_buf(
-//!     &src.as_view(),
-//!     &formats::RGBF32_LINEAR,
-//!     &ConvertPolicy::lossless(),
-//! )?;
+//! let linear = src.convert_to(&formats::RGBF32_LINEAR, &ConvertPolicy::lossless())?;
 //! assert_eq!(linear.format(), &formats::RGBF32_LINEAR);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -51,8 +53,9 @@
 //! ## Opt-in SIMD (`const` [`Accelerators`])
 //!
 //! Native pairs default to a compact scalar core with verified 0-bit parity
-//! against SIMD kernels. Opt into SIMD globally via [`accelerators::enable_all`] /
-//! [`accelerators::enable_web_sdr`] or per-policy via [`ConvertPolicy::with_accelerators`].
+//! against SIMD kernels. Opt into SIMD globally via [`accelerators::enable_web_sdr`],
+//! [`accelerators::enable_web_hdr`], or [`accelerators::enable_all`], or per-policy via
+//! [`ConvertPolicy::with_accelerators`].
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -127,7 +130,7 @@ pub use output::{
     adapt_for_encode_parametric,
 };
 pub use plan::{
-    ImagePlan, RowPlan, convert_into, convert_into_with_peak, convert_to_buf,
+    ImagePlan, PixelConvertExt, RowPlan, convert_into, convert_into_with_peak, convert_to_buf,
     convert_to_buf_with_peak, to_bgra8, to_gray8_if_opaque, to_rgb8_if_opaque, to_rgba8,
 };
 pub use planar::{

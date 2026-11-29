@@ -25,6 +25,7 @@ helpers.
 | **App, CLI, server, or benchmark** | Call `accelerators::enable_all()` once in `main()` | Unlocks every compiled SIMD family (including gain-map SIMD) across the process and inside codecs |
 | **Image pipeline without gain maps** | `accelerators::enable_row_pipeline()` or `Accelerators::ROW_PIPELINE` | Full `RowPlan` / `ImagePlan` SIMD while dead-stripping gain-map SIMD (`+0 B`) |
 | **Web SDR image service** | `accelerators::enable_web_sdr()` or `Accelerators::WEB_SDR` | Accelerates byte layout, strip SIMD, sRGB, 3×3 gamut, and fused U8 sRGB-matrix; BT.709, Gamma 2.2, F16, PQ, HLG, Oklab, and GainMap SIMD dead-strip |
+| **Modern Web HDR (AVIF / JXL / UltraHDR)** | `accelerators::enable_web_hdr()` or `Accelerators::WEB_HDR` | `WEB_SDR` + `HDR` (F16, PQ, HLG) + `GAINMAP` (when compiled); dead-strips BT.709, Gamma 2.2, and Oklab |
 | **Tiny Wasm or embedded module** | Leave default `SCALAR`, or pass a custom `const Accelerators` + `default-features = false` | Links `0 B` of unused SIMD kernels while keeping full format coverage |
 | **Reusable codec or library crate** | Never call `enable_*()` and never enable Cargo feature `fast` | Stays tiny for downstream callers; automatically speeds up when the host binary opts in |
 | **Bit-exact parity test suite** | `.with_accelerators(Accelerators::SCALAR)` vs `Accelerators::ALL` | Forces scalar execution hermetically even if `enable_all()` ran earlier |
@@ -69,6 +70,7 @@ let _ = accelerators::enable_all();
 
 // Or install a targeted preset (install() is a one-shot OnceBox; call once at startup):
 let _ = accelerators::enable_row_pipeline(); // Full row/image SIMD, dead-strips gainmap SIMD
+let _ = accelerators::enable_web_hdr();      // Modern AVIF/JXL/UltraHDR: WEB_SDR + HDR + GAINMAP
 let _ = accelerators::enable_web_sdr();      // Byte layout + strip SIMD + sRGB + 3x3 gamut + srgb8 matrix
 let _ = accelerators::install(Accelerators::LAYOUT); // Any const Accelerators value
 ```
@@ -93,6 +95,7 @@ use zenpixels_convert::{
 //   Accelerators::SCALAR       — pure scalar core (0 B SIMD linked)
 //   Accelerators::LAYOUT       — garb byte swizzle, alpha add/drop, U8 gray, U8 premul
 //   Accelerators::WEB_SDR      — layout + strip SIMD + sRGB + 3x3 gamut + fused srgb8 matrix
+//   Accelerators::WEB_HDR      — WEB_SDR + HDR (F16 + PQ/HLG) + GAINMAP (for AVIF/JXL/UltraHDR)
 //   Accelerators::HDR          — strip SIMD + F16 + PQ/HLG + 3x3 gamut
 //   Accelerators::OKLAB        — strip SIMD + Oklab / SoftCompress (requires `oklab` feature)
 //   Accelerators::GAINMAP      — ISO 21496-1 gain-map SIMD (requires `gainmap` feature)
@@ -134,6 +137,7 @@ crate graph, LLVM never emits or links the SIMD dispatch functions behind it.
 | `SCALAR` | — | — | — | — | — | — | — |
 | `LAYOUT` | ✓ | — | — | — | — | — | — |
 | `WEB_SDR` | ✓ | ✓ | ✓ | — | — | — | — |
+| `WEB_HDR` | ✓ | ✓ | ✓ | pow only | ✓ | — | ✓ |
 | `HDR` | — | ✓ | 3×3 only | — | ✓ | — | — |
 | `OKLAB` | — | ✓ | — | — | — | ✓ | — |
 | `GAINMAP` | — | — | — | — | — | — | ✓ |

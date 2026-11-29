@@ -798,12 +798,12 @@ assert_eq!(PixelFormat::RGB8_SRGB.color.range(), Some(SignalRange::Full));`,
     ],
     contracts: [
       'size_of::<PixelBuf>() <= 168 B (hdr and origin are Option<Arc<...>>, 0 heap alloc when None).',
-      'Every row start is guaranteed aligned to format.layout.min_alignment(); use as_view().row_as::<u16>(y) for zero-copy native sample slices.',
-      'into_crop(PixelRect) runs in O(1) with zero pixel copies; transform_in_place() mutates and commits new metadata/facts atomically.',
+      'Every row start is guaranteed aligned to format.layout.min_alignment(); row_as::<P>(y) / row_samples::<S>(y) / try_cow_row_as_mut(y) validate sample type, channel order, and BitPacking::Full semantically (supporting rgb::Rgb<S>/Rgba<S>/Bgra<S>/GrayAlpha<S>).',
+      'into_crop(PixelRect) runs in O(1); mutate_with_facts() and transform_in_place() pass starting SampleFacts and commit updated facts atomically (panic- and error-safe).',
     ],
     gotchas: [
       'PixelBuf::new_raw_zeroed skips alpha fill and refuses AlphaMode::Opaque on alpha-bearing layouts until you fill pixels and call into_opaque_verified() or assume_opaque().',
-      'as_view_mut() / row_mut() clear cached SampleFacts and panic on OOM during external-storage CoW; use try_cow_view_mut() for fallible CoW and read buf.facts() beforehand if an in-place op needs starting facts.',
+      'Bare mutable borrows (as_view_mut() / row_mut()) clear cached SampleFacts upfront; use mutate_with_facts() or transform_in_place() whenever an in-place op needs starting facts.',
     ],
     rustdoc: 'rustdoc/zenpixels/struct.PixelBuf.html',
     drilldown: 'types-and-relationships.html#drilldown-2-packed-image-carriers-pixelbuf-pixelview-pixelviewmut-pixelstorage-bandedbuf',
@@ -823,20 +823,21 @@ assert_eq!(shared[0], 42);`,
     id: 'PixelView', name: 'PixelView<\'a> / PixelViewMut<\'a>', kind: 'struct', crate: 'zenpixels', layer: 2,
     node: { x: 212, y: 158, w: 184, h: 52, sub: 'Zero-copy strided / crop' },
     badges: ['0 heap alloc', 'Sample-aligned', 'PixelRect crops'],
-    summary: 'Zero-copy borrowed strided 2D image or rectangular crop. Width and height count pixels; stride_bytes() counts bytes between row starts. Exposes both raw &[u8] rows and zero-copy native-endian typed slices via row_as::<P>(y) / row_as_mut::<P>(y).',
+    summary: 'Zero-copy borrowed strided 2D image or rectangular crop. Width and height count pixels; stride_bytes() counts bytes between row starts. Exposes raw &[u8] rows, semantically checked row_as::<P>(y) (including rgb::Rgb<S>/Rgba<S>/Bgra<S>/GrayAlpha<S>), sample-checked row_samples::<S>(y), explicit BitPackingAccess / BitPackingRead / BitPackingTransform handlers, and raw-POD row_transmute::<P>(y).',
     anatomy: [
       ['data: &\'a [u8] / &\'a mut [u8]', 'Raw strided slice starting at top-left active pixel (guaranteed min_alignment())'],
       ['width, height, stride_bytes', 'Pixel dimensions and byte stride (>= width * bpp, multiple of min_alignment())'],
       ['format: FormatCow<\'a>', 'Borrows &formats::* with 0 heap allocations'],
-      ['row_as::<P>(y) / as_contiguous_typed::<P>()', 'Zero-copy bytemuck::try_cast_slice into &[u16], &[f32], &[Rgb<u16>], etc.'],
+      ['row_as / row_samples / row_transmute', 'Semantically validated TypedElement & StorageSample slices plus explicit raw-POD transmute'],
+      ['visit_rows_with_packing / mutate_rows_with_packing', 'Explicit BitPackingRead::{Fail, PassThrough, Norm} and BitPackingTransform::{Fail, PassThrough, PrePost}'],
     ],
     contracts: [
       'Constructors validate pointer alignment AND stride alignment against SampleLayout::min_alignment() — misaligned views are rejected upfront with BufferError::AlignmentViolation.',
-      'Crops preserve the parent stride with zero copies; row(y) returns only active bytes for row y.',
+      'row_as::<P>() validates TypedElement::matches_layout(layout) AND rejects non-Full BitPacking (catching BGRA vs RGBA, U16 vs F16, and P010/U10_LSB mismatches); use row_as_with(..., BitPackingAccess::PassThrough) or visit_rows_with_packing / mutate_rows_with_packing for bit-packed storage.',
     ],
     gotchas: [
       'as_strided_bytes() includes inter-row padding bytes; use row(y), as_contiguous_bytes() (Option when tight), or to_contiguous_bytes() (copies only when padded).',
-      'row_as::<P> checks alignment and byte divisibility (raw POD cast), not semantic channel order.',
+      'Need raw bit-level POD reinterpretation (e.g. viewing F32 rows as &[u32] for bit-exact diffs)? Call row_transmute::<P>() / as_contiguous_transmute::<P>() explicitly — safe bytemuck::try_cast_slice with no semantic check.',
     ],
     rustdoc: 'rustdoc/zenpixels/struct.PixelView.html',
     drilldown: 'types-and-relationships.html#constructing-borrowing-cropping--relabeling',
@@ -1323,7 +1324,7 @@ assert!(hdr.content_light_level.is_some());`,
       'Automatically reset to SampleFacts::NONE on mutable pixel borrows so stale proofs can never silently miscompile downstream SIMD or lossless checks.',
     ],
     gotchas: [
-      'Taking as_view_mut() or row_mut() clears facts immediately — if an in-place operation needs the starting facts to optimize work, snapshot `let prev = buf.facts();` BEFORE taking `&mut` (and re-attach derived facts via `assume_facts`), or check `transform_in_place`.',
+      'Taking as_view_mut() or row_mut() clears facts immediately — use PixelBuf::mutate_with_facts() or transform_in_place() whenever an in-place operation needs starting SampleFacts to optimize work (both pass starting facts and commit updated facts atomically, panic- and error-safe).',
       'Use ExactDepth::intersect_same_buffer for two facts about the SAME buffer vs union_disjoint_regions across disjoint strips.',
     ],
     rustdoc: 'rustdoc/zenpixels/struct.SampleFacts.html',
@@ -1488,37 +1489,40 @@ assert!(q.supports_u8 && q.supports_u16 && q.supports_f32 && q.supports_cmyk);
 assert!(!q.supports_absolute_colorimetric);`,
   },
   {
-    id: 'ImagePlan', name: 'ImagePlan', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
+    id: 'ImagePlan', name: 'ImagePlan / PixelConvertExt', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
     node: { x: 382, y: 512, w: 126, h: 52, sub: 'Whole-image plan' },
     badges: ['Send + Sync', 'PeakSource', 'View / Buf / Banded'],
-    summary: 'Compiled, reusable whole-image conversion plan. Accepts PeakSource (Measured, Declared, or Fixed) so it can stream-scan HDR peak luminance when tone mapping needs it, and executes across PixelView, PixelBuf, and BandedBuf.',
+    summary: 'Compiled, reusable whole-image conversion plan plus unified one-shot associated functions (ImagePlan::convert, ImagePlan::convert_into, ImagePlan::to_rgba8) and method syntax via PixelConvertExt. Internally type-erased over &dyn PixelSource / &mut dyn PixelSink so calling across PixelBuf, PixelView, PixelViewMut, and BandedBuf incurs zero monomorphization bloat.',
     anatomy: [
-      ['ImagePlan::build(src, dst, &policy, peak)', 'Validates formats, loss gates, HDR anchors, and CMS upfront'],
-      ['execute(&impl PixelSource) -> PixelBuf', 'Allocates destination buffer and transfers metadata + facts'],
-      ['execute_into(&src, &mut dst)', 'Writes directly into PixelBuf, PixelViewMut, or BandedBuf'],
+      ['ImagePlan::convert(&src, dst, &policy) / convert_into(&src, &mut dst, &policy)', 'Unified one-shot conversion over any PixelSource (PixelBuf, PixelView, BandedBuf) — no .as_view() needed'],
+      ['PixelConvertExt', 'Blanket extension trait adding .convert_to(...), .convert_into(&mut dst, ...), .to_rgba8(), .to_rgb8_if_opaque() directly on every PixelSource'],
+      ['ImagePlan::build(src, dst, &policy, peak)', 'Reusable compiled plan validating formats, loss gates, HDR anchors, and CMS upfront'],
+      ['execute(&src) / execute_into(&src, &mut dst)', 'Executes a built plan into a new PixelBuf or existing PixelSink with O(1) row scratch'],
     ],
     contracts: [
       'PeakSource::Measured scans pixels only when HDR → SDR tone mapping actually requires a peak (0 extra passes for SDR routes).',
-      'One-shot convert_to_buf(&view, &formats::*, &policy) and to_rgba8(&view) wrap ImagePlan cleanly.',
+      'Every ImagePlan and PixelConvertExt entry point forwards via a 1-line inline shim into a single non-generic &dyn PixelSource / &mut dyn PixelSink execution core.',
     ],
     gotchas: [
       'ImagePlan::build cannot run on an unanchored PQ ↔ SDR route without DiffuseWhite (fails with MissingHdrAnchor).',
     ],
     rustdoc: 'rustdoc/zenpixels_convert/struct.ImagePlan.html',
     drilldown: 'types-and-relationships.html#choosing-a-conversion-entry-point',
-    keywords: 'imageplan convert whole image peaksource execute hdr tonemap',
+    keywords: 'imageplan pixelconvertext convert convert_to convert_into whole image peaksource execute hdr tonemap',
     code: `use std::sync::Arc;
 use zenpixels_convert::{
-    Bt2446A, ConvertPolicy, DiffuseWhite, ImagePlan, Nits, PeakSource, PixelBuf, PixelFormat,
-    formats,
+    Bt2446A, ConvertPolicy, DiffuseWhite, ImagePlan, Nits, PeakSource, PixelBuf,
+    PixelConvertExt, PixelFormat, formats,
 };
 
 let pq = PixelBuf::new_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
 let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap())
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()));
-let plan = ImagePlan::build(&formats::RGB16_BT2100_PQ, &formats::RGB8_SRGB, &policy, PeakSource::Measured)?;
-let sdr = plan.execute(&pq)?;
-assert_eq!(sdr.format(), &formats::RGB8_SRGB);`,
+// Unified method syntax via PixelConvertExt (or ImagePlan::convert / ImagePlan::build):
+let sdr = pq.convert_to(&formats::RGB8_SRGB, &policy)?;
+assert_eq!(sdr.format(), &formats::RGB8_SRGB);
+let reused = ImagePlan::build(&formats::RGB16_BT2100_PQ, &formats::RGB8_SRGB, &policy, PeakSource::Measured)?;
+assert_eq!(reused.execute(&pq)?.as_contiguous_bytes(), sdr.as_contiguous_bytes());`,
   },
   {
     id: 'RowPlan', name: 'RowPlan', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
@@ -1614,11 +1618,11 @@ assert_eq!(pick.index, 1);`,
   {
     id: 'Accelerators', name: 'Accelerators', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'RowPlan',
     badges: ['Copy + const', '0-bit SIMD/scalar parity', 'Dead-strips to 0 B'],
-    summary: 'Compile-time function-pointer bundle of optional SIMD kernels (SCALAR, LAYOUT, WEB_SDR, HDR, OKLAB, GAINMAP, ROW_PIPELINE, ALL). Any slot left None is never referenced so LTO dead-strips unused SIMD tables to 0 bytes.',
+    summary: 'Compile-time function-pointer bundle of optional SIMD kernels (SCALAR, LAYOUT, WEB_SDR, WEB_HDR, HDR, OKLAB, GAINMAP, ROW_PIPELINE, ALL). Any slot left None is never referenced so LTO dead-strips unused SIMD tables to 0 bytes.',
     anatomy: [
-      ['SCALAR / LAYOUT / WEB_SDR / HDR', 'Focused const bundles (WEB_SDR links zero HDR/F16/Oklab/GainMap SIMD)'],
+      ['SCALAR / LAYOUT / WEB_SDR / WEB_HDR / HDR', 'Focused const bundles (WEB_HDR covers modern AVIF/JXL/UltraHDR = WEB_SDR + HDR + GAINMAP)'],
       ['ROW_PIPELINE / ALL', 'ROW_PIPELINE accelerates RowPlan/ImagePlan (+0 B gainmap); ALL adds gainmap SIMD'],
-      ['accelerators::enable_all() / enable_web_sdr()', 'One-line process-wide startup opt-in for binaries (never call in library crates)'],
+      ['accelerators::enable_web_hdr() / enable_web_sdr() / enable_all()', 'One-line process-wide startup opt-in for binaries (never call in library crates)'],
     ],
     contracts: [
       'Every SIMD slot matches Accelerators::SCALAR bit-for-bit (0-bit parity).',
@@ -1833,7 +1837,8 @@ const ALIASES = {
   LumaCoefficients: 'ConvertPolicy', LumaDomain: 'ConvertPolicy',
   ColorServices: 'ColorServices', CmsChoice: 'ColorServices',
   CmsBinding: 'CmsBinding', CmsQuote: 'CmsBinding', CmsBackend: 'CmsBinding', CmsTransform: 'CmsBinding', MoxCms: 'CmsBinding', Lcms: 'CmsBinding',
-  ImagePlan: 'ImagePlan', RowPlan: 'RowPlan',
+  ImagePlan: 'ImagePlan', PixelConvertExt: 'ImagePlan', RowPlan: 'RowPlan',
+  TypedElement: 'PixelView', BitPackingAccess: 'SampleType', BitPackingRead: 'SampleType', BitPackingTransform: 'SampleType',
   OutputPlan: 'OutputPlan', EncodeReady: 'OutputPlan', OutputSignaling: 'Negotiate', ResolvedSignaling: 'Negotiate',
   Negotiate: 'Negotiate', NegotiatedFormat: 'Negotiate', FormatCost: 'Negotiate', LossKind: 'Negotiate',
   Accelerators: 'Accelerators',

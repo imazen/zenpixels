@@ -1038,3 +1038,97 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
         }
     }
 }
+
+#[test]
+fn web_hdr_preset_composition_and_zero_bit_parity() {
+    use zenpixels_convert::accelerators;
+
+    // Exact preset composition: WEB_HDR = WEB_SDR + HDR (+ GAINMAP when feature = "gainmap").
+    let expected = {
+        let base = Accelerators::WEB_SDR.merge_prefer_self(Accelerators::HDR);
+        #[cfg(feature = "gainmap")]
+        {
+            base.with_gainmap()
+        }
+        #[cfg(not(feature = "gainmap"))]
+        {
+            base
+        }
+    };
+    assert_eq!(Accelerators::WEB_HDR, expected);
+    assert!(Accelerators::WEB_HDR.has_byte_layout());
+    assert!(Accelerators::WEB_HDR.has_strip_simd());
+    assert_ne!(Accelerators::WEB_HDR, Accelerators::WEB_SDR);
+    assert_ne!(Accelerators::WEB_HDR, Accelerators::ROW_PIPELINE);
+    assert_ne!(Accelerators::WEB_HDR, Accelerators::ALL);
+
+    // Ensure enable_web_hdr() symbol compiles and returns cleanly (OnceBox first-call-wins).
+    let _ = accelerators::enable_web_hdr();
+
+    // 0-bit parity between SCALAR and WEB_HDR on sRGB U8, P3->sRGB, F16, PQ, and HLG!
+    let width = 37u32;
+    let rgb8: Vec<u8> = (0..width as usize * 3)
+        .map(|i| ((i * 37 + 11) % 256) as u8)
+        .collect();
+    let rgb16: Vec<u16> = (0..width as usize * 3)
+        .map(|i| ((i * 2503 + 17) % 65536) as u16)
+        .collect();
+    let p3_srgb = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+    let lin_2020 = PixelFormat::RGBF32_LINEAR
+        .with_primaries(Primaries::Bt2020)
+        .with_white(DiffuseWhite::BT2408);
+
+    for (label, src_fmt, dst_fmt, policy, input) in [
+        (
+            "P3U8->sRGB8",
+            p3_srgb,
+            PixelFormat::RGB8_SRGB,
+            ConvertPolicy::permissive(),
+            rgb8.as_slice(),
+        ),
+        (
+            "RGB8->RGBF16",
+            PixelFormat::RGB8_SRGB,
+            PixelFormat::RGBF16_LINEAR,
+            ConvertPolicy::working_linear(),
+            rgb8.as_slice(),
+        ),
+        #[cfg(feature = "hdr-transfers")]
+        (
+            "PQ16->Lin2020",
+            PixelFormat::RGB16_BT2100_PQ,
+            lin_2020.clone(),
+            ConvertPolicy::working_linear(),
+            bytemuck::cast_slice(&rgb16),
+        ),
+        #[cfg(feature = "hdr-transfers")]
+        (
+            "HLG16->Lin2020",
+            PixelFormat::RGB16_BT2100_HLG_1000,
+            lin_2020,
+            ConvertPolicy::working_linear(),
+            bytemuck::cast_slice(&rgb16),
+        ),
+    ] {
+        let plan_s = RowPlan::build(
+            &src_fmt,
+            &dst_fmt,
+            &policy.clone().with_accelerators(Accelerators::SCALAR),
+            None,
+        )
+        .unwrap();
+        let plan_w = RowPlan::build(
+            &src_fmt,
+            &dst_fmt,
+            &policy.with_accelerators(Accelerators::WEB_HDR),
+            None,
+        )
+        .unwrap();
+        let dst_len = width as usize * dst_fmt.layout.bytes_per_pixel();
+        let mut out_s = vec![0u8; dst_len];
+        let mut out_w = vec![0u8; dst_len];
+        plan_s.convert_row_at(0, input, &mut out_s, width).unwrap();
+        plan_w.convert_row_at(0, input, &mut out_w, width).unwrap();
+        assert_eq!(out_s, out_w, "SCALAR vs WEB_HDR mismatch on {label}");
+    }
+}

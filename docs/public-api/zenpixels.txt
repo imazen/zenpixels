@@ -9,20 +9,20 @@
 ## summary
 #
 #   pub modules                                15
-#   pub types (struct/enum/trait/alias)       225
-#   pub consts/statics                       1206
-#   free functions                             18
-#   inherent methods                          744
-#   struct fields                             309
-#   enum variants                             526
+#   pub types (struct/enum/trait/alias)       231
+#   pub consts/statics                       1218
+#   free functions                             28
+#   inherent methods                          836
+#   struct fields                             315
+#   enum variants                             542
 #   re-exports                                  1
-#   trait roster entries (type × trait)       660
-#   auto-trait-complete types                  91
-#   auto-trait exceptions                      15
+#   trait roster entries (type × trait)       673
+#   auto-trait-complete types                  92
+#   auto-trait exceptions                      17
 #
 # per-module pub lines:
-#   (root)                         1400
-#   buffer                          571
+#   (root)                         1437
+#   buffer                          676
 #   cicp                            102
 #   color                           486
 #   facts                            36
@@ -35,7 +35,7 @@
 #   sample                           41
 #   storage                          96
 
-## items (2502 lines)
+## items (2630 lines)
 
 pub mod zenpixels
 pub use At
@@ -43,6 +43,22 @@ pub mod buffer
 pub buffer::BandSizing::MaxBandBytes(usize)
 pub buffer::BandSizing::RowsPerBand(u32)
 pub const buffer::BandSizing::DEFAULT: Self
+pub buffer::BitPackingAccess::Fail
+pub buffer::BitPackingAccess::PassThrough
+pub buffer::BitPackingRead::Fail
+pub buffer::BitPackingRead::Norm(Norm)
+pub buffer::BitPackingRead::PassThrough
+pub const fn buffer::BitPackingRead<Norm>::norm(Norm) -> Self [also: (root)]
+pub const fn buffer::BitPackingRead<fn(layout::BitPacking, &mut [S])>::fail() -> Self [also: (root)]
+pub const fn buffer::BitPackingRead<fn(layout::BitPacking, &mut [S])>::pass_through() -> Self [also: (root)]
+pub buffer::BitPackingTransform::Fail
+pub buffer::BitPackingTransform::PassThrough
+pub buffer::BitPackingTransform::PrePost
+pub buffer::BitPackingTransform::PrePost::denorm: Post
+pub buffer::BitPackingTransform::PrePost::norm: Pre
+pub const fn buffer::BitPackingTransform<Pre, Post>::pre_post(Pre, Post) -> Self [also: (root)]
+pub const fn buffer::BitPackingTransform<fn(layout::BitPacking, &mut [S]), fn(layout::BitPacking, &mut [S])>::fail() -> Self [also: (root)]
+pub const fn buffer::BitPackingTransform<fn(layout::BitPacking, &mut [S]), fn(layout::BitPacking, &mut [S])>::pass_through() -> Self [also: (root)]
 pub buffer::BufFill::Black
 pub buffer::BufFill::White
 pub buffer::BufferError::AlignmentViolation
@@ -125,6 +141,7 @@ pub const fn buffer::DualLayerHdrView<'a>::metadata(&self) -> color::GainMapMeta
 pub fn buffer::DualLayerHdrView<'a>::new(buffer::PixelView<'a>, buffer::PixelView<'a>, color::GainMapMetadata, core::option::Option<&'a color::ColorSpace>, orientation::Orientation) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::DualLayerHdrView<'a>::orientation(&self) -> orientation::Orientation [also: (root)]
 pub const fn buffer::DualLayerHdrView<'a>::with_orientation(self, orientation::Orientation) -> Self [also: (root)]
+pub buffer::InPlaceTransformInput::facts: facts::SampleFacts
 pub buffer::InPlaceTransformInput::format: &'a color::PixelFormat
 pub buffer::InPlaceTransformInput::height: u32
 pub buffer::InPlaceTransformInput::origin: &'a color::ColorOrigin
@@ -134,6 +151,12 @@ pub buffer::InPlaceTransformOutput::facts: facts::SampleFacts
 pub buffer::InPlaceTransformOutput::format: color::PixelFormat
 pub buffer::InPlaceTransformOutput::origin: color::ColorOrigin
 pub buffer::InPlaceTransformOutput::stride_bytes: usize
+pub fn buffer::PixelBuf::as_contiguous_bytes(&self) -> core::option::Option<&[u8]>
+pub fn buffer::PixelBuf::as_contiguous_samples<S: storage::StorageSample>(&self) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::as_contiguous_samples_with<S: storage::StorageSample>(&self, buffer::BitPackingAccess) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::as_contiguous_transmute<P: bytemuck::pod::Pod>(&self) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::as_contiguous_typed<P: buffer::TypedElement>(&self) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::as_contiguous_typed_with<P: buffer::TypedElement>(&self, buffer::BitPackingAccess) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::as_view(&self) -> buffer::PixelView<'_>
 pub fn buffer::PixelBuf::as_view_mut(&mut self) -> buffer::PixelViewMut<'_>
 pub fn buffer::PixelBuf::assume_facts(&mut self, facts::SampleFacts)
@@ -172,9 +195,12 @@ pub fn buffer::PixelBuf::into_parts(self) -> buffer::PixelBufParts
 pub fn buffer::PixelBuf::into_tight_rows(self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::into_vec<P: bytemuck::pod::Pod>(self) -> core::result::Result<alloc::vec::Vec<P>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::into_vec_zero_copy<P: bytemuck::pod::Pod>(self) -> core::result::Result<alloc::vec::Vec<P>, Self>
+pub fn buffer::PixelBuf::is_contiguous(&self) -> bool
 pub const fn buffer::PixelBuf::is_external(&self) -> bool [also: (root)]
 pub const fn buffer::PixelBuf::is_mutable_in_place(&self) -> bool [also: (root)]
 pub fn buffer::PixelBuf::make_mut(&mut self) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::mutate_rows_with_packing<S, Pre, Post, F>(&mut self, buffer::BitPackingTransform<Pre, Post>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Pre: core::ops::function::FnMut(layout::BitPacking, &mut [S]), Post: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &mut [S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::mutate_with_facts<F>(&mut self, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, facts::SampleFacts) -> core::result::Result<facts::SampleFacts, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_aligned(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::RowAlign) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_for_interop(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::InteropTarget) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
@@ -188,8 +214,13 @@ pub fn buffer::PixelBuf::reinterpret_bytes(self, impl core::convert::Into<color:
 pub fn buffer::PixelBuf::relabel_color(self, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::relabel_format(self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::row(&self, u32) -> &[u8]
+pub fn buffer::PixelBuf::row_as<P: buffer::TypedElement>(&self, u32) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::row_as_with<P: buffer::TypedElement>(&self, u32, buffer::BitPackingAccess) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelBuf::row_bytes(&self) -> usize [also: (root)]
 pub fn buffer::PixelBuf::row_mut(&mut self, u32) -> &mut [u8]
+pub fn buffer::PixelBuf::row_samples<S: storage::StorageSample>(&self, u32) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::row_samples_with<S: storage::StorageSample>(&self, u32, buffer::BitPackingAccess) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::row_transmute<P: bytemuck::pod::Pod>(&self, u32) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::set_orientation(&mut self, orientation::Orientation)
 pub fn buffer::PixelBuf::storage(&self) -> &storage::PixelStorage
 pub const fn buffer::PixelBuf::stride_bytes(&self) -> usize [also: (root)]
@@ -198,7 +229,18 @@ pub fn buffer::PixelBuf::sub_rows_mut(&mut self, u32, u32) -> core::result::Resu
 pub fn buffer::PixelBuf::swizzle_in_place(&mut self, layout::ChannelOrder) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::transform_in_place<F>(&mut self, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(&mut [u8], buffer::InPlaceTransformInput<'_>) -> buffer::InPlaceTransformDecision
 pub fn buffer::PixelBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_samples_mut<S: storage::StorageSample>(&mut self) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_samples_mut_with<S: storage::StorageSample>(&mut self, buffer::BitPackingAccess) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_transmute_mut<P: bytemuck::pod::Pod>(&mut self) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_typed_mut<P: buffer::TypedElement>(&mut self) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_typed_mut_with<P: buffer::TypedElement>(&mut self, buffer::BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_as_mut<P: buffer::TypedElement>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_as_mut_with<P: buffer::TypedElement>(&mut self, u32, buffer::BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_samples_mut<S: storage::StorageSample>(&mut self, u32) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_samples_mut_with<S: storage::StorageSample>(&mut self, u32, buffer::BitPackingAccess) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_transmute_mut<P: bytemuck::pod::Pod>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::try_cow_view_mut(&mut self) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::visit_rows_with_packing<S, Norm, F>(&self, buffer::BitPackingRead<Norm>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Norm: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &[S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelBuf::width(&self) -> u32 [also: (root)]
 pub fn buffer::PixelBuf::with_hdr(self, color::HdrMetadata) -> Self
 pub const fn buffer::PixelBuf::with_orientation(self, orientation::Orientation) -> Self [also: (root)]
@@ -214,7 +256,11 @@ pub buffer::PixelBufParts::storage: storage::PixelStorage
 pub buffer::PixelBufParts::stride_bytes: usize
 pub buffer::PixelBufParts::width: u32
 pub fn buffer::PixelView<'a>::as_contiguous_bytes(&self) -> core::option::Option<&'a [u8]>
-pub fn buffer::PixelView<'a>::as_contiguous_typed<P: bytemuck::pod::Pod>(&self) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_samples<S: storage::StorageSample>(&self) -> core::result::Result<&'a [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_samples_with<S: storage::StorageSample>(&self, buffer::BitPackingAccess) -> core::result::Result<&'a [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_transmute<P: bytemuck::pod::Pod>(&self) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_typed<P: buffer::TypedElement>(&self) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_typed_with<P: buffer::TypedElement>(&self, buffer::BitPackingAccess) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelView<'a>::as_strided_bytes(&self) -> &'a [u8] [also: (root)]
 pub const fn buffer::PixelView<'a>::compose_orientation(self, orientation::Orientation) -> Self [also: (root)]
 pub fn buffer::PixelView<'a>::crop(&self, layout::PixelRect) -> core::result::Result<buffer::PixelView<'a>, whereat::at::At<buffer::BufferError>>
@@ -234,18 +280,28 @@ pub fn buffer::PixelView<'a>::new_with_format_cow(&'a [u8], u32, u32, usize, col
 pub const fn buffer::PixelView<'a>::orientation(&self) -> orientation::Orientation [also: (root)]
 pub const fn buffer::PixelView<'a>::origin(&self) -> core::option::Option<&'a color::ColorOrigin> [also: (root)]
 pub fn buffer::PixelView<'a>::row(&self, u32) -> &'a [u8]
-pub fn buffer::PixelView<'a>::row_as<P: bytemuck::pod::Pod>(&self, u32) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::row_as<P: buffer::TypedElement>(&self, u32) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::row_as_with<P: buffer::TypedElement>(&self, u32, buffer::BitPackingAccess) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::row_bytes(&self) -> usize
+pub fn buffer::PixelView<'a>::row_samples<S: storage::StorageSample>(&self, u32) -> core::result::Result<&'a [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::row_samples_with<S: storage::StorageSample>(&self, u32, buffer::BitPackingAccess) -> core::result::Result<&'a [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::row_transmute<P: bytemuck::pod::Pod>(&self, u32) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelView<'a>::stride_bytes(&self) -> usize [also: (root)]
 pub fn buffer::PixelView<'a>::sub_rows(&self, u32, u32) -> core::result::Result<buffer::PixelView<'a>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::to_contiguous_bytes(&self) -> core::result::Result<alloc::borrow::Cow<'a, [u8]>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::to_tight_buf(&self) -> core::result::Result<buffer::PixelBuf, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::visit_rows_with_packing<S, Norm, F>(&self, buffer::BitPackingRead<Norm>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Norm: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &[S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelView<'a>::width(&self) -> u32 [also: (root)]
 pub fn buffer::PixelView<'a>::with_assumed_facts(self, facts::SampleFacts) -> Self
 pub fn buffer::PixelView<'a>::with_hdr(self, color::HdrMetadata) -> Self
 pub const fn buffer::PixelView<'a>::with_orientation(self, orientation::Orientation) -> Self [also: (root)]
 pub const fn buffer::PixelView<'a>::with_origin(self, &'a color::ColorOrigin) -> Self [also: (root)]
 pub fn buffer::PixelViewMut<'a>::as_contiguous_bytes_mut(&mut self) -> core::option::Option<&mut [u8]>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_samples_mut<S: storage::StorageSample>(&mut self) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_samples_mut_with<S: storage::StorageSample>(&mut self, buffer::BitPackingAccess) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_transmute_mut<P: bytemuck::pod::Pod>(&mut self) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_typed_mut<P: buffer::TypedElement>(&mut self) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_typed_mut_with<P: buffer::TypedElement>(&mut self, buffer::BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::as_strided_bytes_mut(&mut self) -> &mut [u8]
 pub fn buffer::PixelViewMut<'a>::as_view(&self) -> buffer::PixelView<'_>
 pub const fn buffer::PixelViewMut<'a>::compose_orientation(self, orientation::Orientation) -> Self [also: (root)]
@@ -258,12 +314,18 @@ pub fn buffer::PixelViewMut<'a>::into_crop(self, layout::PixelRect) -> core::res
 pub fn buffer::PixelViewMut<'a>::into_strided_bytes_mut(self) -> &'a mut [u8]
 pub fn buffer::PixelViewMut<'a>::into_sub_rows(self, u32, u32) -> core::result::Result<buffer::PixelViewMut<'a>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::into_view(self) -> buffer::PixelView<'a>
+pub fn buffer::PixelViewMut<'a>::is_contiguous(&self) -> bool
+pub fn buffer::PixelViewMut<'a>::mutate_rows_with_packing<S, Pre, Post, F>(&mut self, buffer::BitPackingTransform<Pre, Post>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Pre: core::ops::function::FnMut(layout::BitPacking, &mut [S]), Post: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &mut [S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::new(&'a mut [u8], u32, u32, usize, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::new_with_format_cow(&'a mut [u8], u32, u32, usize, color::FormatCow<'a>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelViewMut<'a>::orientation(&self) -> orientation::Orientation [also: (root)]
-pub fn buffer::PixelViewMut<'a>::row_as_mut<P: bytemuck::pod::Pod>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::row_as_mut<P: buffer::TypedElement>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::row_as_mut_with<P: buffer::TypedElement>(&mut self, u32, buffer::BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::row_bytes(&self) -> usize
 pub fn buffer::PixelViewMut<'a>::row_mut(&mut self, u32) -> &mut [u8]
+pub fn buffer::PixelViewMut<'a>::row_samples_mut<S: storage::StorageSample>(&mut self, u32) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::row_samples_mut_with<S: storage::StorageSample>(&mut self, u32, buffer::BitPackingAccess) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::row_transmute_mut<P: bytemuck::pod::Pod>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::set_orientation(&mut self, orientation::Orientation)
 pub const fn buffer::PixelViewMut<'a>::stride_bytes(&self) -> usize [also: (root)]
 pub fn buffer::PixelViewMut<'a>::sub_rows_mut(&mut self, u32, u32) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
@@ -457,11 +519,17 @@ pub fn buffer::PixelSource::source_origin(&self) -> core::option::Option<&color:
 pub fn buffer::PixelSource::source_row(&self, u32) -> &[u8]
 pub fn buffer::PixelSource::source_width(&self) -> u32
 pub fn buffer::TypedElement::matches_layout(layout::SampleLayout) -> bool
+pub fn buffer::TypedElement::matches_layout_with_packing(layout::SampleLayout, buffer::BitPackingAccess) -> bool
 pub fn [S; 1]::matches_layout(layout::SampleLayout) -> bool [also: (root)]
+pub fn [S; 1]::matches_layout_with_packing(layout::SampleLayout, buffer::BitPackingAccess) -> bool [also: (root)]
 pub fn [S; 2]::matches_layout(layout::SampleLayout) -> bool [also: (root)]
+pub fn [S; 2]::matches_layout_with_packing(layout::SampleLayout, buffer::BitPackingAccess) -> bool [also: (root)]
 pub fn [S; 3]::matches_layout(layout::SampleLayout) -> bool [also: (root)]
+pub fn [S; 3]::matches_layout_with_packing(layout::SampleLayout, buffer::BitPackingAccess) -> bool [also: (root)]
 pub fn [S; 4]::matches_layout(layout::SampleLayout) -> bool [also: (root)]
+pub fn [S; 4]::matches_layout_with_packing(layout::SampleLayout, buffer::BitPackingAccess) -> bool [also: (root)]
 pub fn [S; 5]::matches_layout(layout::SampleLayout) -> bool [also: (root)]
+pub fn [S; 5]::matches_layout_with_packing(layout::SampleLayout, buffer::BitPackingAccess) -> bool [also: (root)]
 pub mod cicp
 pub cicp::CicpError::InvalidCustomPrimaries
 pub cicp::CicpError::InvalidFullRangeFlag(u8)
@@ -1486,6 +1554,19 @@ pub const layout::BitPacking::RGB10A2: Self
 pub const layout::BitPacking::RGB565: Self
 pub const layout::BitPacking::U10_LSB: Self
 pub const layout::BitPacking::U12_LSB: Self
+#[non_exhaustive] pub enum BitPackingAccess [also: buffer]
+pub BitPackingAccess::Fail
+pub BitPackingAccess::PassThrough
+pub enum BitPackingRead<Norm> [also: buffer]
+pub BitPackingRead::Fail
+pub BitPackingRead::Norm(Norm)
+pub BitPackingRead::PassThrough
+pub enum BitPackingTransform<Pre, Post> [also: buffer]
+pub BitPackingTransform::Fail
+pub BitPackingTransform::PassThrough
+pub BitPackingTransform::PrePost
+pub BitPackingTransform::PrePost::denorm: Post
+pub BitPackingTransform::PrePost::norm: Pre
 #[non_exhaustive] pub enum BufFill [also: buffer]
 pub BufFill::Black
 pub BufFill::White
@@ -2105,6 +2186,7 @@ pub struct IccFingerprint [also: icc]
 pub IccFingerprint::fnv1a64: u64
 pub IccFingerprint::murmur3_32: u32
 pub struct InPlaceTransformInput<'a> [also: buffer]
+pub InPlaceTransformInput::facts: facts::SampleFacts
 pub InPlaceTransformInput::format: &'a color::PixelFormat
 pub InPlaceTransformInput::height: u32
 pub InPlaceTransformInput::origin: &'a color::ColorOrigin
@@ -2171,6 +2253,12 @@ pub const color::ParametricFormat::RGBF32_LINEAR: Self
 pub const color::ParametricFormat::RGBX8_SRGB: Self
 pub fn color::ParametricFormat::validate(self) -> core::result::Result<(), whereat::at::At<color::ColorError>>
 pub struct PixelBuf [also: buffer]
+pub fn buffer::PixelBuf::as_contiguous_bytes(&self) -> core::option::Option<&[u8]>
+pub fn buffer::PixelBuf::as_contiguous_samples<S: storage::StorageSample>(&self) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::as_contiguous_samples_with<S: storage::StorageSample>(&self, buffer::BitPackingAccess) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::as_contiguous_transmute<P: bytemuck::pod::Pod>(&self) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::as_contiguous_typed<P: buffer::TypedElement>(&self) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::as_contiguous_typed_with<P: buffer::TypedElement>(&self, buffer::BitPackingAccess) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::as_view(&self) -> buffer::PixelView<'_>
 pub fn buffer::PixelBuf::as_view_mut(&mut self) -> buffer::PixelViewMut<'_>
 pub fn buffer::PixelBuf::assume_facts(&mut self, facts::SampleFacts)
@@ -2204,7 +2292,10 @@ pub fn buffer::PixelBuf::into_parts(self) -> buffer::PixelBufParts
 pub fn buffer::PixelBuf::into_tight_rows(self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::into_vec<P: bytemuck::pod::Pod>(self) -> core::result::Result<alloc::vec::Vec<P>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::into_vec_zero_copy<P: bytemuck::pod::Pod>(self) -> core::result::Result<alloc::vec::Vec<P>, Self>
+pub fn buffer::PixelBuf::is_contiguous(&self) -> bool
 pub fn buffer::PixelBuf::make_mut(&mut self) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::mutate_rows_with_packing<S, Pre, Post, F>(&mut self, buffer::BitPackingTransform<Pre, Post>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Pre: core::ops::function::FnMut(layout::BitPacking, &mut [S]), Post: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &mut [S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::mutate_with_facts<F>(&mut self, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, facts::SampleFacts) -> core::result::Result<facts::SampleFacts, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_aligned(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::RowAlign) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_for_interop(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::InteropTarget) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
@@ -2217,7 +2308,12 @@ pub fn buffer::PixelBuf::reinterpret_bytes(self, impl core::convert::Into<color:
 pub fn buffer::PixelBuf::relabel_color(self, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::relabel_format(self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::row(&self, u32) -> &[u8]
+pub fn buffer::PixelBuf::row_as<P: buffer::TypedElement>(&self, u32) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::row_as_with<P: buffer::TypedElement>(&self, u32, buffer::BitPackingAccess) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::row_mut(&mut self, u32) -> &mut [u8]
+pub fn buffer::PixelBuf::row_samples<S: storage::StorageSample>(&self, u32) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::row_samples_with<S: storage::StorageSample>(&self, u32, buffer::BitPackingAccess) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::row_transmute<P: bytemuck::pod::Pod>(&self, u32) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::set_orientation(&mut self, orientation::Orientation)
 pub fn buffer::PixelBuf::storage(&self) -> &storage::PixelStorage
 pub fn buffer::PixelBuf::sub_rows(&self, u32, u32) -> core::result::Result<buffer::PixelView<'_>, whereat::at::At<buffer::BufferError>>
@@ -2225,7 +2321,18 @@ pub fn buffer::PixelBuf::sub_rows_mut(&mut self, u32, u32) -> core::result::Resu
 pub fn buffer::PixelBuf::swizzle_in_place(&mut self, layout::ChannelOrder) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::transform_in_place<F>(&mut self, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(&mut [u8], buffer::InPlaceTransformInput<'_>) -> buffer::InPlaceTransformDecision
 pub fn buffer::PixelBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_samples_mut<S: storage::StorageSample>(&mut self) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_samples_mut_with<S: storage::StorageSample>(&mut self, buffer::BitPackingAccess) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_transmute_mut<P: bytemuck::pod::Pod>(&mut self) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_typed_mut<P: buffer::TypedElement>(&mut self) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_contiguous_typed_mut_with<P: buffer::TypedElement>(&mut self, buffer::BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_as_mut<P: buffer::TypedElement>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_as_mut_with<P: buffer::TypedElement>(&mut self, u32, buffer::BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_samples_mut<S: storage::StorageSample>(&mut self, u32) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_samples_mut_with<S: storage::StorageSample>(&mut self, u32, buffer::BitPackingAccess) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::try_cow_row_transmute_mut<P: bytemuck::pod::Pod>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::try_cow_view_mut(&mut self) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::visit_rows_with_packing<S, Norm, F>(&self, buffer::BitPackingRead<Norm>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Norm: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &[S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::with_hdr(self, color::HdrMetadata) -> Self
 pub fn buffer::PixelBuf::with_origin(self, color::ColorOrigin) -> Self
 #[non_exhaustive] pub struct PixelBufParts [also: buffer]
@@ -2284,7 +2391,11 @@ pub PixelRect::x: u32
 pub PixelRect::y: u32
 pub struct PixelView<'a> [also: buffer]
 pub fn buffer::PixelView<'a>::as_contiguous_bytes(&self) -> core::option::Option<&'a [u8]>
-pub fn buffer::PixelView<'a>::as_contiguous_typed<P: bytemuck::pod::Pod>(&self) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_samples<S: storage::StorageSample>(&self) -> core::result::Result<&'a [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_samples_with<S: storage::StorageSample>(&self, buffer::BitPackingAccess) -> core::result::Result<&'a [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_transmute<P: bytemuck::pod::Pod>(&self) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_typed<P: buffer::TypedElement>(&self) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::as_contiguous_typed_with<P: buffer::TypedElement>(&self, buffer::BitPackingAccess) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::crop(&self, layout::PixelRect) -> core::result::Result<buffer::PixelView<'a>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::format(&self) -> &color::PixelFormat
 pub fn buffer::PixelView<'a>::from_bytes(&'a [u8], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
@@ -2297,15 +2408,25 @@ pub fn buffer::PixelView<'a>::measure_float_facts(&self) -> facts::FloatFacts
 pub fn buffer::PixelView<'a>::new(&'a [u8], u32, u32, usize, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::new_with_format_cow(&'a [u8], u32, u32, usize, color::FormatCow<'a>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::row(&self, u32) -> &'a [u8]
-pub fn buffer::PixelView<'a>::row_as<P: bytemuck::pod::Pod>(&self, u32) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::row_as<P: buffer::TypedElement>(&self, u32) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::row_as_with<P: buffer::TypedElement>(&self, u32, buffer::BitPackingAccess) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::row_bytes(&self) -> usize
+pub fn buffer::PixelView<'a>::row_samples<S: storage::StorageSample>(&self, u32) -> core::result::Result<&'a [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::row_samples_with<S: storage::StorageSample>(&self, u32, buffer::BitPackingAccess) -> core::result::Result<&'a [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::row_transmute<P: bytemuck::pod::Pod>(&self, u32) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::sub_rows(&self, u32, u32) -> core::result::Result<buffer::PixelView<'a>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::to_contiguous_bytes(&self) -> core::result::Result<alloc::borrow::Cow<'a, [u8]>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::to_tight_buf(&self) -> core::result::Result<buffer::PixelBuf, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::visit_rows_with_packing<S, Norm, F>(&self, buffer::BitPackingRead<Norm>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Norm: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &[S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::with_assumed_facts(self, facts::SampleFacts) -> Self
 pub fn buffer::PixelView<'a>::with_hdr(self, color::HdrMetadata) -> Self
 pub struct PixelViewMut<'a> [also: buffer]
 pub fn buffer::PixelViewMut<'a>::as_contiguous_bytes_mut(&mut self) -> core::option::Option<&mut [u8]>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_samples_mut<S: storage::StorageSample>(&mut self) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_samples_mut_with<S: storage::StorageSample>(&mut self, buffer::BitPackingAccess) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_transmute_mut<P: bytemuck::pod::Pod>(&mut self) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_typed_mut<P: buffer::TypedElement>(&mut self) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::as_contiguous_typed_mut_with<P: buffer::TypedElement>(&mut self, buffer::BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::as_strided_bytes_mut(&mut self) -> &mut [u8]
 pub fn buffer::PixelViewMut<'a>::as_view(&self) -> buffer::PixelView<'_>
 pub fn buffer::PixelViewMut<'a>::crop_mut(&mut self, layout::PixelRect) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
@@ -2315,11 +2436,17 @@ pub fn buffer::PixelViewMut<'a>::into_crop(self, layout::PixelRect) -> core::res
 pub fn buffer::PixelViewMut<'a>::into_strided_bytes_mut(self) -> &'a mut [u8]
 pub fn buffer::PixelViewMut<'a>::into_sub_rows(self, u32, u32) -> core::result::Result<buffer::PixelViewMut<'a>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::into_view(self) -> buffer::PixelView<'a>
+pub fn buffer::PixelViewMut<'a>::is_contiguous(&self) -> bool
+pub fn buffer::PixelViewMut<'a>::mutate_rows_with_packing<S, Pre, Post, F>(&mut self, buffer::BitPackingTransform<Pre, Post>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Pre: core::ops::function::FnMut(layout::BitPacking, &mut [S]), Post: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &mut [S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::new(&'a mut [u8], u32, u32, usize, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::new_with_format_cow(&'a mut [u8], u32, u32, usize, color::FormatCow<'a>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelViewMut<'a>::row_as_mut<P: bytemuck::pod::Pod>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::row_as_mut<P: buffer::TypedElement>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::row_as_mut_with<P: buffer::TypedElement>(&mut self, u32, buffer::BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::row_bytes(&self) -> usize
 pub fn buffer::PixelViewMut<'a>::row_mut(&mut self, u32) -> &mut [u8]
+pub fn buffer::PixelViewMut<'a>::row_samples_mut<S: storage::StorageSample>(&mut self, u32) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::row_samples_mut_with<S: storage::StorageSample>(&mut self, u32, buffer::BitPackingAccess) -> core::result::Result<&mut [S], whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelViewMut<'a>::row_transmute_mut<P: bytemuck::pod::Pod>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::set_orientation(&mut self, orientation::Orientation)
 pub fn buffer::PixelViewMut<'a>::sub_rows_mut(&mut self, u32, u32) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelViewMut<'a>::with_hdr(self, color::HdrMetadata) -> Self
@@ -2533,6 +2660,7 @@ pub trait StorageSample: storage::sealed::Sealed + bytemuck::pod::Pod + core::de
 pub const StorageSample::SAMPLE_TYPE: layout::SampleType
 pub trait TypedElement: bytemuck::pod::Pod + buffer::sealed::Sealed [also: buffer]
 pub fn TypedElement::matches_layout(layout::SampleLayout) -> bool
+pub fn TypedElement::matches_layout_with_packing(layout::SampleLayout, buffer::BitPackingAccess) -> bool
 pub const fn color_primaries_name(u8) -> core::option::Option<&'static str>
 pub const fn full_range_grid_nests(u8, u8) -> bool
 pub const fn matrix_coefficients_name(u8) -> core::option::Option<&'static str>
@@ -2540,7 +2668,7 @@ pub const fn narrow_range_grid_nests(u8, u8) -> bool
 pub const fn transfer_characteristics_name(u8) -> core::option::Option<&'static str>
 pub fn validate_icc_structure(&[u8]) -> core::result::Result<(), color::IccValidationError> [also: color, icc]
 
-## trait impls (130 types)
+## trait impls (133 types)
 
 &[T]: storage::ByteStorage
 &mut [T]: storage::ByteStorage, storage::ByteStorageMut
@@ -2565,6 +2693,9 @@ buffer::BandRowLocation: Clone, Copy, Debug, Eq, Hash, PartialEq
 buffer::BandSizing: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 buffer::BandedBuf: Clone, Debug, buffer::PixelSink, buffer::PixelSource
 buffer::Bgrx: Clone, Copy, Debug, Default, Eq, Hash, PartialEq, buffer::TypedElement, bytemuck::pod::Pod, bytemuck::zeroable::Zeroable
+buffer::BitPackingAccess: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+buffer::BitPackingRead<Norm>: Clone, Copy, Debug
+buffer::BitPackingTransform<Pre, Post>: Clone, Copy, Debug
 buffer::BufFill: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 buffer::BufferError: Clone, Copy, Debug, Display, Eq, Error, From<color::ColorError>, From<layout::LayoutError>, From<storage::StorageError>, PartialEq
 buffer::DualLayerHdrBuf: Clone, Debug
@@ -2677,6 +2808,8 @@ u8: buffer::TypedElement, storage::StorageSample
 
 CodePlaneMut<'a>: !UnwindSafe
 buffer::BandedBuf: !RefUnwindSafe !UnwindSafe
+buffer::BitPackingRead<Norm>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+buffer::BitPackingTransform<Pre, Post>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 buffer::DualLayerHdrBuf: !RefUnwindSafe !UnwindSafe
 buffer::DualLayerHdrBufParts: !RefUnwindSafe !UnwindSafe
 buffer::PixelBuf: !RefUnwindSafe !UnwindSafe

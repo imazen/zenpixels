@@ -960,6 +960,82 @@ impl RowPlan {
     }
 }
 
+/// Zero-allocation sized wrapper allowing any `S: PixelSource + ?Sized` (including
+/// `dyn PixelSource` itself) to coerce to `&dyn PixelSource` for monomorphization erasure.
+#[repr(transparent)]
+pub(crate) struct RefSource<'a, S: PixelSource + ?Sized>(pub(crate) &'a S);
+
+impl<S: PixelSource + ?Sized> PixelSource for RefSource<'_, S> {
+    #[inline]
+    fn source_width(&self) -> u32 {
+        self.0.source_width()
+    }
+    #[inline]
+    fn source_height(&self) -> u32 {
+        self.0.source_height()
+    }
+    #[inline]
+    fn source_format(&self) -> &PixelFormat {
+        self.0.source_format()
+    }
+    #[inline]
+    fn source_facts(&self) -> SampleFacts {
+        self.0.source_facts()
+    }
+    #[inline]
+    fn source_hdr(&self) -> HdrMetadata {
+        self.0.source_hdr()
+    }
+    #[inline]
+    fn source_origin(&self) -> Option<&zenpixels::ColorOrigin> {
+        self.0.source_origin()
+    }
+    #[inline]
+    fn source_orientation(&self) -> zenpixels::Orientation {
+        self.0.source_orientation()
+    }
+    #[inline]
+    fn source_row(&self, y: u32) -> &[u8] {
+        self.0.source_row(y)
+    }
+}
+
+/// Zero-allocation sized wrapper allowing any `D: PixelSink + ?Sized` (including
+/// `dyn PixelSink` itself) to coerce to `&mut dyn PixelSink` for monomorphization erasure.
+#[repr(transparent)]
+pub(crate) struct RefSink<'a, D: PixelSink + ?Sized>(pub(crate) &'a mut D);
+
+impl<D: PixelSink + ?Sized> PixelSink for RefSink<'_, D> {
+    #[inline]
+    fn sink_width(&self) -> u32 {
+        self.0.sink_width()
+    }
+    #[inline]
+    fn sink_height(&self) -> u32 {
+        self.0.sink_height()
+    }
+    #[inline]
+    fn sink_format(&self) -> &PixelFormat {
+        self.0.sink_format()
+    }
+    #[inline]
+    fn sink_row_mut(&mut self, y: u32) -> &mut [u8] {
+        self.0.sink_row_mut(y)
+    }
+    #[inline]
+    fn sink_finish(&mut self, facts: SampleFacts, hdr: HdrMetadata) {
+        self.0.sink_finish(facts, hdr);
+    }
+    #[inline]
+    fn sink_set_origin(&mut self, origin: zenpixels::ColorOrigin) {
+        self.0.sink_set_origin(origin);
+    }
+    #[inline]
+    fn sink_set_orientation(&mut self, orientation: zenpixels::Orientation) {
+        self.0.sink_set_orientation(orientation);
+    }
+}
+
 /// Whole-image conversion plan supporting streaming HDR peak measurement
 /// ([`PeakSource::Measured`]), container metadata peaks ([`PeakSource::Declared`]),
 /// and uniform execution across [`PixelView`], [`PixelBuf`], and [`BandedBuf`](zenpixels::BandedBuf).
@@ -1134,10 +1210,20 @@ impl ImagePlan {
 
     /// Execute into an existing [`PixelSink`] (`PixelViewMut`, `PixelBuf`, `BandedBuf`)
     /// with O(1) row scratch memory (never allocates a full-image F32 temporary!).
+    #[inline]
     pub fn execute_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
         &self,
         src: &S,
         dst: &mut D,
+    ) -> Result<(), At<ConvertError>> {
+        self.execute_into_dyn(&RefSource(src), &mut RefSink(dst))
+    }
+
+    #[inline(never)]
+    fn execute_into_dyn(
+        &self,
+        src: &dyn PixelSource,
+        dst: &mut dyn PixelSink,
     ) -> Result<(), At<ConvertError>> {
         let w = src.source_width();
         let h = src.source_height();
@@ -1155,7 +1241,7 @@ impl ImagePlan {
         } else {
             let mut eff_policy = self.policy.clone();
             eff_policy.source_facts = merged_src_facts;
-            let resolved_peak = self.resolve_peak(src, &eff_policy)?;
+            let resolved_peak = self.resolve_peak_dyn(src, &eff_policy)?;
             built_plan = RowPlan::build_inner(&self.src, &self.dst, &eff_policy, resolved_peak)?;
             &built_plan
         };
@@ -1192,20 +1278,202 @@ impl ImagePlan {
     }
 
     /// Execute into a freshly allocated tightly packed [`PixelBuf`].
+    #[inline]
     pub fn execute<S: PixelSource + ?Sized>(&self, src: &S) -> Result<PixelBuf, At<ConvertError>> {
+        self.execute_dyn(&RefSource(src))
+    }
+
+    #[inline(never)]
+    fn execute_dyn(&self, src: &dyn PixelSource) -> Result<PixelBuf, At<ConvertError>> {
         // Validate source spec BEFORE allocating destination memory!
         if src.source_format() != &self.src {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         let mut out = PixelBuf::new(src.source_width(), src.source_height(), self.dst.clone())
             .map_err(|e| err_at((*e.error()).into()))?;
-        self.execute_into(src, &mut out)?;
+        self.execute_into_dyn(src, &mut out)?;
         Ok(out)
     }
 
-    fn resolve_peak<S: PixelSource + ?Sized>(
-        &self,
+    /// One-shot conversion from any [`PixelSource`] ([`PixelBuf`], [`PixelView`],
+    /// [`BandedBuf`](zenpixels::BandedBuf), or `dyn PixelSource`) into a newly allocated
+    /// tightly packed [`PixelBuf`].
+    ///
+    /// Resolves HDR source peak via [`PeakSource::Measured`] **only when HDR→SDR tone mapping
+    /// actually requires it**; for explicit peak control (`Declared` / `Fixed`), use
+    /// [`ImagePlan::convert_with_peak`].
+    #[inline]
+    pub fn convert<S: PixelSource + ?Sized>(
         src: &S,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        Self::convert_with_peak_dyn(
+            &RefSource(src),
+            destination_format.as_ref(),
+            policy,
+            PeakSource::Measured,
+        )
+    }
+
+    /// One-shot conversion from any [`PixelSource`] into a newly allocated [`PixelBuf`]
+    /// with an explicit [`PeakSource`] (`Measured`, `Declared`, or `Fixed`).
+    #[inline]
+    pub fn convert_with_peak<S: PixelSource + ?Sized>(
+        src: &S,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        Self::convert_with_peak_dyn(&RefSource(src), destination_format.as_ref(), policy, peak)
+    }
+
+    #[inline(never)]
+    fn convert_with_peak_dyn(
+        src: &dyn PixelSource,
+        destination_format: &PixelFormat,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        let plan = Self::build_inner(src.source_format(), destination_format, policy, peak)?;
+        plan.execute_dyn(src)
+    }
+
+    /// One-shot conversion from any [`PixelSource`] into any existing [`PixelSink`]
+    /// (`PixelBuf`, [`PixelViewMut`](zenpixels::PixelViewMut), or
+    /// [`BandedBuf`](zenpixels::BandedBuf)) with O(1) row scratch memory.
+    ///
+    /// Resolves HDR source peak via [`PeakSource::Measured`] **only when HDR→SDR tone mapping
+    /// actually requires it**; for explicit peak control, use [`ImagePlan::convert_into_with_peak`].
+    #[inline]
+    pub fn convert_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
+        src: &S,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        Self::convert_into_with_peak_dyn(
+            &RefSource(src),
+            &mut RefSink(dst),
+            policy,
+            PeakSource::Measured,
+        )
+    }
+
+    /// One-shot conversion from any [`PixelSource`] into any [`PixelSink`] with an explicit
+    /// [`PeakSource`].
+    #[inline]
+    pub fn convert_into_with_peak<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
+        src: &S,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        Self::convert_into_with_peak_dyn(&RefSource(src), &mut RefSink(dst), policy, peak)
+    }
+
+    #[inline(never)]
+    fn convert_into_with_peak_dyn(
+        src: &dyn PixelSource,
+        dst: &mut dyn PixelSink,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        let plan = Self::build_inner(src.source_format(), dst.sink_format(), policy, peak)?;
+        plan.execute_into_dyn(src, dst)
+    }
+
+    /// One-shot conversion from any [`PixelSource`] to full-range sRGB `RGB8` under
+    /// `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
+    ///
+    /// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
+    /// `AlphaMode::Undefined`, or `src.source_facts().all_opaque == true`) — it does **not** scan
+    /// pixels. For straight-alpha buffers whose pixels happen to be opaque, run
+    /// [`scan_facts`](crate::scan_facts) first (or pass [`AlphaPolicy::CompositeOnto`] /
+    /// [`AlphaPolicy::DiscardUnchecked`] to [`ImagePlan::convert`]).
+    #[doc(alias = "to_rgb8")]
+    #[inline]
+    pub fn to_rgb8_if_opaque<S: PixelSource + ?Sized>(
+        src: &S,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        Self::to_rgb8_if_opaque_dyn(&RefSource(src))
+    }
+
+    #[inline(never)]
+    fn to_rgb8_if_opaque_dyn(src: &dyn PixelSource) -> Result<PixelBuf, At<ConvertError>> {
+        let policy = ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque);
+        Self::convert_with_peak_dyn(
+            src,
+            &zenpixels::formats::RGB8_SRGB,
+            &policy,
+            PeakSource::Measured,
+        )
+    }
+
+    /// One-shot conversion from any [`PixelSource`] to full-range sRGB straight-alpha `RGBA8`
+    /// under [`ConvertPolicy::permissive`].
+    #[inline]
+    pub fn to_rgba8<S: PixelSource + ?Sized>(src: &S) -> Result<PixelBuf, At<ConvertError>> {
+        Self::to_rgba8_dyn(&RefSource(src))
+    }
+
+    #[inline(never)]
+    fn to_rgba8_dyn(src: &dyn PixelSource) -> Result<PixelBuf, At<ConvertError>> {
+        Self::convert_with_peak_dyn(
+            src,
+            &zenpixels::formats::RGBA8_SRGB,
+            &ConvertPolicy::permissive(),
+            PeakSource::Measured,
+        )
+    }
+
+    /// One-shot conversion from any [`PixelSource`] to full-range sRGB `GRAY8` (encoded Y' luma
+    /// by default) under `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
+    ///
+    /// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
+    /// `AlphaMode::Undefined`, or `src.source_facts().all_opaque == true`) — it does **not** scan
+    /// pixels. For straight-alpha buffers whose pixels happen to be opaque, run
+    /// [`scan_facts`](crate::scan_facts) first (or pass [`AlphaPolicy::CompositeOnto`] /
+    /// [`AlphaPolicy::DiscardUnchecked`] to [`ImagePlan::convert`]).
+    #[doc(alias = "to_gray8")]
+    #[inline]
+    pub fn to_gray8_if_opaque<S: PixelSource + ?Sized>(
+        src: &S,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        Self::to_gray8_if_opaque_dyn(&RefSource(src))
+    }
+
+    #[inline(never)]
+    fn to_gray8_if_opaque_dyn(src: &dyn PixelSource) -> Result<PixelBuf, At<ConvertError>> {
+        let policy = ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque);
+        Self::convert_with_peak_dyn(
+            src,
+            &zenpixels::formats::GRAY8_SRGB,
+            &policy,
+            PeakSource::Measured,
+        )
+    }
+
+    /// One-shot conversion from any [`PixelSource`] to full-range sRGB straight-alpha `BGRA8`
+    /// under [`ConvertPolicy::permissive`].
+    #[inline]
+    pub fn to_bgra8<S: PixelSource + ?Sized>(src: &S) -> Result<PixelBuf, At<ConvertError>> {
+        Self::to_bgra8_dyn(&RefSource(src))
+    }
+
+    #[inline(never)]
+    fn to_bgra8_dyn(src: &dyn PixelSource) -> Result<PixelBuf, At<ConvertError>> {
+        Self::convert_with_peak_dyn(
+            src,
+            &zenpixels::formats::BGRA8_SRGB,
+            &ConvertPolicy::permissive(),
+            PeakSource::Measured,
+        )
+    }
+
+    #[inline(never)]
+    fn resolve_peak_dyn(
+        &self,
+        src: &dyn PixelSource,
         policy: &ConvertPolicy,
     ) -> Result<Option<Nits>, At<ConvertError>> {
         let is_transfer_hdr = color_transfer(&self.src.color).is_hdr()
@@ -1258,7 +1526,7 @@ impl ImagePlan {
                         .or_else(|| self.dst.color.white())
                         .or(policy.sdr_white)
                         .unwrap_or(DiffuseWhite::BT2408);
-                    let measured = crate::measure::measure_max_nits_streaming(
+                    let measured = crate::measure::measure_max_nits_streaming_dyn(
                         src,
                         white,
                         policy.hlg_rendering,
@@ -1303,8 +1571,11 @@ impl ImagePlan {
                     .or_else(|| self.dst.color.white())
                     .or(policy.sdr_white)
                     .unwrap_or(DiffuseWhite::BT2408);
-                let measured =
-                    crate::measure::measure_max_nits_streaming(src, white, policy.hlg_rendering)?;
+                let measured = crate::measure::measure_max_nits_streaming_dyn(
+                    src,
+                    white,
+                    policy.hlg_rendering,
+                )?;
                 Ok(Some(
                     Nits::new_positive(measured.max(policy.sdr_peak.nits()))
                         .unwrap_or(policy.sdr_peak),
@@ -1315,21 +1586,112 @@ impl ImagePlan {
     }
 }
 
+/// Ergonomic one-shot conversion methods directly on any [`PixelSource`]
+/// ([`PixelBuf`], [`PixelView`], [`BandedBuf`](zenpixels::BandedBuf), or `dyn PixelSource`).
+///
+/// Every method is a 1-line `#[inline]` shim over [`ImagePlan`]'s type-erased execution core,
+/// so calling `src.convert_to(...)` or `src.convert_into(&mut dst, ...)` across any combination
+/// of carriers compiles to a single non-generic implementation with zero monomorphization bloat.
+pub trait PixelConvertExt: PixelSource {
+    /// Convert `self` into a newly allocated tightly packed [`PixelBuf`].
+    ///
+    /// Resolves HDR source peak via [`PeakSource::Measured`] only when HDR→SDR tone mapping
+    /// requires it; use [`convert_to_with_peak`](Self::convert_to_with_peak) for explicit control.
+    #[inline]
+    fn convert_to(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        ImagePlan::convert(self, destination_format, policy)
+    }
+
+    /// Convert `self` into a newly allocated [`PixelBuf`] with an explicit [`PeakSource`].
+    #[inline]
+    fn convert_to_with_peak(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        ImagePlan::convert_with_peak(self, destination_format, policy, peak)
+    }
+
+    /// Convert `self` directly into any existing [`PixelSink`] (`PixelBuf`,
+    /// [`PixelViewMut`](zenpixels::PixelViewMut), or [`BandedBuf`](zenpixels::BandedBuf)).
+    #[inline]
+    fn convert_into<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        ImagePlan::convert_into(self, dst, policy)
+    }
+
+    /// Convert `self` directly into any existing [`PixelSink`] with an explicit [`PeakSource`].
+    #[inline]
+    fn convert_into_with_peak<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        ImagePlan::convert_into_with_peak(self, dst, policy, peak)
+    }
+
+    /// Convert `self` to full-range sRGB `RGB8`, refusing unproven alpha discard
+    /// (`AlphaPolicy::DiscardIfOpaque`).
+    #[doc(alias = "to_rgb8")]
+    #[inline]
+    fn to_rgb8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
+        ImagePlan::to_rgb8_if_opaque(self)
+    }
+
+    /// Convert `self` to full-range sRGB straight-alpha `RGBA8` under [`ConvertPolicy::permissive`].
+    #[inline]
+    fn to_rgba8(&self) -> Result<PixelBuf, At<ConvertError>> {
+        ImagePlan::to_rgba8(self)
+    }
+
+    /// Convert `self` to full-range sRGB `GRAY8`, refusing unproven alpha discard
+    /// (`AlphaPolicy::DiscardIfOpaque`).
+    #[doc(alias = "to_gray8")]
+    #[inline]
+    fn to_gray8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
+        ImagePlan::to_gray8_if_opaque(self)
+    }
+
+    /// Convert `self` to full-range sRGB straight-alpha `BGRA8` under [`ConvertPolicy::permissive`].
+    #[inline]
+    fn to_bgra8(&self) -> Result<PixelBuf, At<ConvertError>> {
+        ImagePlan::to_bgra8(self)
+    }
+}
+
+impl<S: PixelSource + ?Sized> PixelConvertExt for S {}
+
 /// One-shot convenience helper: convert a borrowed [`PixelView`] into a newly allocated [`PixelBuf`].
 ///
-/// Accepts either borrowed `&PixelFormat` or owned `PixelFormat` at the call site. Resolves HDR source
-/// peak via [`PeakSource::Measured`] **only when HDR→SDR tone mapping actually requires it**; for
-/// explicit peak control (`Declared` / `Fixed`), use [`convert_to_buf_with_peak`].
+/// Equivalent to [`ImagePlan::convert`] (which works uniformly on [`PixelBuf`], [`PixelView`],
+/// and [`BandedBuf`](zenpixels::BandedBuf) without `.as_view()`). Accepts either borrowed
+/// `&PixelFormat` or owned `PixelFormat` at the call site.
 #[inline]
 pub fn convert_to_buf(
     src: &PixelView<'_>,
     destination_format: impl AsRef<PixelFormat>,
     policy: &ConvertPolicy,
 ) -> Result<PixelBuf, At<ConvertError>> {
-    convert_to_buf_with_peak(src, destination_format, policy, PeakSource::Measured)
+    ImagePlan::convert_with_peak_dyn(
+        src,
+        destination_format.as_ref(),
+        policy,
+        PeakSource::Measured,
+    )
 }
 
 /// One-shot convenience helper with an explicit [`PeakSource`] (`Measured`, `Declared`, or `Fixed`).
+///
+/// Equivalent to [`ImagePlan::convert_with_peak`] specialized for [`PixelView`].
 #[inline]
 pub fn convert_to_buf_with_peak(
     src: &PixelView<'_>,
@@ -1337,80 +1699,72 @@ pub fn convert_to_buf_with_peak(
     policy: &ConvertPolicy,
     peak: PeakSource,
 ) -> Result<PixelBuf, At<ConvertError>> {
-    let plan = ImagePlan::build_inner(src.format(), destination_format.as_ref(), policy, peak)?;
-    plan.execute(src)
+    ImagePlan::convert_with_peak_dyn(src, destination_format.as_ref(), policy, peak)
 }
 
 /// One-shot convenience helper: convert from any [`PixelSource`] into any [`PixelSink`].
 ///
-/// Resolves HDR source peak via [`PeakSource::Measured`] **only when HDR→SDR tone mapping actually
-/// requires it**; for explicit peak control, use [`convert_into_with_peak`].
+/// Equivalent to [`ImagePlan::convert_into`]. Resolves HDR source peak via [`PeakSource::Measured`]
+/// **only when HDR→SDR tone mapping actually requires it**; for explicit peak control, use
+/// [`convert_into_with_peak`].
 #[inline]
 pub fn convert_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
     src: &S,
     dst: &mut D,
     policy: &ConvertPolicy,
 ) -> Result<(), At<ConvertError>> {
-    convert_into_with_peak(src, dst, policy, PeakSource::Measured)
+    ImagePlan::convert_into(src, dst, policy)
 }
 
 /// One-shot convenience helper into a [`PixelSink`] with an explicit [`PeakSource`].
+///
+/// Equivalent to [`ImagePlan::convert_into_with_peak`].
+#[inline]
 pub fn convert_into_with_peak<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
     src: &S,
     dst: &mut D,
     policy: &ConvertPolicy,
     peak: PeakSource,
 ) -> Result<(), At<ConvertError>> {
-    let plan = ImagePlan::build_inner(src.source_format(), dst.sink_format(), policy, peak)?;
-    plan.execute_into(src, dst)
+    ImagePlan::convert_into_with_peak(src, dst, policy, peak)
 }
 
 /// One-shot convenience helper: convert `src` to full-range sRGB `RGB8` under
 /// `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
 ///
-/// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
-/// `AlphaMode::Undefined`, or `src.facts().all_opaque == true`) — it does **not** scan pixels.
-/// For straight-alpha buffers whose pixels happen to be opaque, run [`scan_facts`](crate::scan_facts)
-/// first (or pass [`AlphaPolicy::CompositeOnto`] / [`AlphaPolicy::DiscardUnchecked`] to
-/// [`convert_to_buf`]).
+/// Equivalent to [`ImagePlan::to_rgb8_if_opaque`] specialized for [`PixelView`].
 #[doc(alias = "to_rgb8")]
+#[inline]
 pub fn to_rgb8_if_opaque(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
-    let policy = ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque);
-    convert_to_buf(src, &zenpixels::formats::RGB8_SRGB, &policy)
+    ImagePlan::to_rgb8_if_opaque_dyn(src)
 }
 
 /// One-shot convenience helper: convert `src` to full-range sRGB straight-alpha `RGBA8`
 /// under [`ConvertPolicy::permissive`].
+///
+/// Equivalent to [`ImagePlan::to_rgba8`] specialized for [`PixelView`].
+#[inline]
 pub fn to_rgba8(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
-    convert_to_buf(
-        src,
-        &zenpixels::formats::RGBA8_SRGB,
-        &ConvertPolicy::permissive(),
-    )
+    ImagePlan::to_rgba8_dyn(src)
 }
 
 /// One-shot convenience helper: convert `src` to full-range sRGB `GRAY8` (encoded Y' luma
 /// by default) under `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
 ///
-/// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
-/// `AlphaMode::Undefined`, or `src.facts().all_opaque == true`) — it does **not** scan pixels.
-/// For straight-alpha buffers whose pixels happen to be opaque, run [`scan_facts`](crate::scan_facts)
-/// first (or pass [`AlphaPolicy::CompositeOnto`] / [`AlphaPolicy::DiscardUnchecked`] to
-/// [`convert_to_buf`]).
+/// Equivalent to [`ImagePlan::to_gray8_if_opaque`] specialized for [`PixelView`].
 #[doc(alias = "to_gray8")]
+#[inline]
 pub fn to_gray8_if_opaque(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
-    let policy = ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque);
-    convert_to_buf(src, &zenpixels::formats::GRAY8_SRGB, &policy)
+    ImagePlan::to_gray8_if_opaque_dyn(src)
 }
 
 /// One-shot convenience helper: convert `src` to full-range sRGB straight-alpha `BGRA8`
 /// under [`ConvertPolicy::permissive`].
+///
+/// Equivalent to [`ImagePlan::to_bgra8`] specialized for [`PixelView`].
+#[inline]
 pub fn to_bgra8(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
-    convert_to_buf(
-        src,
-        &zenpixels::formats::BGRA8_SRGB,
-        &ConvertPolicy::permissive(),
-    )
+    ImagePlan::to_bgra8_dyn(src)
 }
 
 // ---------------------------------------------------------------------------

@@ -351,7 +351,7 @@ const TYPE_LINKS = {
   GamutPolicy: 'ConvertPolicy', RangePolicy: 'ConvertPolicy', Color: 'ConvertPolicy',
   ColorServices: 'ColorServices', CmsBinding: 'CmsBinding', CmsBackend: 'CmsBinding',
   MoxCms: 'CmsBinding', Lcms: 'CmsBinding',
-  ImagePlan: 'ImagePlan', RowPlan: 'RowPlan', OutputPlan: 'OutputPlan',
+  ImagePlan: 'ImagePlan', PixelConvertExt: 'ImagePlan', RowPlan: 'RowPlan', OutputPlan: 'OutputPlan',
   OutputSignaling: 'OutputSignaling', EncodeReady: 'EncodeReady',
   Negotiate: 'Negotiate', NegotiatedFormat: 'Negotiate',
   PlanarCapturePlan: 'PlanarCapturePlan', PlanarCaptureSpec: 'CaptureScratch',
@@ -417,12 +417,11 @@ const RECIPES = [
     title: 'Convert arbitrary decoded input to 8-bit sRGB',
     feature: 'default + bt2446a',
     summary: 'Handle any incoming primaries (Display P3, BT.2020), bit depth (U8/U16/F16/F32), HDR PQ/HLG, narrow studio range, or alpha mode in one explicit policy — no silent clipping or alpha loss.',
-    types: ['PixelBuf', 'ConvertPolicy', 'Bt2446A', 'AlphaPolicy', 'ImagePlan'],
+    types: ['PixelBuf', 'ConvertPolicy', 'Bt2446A', 'AlphaPolicy', 'ImagePlan', 'PixelConvertExt'],
     code: `use std::sync::Arc;
 use zenpixels_convert::{
     AlphaPolicy, Bt2446A, Color, ConvertPolicy, DiffuseWhite, ImagePlan, Nits,
-    PeakSource, PixelBuf, PixelFormat, Primaries, formats, scan_facts, to_rgb8_if_opaque,
-    to_rgba8,
+    PixelBuf, PixelConvertExt, PixelFormat, Primaries, formats, scan_facts,
 };
 
 // Suppose a decoder produced a 16-bit Display P3 straight-alpha image (or HDR PQ/HLG):
@@ -434,22 +433,21 @@ let mut decoded = PixelBuf::from_typed(
     p3_fmt,
 )?;
 
-// Path A: fast 1-liner when you want straight RGBA8 sRGB (keeps transparency):
-let rgba8 = to_rgba8(&decoded.as_view())?;
+// Path A: fast 1-liner via PixelConvertExt (works on PixelBuf, PixelView, and BandedBuf):
+let rgba8 = decoded.to_rgba8()?;
 assert_eq!(rgba8.format(), &formats::RGBA8_SRGB);
 
 // Path B: opaque RGB8 only when alpha is proven opaque via scan_facts:
 let facts = scan_facts(&decoded.as_view());
 decoded.assume_facts(facts);
-let rgb8_checked = to_rgb8_if_opaque(&decoded.as_view())?;
+let rgb8_checked = decoded.to_rgb8_if_opaque()?;
 assert_eq!(rgb8_checked.format(), &formats::RGB8_SRGB);
 
 // Path C: universal web-display sRGB RGB8 (handles HDR tone mapping + white matte):
 let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(203.0).unwrap())
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()))
     .with_alpha(AlphaPolicy::CompositeOnto(Color::WHITE));
-let plan = ImagePlan::build(decoded.format(), &formats::RGB8_SRGB, &policy, PeakSource::Measured)?;
-let srgb8 = plan.execute(&decoded)?;
+let srgb8 = ImagePlan::convert(&decoded, &formats::RGB8_SRGB, &policy)?;
 assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
   },
   {
@@ -570,8 +568,8 @@ for y in 0..height {
     types: ['ColorServices', 'CmsBinding', 'ColorSpace', 'ConvertPolicy', 'PixelBuf'],
     code: `use std::sync::Arc;
 use zenpixels_convert::{
-    AlphaMode, ColorServices, ColorSpace, ConvertPolicy, MoxCms, PixelBuf, PixelFormat,
-    RenderingIntent, SampleLayout, convert_to_buf, formats, icc_profiles,
+    AlphaMode, ColorServices, ColorSpace, ConvertPolicy, ImagePlan, MoxCms, PixelBuf, PixelFormat,
+    RenderingIntent, SampleLayout, formats, icc_profiles,
 };
 
 let icc_fmt = PixelFormat::new(
@@ -591,7 +589,7 @@ let policy = ConvertPolicy::permissive()
     .with_color_services(&services)
     .with_icc_substitution(false); // force full CMS route
 
-let dst = convert_to_buf(&src.as_view(), &formats::RGB8_SRGB, &policy)?;
+let dst = ImagePlan::convert(&src, &formats::RGB8_SRGB, &policy)?;
 assert_eq!(dst.format(), &formats::RGB8_SRGB);`,
   },
   {
@@ -652,9 +650,11 @@ let buf = PixelBuf::from_typed(data, 4, 2, PixelFormat::RGBA16_SRGB)?;
 let crop = buf.crop_view(PixelRect::new(1, 0, 2, 2))?;
 assert_eq!((crop.width(), crop.height()), (2, 2));
 
-// 2. Zero-copy CPU-native &[u16] row access (no alloc, no endianness swizzle):
-let row0_u16: &[u16] = crop.row_as::<u16>(0)?;
+// 2. Zero-copy semantically checked native slices (blocks wrong channel order, sample type, or BitPacking):
+let row0_u16: &[u16] = crop.row_samples::<u16>(0)?;
+let row0_px: &[rgb::Rgba<u16>] = crop.row_as::<rgb::Rgba<u16>>(0)?;
 assert_eq!(&row0_u16[0..4], &px);
+assert_eq!(row0_px[0], rgb::Rgba::new(px[0], px[1], px[2], px[3]));
 
 // 3. Lossless content compaction (detects opaque alpha + U8-exact 16-bit samples):
 let report = analyze_compaction(&buf.as_view());
@@ -673,13 +673,12 @@ assert_eq!(compact.format(), &PixelFormat::RGB8_SRGB);`,
     code: `use zenpixels_convert::{Accelerators, ConvertPolicy, RowPlan, accelerators, formats};
 
 // Option 1: Process-wide registration at startup (lock-free, first call wins)
-let _installed = accelerators::enable_web_sdr();
+// enable_web_hdr() covers AVIF/JXL/UltraHDR (WEB_SDR + F16 + PQ/HLG + GainMap)
+let _installed = accelerators::enable_web_hdr();
 
-// Option 2: Hermetic const bundle — e.g. modern AVIF/JXL web HDR service
-// (links SDR + F16 + PQ/HLG + 3x3 gamut; dead-strips BT.709, Gamma 2.2, Oklab & GainMap)
-const AVIF_JXL_WEB_HDR: Accelerators = Accelerators::WEB_SDR.merge_prefer_self(Accelerators::HDR);
-
-let policy = ConvertPolicy::working_linear().with_accelerators(AVIF_JXL_WEB_HDR);
+// Option 2: Hermetic const bundle per ConvertPolicy
+// (dead-strips BT.709, Gamma 2.2, and Oklab when using WEB_HDR)
+let policy = ConvertPolicy::working_linear().with_accelerators(Accelerators::WEB_HDR);
 let plan = RowPlan::build(&formats::RGB16_BT2100_PQ, &formats::RGBF32_LINEAR, &policy, None)?;
 assert_eq!(plan.destination_format(), &formats::RGBF32_LINEAR);`,
   },

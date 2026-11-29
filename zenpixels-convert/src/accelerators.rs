@@ -73,7 +73,7 @@ pub(crate) type GainMapCombineFn =
 /// Dead-stripping bundle of optional SIMD accelerators.
 ///
 /// Build a custom subset at compile time using `const` helpers (`SCALAR`,
-/// `LAYOUT`, `WEB_SDR`, `HDR`, `OKLAB`, `GAINMAP`, `ROW_PIPELINE`, `ALL`, `.with_*()`,
+/// `LAYOUT`, `WEB_SDR`, `WEB_HDR`, `HDR`, `OKLAB`, `GAINMAP`, `ROW_PIPELINE`, `ALL`, `.with_*()`,
 /// `.merge_prefer_self()`).
 ///
 /// ## Bundle Composition
@@ -83,9 +83,10 @@ pub(crate) type GainMapCombineFn =
 /// | `SCALAR` | — | — | — | — | — | — | — |
 /// | `LAYOUT` | ✓ | — | — | — | — | — | — |
 /// | `WEB_SDR` | ✓ | ✓ | ✓ | — | — | — | — |
+/// | `WEB_HDR` | ✓ | ✓ | ✓ | pow only* | ✓ (if feature) | — | ✓ (if feature) |
 /// | `HDR` | — | ✓ | gamut 3×3 only | — | ✓ | — | — |
 /// | `OKLAB` | — | ✓ | — | — | — | ✓ | — |
-/// | `GAINMAP` | — | — | — | — | — | — | ✓ |
+/// | `GAINMAP` | — | — | — | pow only | — | — | ✓ |
 /// | `ROW_PIPELINE` (`default` w/ `fast`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (if feature) | — |
 /// | `ALL` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (if feature) | ✓ (if feature) |
 #[derive(Clone, Copy)]
@@ -328,18 +329,37 @@ impl Accelerators {
     /// HDR & half-float workload: SIMD strip codec + F16C/NEON-fp16 + PQ/HLG + 3×3 gamut.
     ///
     /// Links zero gain-map SIMD code; chain `.with_gainmap()` (requires the `gainmap` feature)
-    /// when reconstructing ISO 21496-1 / UltraHDR gain maps.
+    /// when reconstructing ISO 21496-1 / UltraHDR gain maps, or use [`WEB_HDR`](Self::WEB_HDR).
     pub const HDR: Self = Self::SCALAR
         .with_strip_simd()
         .with_gamut_3x3()
         .with_f16()
         .with_hdr_simd();
 
+    /// Modern web HDR workload (AVIF, JXL, UltraHDR, WebP/PNG/JPEG):
+    /// [`WEB_SDR`](Self::WEB_SDR) + [`HDR`](Self::HDR) + [`GAINMAP`](Self::GAINMAP) (when
+    /// `feature = "gainmap"` is enabled).
+    ///
+    /// Accelerates byte layouts, SIMD strip codecs, sRGB, 3×3 gamut, fused U8 P3/sRGB matrix,
+    /// hardware F16C/NEON-fp16, PQ/HLG SIMD (when `hdr-transfers` is enabled), and ISO 21496-1 /
+    /// UltraHDR gain maps (when `gainmap` is enabled). Dead-strips BT.709, Gamma 2.2, and Oklab.
+    pub const WEB_HDR: Self = {
+        let base = Self::WEB_SDR.merge_prefer_self(Self::HDR);
+        #[cfg(feature = "gainmap")]
+        {
+            base.with_gainmap()
+        }
+        #[cfg(not(feature = "gainmap"))]
+        {
+            base
+        }
+    };
+
     /// ISO 21496-1 / UltraHDR gain-map SIMD kernels only (opt-in so `RowPlan`-only binaries dead-strip them).
     ///
-    /// Included in [`ALL`](Self::ALL), excluded from [`ROW_PIPELINE`](Self::ROW_PIPELINE) and
-    /// `Accelerators::default()`. Combine with `Self::WEB_SDR.merge_prefer_self(Self::GAINMAP)` when
-    /// minimizing binary size.
+    /// Included in [`WEB_HDR`](Self::WEB_HDR) and [`ALL`](Self::ALL), excluded from
+    /// [`ROW_PIPELINE`](Self::ROW_PIPELINE) and `Accelerators::default()`. Combine with
+    /// `Self::WEB_SDR.merge_prefer_self(Self::GAINMAP)` when minimizing binary size.
     #[cfg(feature = "gainmap")]
     pub const GAINMAP: Self = Self::SCALAR.with_gainmap();
 
@@ -466,8 +486,9 @@ impl Accelerators {
     /// Enable ISO 21496-1 / UltraHDR gain-map SIMD kernels (vertical resampling blend,
     /// `magemath::Expf` gain decode, and linear RGB(A) multiply-add combine).
     ///
-    /// Kept opt-in (excluded from [`ALL`](Self::ALL) and [`HDR`](Self::HDR)) so non-gainmap
-    /// `RowPlan` binaries dead-strip gain-map SIMD completely (`+0 B`).
+    /// Kept opt-in (excluded from [`ROW_PIPELINE`](Self::ROW_PIPELINE) and [`HDR`](Self::HDR),
+    /// included in [`WEB_HDR`](Self::WEB_HDR) and [`ALL`](Self::ALL)) so non-gainmap `RowPlan`
+    /// binaries dead-strip gain-map SIMD completely (`+0 B`).
     #[cfg(feature = "gainmap")]
     #[inline]
     #[must_use]
@@ -608,6 +629,13 @@ pub fn enable_row_pipeline() -> bool {
 /// Enable common web SDR accelerators (`garb` layouts + strip SIMD + sRGB + 3×3 gamut) process-wide.
 pub fn enable_web_sdr() -> bool {
     install(Accelerators::WEB_SDR)
+}
+
+/// Enable modern web HDR accelerators (`WEB_SDR` + `HDR` + `GAINMAP` when compiled) process-wide.
+///
+/// Recommended one-call startup preset for modern AVIF, JPEG XL, and UltraHDR web pipelines.
+pub fn enable_web_hdr() -> bool {
+    install(Accelerators::WEB_HDR)
 }
 
 /// Resolve the active [`Accelerators`] bundle (policy override → global registry → feature default).

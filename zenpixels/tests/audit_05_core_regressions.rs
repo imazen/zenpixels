@@ -737,3 +737,518 @@ fn stage_c_float_facts_f16_and_exact_depth_helpers() {
     assert!(!sf.is_color_exact_at(4));
     assert!(!SampleFacts::NONE.is_color_exact_at(8));
 }
+
+#[test]
+fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
+    use alloc::sync::Arc;
+    use zenpixels::{
+        AlphaMode, BufferError, ColorOrigin, ColorSpace, InPlaceTransformDecision,
+        InPlaceTransformOutput, PixelBuf, PixelFormat, SampleFacts, SampleLayout,
+    };
+
+    // 4.1: InPlaceTransformInput carries starting facts; Unchanged restores facts; Updated commits new facts.
+    let mut buf = PixelBuf::from_typed(
+        vec![10u8, 20, 30, 255, 40, 50, 60, 255],
+        2,
+        1,
+        PixelFormat::RGBA8_SRGB,
+    )
+    .unwrap();
+    buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+
+    buf.transform_in_place(|_bytes, input| {
+        assert!(
+            input.facts.all_opaque,
+            "starting facts must be passed into transform_in_place"
+        );
+        InPlaceTransformDecision::Unchanged
+    })
+    .unwrap();
+    assert!(
+        buf.facts().all_opaque,
+        "Unchanged must preserve starting facts"
+    );
+
+    // Validation failure after mutating bytes MUST clear facts (never leave stale facts behind).
+    let bad = buf.transform_in_place(|bytes, input| {
+        bytes[3] = 0; // mutated!
+        InPlaceTransformDecision::Updated(InPlaceTransformOutput {
+            stride_bytes: 1, // too small -> fails validation
+            format: input.format.clone(),
+            origin: input.origin.clone(),
+            facts: input.facts,
+        })
+    });
+    assert!(matches!(
+        bad.unwrap_err().error(),
+        BufferError::StrideTooSmall
+    ));
+    assert_eq!(
+        buf.facts(),
+        SampleFacts::NONE,
+        "failed transform_in_place must not leave stale facts"
+    );
+
+    // Panic inside transform_in_place MUST clear facts (never leave stale facts behind).
+    buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = buf.transform_in_place(|bytes, input| {
+            assert!(input.facts.all_opaque);
+            bytes[3] = 128;
+            panic!("boom mid-transform");
+        });
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(
+        buf.facts(),
+        SampleFacts::NONE,
+        "panicking transform_in_place must clear facts"
+    );
+
+    // 4.2: mutate_with_facts receives (PixelViewMut, old_facts), works over External CoW, and commits returned facts.
+    let ext_bytes: Arc<[u8]> = Arc::from([10u8, 20, 30, 128, 40, 50, 60, 200]);
+    let mut ext_buf = PixelBuf::from_external(ext_bytes, 2, 1, 8, PixelFormat::RGBA8_SRGB).unwrap();
+    ext_buf.assume_facts(SampleFacts::NONE.with_all_grayscale(false));
+
+    ext_buf
+        .mutate_with_facts(|mut view, old_facts| {
+            assert!(!old_facts.all_opaque);
+            for px in view.row_as_mut::<[u8; 4]>(0)? {
+                px[3] = 255;
+            }
+            Ok(old_facts.with_all_opaque(true).with_binary_alpha(true))
+        })
+        .unwrap();
+    assert!(ext_buf.facts().all_opaque);
+    assert!(ext_buf.facts().binary_alpha);
+    assert_eq!(ext_buf.row_as::<[u8; 4]>(0).unwrap()[0][3], 255);
+
+    // Returning Err from mutate_with_facts clears facts safely.
+    let err = ext_buf.mutate_with_facts(|mut view, old_facts| {
+        assert!(old_facts.all_opaque);
+        view.row_mut(0)[3] = 0;
+        let _ = view.row_samples_mut::<u16>(0)?; // triggers IncompatibleLayout
+        Ok(old_facts)
+    });
+    assert!(matches!(
+        err.unwrap_err().error(),
+        BufferError::IncompatibleLayout
+    ));
+    assert_eq!(ext_buf.facts(), SampleFacts::NONE);
+
+    // Panicking inside mutate_with_facts clears facts safely.
+    ext_buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = ext_buf.mutate_with_facts(|mut view, old_facts| {
+            assert!(old_facts.all_opaque);
+            view.row_mut(0)[3] = 42;
+            panic!("boom mid-mutate");
+        });
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(ext_buf.facts(), SampleFacts::NONE);
+
+    // Successful Updated commit preserves caller-proven facts & origin.
+    let mut ok_buf =
+        PixelBuf::from_typed(vec![1u8, 2, 3, 255], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
+    ok_buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    ok_buf
+        .transform_in_place(|_bytes, input| {
+            assert!(input.facts.all_opaque);
+            InPlaceTransformDecision::Updated(InPlaceTransformOutput {
+                stride_bytes: input.stride_bytes,
+                format: PixelFormat::new(
+                    SampleLayout::RGBA8,
+                    ColorSpace::SRGB_ALPHA.with_alpha(AlphaMode::Opaque),
+                ),
+                origin: ColorOrigin::assumed(),
+                facts: input.facts.with_binary_alpha(true),
+            })
+        })
+        .unwrap();
+    assert!(ok_buf.facts().all_opaque);
+    assert!(ok_buf.facts().binary_alpha);
+}
+
+#[test]
+fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking() {
+    use alloc::sync::Arc;
+    use zenpixels::{
+        AlphaMode, BitPacking, BitPackingAccess, BitPackingRead, BitPackingTransform, BufferError,
+        ChannelOrder, ColorSpace, F16Sample, PixelBuf, PixelFormat, RowAlign, SampleFacts,
+        SampleLayout, SampleType,
+    };
+
+    // 2.1, 2.2, 2.3 on native u16 RGB16 buffer (tightly packed)
+    let mut buf = PixelBuf::from_typed(
+        vec![
+            100u16, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200,
+        ],
+        2,
+        2,
+        PixelFormat::RGB16_SRGB,
+    )
+    .unwrap();
+    buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+
+    assert!(buf.is_contiguous());
+    assert_eq!(
+        buf.row_as::<u16>(0).unwrap(),
+        &[100, 200, 300, 400, 500, 600]
+    );
+    assert_eq!(
+        buf.row_samples::<u16>(1).unwrap(),
+        &[700, 800, 900, 1000, 1100, 1200]
+    );
+    assert_eq!(
+        buf.row_as::<[u16; 3]>(0).unwrap(),
+        &[[100, 200, 300], [400, 500, 600]]
+    );
+    assert_eq!(buf.as_contiguous_samples::<u16>().unwrap().len(), 12);
+    assert_eq!(buf.as_contiguous_typed::<[u16; 3]>().unwrap().len(), 4);
+    assert_eq!(buf.as_contiguous_typed::<u16>().unwrap().len(), 12);
+
+    // Mismatched layout rejection MUST NOT clear cached SampleFacts!
+    assert!(matches!(
+        buf.try_cow_row_samples_mut::<u8>(0).unwrap_err().error(),
+        BufferError::IncompatibleLayout
+    ));
+    assert!(matches!(
+        buf.try_cow_row_as_mut::<[u16; 4]>(0).unwrap_err().error(),
+        BufferError::IncompatibleLayout
+    ));
+    assert!(
+        buf.facts().all_opaque,
+        "rejected mutable borrow must preserve facts"
+    );
+
+    // Explicit safe POD transmute allows viewing RGB16 as raw &[u8] or &[u32] when aligned.
+    assert_eq!(buf.row_transmute::<u8>(0).unwrap().len(), 12);
+    assert_eq!(buf.as_contiguous_transmute::<u8>().unwrap().len(), 24);
+
+    // Mutate via PixelBuf::try_cow_contiguous_samples_mut and PixelViewMut::as_contiguous_typed_mut
+    buf.try_cow_contiguous_samples_mut::<u16>().unwrap()[0] = 777;
+    assert_eq!(buf.facts(), SampleFacts::NONE);
+    assert_eq!(buf.row_samples::<u16>(0).unwrap()[0], 777);
+
+    {
+        let mut vm = buf.try_cow_view_mut().unwrap();
+        assert!(vm.is_contiguous());
+        vm.as_contiguous_typed_mut::<[u16; 3]>().unwrap()[3] = [1, 2, 3];
+        vm.as_contiguous_typed_mut::<[u16; 3]>().unwrap()[2] = [4, 5, 6];
+        vm.as_contiguous_samples_mut::<u16>().unwrap()[3] = 888;
+    }
+    assert_eq!(
+        buf.row_as::<[u16; 3]>(0).unwrap(),
+        &[[777, 200, 300], [888, 500, 600]]
+    );
+    assert_eq!(buf.row_as::<[u16; 3]>(1).unwrap(), &[[4, 5, 6], [1, 2, 3]]);
+
+    // Packed-word layout (RGB10A2): default row_as/row_samples FAIL; explicit PassThrough works.
+    let packed = PixelBuf::new(
+        2,
+        1,
+        PixelFormat::new(SampleLayout::RGB10A2, ColorSpace::SRGB_ALPHA),
+    )
+    .unwrap();
+    assert!(matches!(
+        packed.row_samples::<u32>(0).unwrap_err().error(),
+        BufferError::IncompatibleLayout
+    ));
+    assert!(matches!(
+        packed.row_as::<u32>(0).unwrap_err().error(),
+        BufferError::IncompatibleLayout
+    ));
+    assert_eq!(
+        packed
+            .row_as_with::<u32>(0, BitPackingAccess::PassThrough)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        packed
+            .row_samples_with::<u32>(0, BitPackingAccess::PassThrough)
+            .unwrap()
+            .len(),
+        2
+    );
+    // Even PassThrough still rejects wrong SampleType (u16 on U32 RGB10A2)!
+    assert!(matches!(
+        packed
+            .row_samples_with::<u16>(0, BitPackingAccess::PassThrough)
+            .unwrap_err()
+            .error(),
+        BufferError::IncompatibleLayout
+    ));
+
+    // BitPacking::P010 (10-bit MSB-shifted in U16 container): Fail, PassThrough, Norm, and PrePost!
+    let p010_fmt = PixelFormat::new(
+        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::P010),
+        ColorSpace::SRGB,
+    );
+    // 10-bit code 100 << 6 = 6400, 200 << 6 = 12800, 300 << 6 = 19200
+    let mut p010 =
+        PixelBuf::from_samples(vec![100u16 << 6, 200 << 6, 300 << 6], 1, 1, p010_fmt).unwrap();
+    p010.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+
+    // Default row_samples & row_as FAIL on P010 without clearing facts.
+    assert!(matches!(
+        p010.row_samples::<u16>(0).unwrap_err().error(),
+        BufferError::IncompatibleLayout
+    ));
+    assert!(matches!(
+        p010.row_as::<[u16; 3]>(0).unwrap_err().error(),
+        BufferError::IncompatibleLayout
+    ));
+    assert!(p010.facts().all_opaque);
+
+    // Explicit PassThrough reads raw P010 words as-is.
+    assert_eq!(
+        p010.row_samples_with::<u16>(0, BitPackingAccess::PassThrough)
+            .unwrap(),
+        &[100 << 6, 200 << 6, 300 << 6]
+    );
+
+    // Read-only visit_rows_with_packing: Fail, PassThrough, and Norm lambda.
+    assert!(matches!(
+        p010.visit_rows_with_packing::<u16, _, _>(BitPackingRead::fail(), |_, _| Ok(()))
+            .unwrap_err()
+            .error(),
+        BufferError::IncompatibleLayout
+    ));
+    let mut visited_norm = Vec::new();
+    p010.visit_rows_with_packing::<u16, _, _>(
+        BitPackingRead::norm(|packing, row: &mut [u16]| {
+            assert_eq!(packing, BitPacking::P010);
+            for s in row {
+                *s >>= 6; // P010 -> 10-bit LSB code
+            }
+        }),
+        |_y, row| {
+            visited_norm.extend_from_slice(row);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(visited_norm, vec![100, 200, 300]);
+
+    // Mutable mutate_rows_with_packing: Fail preserves facts; PrePost normalizes, mutates, denormalizes.
+    assert!(matches!(
+        p010.mutate_rows_with_packing::<u16, _, _, _>(BitPackingTransform::fail(), |_, _| Ok(()))
+            .unwrap_err()
+            .error(),
+        BufferError::IncompatibleLayout
+    ));
+    assert!(p010.facts().all_opaque);
+
+    p010.mutate_rows_with_packing::<u16, _, _, _>(
+        BitPackingTransform::pre_post(
+            |_packing, row: &mut [u16]| {
+                for s in row {
+                    *s >>= 6;
+                }
+            },
+            |_packing, row: &mut [u16]| {
+                for s in row {
+                    *s <<= 6;
+                }
+            },
+        ),
+        |_y, row| {
+            for s in row {
+                *s += 1;
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        p010.row_samples_with::<u16>(0, BitPackingAccess::PassThrough)
+            .unwrap(),
+        &[101 << 6, 201 << 6, 301 << 6]
+    );
+
+    // Panic inside PrePost MUST still run denorm so storage stays valid P010 (not shifted LSB)!
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = p010.mutate_rows_with_packing::<u16, _, _, _>(
+            BitPackingTransform::pre_post(
+                |_p, row: &mut [u16]| {
+                    for s in row {
+                        *s >>= 6;
+                    }
+                },
+                |_p, row: &mut [u16]| {
+                    for s in row {
+                        *s <<= 6;
+                    }
+                },
+            ),
+            |_y, row| {
+                row[0] = 500;
+                panic!("boom mid-row");
+            },
+        );
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(
+        p010.row_samples_with::<u16>(0, BitPackingAccess::PassThrough)
+            .unwrap(),
+        &[500 << 6, 201 << 6, 301 << 6],
+        "denorm guard must restore P010 shift even on panic"
+    );
+
+    // Padded rows reject contiguous accessors cleanly while preserving row accessors.
+    let mut padded = PixelBuf::new_aligned(
+        3,
+        2,
+        PixelFormat::RGB16_SRGB,
+        RowAlign::from_bytes(64, SampleType::U16).unwrap(),
+    )
+    .unwrap();
+    padded.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    assert!(!padded.is_contiguous());
+    assert!(matches!(
+        padded.as_contiguous_samples::<u16>().unwrap_err().error(),
+        BufferError::StrideNotPixelAligned
+    ));
+    assert!(matches!(
+        padded
+            .try_cow_contiguous_typed_mut::<u16>()
+            .unwrap_err()
+            .error(),
+        BufferError::StrideNotPixelAligned
+    ));
+    assert!(padded.facts().all_opaque);
+    padded.try_cow_row_samples_mut::<u16>(1).unwrap()[0] = 42;
+    assert_eq!(padded.row_samples::<u16>(1).unwrap()[0], 42);
+
+    // External immutable storage CoW + rejected borrow check
+    let raw: Arc<[u8]> = Arc::from(bytemuck::cast_slice::<u16, u8>(&[
+        10u16, 20, 30, 40, 50, 60,
+    ]));
+    let mut ext = PixelBuf::from_external(raw, 2, 1, 12, PixelFormat::RGB16_SRGB).unwrap();
+    ext.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    assert!(ext.try_cow_row_samples_mut::<f32>(0).is_err());
+    assert!(ext.facts().all_opaque);
+    ext.try_cow_row_as_mut::<u16>(0).unwrap()[1] = 99;
+    assert_eq!(ext.row_samples::<u16>(0).unwrap()[1], 99);
+
+    // Full rgb::Rgb<S>, Rgba<S>, Bgr<S>, Bgra<S>, Gray<S>, GrayAlpha<S>, GrayA<S> support via row_as!
+    #[cfg(feature = "rgb")]
+    {
+        use rgb::{Bgr, Bgra, Gray, GrayA, GrayAlpha, Rgb, Rgba};
+
+        let mut rgb16 = PixelBuf::from_typed(
+            vec![Rgb::new(10u16, 20, 30), Rgb::new(40, 50, 60)],
+            2,
+            1,
+            PixelFormat::RGB16_SRGB,
+        )
+        .unwrap();
+        assert_eq!(
+            rgb16.row_as::<Rgb<u16>>(0).unwrap()[0],
+            Rgb::new(10, 20, 30)
+        );
+        assert_eq!(rgb16.as_contiguous_typed::<Rgb<u16>>().unwrap().len(), 2);
+        rgb16.try_cow_row_as_mut::<Rgb<u16>>(0).unwrap()[1] = Rgb::new(7, 8, 9);
+        assert_eq!(rgb16.row_as::<Rgb<u16>>(0).unwrap()[1], Rgb::new(7, 8, 9));
+        // Wrong channel order (Bgr<u16> on RGB16) rejected by row_as!
+        assert!(matches!(
+            rgb16.row_as::<Bgr<u16>>(0).unwrap_err().error(),
+            BufferError::IncompatibleLayout
+        ));
+        // Explicit row_transmute permits intentional raw-POD reinterpretation.
+        assert_eq!(rgb16.row_transmute::<Bgr<u16>>(0).unwrap()[0].b, 10);
+
+        // Bgra<u8> rejects Rgba<u8> via row_as / as_contiguous_typed!
+        let mut bgra8 = PixelBuf::from_typed(
+            vec![Bgra {
+                b: 1u8,
+                g: 2,
+                r: 3,
+                a: 255,
+            }],
+            1,
+            1,
+            PixelFormat::BGRA8_SRGB,
+        )
+        .unwrap();
+        assert!(bgra8.row_as::<Rgba<u8>>(0).is_err());
+        assert_eq!(bgra8.as_view().row_as::<Bgra<u8>>(0).unwrap()[0].r, 3);
+        bgra8
+            .as_view_mut()
+            .as_contiguous_typed_mut::<Bgra<u8>>()
+            .unwrap()[0]
+            .b = 99;
+        assert_eq!(bgra8.row_as::<Bgra<u8>>(0).unwrap()[0].b, 99);
+
+        // Extended sample types: Rgb<i16>, Rgb<f64>, Rgb<F16Sample>, Gray<u16>, GrayAlpha<u16>, GrayA<f32>
+        let rgb_i16_fmt = PixelFormat::new(
+            SampleLayout::new(SampleType::I16, ChannelOrder::Rgb),
+            ColorSpace::Untagged {
+                total_channels: 3,
+                alpha: AlphaMode::None,
+            },
+        );
+        let rgb_i16 =
+            PixelBuf::from_typed(vec![Rgb::new(-5i16, 0, 1234)], 1, 1, rgb_i16_fmt).unwrap();
+        assert_eq!(
+            rgb_i16.row_as::<Rgb<i16>>(0).unwrap()[0],
+            Rgb::new(-5, 0, 1234)
+        );
+
+        let rgb_f64_fmt = PixelFormat::new(
+            SampleLayout::new(SampleType::F64, ChannelOrder::Rgb),
+            PixelFormat::RGBF32_LINEAR.color,
+        );
+        let mut rgb_f64 =
+            PixelBuf::from_typed(vec![Rgb::new(0.25f64, 0.5, 0.75)], 1, 1, rgb_f64_fmt).unwrap();
+        rgb_f64.try_cow_contiguous_typed_mut::<Rgb<f64>>().unwrap()[0].g = 0.9;
+        assert_eq!(rgb_f64.as_contiguous_typed::<Rgb<f64>>().unwrap()[0].g, 0.9);
+
+        let rgb_f16 = PixelBuf::from_typed(
+            vec![Rgb::new(F16Sample::ONE, F16Sample::ZERO, F16Sample::ONE)],
+            1,
+            1,
+            PixelFormat::RGBF16_LINEAR,
+        )
+        .unwrap();
+        assert_eq!(
+            rgb_f16.row_as::<Rgb<F16Sample>>(0).unwrap()[0].r.to_bits(),
+            F16Sample::ONE.to_bits()
+        );
+
+        let gray16 =
+            PixelBuf::from_typed(vec![Gray::new(12345u16)], 1, 1, PixelFormat::GRAY16_SRGB)
+                .unwrap();
+        assert_eq!(gray16.row_as::<Gray<u16>>(0).unwrap()[0], Gray::new(12345));
+
+        let ga16 = PixelBuf::from_typed(
+            vec![GrayAlpha(100u16, 65535u16)],
+            1,
+            1,
+            PixelFormat::new(
+                SampleLayout::GRAYA16,
+                ColorSpace::GRAY_SRGB.with_alpha(AlphaMode::Straight),
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            ga16.row_as::<GrayAlpha<u16>>(0).unwrap()[0],
+            GrayAlpha(100, 65535)
+        );
+
+        let gaf32 = PixelBuf::from_typed(
+            vec![GrayA { v: 0.5f32, a: 1.0 }],
+            1,
+            1,
+            PixelFormat::new(
+                SampleLayout::GRAYAF32,
+                ColorSpace::GRAY_LINEAR.with_alpha(AlphaMode::Straight),
+            ),
+        )
+        .unwrap();
+        assert_eq!(gaf32.row_as::<GrayA<f32>>(0).unwrap()[0].v, 0.5);
+    }
+}

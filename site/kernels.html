@@ -150,7 +150,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
 
   <section class="sec" aria-labelledby="h-matrix">
     <div class="sec-head"><span class="num">02</span><h2 id="h-matrix">Exact <code>const Accelerators</code> preset composition</h2></div>
-    <p class="sub">Every SIMD slot is an <code>Option&lt;fn(...)&gt;</code> inside <code>Accelerators</code>. Without <code>feature = "fast"</code>, <code>Accelerators::default()</code> is <code>SCALAR</code> (0 B linked SIMD); with <code>feature = "fast"</code>, default is <code>ROW_PIPELINE</code>. Modern AVIF/JXL web services needing SDR + PQ/HLG can compose <code>Accelerators::WEB_SDR.merge_prefer_self(Accelerators::HDR)</code> (plus <code>.with_gainmap()</code> for UltraHDR/ISO 21496-1).</p>
+    <p class="sub">Every SIMD slot is an <code>Option&lt;fn(...)&gt;</code> inside <code>Accelerators</code>. Without <code>feature = "fast"</code>, <code>Accelerators::default()</code> is <code>SCALAR</code> (0 B linked SIMD); with <code>feature = "fast"</code>, default is <code>ROW_PIPELINE</code>. Modern AVIF/JXL/UltraHDR web services can call <code>accelerators::enable_web_hdr()</code> (or use <code>Accelerators::WEB_HDR</code>) to link SDR + F16 + PQ/HLG + GainMap SIMD while dead-stripping BT.709, Gamma 2.2, and Oklab.</p>
     <div class="tbl-scroll">
       <table class="matrix">
         <thead>
@@ -170,7 +170,8 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
           <tr><td><code>SCALAR</code> (default w/o <code>fast</code>)</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td></tr>
           <tr><td><code>LAYOUT</code></td><td class="c yes">✓</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td></tr>
           <tr><td><code>WEB_SDR</code> / <code>enable_web_sdr()</code></td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td></tr>
-          <tr><td><code>HDR</code></td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c no">—</td></tr>
+          <tr><td><code>WEB_HDR</code> / <code>enable_web_hdr()</code></td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c">pow only*</td><td class="c yes">✓*</td><td class="c no">—</td><td class="c yes">✓*</td></tr>
+          <tr><td><code>HDR</code></td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c yes">✓*</td><td class="c no">—</td><td class="c no">—</td></tr>
           <tr><td><code>OKLAB</code> (<code>feature = "oklab"</code>)</td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td><td class="c no">—</td></tr>
           <tr><td><code>GAINMAP</code> (<code>feature = "gainmap"</code>)</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c">pow only</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td></tr>
           <tr><td><code>ROW_PIPELINE</code> (default w/ <code>fast</code>)</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓*</td><td class="c no">—</td></tr>
@@ -190,6 +191,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
       <button type="button" class="pbtn" data-preset="SCALAR" aria-pressed="false">SCALAR (0 SIMD)</button>
       <button type="button" class="pbtn" data-preset="LAYOUT" aria-pressed="false">LAYOUT</button>
       <button type="button" class="pbtn" data-preset="WEB_SDR" aria-pressed="false">WEB_SDR</button>
+      <button type="button" class="pbtn" data-preset="WEB_HDR" aria-pressed="false">WEB_HDR</button>
       <button type="button" class="pbtn" data-preset="HDR" aria-pressed="false">HDR</button>
       <button type="button" class="pbtn" data-preset="OKLAB" aria-pressed="false">OKLAB</button>
       <button type="button" class="pbtn" data-preset="GAINMAP" aria-pressed="false">GAINMAP</button>
@@ -229,6 +231,7 @@ function presetMatches(entry, preset) {
   if (preset === 'ROW_PIPELINE') return list.includes('ROW_PIPELINE');
   if (preset === 'LAYOUT') return list.includes('LAYOUT');
   if (preset === 'WEB_SDR') return list.includes('WEB_SDR');
+  if (preset === 'WEB_HDR') return list.includes('WEB_HDR');
   if (preset === 'HDR') return list.includes('HDR') && !list.includes('SCALAR');
   if (preset === 'OKLAB') return list.includes('OKLAB') && !list.includes('SCALAR');
   if (preset === 'GAINMAP') return list.includes('GAINMAP') && !list.includes('SCALAR');

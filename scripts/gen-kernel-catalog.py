@@ -9,16 +9,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "zenpixels-convert" / "src"
 
-ALL_PRESETS = ["SCALAR", "LAYOUT", "WEB_SDR", "HDR", "OKLAB", "GAINMAP", "ROW_PIPELINE", "ALL"]
-P_LAYOUT = ["LAYOUT", "WEB_SDR", "ROW_PIPELINE", "ALL"]
-P_STRIP = ["WEB_SDR", "HDR", "OKLAB", "ROW_PIPELINE", "ALL"]
-P_SRGB = ["WEB_SDR", "ROW_PIPELINE", "ALL"]
-P_GAMUT = ["WEB_SDR", "HDR", "ROW_PIPELINE", "ALL"]
-P_HDR = ["HDR", "ROW_PIPELINE", "ALL"]
+ALL_PRESETS = ["SCALAR", "LAYOUT", "WEB_SDR", "WEB_HDR", "HDR", "OKLAB", "GAINMAP", "ROW_PIPELINE", "ALL"]
+P_LAYOUT = ["LAYOUT", "WEB_SDR", "WEB_HDR", "ROW_PIPELINE", "ALL"]
+P_STRIP = ["WEB_SDR", "WEB_HDR", "HDR", "OKLAB", "ROW_PIPELINE", "ALL"]
+P_SRGB = ["WEB_SDR", "WEB_HDR", "ROW_PIPELINE", "ALL"]
+P_GAMUT = ["WEB_SDR", "WEB_HDR", "HDR", "ROW_PIPELINE", "ALL"]
+P_HDR = ["WEB_HDR", "HDR", "ROW_PIPELINE", "ALL"]
 P_OKLAB = ["OKLAB", "ROW_PIPELINE", "ALL"]
 P_ROW_ONLY = ["ROW_PIPELINE", "ALL"]
-P_GAMMA_POW = ["GAINMAP", "ROW_PIPELINE", "ALL"]
-P_GAINMAP = ["GAINMAP", "ALL"]
+P_GAMMA_POW = ["WEB_HDR", "GAINMAP", "ROW_PIPELINE", "ALL"]
+P_GAINMAP = ["WEB_HDR", "GAINMAP", "ALL"]
 P_ALWAYS = ["ALWAYS"]
 
 # Exact ByteFastPath metadata matching zenpixels-convert/src/strip.rs::exec_garb_byte_fast_path
@@ -136,8 +136,8 @@ FAST_ROW_META = {
         "Fused linear F32 -> sRGB U8 polynomial + quantization in one RAM pass (zero intermediate F32).",
     ),
     "TransferF32": (
-        "SDR Transfers", "WEB_SDR / HDR / ROW_PIPELINE",
-        ["WEB_SDR", "HDR", "ROW_PIPELINE", "ALL"], "with_srgb() / with_bt709() / with_gamma22() / with_hdr_simd()",
+        "SDR Transfers", "WEB_SDR / WEB_HDR / HDR / ROW_PIPELINE",
+        ["WEB_SDR", "WEB_HDR", "HDR", "ROW_PIPELINE", "ALL"], "with_srgb() / with_bt709() / with_gamma22() / with_hdr_simd()",
         "default", "linear-srgb / transfers",
         "Direct contiguous F32 transfer EOTF/OETF row pass (sRGB, BT.709, Gamma 2.2/Adobe/DCI, PQ, HLG).",
     ),
@@ -173,14 +173,14 @@ MICRO_OP_META = {
         "Multiplies color lanes by alpha in the 64-pixel SoA StripBuf.",
     ),
     "Eotf": (
-        "SDR Transfers", "WEB_SDR / HDR / ROW_PIPELINE",
-        ["SCALAR", "LAYOUT", "WEB_SDR", "HDR", "OKLAB", "GAINMAP", "ROW_PIPELINE", "ALL"],
+        "SDR Transfers", "WEB_SDR / WEB_HDR / HDR / ROW_PIPELINE",
+        ALL_PRESETS,
         "scalar core + optional transfer slots", "default", "linear-srgb / transfers",
         "Source transfer EOTF (sRGB, BT.709, Gamma 2.2/2.8, Adobe RGB, DCI, PQ, HLG scene/display) on SoA strips.",
     ),
     "Oetf": (
-        "SDR Transfers", "WEB_SDR / HDR / ROW_PIPELINE",
-        ["SCALAR", "LAYOUT", "WEB_SDR", "HDR", "OKLAB", "GAINMAP", "ROW_PIPELINE", "ALL"],
+        "SDR Transfers", "WEB_SDR / WEB_HDR / HDR / ROW_PIPELINE",
+        ALL_PRESETS,
         "scalar core + optional transfer slots", "default", "linear-srgb / transfers",
         "Destination transfer OETF on SoA strips (supports extended odd symmetry for PreserveExtended).",
     ),

@@ -39,16 +39,132 @@ mod sealed {
     pub trait Sealed {}
 }
 
+/// Policy controlling how zero-copy typed slice borrowing handles non-[`BitPacking::Full`]
+/// layouts (e.g. `U10_LSB`, `U12_LSB`, `P010`, `Shifted`, `RGB10A2`, `RGB565`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BitPackingAccess {
+    /// Refuse any layout where `layout.packing != BitPacking::Full` with
+    /// [`BufferError::IncompatibleLayout`] (default for `row_as`, `row_samples`, and
+    /// `as_contiguous_*`).
+    #[default]
+    Fail,
+    /// Pass raw container storage words through as-is (still enforcing `SampleType`,
+    /// `ChannelOrder` for pixel structs, channel count for arrays, and alignment).
+    PassThrough,
+}
+
+/// Policy controlling how read-only row visiting ([`PixelView::visit_rows_with_packing`],
+/// [`PixelBuf::visit_rows_with_packing`]) handles non-[`BitPacking::Full`] layouts.
+///
+/// When `layout.packing == BitPacking::Full`, all variants borrow rows zero-copy with **zero
+/// allocation and zero closure overhead**.
+#[derive(Clone, Copy, Debug)]
+pub enum BitPackingRead<Norm> {
+    /// Refuse non-[`BitPacking::Full`] layouts with [`BufferError::IncompatibleLayout`].
+    Fail,
+    /// Hand zero-copy raw container words to the visitor as-is (still enforcing `S::SAMPLE_TYPE`).
+    PassThrough,
+    /// For non-[`BitPacking::Full`] layouts, copy each row into a reusable single-row scratch
+    /// buffer, run `norm(packing, &mut scratch)`, and hand `&scratch` to the visitor.
+    Norm(Norm),
+}
+
+impl<S: StorageSample> BitPackingRead<fn(BitPacking, &mut [S])> {
+    /// Construct [`BitPackingRead::Fail`] without needing a closure type annotation.
+    #[inline]
+    #[must_use]
+    pub const fn fail() -> Self {
+        Self::Fail
+    }
+
+    /// Construct [`BitPackingRead::PassThrough`] without needing a closure type annotation.
+    #[inline]
+    #[must_use]
+    pub const fn pass_through() -> Self {
+        Self::PassThrough
+    }
+}
+
+impl<Norm> BitPackingRead<Norm> {
+    /// Construct [`BitPackingRead::Norm`] with an explicit normalization lambda.
+    #[inline]
+    #[must_use]
+    pub const fn norm(norm: Norm) -> Self {
+        Self::Norm(norm)
+    }
+}
+
+/// Policy controlling how scoped in-place row mutation
+/// ([`PixelBuf::mutate_rows_with_packing`], [`PixelViewMut::mutate_rows_with_packing`]) handles
+/// non-[`BitPacking::Full`] layouts.
+///
+/// When `layout.packing == BitPacking::Full`, all variants execute directly in place with **zero
+/// pre/post overhead**.
+#[derive(Clone, Copy, Debug)]
+pub enum BitPackingTransform<Pre, Post> {
+    /// Refuse non-[`BitPacking::Full`] layouts with [`BufferError::IncompatibleLayout`] before
+    /// copy-on-write promotion or clearing [`SampleFacts`].
+    Fail,
+    /// Hand raw container words to the mutator as-is (still enforcing `S::SAMPLE_TYPE`).
+    PassThrough,
+    /// For non-[`BitPacking::Full`] layouts, run `norm(packing, row)` on each row before the
+    /// user closure and unconditionally run `denorm(packing, row)` afterwards (including on `Err`
+    /// or unwind so rows are never left in an intermediate normalized state).
+    PrePost {
+        /// Pre-processing normalization lambda (e.g. unpack `P010` / `U10_LSB` to full-scale `u16`).
+        norm: Pre,
+        /// Post-processing denormalization lambda (e.g. repack full-scale `u16` to `P010` / `U10_LSB`).
+        denorm: Post,
+    },
+}
+
+impl<S: StorageSample> BitPackingTransform<fn(BitPacking, &mut [S]), fn(BitPacking, &mut [S])> {
+    /// Construct [`BitPackingTransform::Fail`] without needing closure type annotations.
+    #[inline]
+    #[must_use]
+    pub const fn fail() -> Self {
+        Self::Fail
+    }
+
+    /// Construct [`BitPackingTransform::PassThrough`] without needing closure type annotations.
+    #[inline]
+    #[must_use]
+    pub const fn pass_through() -> Self {
+        Self::PassThrough
+    }
+}
+
+impl<Pre, Post> BitPackingTransform<Pre, Post> {
+    /// Construct [`BitPackingTransform::PrePost`] with explicit `norm` and `denorm` lambdas.
+    #[inline]
+    #[must_use]
+    pub const fn pre_post(norm: Pre, denorm: Post) -> Self {
+        Self::PrePost { norm, denorm }
+    }
+}
+
 /// Sealed marker trait for Rust scalar, channel-array, or pixel types that carry a
 /// known [`SampleLayout`] compatibility contract.
 ///
-/// Used by [`PixelBuf::from_typed`] and [`PixelView::from_typed`] to prevent silent
-/// native-endian reinterpretation across unrelated scalar types (e.g. `Vec<i32>`
-/// adopted as `RGBF32`). For intentional raw byte reinterpretation, use
-/// [`PixelBuf::from_pod_bytes_unchecked`] or [`PixelView::from_pod_bytes_unchecked`].
+/// Enforced by [`PixelBuf::from_typed`], [`PixelView::from_typed`], [`PixelView::row_as`],
+/// [`PixelViewMut::row_as_mut`], [`PixelBuf::row_as`], and `as_contiguous_typed*` to prevent
+/// silent reinterpretation across mismatched sample types, channel orders, or non-`Full` bit
+/// packing (e.g. `Rgba<u8>` on `BGRA8`, `u16` on `RGBF16`, or `u16` on `P010`).
+///
+/// For intentional raw-POD byte reinterpretation (such as viewing `f32` bits as `u32` or custom
+/// `#[repr(C)]` POD pixel structs), use the explicit `*_transmute*` methods.
 pub trait TypedElement: bytemuck::Pod + sealed::Sealed {
-    /// Whether this element type is structurally compatible with `layout`.
-    fn matches_layout(layout: SampleLayout) -> bool;
+    /// Whether this element type is semantically compatible with `layout` under default
+    /// [`BitPackingAccess::Fail`] (requiring [`BitPacking::Full`]).
+    #[inline]
+    fn matches_layout(layout: SampleLayout) -> bool {
+        Self::matches_layout_with_packing(layout, BitPackingAccess::Fail)
+    }
+
+    /// Whether this element type is semantically compatible with `layout` under an explicit
+    /// [`BitPackingAccess`] policy.
+    fn matches_layout_with_packing(layout: SampleLayout, access: BitPackingAccess) -> bool;
 }
 
 macro_rules! impl_typed_scalar {
@@ -57,8 +173,12 @@ macro_rules! impl_typed_scalar {
             impl sealed::Sealed for $ty {}
             impl TypedElement for $ty {
                 #[inline]
-                fn matches_layout(layout: SampleLayout) -> bool {
+                fn matches_layout_with_packing(
+                    layout: SampleLayout,
+                    access: BitPackingAccess,
+                ) -> bool {
                     layout.sample == <$ty as StorageSample>::SAMPLE_TYPE
+                        && (layout.packing.is_full() || access == BitPackingAccess::PassThrough)
                 }
             }
         )+
@@ -73,10 +193,15 @@ macro_rules! impl_typed_array {
             impl<S: StorageSample> sealed::Sealed for [S; $n] {}
             impl<S: StorageSample> TypedElement for [S; $n] {
                 #[inline]
-                fn matches_layout(layout: SampleLayout) -> bool {
-                    layout.sample == S::SAMPLE_TYPE
-                        && !layout.packing.is_packed_word()
-                        && layout.order.channels() == $n
+                fn matches_layout_with_packing(
+                    layout: SampleLayout,
+                    access: BitPackingAccess,
+                ) -> bool {
+                    let packing_ok = match access {
+                        BitPackingAccess::Fail => layout.packing.is_full(),
+                        BitPackingAccess::PassThrough => !layout.packing.is_packed_word(),
+                    };
+                    layout.sample == S::SAMPLE_TYPE && packing_ok && layout.order.channels() == $n
                 }
             }
         )+
@@ -91,8 +216,18 @@ macro_rules! impl_typed_exact_layout {
             impl sealed::Sealed for $ty {}
             impl TypedElement for $ty {
                 #[inline]
-                fn matches_layout(layout: SampleLayout) -> bool {
-                    layout == $layout
+                fn matches_layout_with_packing(
+                    layout: SampleLayout,
+                    access: BitPackingAccess,
+                ) -> bool {
+                    let expected: SampleLayout = $layout;
+                    let packing_ok = match access {
+                        BitPackingAccess::Fail => layout.packing.is_full(),
+                        BitPackingAccess::PassThrough => !layout.packing.is_packed_word(),
+                    };
+                    layout.sample == expected.sample
+                        && layout.order == expected.order
+                        && packing_ok
                 }
             }
         )+
@@ -110,47 +245,115 @@ impl_typed_exact_layout!(
 
 #[cfg(feature = "rgb")]
 mod rgb_typed_impls {
-    use super::{SampleLayout, SampleType, TypedElement, sealed};
+    use super::{BitPackingAccess, SampleLayout, StorageSample, TypedElement, sealed};
     use crate::layout::ChannelOrder;
-    use crate::pixel_types::F16Sample;
-    use rgb::{Bgr, Bgra, Gray, Rgb, Rgba};
+    use rgb::{Bgr, Bgra, Gray, GrayA, GrayAlpha, Rgb, Rgba};
 
-    macro_rules! impl_rgb_typed {
-        ($($ty:ty => $layout:expr),+ $(,)?) => {
+    macro_rules! impl_rgb_typed_generic {
+        ($($ty:ident => $order:ident),+ $(,)?) => {
             $(
-                impl sealed::Sealed for $ty {}
-                impl TypedElement for $ty {
+                impl<S: StorageSample> sealed::Sealed for $ty<S> {}
+                impl<S: StorageSample> TypedElement for $ty<S> {
                     #[inline]
-                    fn matches_layout(layout: SampleLayout) -> bool {
-                        layout == $layout
+                    fn matches_layout_with_packing(
+                        layout: SampleLayout,
+                        access: BitPackingAccess,
+                    ) -> bool {
+                        let packing_ok = match access {
+                            BitPackingAccess::Fail => layout.packing.is_full(),
+                            BitPackingAccess::PassThrough => !layout.packing.is_packed_word(),
+                        };
+                        layout.sample == S::SAMPLE_TYPE
+                            && layout.order == ChannelOrder::$order
+                            && packing_ok
                     }
                 }
             )+
         };
     }
 
-    impl_rgb_typed!(
-        Gray<u8> => SampleLayout::GRAY8,
-        Gray<u16> => SampleLayout::GRAY16,
-        Gray<F16Sample> => SampleLayout::GRAYF16,
-        Gray<f32> => SampleLayout::GRAYF32,
-        Rgb<u8> => SampleLayout::RGB8,
-        Rgb<u16> => SampleLayout::RGB16,
-        Rgb<F16Sample> => SampleLayout::RGBF16,
-        Rgb<f32> => SampleLayout::RGBF32,
-        Rgba<u8> => SampleLayout::RGBA8,
-        Rgba<u16> => SampleLayout::RGBA16,
-        Rgba<F16Sample> => SampleLayout::RGBAF16,
-        Rgba<f32> => SampleLayout::RGBAF32,
-        Bgr<u8> => SampleLayout::BGR8,
-        Bgr<u16> => SampleLayout::new(SampleType::U16, ChannelOrder::Bgr),
-        Bgr<F16Sample> => SampleLayout::new(SampleType::F16, ChannelOrder::Bgr),
-        Bgr<f32> => SampleLayout::new(SampleType::F32, ChannelOrder::Bgr),
-        Bgra<u8> => SampleLayout::BGRA8,
-        Bgra<u16> => SampleLayout::new(SampleType::U16, ChannelOrder::Bgra),
-        Bgra<F16Sample> => SampleLayout::new(SampleType::F16, ChannelOrder::Bgra),
-        Bgra<f32> => SampleLayout::new(SampleType::F32, ChannelOrder::Bgra),
+    impl_rgb_typed_generic!(
+        Gray => Gray,
+        GrayAlpha => GrayAlpha,
+        GrayA => GrayAlpha,
+        Rgb => Rgb,
+        Rgba => Rgba,
+        Bgr => Bgr,
+        Bgra => Bgra,
     );
+}
+
+#[inline(never)]
+fn cast_slice_err<P>(e: bytemuck::PodCastError, len: usize, kind: &str) -> At<BufferError> {
+    match e {
+        bytemuck::PodCastError::TargetAlignmentGreaterAndInputNotAligned => {
+            err_at(BufferError::AlignmentViolation)
+        }
+        _ => err_at(BufferError::IncompatibleLayout).at_string(|| {
+            alloc::format!(
+                "{kind} byte length {len} is not compatible with element `{}` (size {})",
+                core::any::type_name::<P>(),
+                core::mem::size_of::<P>()
+            )
+        }),
+    }
+}
+
+#[inline]
+fn check_typed_element<P: TypedElement>(
+    layout: SampleLayout,
+    access: BitPackingAccess,
+) -> Result<(), At<BufferError>> {
+    if P::matches_layout_with_packing(layout, access) {
+        Ok(())
+    } else {
+        Err(err_at(BufferError::IncompatibleLayout).at_string(|| {
+            alloc::format!(
+                "element `{}` does not match {:?} layout (packing policy: {:?})",
+                core::any::type_name::<P>(),
+                layout,
+                access
+            )
+        }))
+    }
+}
+
+#[inline]
+fn check_storage_sample<S: StorageSample>(
+    layout: SampleLayout,
+    access: BitPackingAccess,
+) -> Result<(), At<BufferError>> {
+    let packing_ok = match access {
+        BitPackingAccess::Fail => layout.packing.is_full(),
+        BitPackingAccess::PassThrough => true,
+    };
+    if layout.sample == S::SAMPLE_TYPE && packing_ok {
+        Ok(())
+    } else {
+        Err(err_at(BufferError::IncompatibleLayout).at_string(|| {
+            alloc::format!(
+                "sample `{}` ({:?}) does not match {:?} layout (packing policy: {:?})",
+                core::any::type_name::<S>(),
+                S::SAMPLE_TYPE,
+                layout,
+                access
+            )
+        }))
+    }
+}
+
+/// Panic-safe guard ensuring `denorm(packing, row)` runs even if the user's mutation closure
+/// returns `Err` or unwinds.
+struct DenormRowGuard<'a, S, Post: FnMut(BitPacking, &mut [S])> {
+    packing: BitPacking,
+    row: &'a mut [S],
+    denorm: &'a mut Post,
+}
+
+impl<S, Post: FnMut(BitPacking, &mut [S])> Drop for DenormRowGuard<'_, S, Post> {
+    fn drop(&mut self) {
+        (self.denorm)(self.packing, self.row);
+    }
 }
 
 /// 4-byte RGB + unused padding pixel (`#[repr(C)]`, `align = 1`).
@@ -1011,27 +1214,125 @@ impl<'a> PixelView<'a> {
         &self.data[start..start + self.row_bytes()]
     }
 
-    /// Zero-copy typed slice view of row `y` (e.g. `view.row_as::<rgb::Rgb<u8>>(y)`).
+    /// Zero-copy layout-checked typed slice view of row `y`
+    /// (e.g. `view.row_as::<rgb::Rgb<u16>>(y)`, `view.row_as::<[f32; 3]>(y)`, `view.row_as::<u16>(y)`).
     ///
-    /// Validates `bytemuck::try_cast_slice` alignment and exact element divisibility.
-    pub fn row_as<P: bytemuck::Pod>(&self, y: u32) -> Result<&'a [P], At<BufferError>> {
+    /// Semantically validates `P::matches_layout(self.format().layout)` — rejecting mismatched
+    /// sample types, mismatched channel orders (e.g. `Rgba<u8>` on `BGRA8`), and non-`Full`
+    /// [`BitPacking`] (e.g. `P010`, `U10_LSB`, `RGB10A2`).
+    ///
+    /// - For explicit handling of non-`Full` bit packing, use [`row_as_with`](Self::row_as_with)
+    ///   or [`visit_rows_with_packing`](Self::visit_rows_with_packing).
+    /// - For intentional raw-POD byte reinterpretation (e.g. viewing `f32` bits as `u32` or a
+    ///   custom `#[repr(C)]` POD struct), use [`row_transmute`](Self::row_transmute).
+    pub fn row_as<P: TypedElement>(&self, y: u32) -> Result<&'a [P], At<BufferError>> {
+        self.row_as_with(y, BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy layout-checked typed slice view of row `y` with an explicit [`BitPackingAccess`]
+    /// policy (`Fail` or `PassThrough`).
+    pub fn row_as_with<P: TypedElement>(
+        &self,
+        y: u32,
+        packing: BitPackingAccess,
+    ) -> Result<&'a [P], At<BufferError>> {
+        check_typed_element::<P>(self.spec.as_format().layout, packing)?;
+        self.row_transmute(y)
+    }
+
+    /// Zero-copy sample-checked native-endian slice view of row `y` (e.g. `&[u16]`, `&[f32]`).
+    ///
+    /// Rejects non-`Full` [`BitPacking`] and mismatched sample types with
+    /// [`BufferError::IncompatibleLayout`]. Use [`row_samples_with`](Self::row_samples_with) for
+    /// explicit [`BitPackingAccess::PassThrough`].
+    pub fn row_samples<S: StorageSample>(&self, y: u32) -> Result<&'a [S], At<BufferError>> {
+        self.row_samples_with(y, BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy sample-checked native-endian slice view of row `y` with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn row_samples_with<S: StorageSample>(
+        &self,
+        y: u32,
+        packing: BitPackingAccess,
+    ) -> Result<&'a [S], At<BufferError>> {
+        check_storage_sample::<S>(self.spec.as_format().layout, packing)?;
+        self.row_transmute(y)
+    }
+
+    /// Safe raw-POD byte reinterpretation of row `y` (`bytemuck::try_cast_slice`), checking only
+    /// bounds, alignment, and byte divisibility without semantic layout/channel-order validation.
+    ///
+    /// Prefer [`row_as`](Self::row_as) or [`row_samples`](Self::row_samples) for normal pixel
+    /// access; use `row_transmute` for raw bit inspection (e.g. `f32` bit patterns as `&[u32]`)
+    /// or custom `#[repr(C)]` POD pixel structs.
+    pub fn row_transmute<P: bytemuck::Pod>(&self, y: u32) -> Result<&'a [P], At<BufferError>> {
         if y >= self.height {
             return Err(err_at(BufferError::OutOfBounds));
         }
         let bytes = self.row(y);
-        bytemuck::try_cast_slice(bytes).map_err(|e| match e {
-            bytemuck::PodCastError::TargetAlignmentGreaterAndInputNotAligned => {
-                err_at(BufferError::AlignmentViolation)
+        bytemuck::try_cast_slice(bytes).map_err(|e| cast_slice_err::<P>(e, bytes.len(), "row"))
+    }
+
+    /// Visit every row as `&[S]` with an explicit [`BitPackingRead`] policy (`Fail`,
+    /// `PassThrough`, or `Norm(lambda)`).
+    ///
+    /// When `layout.packing == BitPacking::Full` (or `PassThrough`), borrows each row zero-copy
+    /// with **zero allocation**. When `BitPackingRead::Norm(norm)` runs on a non-`Full` layout,
+    /// allocates a single reusable one-row scratch buffer, runs `norm(packing, &mut scratch)`,
+    /// and passes `(y, &scratch)` to `f`.
+    pub fn visit_rows_with_packing<S, Norm, F>(
+        &self,
+        mode: BitPackingRead<Norm>,
+        mut f: F,
+    ) -> Result<(), At<BufferError>>
+    where
+        S: StorageSample,
+        Norm: FnMut(BitPacking, &mut [S]),
+        F: FnMut(u32, &[S]) -> Result<(), At<BufferError>>,
+    {
+        let layout = self.spec.as_format().layout;
+        let packing = layout.packing;
+        match mode {
+            BitPackingRead::Fail => {
+                check_storage_sample::<S>(layout, BitPackingAccess::Fail)?;
+                for y in 0..self.height {
+                    f(y, self.row_transmute::<S>(y)?)?;
+                }
+                Ok(())
             }
-            _ => err_at(BufferError::IncompatibleLayout).at_string(|| {
-                alloc::format!(
-                    "row byte length {} is not compatible with element `{}` (size {})",
-                    bytes.len(),
-                    core::any::type_name::<P>(),
-                    core::mem::size_of::<P>()
-                )
-            }),
-        })
+            BitPackingRead::PassThrough => {
+                check_storage_sample::<S>(layout, BitPackingAccess::PassThrough)?;
+                for y in 0..self.height {
+                    f(y, self.row_transmute::<S>(y)?)?;
+                }
+                Ok(())
+            }
+            BitPackingRead::Norm(mut norm) => {
+                check_storage_sample::<S>(layout, BitPackingAccess::PassThrough)?;
+                if packing.is_full() {
+                    for y in 0..self.height {
+                        f(y, self.row_transmute::<S>(y)?)?;
+                    }
+                    return Ok(());
+                }
+                let row0 = self.row_transmute::<S>(0)?;
+                let mut scratch = Vec::new();
+                scratch
+                    .try_reserve_exact(row0.len())
+                    .map_err(|_| err_at(BufferError::AllocationFailed))?;
+                scratch.extend_from_slice(row0);
+                norm(packing, &mut scratch);
+                f(0, &scratch)?;
+                for y in 1..self.height {
+                    let raw = self.row_transmute::<S>(y)?;
+                    scratch.copy_from_slice(raw);
+                    norm(packing, &mut scratch);
+                    f(y, &scratch)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Raw strided byte backing starting at `(0, 0)` (includes inter-row padding).
@@ -1060,27 +1361,52 @@ impl<'a> PixelView<'a> {
         }
     }
 
-    /// Zero-copy contiguous typed slice across all rows (e.g. `&[rgb::Rgba<f32>]`).
+    /// Zero-copy layout-checked contiguous typed slice across all rows
+    /// (e.g. `&[rgb::Rgba<f32>]`, `&[[u16; 3]]`, `&[u16]`).
     ///
-    /// Validates `bytemuck::try_cast_slice` alignment and exact element divisibility (raw POD
-    /// reinterpretation, not semantic channel-order validation).
-    pub fn as_contiguous_typed<P: bytemuck::Pod>(&self) -> Result<&'a [P], At<BufferError>> {
+    /// Semantically validates `P::matches_layout(self.format().layout)` (rejecting mismatched
+    /// sample types, channel orders, and non-`Full` bit packing) and tight row packing.
+    /// For intentional raw-POD reinterpretation, use
+    /// [`as_contiguous_transmute`](Self::as_contiguous_transmute).
+    pub fn as_contiguous_typed<P: TypedElement>(&self) -> Result<&'a [P], At<BufferError>> {
+        self.as_contiguous_typed_with(BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy layout-checked contiguous typed slice across all rows with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn as_contiguous_typed_with<P: TypedElement>(
+        &self,
+        packing: BitPackingAccess,
+    ) -> Result<&'a [P], At<BufferError>> {
+        check_typed_element::<P>(self.spec.as_format().layout, packing)?;
+        self.as_contiguous_transmute()
+    }
+
+    /// Zero-copy sample-checked native-endian contiguous slice across all rows (e.g. `&[u16]`).
+    ///
+    /// Rejects padded rows, non-`Full` bit packing, and mismatched sample types.
+    pub fn as_contiguous_samples<S: StorageSample>(&self) -> Result<&'a [S], At<BufferError>> {
+        self.as_contiguous_samples_with(BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy sample-checked native-endian contiguous slice across all rows with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn as_contiguous_samples_with<S: StorageSample>(
+        &self,
+        packing: BitPackingAccess,
+    ) -> Result<&'a [S], At<BufferError>> {
+        check_storage_sample::<S>(self.spec.as_format().layout, packing)?;
+        self.as_contiguous_transmute()
+    }
+
+    /// Safe raw-POD byte reinterpretation across contiguous rows (`bytemuck::try_cast_slice`),
+    /// checking tight row packing, alignment, and byte divisibility without semantic layout checks.
+    pub fn as_contiguous_transmute<P: bytemuck::Pod>(&self) -> Result<&'a [P], At<BufferError>> {
         let bytes = self
             .as_contiguous_bytes()
             .ok_or_else(|| err_at(BufferError::StrideNotPixelAligned))?;
-        bytemuck::try_cast_slice(bytes).map_err(|e| match e {
-            bytemuck::PodCastError::TargetAlignmentGreaterAndInputNotAligned => {
-                err_at(BufferError::AlignmentViolation)
-            }
-            _ => err_at(BufferError::IncompatibleLayout).at_string(|| {
-                alloc::format!(
-                    "contiguous byte length {} is not compatible with element `{}` (size {})",
-                    bytes.len(),
-                    core::any::type_name::<P>(),
-                    core::mem::size_of::<P>()
-                )
-            }),
-        })
+        bytemuck::try_cast_slice(bytes)
+            .map_err(|e| cast_slice_err::<P>(e, bytes.len(), "contiguous"))
     }
 
     /// Borrow contiguous bytes if tightly packed, or fallibly copy active rows into a `Vec<u8>`.
@@ -1367,25 +1693,123 @@ impl<'a> PixelViewMut<'a> {
         &mut self.data[start..start + rb]
     }
 
-    /// Zero-copy mutable typed slice of row `y` (e.g. `&mut [rgb::Rgba<u8>]`).
-    pub fn row_as_mut<P: bytemuck::Pod>(&mut self, y: u32) -> Result<&mut [P], At<BufferError>> {
+    /// Zero-copy layout-checked mutable typed slice of row `y`
+    /// (e.g. `&mut [rgb::Rgba<u8>]`, `&mut [[f32; 3]]`, `&mut [u16]`).
+    ///
+    /// Semantically validates `P::matches_layout(self.format().layout)` — rejecting mismatched
+    /// sample types, mismatched channel orders, and non-`Full` [`BitPacking`].
+    /// Use [`row_as_mut_with`](Self::row_as_mut_with) for explicit [`BitPackingAccess`], or
+    /// [`row_transmute_mut`](Self::row_transmute_mut) for intentional raw-POD reinterpretation.
+    pub fn row_as_mut<P: TypedElement>(&mut self, y: u32) -> Result<&mut [P], At<BufferError>> {
+        self.row_as_mut_with(y, BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy layout-checked mutable typed slice of row `y` with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn row_as_mut_with<P: TypedElement>(
+        &mut self,
+        y: u32,
+        packing: BitPackingAccess,
+    ) -> Result<&mut [P], At<BufferError>> {
+        check_typed_element::<P>(self.spec.as_format().layout, packing)?;
+        self.row_transmute_mut(y)
+    }
+
+    /// Zero-copy sample-checked native-endian mutable slice of row `y` (e.g. `&mut [u16]`).
+    ///
+    /// Rejects non-`Full` [`BitPacking`] and mismatched sample types with
+    /// [`BufferError::IncompatibleLayout`].
+    pub fn row_samples_mut<S: StorageSample>(
+        &mut self,
+        y: u32,
+    ) -> Result<&mut [S], At<BufferError>> {
+        self.row_samples_mut_with(y, BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy sample-checked native-endian mutable slice of row `y` with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn row_samples_mut_with<S: StorageSample>(
+        &mut self,
+        y: u32,
+        packing: BitPackingAccess,
+    ) -> Result<&mut [S], At<BufferError>> {
+        check_storage_sample::<S>(self.spec.as_format().layout, packing)?;
+        self.row_transmute_mut(y)
+    }
+
+    /// Safe raw-POD mutable byte reinterpretation of row `y` (`bytemuck::try_cast_slice_mut`),
+    /// checking bounds, alignment, and byte divisibility without semantic layout validation.
+    pub fn row_transmute_mut<P: bytemuck::Pod>(
+        &mut self,
+        y: u32,
+    ) -> Result<&mut [P], At<BufferError>> {
         if y >= self.height {
             return Err(err_at(BufferError::OutOfBounds));
         }
         let bytes = self.row_mut(y);
         let len = bytes.len();
-        bytemuck::try_cast_slice_mut(bytes).map_err(|e| match e {
-            bytemuck::PodCastError::TargetAlignmentGreaterAndInputNotAligned => {
-                err_at(BufferError::AlignmentViolation)
+        bytemuck::try_cast_slice_mut(bytes).map_err(|e| cast_slice_err::<P>(e, len, "row"))
+    }
+
+    /// Mutate every row in place as `&mut [S]` with an explicit [`BitPackingTransform`] policy
+    /// (`Fail`, `PassThrough`, or `PrePost { norm, denorm }`).
+    ///
+    /// When `layout.packing == BitPacking::Full`, runs `f(y, row)` directly with zero pre/post
+    /// overhead. When `PrePost { norm, denorm }` runs on a non-`Full` layout, `norm(packing, row)`
+    /// runs before `f(y, row)` and `denorm(packing, row)` is guaranteed to run afterwards (even on
+    /// `Err` or unwind) so rows are never left in a half-normalized state.
+    pub fn mutate_rows_with_packing<S, Pre, Post, F>(
+        &mut self,
+        mode: BitPackingTransform<Pre, Post>,
+        mut f: F,
+    ) -> Result<(), At<BufferError>>
+    where
+        S: StorageSample,
+        Pre: FnMut(BitPacking, &mut [S]),
+        Post: FnMut(BitPacking, &mut [S]),
+        F: FnMut(u32, &mut [S]) -> Result<(), At<BufferError>>,
+    {
+        let layout = self.spec.as_format().layout;
+        let packing = layout.packing;
+        match mode {
+            BitPackingTransform::Fail => {
+                check_storage_sample::<S>(layout, BitPackingAccess::Fail)?;
+                for y in 0..self.height {
+                    f(y, self.row_transmute_mut::<S>(y)?)?;
+                }
+                Ok(())
             }
-            _ => err_at(BufferError::IncompatibleLayout).at_string(|| {
-                alloc::format!(
-                    "row byte length {len} is not compatible with element `{}` (size {})",
-                    core::any::type_name::<P>(),
-                    core::mem::size_of::<P>()
-                )
-            }),
-        })
+            BitPackingTransform::PassThrough => {
+                check_storage_sample::<S>(layout, BitPackingAccess::PassThrough)?;
+                for y in 0..self.height {
+                    f(y, self.row_transmute_mut::<S>(y)?)?;
+                }
+                Ok(())
+            }
+            BitPackingTransform::PrePost {
+                mut norm,
+                mut denorm,
+            } => {
+                check_storage_sample::<S>(layout, BitPackingAccess::PassThrough)?;
+                if packing.is_full() {
+                    for y in 0..self.height {
+                        f(y, self.row_transmute_mut::<S>(y)?)?;
+                    }
+                    return Ok(());
+                }
+                for y in 0..self.height {
+                    let row = self.row_transmute_mut::<S>(y)?;
+                    norm(packing, row);
+                    let guard = DenormRowGuard {
+                        packing,
+                        row,
+                        denorm: &mut denorm,
+                    };
+                    f(y, guard.row)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Mutable raw strided byte backing starting at `(0, 0)` (includes inter-row padding).
@@ -1394,15 +1818,77 @@ impl<'a> PixelViewMut<'a> {
         self.data
     }
 
+    /// Whether rows are tightly packed (`stride_bytes == row_bytes` or `height <= 1`).
+    #[inline]
+    #[must_use]
+    pub fn is_contiguous(&self) -> bool {
+        self.height <= 1 || self.stride_bytes == self.row_bytes()
+    }
+
     /// Mutable contiguous bytes if rows are tightly packed.
     #[inline]
     pub fn as_contiguous_bytes_mut(&mut self) -> Option<&mut [u8]> {
-        if self.height <= 1 || self.stride_bytes == self.row_bytes() {
+        if self.is_contiguous() {
             let total = self.row_bytes() * (self.height as usize);
             Some(&mut self.data[..total])
         } else {
             None
         }
+    }
+
+    /// Zero-copy layout-checked mutable contiguous typed slice across all rows
+    /// (e.g. `&mut [rgb::Rgb<u16>]`, `&mut [[f32; 4]]`, `&mut [u16]`).
+    ///
+    /// Semantically validates `P::matches_layout(self.format().layout)` and tight row packing.
+    /// For intentional raw-POD reinterpretation, use
+    /// [`as_contiguous_transmute_mut`](Self::as_contiguous_transmute_mut).
+    pub fn as_contiguous_typed_mut<P: TypedElement>(
+        &mut self,
+    ) -> Result<&mut [P], At<BufferError>> {
+        self.as_contiguous_typed_mut_with(BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy layout-checked mutable contiguous typed slice across all rows with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn as_contiguous_typed_mut_with<P: TypedElement>(
+        &mut self,
+        packing: BitPackingAccess,
+    ) -> Result<&mut [P], At<BufferError>> {
+        check_typed_element::<P>(self.spec.as_format().layout, packing)?;
+        self.as_contiguous_transmute_mut()
+    }
+
+    /// Zero-copy sample-checked native-endian mutable contiguous slice across all rows
+    /// (e.g. `&mut [u16]`).
+    ///
+    /// Rejects padded rows, non-`Full` bit packing, and mismatched sample types.
+    pub fn as_contiguous_samples_mut<S: StorageSample>(
+        &mut self,
+    ) -> Result<&mut [S], At<BufferError>> {
+        self.as_contiguous_samples_mut_with(BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy sample-checked native-endian mutable contiguous slice across all rows with an
+    /// explicit [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn as_contiguous_samples_mut_with<S: StorageSample>(
+        &mut self,
+        packing: BitPackingAccess,
+    ) -> Result<&mut [S], At<BufferError>> {
+        check_storage_sample::<S>(self.spec.as_format().layout, packing)?;
+        self.as_contiguous_transmute_mut()
+    }
+
+    /// Safe raw-POD mutable byte reinterpretation across contiguous rows
+    /// (`bytemuck::try_cast_slice_mut`), checking tight row packing, alignment, and byte
+    /// divisibility without semantic layout validation.
+    pub fn as_contiguous_transmute_mut<P: bytemuck::Pod>(
+        &mut self,
+    ) -> Result<&mut [P], At<BufferError>> {
+        let bytes = self
+            .as_contiguous_bytes_mut()
+            .ok_or_else(|| err_at(BufferError::StrideNotPixelAligned))?;
+        let len = bytes.len();
+        bytemuck::try_cast_slice_mut(bytes).map_err(|e| cast_slice_err::<P>(e, len, "contiguous"))
     }
 
     /// Borrow as an immutable [`PixelView`].
@@ -1545,6 +2031,8 @@ pub struct InPlaceTransformInput<'a> {
     pub format: &'a PixelFormat,
     /// Current container color provenance.
     pub origin: &'a ColorOrigin,
+    /// Proven sample facts present before the in-place transform begins.
+    pub facts: SampleFacts,
 }
 
 /// Replacement stride and metadata returned by the closure in [`PixelBuf::transform_in_place`].
@@ -2746,6 +3234,312 @@ impl PixelBuf {
         &self.storage.as_bytes()[start..start + self.row_bytes()]
     }
 
+    /// Whether rows are tightly packed (`stride_bytes() == row_bytes()` or `height() <= 1`).
+    #[inline]
+    #[must_use]
+    pub fn is_contiguous(&self) -> bool {
+        self.height <= 1 || self.stride == self.row_bytes()
+    }
+
+    /// Borrow contiguous packed pixel bytes across all rows, or `None` if padded.
+    #[inline]
+    #[must_use]
+    pub fn as_contiguous_bytes(&self) -> Option<&[u8]> {
+        if self.is_contiguous() {
+            let total = self.row_bytes() * (self.height as usize);
+            Some(&self.storage.as_bytes()[self.offset..self.offset + total])
+        } else {
+            None
+        }
+    }
+
+    /// Zero-copy layout-checked typed slice view of row `y`
+    /// (e.g. `buf.row_as::<rgb::Rgb<u16>>(y)`, `buf.row_as::<[f32; 3]>(y)`, `buf.row_as::<u16>(y)`).
+    ///
+    /// Semantically validates `P::matches_layout(self.format().layout)` — rejecting mismatched
+    /// sample types, mismatched channel orders (e.g. `Rgba<u8>` on `BGRA8`), and non-`Full`
+    /// [`BitPacking`]. Use [`row_as_with`](Self::row_as_with) for explicit [`BitPackingAccess`],
+    /// or [`row_transmute`](Self::row_transmute) for intentional raw-POD byte reinterpretation.
+    pub fn row_as<P: TypedElement>(&self, y: u32) -> Result<&[P], At<BufferError>> {
+        self.row_as_with(y, BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy layout-checked typed slice view of row `y` with an explicit [`BitPackingAccess`]
+    /// policy (`Fail` or `PassThrough`).
+    pub fn row_as_with<P: TypedElement>(
+        &self,
+        y: u32,
+        packing: BitPackingAccess,
+    ) -> Result<&[P], At<BufferError>> {
+        check_typed_element::<P>(self.spec.layout, packing)?;
+        self.row_transmute(y)
+    }
+
+    /// Zero-copy sample-checked native-endian slice view of row `y` (e.g. `&[u16]`, `&[f32]`).
+    ///
+    /// Rejects non-`Full` [`BitPacking`] and mismatched sample types with
+    /// [`BufferError::IncompatibleLayout`].
+    pub fn row_samples<S: StorageSample>(&self, y: u32) -> Result<&[S], At<BufferError>> {
+        self.row_samples_with(y, BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy sample-checked native-endian slice view of row `y` with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn row_samples_with<S: StorageSample>(
+        &self,
+        y: u32,
+        packing: BitPackingAccess,
+    ) -> Result<&[S], At<BufferError>> {
+        check_storage_sample::<S>(self.spec.layout, packing)?;
+        self.row_transmute(y)
+    }
+
+    /// Safe raw-POD byte reinterpretation of row `y` (`bytemuck::try_cast_slice`), checking only
+    /// bounds, alignment, and byte divisibility without semantic layout validation.
+    pub fn row_transmute<P: bytemuck::Pod>(&self, y: u32) -> Result<&[P], At<BufferError>> {
+        if y >= self.height {
+            return Err(err_at(BufferError::OutOfBounds));
+        }
+        let bytes = self.row(y);
+        bytemuck::try_cast_slice(bytes).map_err(|e| cast_slice_err::<P>(e, bytes.len(), "row"))
+    }
+
+    /// Visit every row as `&[S]` with an explicit [`BitPackingRead`] policy (`Fail`,
+    /// `PassThrough`, or `Norm(lambda)`).
+    pub fn visit_rows_with_packing<S, Norm, F>(
+        &self,
+        mode: BitPackingRead<Norm>,
+        f: F,
+    ) -> Result<(), At<BufferError>>
+    where
+        S: StorageSample,
+        Norm: FnMut(BitPacking, &mut [S]),
+        F: FnMut(u32, &[S]) -> Result<(), At<BufferError>>,
+    {
+        self.as_view().visit_rows_with_packing(mode, f)
+    }
+
+    /// Zero-copy layout-checked contiguous typed slice across all rows
+    /// (e.g. `&[rgb::Rgb<u16>]`, `&[[f32; 3]]`, `&[u16]`).
+    ///
+    /// Semantically validates `P::matches_layout(self.format().layout)` and tight row packing.
+    /// For intentional raw-POD reinterpretation, use
+    /// [`as_contiguous_transmute`](Self::as_contiguous_transmute).
+    pub fn as_contiguous_typed<P: TypedElement>(&self) -> Result<&[P], At<BufferError>> {
+        self.as_contiguous_typed_with(BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy layout-checked contiguous typed slice across all rows with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn as_contiguous_typed_with<P: TypedElement>(
+        &self,
+        packing: BitPackingAccess,
+    ) -> Result<&[P], At<BufferError>> {
+        check_typed_element::<P>(self.spec.layout, packing)?;
+        self.as_contiguous_transmute()
+    }
+
+    /// Zero-copy sample-checked native-endian contiguous slice across all rows (e.g. `&[u16]`).
+    ///
+    /// Rejects padded rows, non-`Full` bit packing, and mismatched sample types.
+    pub fn as_contiguous_samples<S: StorageSample>(&self) -> Result<&[S], At<BufferError>> {
+        self.as_contiguous_samples_with(BitPackingAccess::Fail)
+    }
+
+    /// Zero-copy sample-checked native-endian contiguous slice across all rows with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn as_contiguous_samples_with<S: StorageSample>(
+        &self,
+        packing: BitPackingAccess,
+    ) -> Result<&[S], At<BufferError>> {
+        check_storage_sample::<S>(self.spec.layout, packing)?;
+        self.as_contiguous_transmute()
+    }
+
+    /// Safe raw-POD byte reinterpretation across contiguous rows (`bytemuck::try_cast_slice`),
+    /// checking tight row packing, alignment, and byte divisibility without semantic layout checks.
+    pub fn as_contiguous_transmute<P: bytemuck::Pod>(&self) -> Result<&[P], At<BufferError>> {
+        let bytes = self
+            .as_contiguous_bytes()
+            .ok_or_else(|| err_at(BufferError::StrideNotPixelAligned))?;
+        bytemuck::try_cast_slice(bytes)
+            .map_err(|e| cast_slice_err::<P>(e, bytes.len(), "contiguous"))
+    }
+
+    /// Fallibly borrow a layout-checked mutable typed slice of row `y`
+    /// (e.g. `&mut [rgb::Rgb<u16>]`, `&mut [[f32; 3]]`, `&mut [u16]`).
+    ///
+    /// Rejects mismatched layouts and non-`Full` [`BitPacking`] before triggering CoW promotion
+    /// or clearing [`SampleFacts`].
+    pub fn try_cow_row_as_mut<P: TypedElement>(
+        &mut self,
+        y: u32,
+    ) -> Result<&mut [P], At<BufferError>> {
+        self.try_cow_row_as_mut_with(y, BitPackingAccess::Fail)
+    }
+
+    /// Fallibly borrow a layout-checked mutable typed slice of row `y` with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn try_cow_row_as_mut_with<P: TypedElement>(
+        &mut self,
+        y: u32,
+        packing: BitPackingAccess,
+    ) -> Result<&mut [P], At<BufferError>> {
+        check_typed_element::<P>(self.spec.layout, packing)?;
+        self.try_cow_row_transmute_mut(y)
+    }
+
+    /// Fallibly borrow a sample-checked native-endian mutable slice of row `y` (e.g. `&mut [u16]`).
+    ///
+    /// Rejects non-`Full` [`BitPacking`] and mismatched sample types before triggering CoW
+    /// promotion or clearing [`SampleFacts`].
+    pub fn try_cow_row_samples_mut<S: StorageSample>(
+        &mut self,
+        y: u32,
+    ) -> Result<&mut [S], At<BufferError>> {
+        self.try_cow_row_samples_mut_with(y, BitPackingAccess::Fail)
+    }
+
+    /// Fallibly borrow a sample-checked native-endian mutable slice of row `y` with an explicit
+    /// [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn try_cow_row_samples_mut_with<S: StorageSample>(
+        &mut self,
+        y: u32,
+        packing: BitPackingAccess,
+    ) -> Result<&mut [S], At<BufferError>> {
+        check_storage_sample::<S>(self.spec.layout, packing)?;
+        self.try_cow_row_transmute_mut(y)
+    }
+
+    /// Fallibly borrow a safe raw-POD mutable reinterpretation of row `y`, copy-on-write promoting
+    /// immutable external storage and clearing cached [`SampleFacts`] only once bounds,
+    /// divisibility, and alignment checks pass.
+    pub fn try_cow_row_transmute_mut<P: bytemuck::Pod>(
+        &mut self,
+        y: u32,
+    ) -> Result<&mut [P], At<BufferError>> {
+        if y >= self.height {
+            return Err(err_at(BufferError::OutOfBounds));
+        }
+        let rb = self.row_bytes();
+        let sz = core::mem::size_of::<P>();
+        if sz == 0 || rb % sz != 0 {
+            return Err(cast_slice_err::<P>(
+                bytemuck::PodCastError::OutputSliceWouldHaveSlop,
+                rb,
+                "row",
+            ));
+        }
+        self.make_mut()?;
+        let start = self.offset + (y as usize) * self.stride;
+        let ptr_addr = self.storage.as_bytes()[start..start + rb].as_ptr() as usize;
+        if ptr_addr % core::mem::align_of::<P>() != 0 {
+            return Err(err_at(BufferError::AlignmentViolation));
+        }
+        self.facts = SampleFacts::NONE;
+        let slice = &mut self.storage.as_bytes_mut()[start..start + rb];
+        bytemuck::try_cast_slice_mut(slice).map_err(|e| cast_slice_err::<P>(e, rb, "row"))
+    }
+
+    /// Fallibly borrow a layout-checked mutable contiguous typed slice across all rows
+    /// (e.g. `&mut [rgb::Rgba<f32>]`, `&mut [[u16; 3]]`, `&mut [u16]`).
+    ///
+    /// Rejects padded rows, mismatched layouts, and non-`Full` [`BitPacking`] before triggering
+    /// CoW promotion or clearing [`SampleFacts`].
+    pub fn try_cow_contiguous_typed_mut<P: TypedElement>(
+        &mut self,
+    ) -> Result<&mut [P], At<BufferError>> {
+        self.try_cow_contiguous_typed_mut_with(BitPackingAccess::Fail)
+    }
+
+    /// Fallibly borrow a layout-checked mutable contiguous typed slice across all rows with an
+    /// explicit [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn try_cow_contiguous_typed_mut_with<P: TypedElement>(
+        &mut self,
+        packing: BitPackingAccess,
+    ) -> Result<&mut [P], At<BufferError>> {
+        check_typed_element::<P>(self.spec.layout, packing)?;
+        self.try_cow_contiguous_transmute_mut()
+    }
+
+    /// Fallibly borrow a sample-checked native-endian mutable contiguous slice across all rows
+    /// (e.g. `&mut [u16]`).
+    ///
+    /// Rejects padded rows, non-`Full` [`BitPacking`], and mismatched sample types before
+    /// triggering CoW promotion or clearing [`SampleFacts`].
+    pub fn try_cow_contiguous_samples_mut<S: StorageSample>(
+        &mut self,
+    ) -> Result<&mut [S], At<BufferError>> {
+        self.try_cow_contiguous_samples_mut_with(BitPackingAccess::Fail)
+    }
+
+    /// Fallibly borrow a sample-checked native-endian mutable contiguous slice across all rows
+    /// with an explicit [`BitPackingAccess`] policy (`Fail` or `PassThrough`).
+    pub fn try_cow_contiguous_samples_mut_with<S: StorageSample>(
+        &mut self,
+        packing: BitPackingAccess,
+    ) -> Result<&mut [S], At<BufferError>> {
+        check_storage_sample::<S>(self.spec.layout, packing)?;
+        self.try_cow_contiguous_transmute_mut()
+    }
+
+    /// Fallibly borrow a safe raw-POD mutable reinterpretation across contiguous rows,
+    /// copy-on-write promoting immutable external storage and clearing cached [`SampleFacts`]
+    /// only once contiguity, divisibility, and alignment checks pass.
+    pub fn try_cow_contiguous_transmute_mut<P: bytemuck::Pod>(
+        &mut self,
+    ) -> Result<&mut [P], At<BufferError>> {
+        if !self.is_contiguous() {
+            return Err(err_at(BufferError::StrideNotPixelAligned));
+        }
+        let total = self.row_bytes() * (self.height as usize);
+        let sz = core::mem::size_of::<P>();
+        if sz == 0 || total % sz != 0 {
+            return Err(cast_slice_err::<P>(
+                bytemuck::PodCastError::OutputSliceWouldHaveSlop,
+                total,
+                "contiguous",
+            ));
+        }
+        self.make_mut()?;
+        let start = self.offset;
+        let ptr_addr = self.storage.as_bytes()[start..start + total].as_ptr() as usize;
+        if ptr_addr % core::mem::align_of::<P>() != 0 {
+            return Err(err_at(BufferError::AlignmentViolation));
+        }
+        self.facts = SampleFacts::NONE;
+        let slice = &mut self.storage.as_bytes_mut()[start..start + total];
+        bytemuck::try_cast_slice_mut(slice).map_err(|e| cast_slice_err::<P>(e, total, "contiguous"))
+    }
+
+    /// Mutate every row in place as `&mut [S]` with an explicit [`BitPackingTransform`] policy
+    /// (`Fail`, `PassThrough`, or `PrePost { norm, denorm }`).
+    ///
+    /// Validates `S::SAMPLE_TYPE` and `Fail` packing **before** copy-on-write promotion or
+    /// clearing [`SampleFacts`]. For `PrePost`, `denorm(packing, row)` is guaranteed to run on
+    /// every normalized row even if `f` returns `Err` or unwinds.
+    pub fn mutate_rows_with_packing<S, Pre, Post, F>(
+        &mut self,
+        mode: BitPackingTransform<Pre, Post>,
+        f: F,
+    ) -> Result<(), At<BufferError>>
+    where
+        S: StorageSample,
+        Pre: FnMut(BitPacking, &mut [S]),
+        Post: FnMut(BitPacking, &mut [S]),
+        F: FnMut(u32, &mut [S]) -> Result<(), At<BufferError>>,
+    {
+        let access = match mode {
+            BitPackingTransform::Fail => BitPackingAccess::Fail,
+            BitPackingTransform::PassThrough | BitPackingTransform::PrePost { .. } => {
+                BitPackingAccess::PassThrough
+            }
+        };
+        check_storage_sample::<S>(self.spec.layout, access)?;
+        let mut view = self.try_cow_view_mut()?;
+        view.mutate_rows_with_packing(mode, f)
+    }
+
     /// Mutably borrow active pixel bytes for row `y` (`len == row_bytes()`), clearing cached
     /// [`SampleFacts`] and copy-on-write promoting immutable external storage if needed.
     ///
@@ -2916,17 +3710,58 @@ impl PixelBuf {
         Ok(self)
     }
 
+    /// Mutate pixels in place with access to the starting [`SampleFacts`], atomically committing
+    /// the resulting [`SampleFacts`] returned by `f`.
+    ///
+    /// Unlike [`try_cow_view_mut`](Self::try_cow_view_mut) (which clears [`SampleFacts`] eagerly
+    /// before returning `&mut`), this scoped helper hands `(PixelViewMut<'_>, old_facts)` to the
+    /// closure so in-place algorithms can skip unnecessary work (e.g. skipping alpha normalization
+    /// when `old_facts.all_opaque` is already `true`) and propagate proven output facts without
+    /// rescanning.
+    ///
+    /// **Panic & error safety:** `self.facts` is cleared to [`SampleFacts::NONE`] before invoking
+    /// `f`. If `f` returns `Err(_)` or panics, cached facts remain cleared rather than stale. If
+    /// copy-on-write promotion fails (`BufferError::AllocationFailed`), pixels are untouched and
+    /// existing facts remain intact.
+    pub fn mutate_with_facts<F>(&mut self, f: F) -> Result<(), At<BufferError>>
+    where
+        F: FnOnce(PixelViewMut<'_>, SampleFacts) -> Result<SampleFacts, At<BufferError>>,
+    {
+        self.make_mut()?;
+        let old_facts = core::mem::replace(&mut self.facts, SampleFacts::NONE);
+        let rb = self.row_bytes();
+        let end = self.offset + required_bytes(self.height, self.stride, rb).unwrap_or(0);
+        let view = PixelViewMut {
+            data: &mut self.storage.as_bytes_mut()[self.offset..end],
+            width: self.width,
+            height: self.height,
+            stride_bytes: self.stride,
+            spec: FormatCow::Borrowed(&self.spec),
+            hdr: self.hdr.clone(),
+            orientation: self.orientation,
+        };
+        let new_facts = f(view, old_facts)?;
+        self.facts = new_facts;
+        Ok(())
+    }
+
     /// Atomically transform this buffer's bytes and metadata in place with zero reallocation.
     ///
-    /// The closure receives `(active_bytes, input)` where `active_bytes` starts at pixel `(0, 0)`.
-    /// Return [`InPlaceTransformDecision::Updated`] to validate and atomically adopt the new
-    /// stride/format/origin/facts against existing storage, or [`InPlaceTransformDecision::Unchanged`]
-    /// to leave metadata untouched.
+    /// The closure receives `(active_bytes, input)` where `active_bytes` starts at pixel `(0, 0)`
+    /// and `input.facts` carries the buffer's starting [`SampleFacts`]. Return
+    /// [`InPlaceTransformDecision::Updated`] to validate and atomically adopt the new
+    /// stride/format/origin/facts against existing storage, or
+    /// [`InPlaceTransformDecision::Unchanged`] (asserting pixel bytes were not modified) to keep
+    /// existing metadata and facts intact.
+    ///
+    /// **Panic & error safety:** `self.facts` is cleared to [`SampleFacts::NONE`] before invoking
+    /// `f` so a panic or post-transform metadata validation error never leaves stale facts behind.
     pub fn transform_in_place<F>(&mut self, f: F) -> Result<(), At<BufferError>>
     where
         F: FnOnce(&mut [u8], InPlaceTransformInput<'_>) -> InPlaceTransformDecision,
     {
         self.make_mut()?;
+        let old_facts = core::mem::replace(&mut self.facts, SampleFacts::NONE);
         let active = &mut self.storage.as_bytes_mut()[self.offset..];
         let input = InPlaceTransformInput {
             width: self.width,
@@ -2934,9 +3769,13 @@ impl PixelBuf {
             stride_bytes: self.stride,
             format: &self.spec,
             origin: origin_ref(&self.origin),
+            facts: old_facts,
         };
         let output = match f(active, input) {
-            InPlaceTransformDecision::Unchanged => return Ok(()),
+            InPlaceTransformDecision::Unchanged => {
+                self.facts = old_facts;
+                return Ok(());
+            }
             InPlaceTransformDecision::Updated(out) => out,
         };
         let InPlaceTransformOutput {

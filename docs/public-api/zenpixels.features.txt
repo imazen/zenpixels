@@ -14,7 +14,7 @@
 #   pub consts/statics                          4
 #   inherent methods                           78
 #   enum variants                               6
-#   trait roster entries (type × trait)        58
+#   trait roster entries (type × trait)        32
 #   auto-trait-complete types                   1
 #
 # per-module pub lines:
@@ -116,7 +116,7 @@ pub fn buffer::PlaneViewMut<'_>::hash_with(&self, hashing::HashInclusions) -> u6
 pub trait PixelType: bytemuck::pod::Pod [also: interop]
 pub const PixelType::LAYOUT: layout::SampleLayout
 
-## trait impls (32 types)
+## trait impls (19 types)
 
 buffer::Bgrx: interop::PixelType
 buffer::PixelBuf: TryFrom<image::images::dynimage::DynamicImage>
@@ -130,23 +130,10 @@ pixel_types::GrayAlpha16: interop::PixelType
 pixel_types::GrayAlpha8: interop::PixelType
 pixel_types::GrayAlphaF16: interop::PixelType
 pixel_types::GrayAlphaF32: interop::PixelType
-rgb::formats::bgr::Bgr<f32>: buffer::TypedElement, interop::PixelType
-rgb::formats::bgr::Bgr<pixel_types::F16Sample>: buffer::TypedElement, interop::PixelType
-rgb::formats::bgr::Bgr<u16>: buffer::TypedElement, interop::PixelType
-rgb::formats::bgr::Bgr<u8>: buffer::TypedElement, interop::PixelType
-rgb::formats::bgra::Bgra<f32>: buffer::TypedElement, interop::PixelType
-rgb::formats::bgra::Bgra<pixel_types::F16Sample>: buffer::TypedElement, interop::PixelType
-rgb::formats::bgra::Bgra<u16>: buffer::TypedElement, interop::PixelType
-rgb::formats::bgra::Bgra<u8>: buffer::TypedElement, interop::PixelType
-rgb::formats::gray::Gray_v08<f32>: buffer::TypedElement, interop::PixelType
-rgb::formats::gray::Gray_v08<pixel_types::F16Sample>: buffer::TypedElement, interop::PixelType
-rgb::formats::gray::Gray_v08<u16>: buffer::TypedElement, interop::PixelType
-rgb::formats::gray::Gray_v08<u8>: buffer::TypedElement, interop::PixelType
-rgb::formats::rgb::Rgb<f32>: buffer::TypedElement, interop::PixelType
-rgb::formats::rgb::Rgb<pixel_types::F16Sample>: buffer::TypedElement, interop::PixelType
-rgb::formats::rgb::Rgb<u16>: buffer::TypedElement, interop::PixelType
-rgb::formats::rgb::Rgb<u8>: buffer::TypedElement, interop::PixelType
-rgb::formats::rgba::Rgba<f32>: buffer::TypedElement, interop::PixelType
-rgb::formats::rgba::Rgba<pixel_types::F16Sample>: buffer::TypedElement, interop::PixelType
-rgb::formats::rgba::Rgba<u16>: buffer::TypedElement, interop::PixelType
-rgb::formats::rgba::Rgba<u8>: buffer::TypedElement, interop::PixelType
+rgb::formats::bgr::Bgr<S>: buffer::TypedElement, interop::PixelType
+rgb::formats::bgra::Bgra<S>: buffer::TypedElement, interop::PixelType
+rgb::formats::gray::Gray_v08<S>: buffer::TypedElement, interop::PixelType
+rgb::formats::gray_a::GrayA<S>: buffer::TypedElement, interop::PixelType
+rgb::formats::gray_alpha::GrayAlpha_v08<S>: buffer::TypedElement, interop::PixelType
+rgb::formats::rgb::Rgb<S>: buffer::TypedElement, interop::PixelType
+rgb::formats::rgba::Rgba<S>: buffer::TypedElement, interop::PixelType

@@ -793,7 +793,11 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     assert_eq!(gm_10.format().layout.packing, BitPacking::Lsb { bits: 10 });
     // Verify top 6 bits are strictly zero on every 10-bit code!
     for y in 0..h {
-        for &code in gm_10.as_view().row_as::<u16>(y).unwrap() {
+        for &code in gm_10
+            .as_view()
+            .row_as_with::<u16>(y, zenpixels_convert::BitPackingAccess::PassThrough)
+            .unwrap()
+        {
             assert!(code <= 1023, "10-bit Lsb gain code overflowed: {code}");
         }
     }

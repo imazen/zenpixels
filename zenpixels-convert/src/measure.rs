@@ -241,8 +241,19 @@ fn measurement_primaries(spec: &PixelFormat, method: LightLevelMethod) -> zenpix
 /// For [`LightLevelMethod::MaxRgb`], RGB inputs are measured in their **native RGB primaries**
 /// (CTA-861.3 / ITU-T H.274 MaxCLL definition); for [`LightLevelMethod::LuminanceBt2020`],
 /// pixels are linearized into BT.2020 to compute CIE Y luminance.
+#[inline]
 pub fn measure_histogram<S: PixelSource + ?Sized>(
     src: &S,
+    white: DiffuseWhite,
+    hlg_rendering: Option<HlgRendering>,
+    method: LightLevelMethod,
+) -> Result<LightLevelHistogram, At<ConvertError>> {
+    measure_histogram_dyn(&crate::plan::RefSource(src), white, hlg_rendering, method)
+}
+
+#[inline(never)]
+fn measure_histogram_dyn(
+    src: &dyn PixelSource,
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
     method: LightLevelMethod,
@@ -304,13 +315,17 @@ pub fn measure_histogram<S: PixelSource + ?Sized>(
 }
 
 /// Measure [`ContentLightLevel`] (literal MaxCLL + MaxFALL) over any [`PixelSource`] in O(1) row memory.
+#[inline]
 pub fn measure_content_light_level<S: PixelSource + ?Sized>(
     src: &S,
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
     method: LightLevelMethod,
 ) -> Result<ContentLightLevel, At<ConvertError>> {
-    Ok(measure_histogram(src, white, hlg_rendering, method)?.to_content_light_level())
+    Ok(
+        measure_histogram_dyn(&crate::plan::RefSource(src), white, hlg_rendering, method)?
+            .to_content_light_level(),
+    )
 }
 
 /// 3-tap mirror-padded horizontal box filter over one linear-light RGB(A) f32 row.
@@ -389,8 +404,19 @@ fn scan_row_max_mean_smoothed<const N: usize>(row: &[f32], method: LightLevelMet
 ///
 /// Suppresses isolated stuck/hot pixels by 3× while preserving bright features spanning
 /// ≥2 horizontal pixels; MaxFALL remains the exact arithmetic mean across all pixels.
+#[inline]
 pub fn measure_max_smoothed<S: PixelSource + ?Sized>(
     src: &S,
+    white: DiffuseWhite,
+    hlg_rendering: Option<HlgRendering>,
+    method: LightLevelMethod,
+) -> Result<ContentLightLevel, At<ConvertError>> {
+    measure_max_smoothed_dyn(&crate::plan::RefSource(src), white, hlg_rendering, method)
+}
+
+#[inline(never)]
+fn measure_max_smoothed_dyn(
+    src: &dyn PixelSource,
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
     method: LightLevelMethod,
@@ -516,17 +542,19 @@ pub fn measure_max_smoothed<S: PixelSource + ?Sized>(
 /// Measures native-primaries `MaxRgb` peak luminance without building a log histogram,
 /// allocating at most one fallibly-reserved `f32` row (or zero bytes on unpremultiplied
 /// Linear F32 / Full PQ U16 RGB sources).
+#[inline]
 pub fn measure_peak<S: PixelSource + ?Sized>(
     src: &S,
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
 ) -> Result<f32, At<ConvertError>> {
-    measure_max_nits_streaming(src, white, hlg_rendering)
+    measure_max_nits_streaming_dyn(&crate::plan::RefSource(src), white, hlg_rendering)
 }
 
 /// Fast zero-histogram streaming max-luminance peak scan in cd/m² (O(1) row scratch).
-pub(crate) fn measure_max_nits_streaming<S: PixelSource + ?Sized>(
-    src: &S,
+#[inline(never)]
+pub(crate) fn measure_max_nits_streaming_dyn(
+    src: &dyn PixelSource,
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
 ) -> Result<f32, At<ConvertError>> {

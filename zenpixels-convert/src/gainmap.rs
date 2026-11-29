@@ -1418,11 +1418,28 @@ impl GainMapApplier {
     /// Stream an entire image from any [`PixelSource`] + borrowed `gain_map` into any
     /// [`PixelSink`] (`PixelBuf`, `PixelViewMut`, `BandedBuf`) in stored-frame coordinates
     /// using O(width) scratch memory, checking `stop` once per row.
+    #[inline]
     pub fn apply_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
         &mut self,
         base: &S,
         gain_map: &PixelView<'_>,
         dst: &mut D,
+        stop: &dyn Stop,
+    ) -> Result<(), At<ConvertError>> {
+        self.apply_into_dyn(
+            &crate::plan::RefSource(base),
+            gain_map,
+            &mut crate::plan::RefSink(dst),
+            stop,
+        )
+    }
+
+    #[inline(never)]
+    fn apply_into_dyn(
+        &mut self,
+        base: &dyn PixelSource,
+        gain_map: &PixelView<'_>,
+        dst: &mut dyn PixelSink,
         stop: &dyn Stop,
     ) -> Result<(), At<ConvertError>> {
         if base.source_width() != self.base_w

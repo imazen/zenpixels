@@ -97,8 +97,8 @@ fn exhaustive_f16_including_signaling_nan_zero_bit_parity_simd_vs_scalar() {
     .unwrap();
 
     for y in 0..64u32 {
-        let rs = out_scalar.as_view().row_as::<u32>(y).unwrap();
-        let rv = out_simd.as_view().row_as::<u32>(y).unwrap();
+        let rs = out_scalar.as_view().row_transmute::<u32>(y).unwrap();
+        let rv = out_simd.as_view().row_transmute::<u32>(y).unwrap();
         assert_eq!(
             rs, rv,
             "F16->F32 bit disagreement between SCALAR and ALL on row {y}"
@@ -109,7 +109,7 @@ fn exhaustive_f16_including_signaling_nan_zero_bit_parity_simd_vs_scalar() {
     let idx = 0x7c01usize;
     let y = (idx / (256 * 4)) as u32;
     let c = idx % (256 * 4);
-    let bits = out_scalar.as_view().row_as::<u32>(y).unwrap()[c];
+    let bits = out_scalar.as_view().row_transmute::<u32>(y).unwrap()[c];
     assert_ne!(
         bits & 0x0040_0000,
         0,
@@ -209,10 +209,10 @@ fn rgba_and_bgra_srgb_u8_to_lin_f32_alpha_and_fused_lin_to_srgb_zero_bit_parity(
     let b_s = convert_to_buf(&src_bgra.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_s).unwrap();
     let b_v = convert_to_buf(&src_bgra.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_v).unwrap();
 
-    let rs = r_s.as_view().row_as::<u32>(0).unwrap();
-    let rv = r_v.as_view().row_as::<u32>(0).unwrap();
-    let bs = b_s.as_view().row_as::<u32>(0).unwrap();
-    let bv = b_v.as_view().row_as::<u32>(0).unwrap();
+    let rs = r_s.as_view().row_transmute::<u32>(0).unwrap();
+    let rv = r_v.as_view().row_transmute::<u32>(0).unwrap();
+    let bs = b_s.as_view().row_transmute::<u32>(0).unwrap();
+    let bv = b_v.as_view().row_transmute::<u32>(0).unwrap();
 
     assert_eq!(rs, rv, "RGBA sRGB U8->LinF32 SCALAR vs ALL mismatch");
     assert_eq!(bs, bv, "BGRA sRGB U8->LinF32 SCALAR vs ALL mismatch");
@@ -1811,4 +1811,150 @@ fn exhaustive_p3_srgb_option_a_exact_and_option_b_1lsb_parity() {
             }
         }
     }
+}
+
+#[test]
+fn image_plan_convert_and_pixel_convert_ext_cover_all_carriers_and_dyn() {
+    use zenpixels_convert::{
+        BandSizing, BandedBuf, ImagePlan, Nits, PeakSource, PixelConvertExt, PixelSink,
+        PixelSource, formats,
+    };
+
+    let pixels: Vec<u8> = vec![
+        240, 20, 40, 255, 10, 200, 30, 255, // row 0
+        30, 60, 220, 255, 128, 128, 128, 255, // row 1
+    ];
+    let p3_rgba8 = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::SRGB
+            .with_primaries(Primaries::DisplayP3)
+            .with_alpha(AlphaMode::Straight),
+    );
+    let mut buf = PixelBuf::from_typed(pixels.clone(), 2, 2, p3_rgba8.clone()).unwrap();
+    buf.set_orientation(zenpixels_convert::Orientation::Rotate90);
+    let facts = scan_facts(&buf.as_view());
+    assert!(facts.all_opaque);
+    buf.assume_facts(facts);
+
+    let view = buf.as_view();
+    let mut banded = BandedBuf::new(2, 2, p3_rgba8.clone(), BandSizing::RowsPerBand(1)).unwrap();
+    ImagePlan::convert_into(&buf, &mut banded, &ConvertPolicy::lossless()).unwrap();
+    assert!(banded.facts().all_opaque);
+    assert_eq!(
+        banded.orientation(),
+        zenpixels_convert::Orientation::Rotate90
+    );
+
+    let dyn_src: &dyn PixelSource = &buf;
+
+    let policy = ConvertPolicy::permissive();
+    let dst_fmt = &formats::RGB8_SRGB;
+
+    // 1. All 4 source shapes via ImagePlan::convert and PixelConvertExt::convert_to
+    let from_buf_plan = ImagePlan::convert(&buf, dst_fmt, &policy).unwrap();
+    let from_view_plan = ImagePlan::convert(&view, dst_fmt, &policy).unwrap();
+    let from_band_plan = ImagePlan::convert(&banded, dst_fmt, &policy).unwrap();
+    let from_dyn_plan = ImagePlan::convert(dyn_src, dst_fmt, &policy).unwrap();
+
+    let from_buf_ext = buf.convert_to(dst_fmt, &policy).unwrap();
+    let from_view_ext = view.convert_to(dst_fmt, &policy).unwrap();
+    let from_band_ext = banded.convert_to(dst_fmt, &policy).unwrap();
+    let from_dyn_ext = dyn_src.convert_to(dst_fmt, &policy).unwrap();
+
+    let expected = from_buf_plan.as_contiguous_bytes().unwrap();
+    for out in [
+        &from_view_plan,
+        &from_band_plan,
+        &from_dyn_plan,
+        &from_buf_ext,
+        &from_view_ext,
+        &from_band_ext,
+        &from_dyn_ext,
+    ] {
+        assert_eq!(out.as_contiguous_bytes().unwrap(), expected);
+        assert_eq!(out.orientation(), zenpixels_convert::Orientation::Rotate90);
+    }
+
+    // 2. Explicit PeakSource variants (`convert_with_peak` / `convert_to_with_peak`)
+    let fixed_peak = PeakSource::Fixed(Nits::new_positive(1000.0).unwrap());
+    let wp_plan = ImagePlan::convert_with_peak(&buf, dst_fmt, &policy, fixed_peak).unwrap();
+    let wp_ext = banded
+        .convert_to_with_peak(dst_fmt, &policy, fixed_peak)
+        .unwrap();
+    assert_eq!(wp_plan.as_contiguous_bytes().unwrap(), expected);
+    assert_eq!(wp_ext.as_contiguous_bytes().unwrap(), expected);
+
+    // 3. All 4 sink shapes: PixelBuf, PixelViewMut, BandedBuf, and &mut dyn PixelSink
+    let mut sink_buf = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
+    buf.convert_into(&mut sink_buf, &policy).unwrap();
+    assert_eq!(sink_buf.as_contiguous_bytes().unwrap(), expected);
+    assert_eq!(
+        sink_buf.orientation(),
+        zenpixels_convert::Orientation::Rotate90
+    );
+
+    let mut sink_view_owner = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
+    {
+        let mut sink_view = sink_view_owner.as_view_mut();
+        ImagePlan::convert_into(&banded, &mut sink_view, &policy).unwrap();
+    }
+    assert_eq!(sink_view_owner.as_contiguous_bytes().unwrap(), expected);
+
+    let mut sink_banded =
+        BandedBuf::new(2, 2, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(1)).unwrap();
+    view.convert_into_with_peak(&mut sink_banded, &policy, fixed_peak)
+        .unwrap();
+    assert_eq!(sink_banded.row(0), &expected[..6]);
+    assert_eq!(sink_banded.row(1), &expected[6..12]);
+    assert_eq!(
+        sink_banded.orientation(),
+        zenpixels_convert::Orientation::Rotate90
+    );
+
+    let mut sink_dyn_owner = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
+    {
+        let dyn_sink: &mut dyn PixelSink = &mut sink_dyn_owner;
+        dyn_src.convert_into(dyn_sink, &policy).unwrap();
+    }
+    assert_eq!(sink_dyn_owner.as_contiguous_bytes().unwrap(), expected);
+
+    // 4. Quick 8-bit sRGB helpers on both ImagePlan and PixelConvertExt
+    let rgba_plan = ImagePlan::to_rgba8(&buf).unwrap();
+    let rgba_ext = banded.to_rgba8().unwrap();
+    assert_eq!(
+        rgba_plan.as_contiguous_bytes().unwrap(),
+        rgba_ext.as_contiguous_bytes().unwrap()
+    );
+
+    let bgra_plan = ImagePlan::to_bgra8(&view).unwrap();
+    let bgra_ext = dyn_src.to_bgra8().unwrap();
+    assert_eq!(
+        bgra_plan.as_contiguous_bytes().unwrap(),
+        bgra_ext.as_contiguous_bytes().unwrap()
+    );
+
+    let rgb_plan = ImagePlan::to_rgb8_if_opaque(&buf).unwrap();
+    let rgb_ext = banded.to_rgb8_if_opaque().unwrap();
+    assert_eq!(rgb_plan.as_contiguous_bytes().unwrap(), expected);
+    assert_eq!(rgb_ext.as_contiguous_bytes().unwrap(), expected);
+
+    let gray_plan = ImagePlan::to_gray8_if_opaque(&view).unwrap();
+    let gray_ext = buf.to_gray8_if_opaque().unwrap();
+    assert_eq!(
+        gray_plan.as_contiguous_bytes().unwrap(),
+        gray_ext.as_contiguous_bytes().unwrap()
+    );
+
+    // Unproven straight-alpha buffer must still fail `to_rgb8_if_opaque` / `to_gray8_if_opaque`!
+    let unproven = PixelBuf::from_typed(pixels, 2, 2, p3_rgba8).unwrap();
+    assert_eq!(
+        *unproven.to_rgb8_if_opaque().unwrap_err().error(),
+        ConvertError::AlphaLossForbidden
+    );
+    assert_eq!(
+        *ImagePlan::to_gray8_if_opaque(&unproven)
+            .unwrap_err()
+            .error(),
+        ConvertError::AlphaLossForbidden
+    );
 }

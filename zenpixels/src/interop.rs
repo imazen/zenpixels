@@ -37,9 +37,10 @@ pub trait PixelType: bytemuck::Pod {
 mod rgb_impls {
     use super::PixelType;
     use crate::buffer::{Bgrx, Rgbx};
-    use crate::layout::{ChannelOrder, SampleLayout, SampleType};
-    use crate::pixel_types::{F16Sample, GrayAlpha8, GrayAlpha16, GrayAlphaF16, GrayAlphaF32};
-    use rgb::{Bgr, Bgra, Gray, Rgb, Rgba};
+    use crate::layout::{ChannelOrder, SampleLayout};
+    use crate::pixel_types::{GrayAlpha8, GrayAlpha16, GrayAlphaF16, GrayAlphaF32};
+    use crate::storage::StorageSample;
+    use rgb::{Bgr, Bgra, Gray, GrayA, GrayAlpha, Rgb, Rgba};
 
     impl PixelType for Rgbx {
         const LAYOUT: SampleLayout = SampleLayout::RGBX8;
@@ -60,70 +61,25 @@ mod rgb_impls {
         const LAYOUT: SampleLayout = SampleLayout::GRAYAF32;
     }
 
-    impl PixelType for Gray<u8> {
-        const LAYOUT: SampleLayout = SampleLayout::GRAY8;
-    }
-    impl PixelType for Gray<u16> {
-        const LAYOUT: SampleLayout = SampleLayout::GRAY16;
-    }
-    impl PixelType for Gray<F16Sample> {
-        const LAYOUT: SampleLayout = SampleLayout::GRAYF16;
-    }
-    impl PixelType for Gray<f32> {
-        const LAYOUT: SampleLayout = SampleLayout::GRAYF32;
+    macro_rules! impl_rgb_pixel_types {
+        ($($ty:ident => $order:ident),+ $(,)?) => {
+            $(
+                impl<S: StorageSample> PixelType for $ty<S> {
+                    const LAYOUT: SampleLayout = SampleLayout::new(S::SAMPLE_TYPE, ChannelOrder::$order);
+                }
+            )+
+        };
     }
 
-    impl PixelType for Rgb<u8> {
-        const LAYOUT: SampleLayout = SampleLayout::RGB8;
-    }
-    impl PixelType for Rgb<u16> {
-        const LAYOUT: SampleLayout = SampleLayout::RGB16;
-    }
-    impl PixelType for Rgb<F16Sample> {
-        const LAYOUT: SampleLayout = SampleLayout::RGBF16;
-    }
-    impl PixelType for Rgb<f32> {
-        const LAYOUT: SampleLayout = SampleLayout::RGBF32;
-    }
-
-    impl PixelType for Rgba<u8> {
-        const LAYOUT: SampleLayout = SampleLayout::RGBA8;
-    }
-    impl PixelType for Rgba<u16> {
-        const LAYOUT: SampleLayout = SampleLayout::RGBA16;
-    }
-    impl PixelType for Rgba<F16Sample> {
-        const LAYOUT: SampleLayout = SampleLayout::RGBAF16;
-    }
-    impl PixelType for Rgba<f32> {
-        const LAYOUT: SampleLayout = SampleLayout::RGBAF32;
-    }
-
-    impl PixelType for Bgr<u8> {
-        const LAYOUT: SampleLayout = SampleLayout::BGR8;
-    }
-    impl PixelType for Bgr<u16> {
-        const LAYOUT: SampleLayout = SampleLayout::new(SampleType::U16, ChannelOrder::Bgr);
-    }
-    impl PixelType for Bgr<F16Sample> {
-        const LAYOUT: SampleLayout = SampleLayout::new(SampleType::F16, ChannelOrder::Bgr);
-    }
-    impl PixelType for Bgr<f32> {
-        const LAYOUT: SampleLayout = SampleLayout::new(SampleType::F32, ChannelOrder::Bgr);
-    }
-
-    impl PixelType for Bgra<u8> {
-        const LAYOUT: SampleLayout = SampleLayout::BGRA8;
-    }
-    impl PixelType for Bgra<u16> {
-        const LAYOUT: SampleLayout = SampleLayout::new(SampleType::U16, ChannelOrder::Bgra);
-    }
-    impl PixelType for Bgra<F16Sample> {
-        const LAYOUT: SampleLayout = SampleLayout::new(SampleType::F16, ChannelOrder::Bgra);
-    }
-    impl PixelType for Bgra<f32> {
-        const LAYOUT: SampleLayout = SampleLayout::new(SampleType::F32, ChannelOrder::Bgra);
-    }
+    impl_rgb_pixel_types!(
+        Gray => Gray,
+        GrayAlpha => GrayAlpha,
+        GrayA => GrayAlpha,
+        Rgb => Rgb,
+        Rgba => Rgba,
+        Bgr => Bgr,
+        Bgra => Bgra,
+    );
 }
 
 #[cfg(feature = "imgref")]

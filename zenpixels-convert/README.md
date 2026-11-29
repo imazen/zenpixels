@@ -13,8 +13,8 @@ This is the **0.5.0 greenfield candidate**. Start with the
 
 | Need | API |
 |---|---|
-| Quick 8-bit sRGB output | `to_rgb8_if_opaque(&view)`, `to_gray8_if_opaque(&view)` (refuse unproven alpha discard), `to_rgba8(&view)`, `to_bgra8(&view)` |
-| One-shot image conversion | `convert_to_buf(&view, destination_format, &policy)` / `convert_into(&src, &mut dst, &policy)` (add `_with_peak` for explicit `PeakSource`) |
+| Unified one-shot conversion (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::convert(&src, dst, &policy)`, `ImagePlan::convert_into(&src, &mut dst, &policy)`, or method syntax via `PixelConvertExt` (`src.convert_to(...)`, `src.convert_into(&mut dst, ...)`, `src.to_rgba8()`, `src.to_rgb8_if_opaque()`) — add `_with_peak` for explicit `PeakSource` |
+| Quick 8-bit sRGB output | `ImagePlan::to_rgb8_if_opaque(&src)`, `ImagePlan::to_gray8_if_opaque(&src)` (refuse unproven alpha discard), `ImagePlan::to_rgba8(&src)`, `ImagePlan::to_bgra8(&src)` (or `PixelConvertExt` methods / free shims `to_rgba8(&view)`) |
 | Reusable whole-image plan (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::build(src, dst, &policy, peak)` → `.execute(&src)` / `.execute_into(&src, &mut dst)` |
 | Streaming row loop (zero per-row heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` → `.convert_row(src_row, dst_row, width_pixels)` (or `.convert_row_at(row_index, ...)` for ordered dithering) |
 | Planar YCbCr / GBR / RGB / monochrome reconstruction | `reconstruct_planar_to_buf(&planar, layout, &opts)` / `reconstruct_planar_into(&planar, &mut dst, &opts)` / `reconstruct_planar_f32(&planar, &opts)` |
@@ -25,22 +25,18 @@ This is the **0.5.0 greenfield candidate**. Start with the
 ## Quick start
 
 ```rust
-use zenpixels_convert::{ConvertPolicy, PixelFormat, PixelBuf, convert_to_buf, formats, to_rgba8};
+use zenpixels_convert::{ConvertPolicy, PixelBuf, PixelConvertExt, PixelFormat, formats};
 
 let src = PixelBuf::from_typed(
     vec![255u8, 0, 0, 0, 255, 0], 2, 1, PixelFormat::RGB8_SRGB,
 )?;
 
-// 1. One-call 8-bit sRGB conversion:
-let rgba = to_rgba8(&src.as_view())?;
+// 1. One-call 8-bit sRGB conversion (works uniformly on PixelBuf, PixelView, and BandedBuf):
+let rgba = src.to_rgba8()?;
 assert_eq!(rgba.row(0), &[255, 0, 0, 255, 0, 255, 0, 255]);
 
 // 2. Arbitrary destination with safe-by-default lossless policy (widening RGB8 -> linear F32):
-let linear = convert_to_buf(
-    &src.as_view(),
-    &formats::RGBF32_LINEAR,
-    &ConvertPolicy::lossless(),
-)?;
+let linear = src.convert_to(&formats::RGBF32_LINEAR, &ConvertPolicy::lossless())?;
 assert_eq!(linear.format(), &formats::RGBF32_LINEAR);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -52,9 +48,9 @@ loss-permission preset that refuses unprovable depth narrowing, alpha removal,
 and range scaling, and preserves extended float gamut. Opt in explicitly to
 `ConvertPolicy::permissive()`, `ConvertPolicy::working_linear()`, or
 `ConvertPolicy::display_sdr(white, peak)` when lossy conversion is desired.
-`convert_to_buf` and `convert_into` default to `PeakSource::Measured` (measured
-only when HDR tone mapping actually needs a peak); use `convert_to_buf_with_peak`
-or `convert_into_with_peak` for explicit `PeakSource::Declared` / `Fixed`.
+`ImagePlan::convert` / `PixelConvertExt::convert_to` / `convert_into` default to
+`PeakSource::Measured` (measured only when HDR tone mapping actually needs a peak);
+use `*_with_peak` for explicit `PeakSource::Declared` / `Fixed`.
 
 ## Streaming rows (`RowPlan`)
 
@@ -74,8 +70,8 @@ for y in 0..src.height() {
 
 By default, every native pair runs on a compact scalar core with 0-bit parity
 against x86-64/AArch64 SIMD kernels so libraries and Wasm builds stay small.
-Enable SIMD globally (`accelerators::enable_all()`, `accelerators::enable_web_sdr()`) or
-per-policy via `ConvertPolicy::with_accelerators(Accelerators::ALL)`.
+Enable SIMD globally (`accelerators::enable_web_sdr()`, `accelerators::enable_web_hdr()`, or `accelerators::enable_all()`) or
+per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
 
 ## Key capabilities (see [docs/guide.md](../docs/guide.md) for recipes)
 
