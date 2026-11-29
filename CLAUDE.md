@@ -156,6 +156,25 @@ See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated b
 
 ## Known Bugs
 
+- Fixed in the 0.5 CI follow-up: the software F16 decoder retained the
+  signaling-NaN bit while the scalar converter and F16C quieted it.
+  The slice converter now quiets NaNs while preserving sign and payload.
+  The exhaustive 65,536-pattern i686 regression and the short F16C tail
+  witness cover both paths.
+
+- Fixed in the 0.5 CI follow-up: the ecosystem matrix now checks the
+  required-feature error when BT.2446 A is disabled, and the core audit
+  exercises image interop with the image feature. WASI runs the portable
+  checks and the sequential band mutation. Native tests exercise
+  unwinding and scoped threads.
+
+- Open (s390x): endian-safe LUT loading exposes an independent failure in
+  linear-srgb's sRGB slice math. On the s390x runner its EOTF yields NaN at
+  0.5 while its precise scalar entry yields 0.21404585. Transfer and
+  approximate-quantization gates retain their current tolerances. The
+  converter uses its bytewise layout code on big-endian hosts because the
+  garb packed-word shuffles assume little-endian byte positions.
+
 - Fixed in the owned-planar review: tying the writable picture borrow to the
   backing sample lifetime prevented reusing a caller-owned descriptor list.
   `PlanarSliceMut` now separates those lifetimes; the sequential-pass regression

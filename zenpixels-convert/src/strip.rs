@@ -218,6 +218,10 @@ pub(crate) fn exec_garb_byte_fast_path(
     dst: &mut [u8],
     width: usize,
 ) -> bool {
+    // Packed-word byte permutations in garb assume a little-endian host.
+    if cfg!(target_endian = "big") {
+        return false;
+    }
     match path {
         ByteFastPath::Rgb8ToRgba8 => {
             garb::bytes::rgb_to_rgba(&src[..width * 3], &mut dst[..width * 4]).is_ok()

@@ -4,13 +4,14 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "gainmap")]
 use zenpixels_convert::gainmap::{
     GainMapApplyConfig, GainMapExtractConfig, apply_gain_map_with, extract_gain_map,
     extract_gain_map_only,
 };
 use zenpixels_convert::{
     AlphaMode, BandMut, BandSizing, BandedBuf, Bgrx, BitPacking, BitPackingAccess, BitPackingRead,
-    BitPackingTransform, BufFill, CaptureScratch, ChannelOrder, ChromaDownsample, ChromaSiting,
+    BitPackingTransform, CaptureScratch, ChannelOrder, ChromaDownsample, ChromaSiting,
     ChromaUpsample, Cicp, CicpTag, ColorOrigin, ColorSpace, ContentLightLevel, ConvertPolicy,
     CustomPrimaries, DualLayerHdrBuf, DualLayerHdrView, FormatCow, GainMapMetadata, HdrMetadata,
     ImagePlan, MatrixCoefficients, Orientation, OutputPlan, OutputSignaling, ParametricFormat,
@@ -19,9 +20,11 @@ use zenpixels_convert::{
     PlanarCaptureSpec, PlanarReconstructionOptions, PlanarView, PlanarViewMut, PlaneBuf,
     PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, Primaries, RenderingIntent, RowAlign, RowPlan,
     SampleEncoding, SampleFacts, SampleLayout, SampleStride, SampleType, SignalRange, Transfer,
-    Unstoppable, accelerators, adapt_for_encode, convert_into, convert_to_buf, formats,
-    reconstruct_planar_into, reconstruct_planar_to_buf,
+    accelerators, adapt_for_encode, convert_into, convert_to_buf, formats, reconstruct_planar_into,
+    reconstruct_planar_to_buf,
 };
+#[cfg(feature = "gainmap")]
+use zenpixels_convert::{BufFill, Unstoppable};
 
 fn minimal_icc_with_cicp(tag: CicpTag) -> Vec<u8> {
     let tag_bytes = tag
@@ -628,7 +631,7 @@ fn bandedbuf_external_band_parallel_facts_and_pixel_source_sink() {
 }
 
 #[test]
-fn dual_layer_hdr_borrowed_owned_concurrent_and_gainmap_roundtrip() {
+fn dual_layer_hdr_borrowed_owned_and_concurrent() {
     let dual = make_dual(8, 6);
     let view = dual.as_view();
     let mut stripe_sums = Vec::new();
@@ -676,7 +679,11 @@ fn dual_layer_hdr_borrowed_owned_concurrent_and_gainmap_roundtrip() {
     });
     let reassembled = DualLayerHdrBuf::from_parts(parts).unwrap();
     assert_eq!(reassembled.metadata(), metadata);
+}
 
+#[cfg(feature = "gainmap")]
+#[test]
+fn dual_layer_hdr_gainmap_roundtrip() {
     let sdr = PixelBuf::new_with_fill(
         4,
         4,
@@ -819,8 +826,14 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
             white,
             zenpixels_convert::Nits::new_positive(203.0).unwrap(),
         );
-        let tonemapped = pq.convert_to(&formats::RGB8_SRGB, &sdr_policy).unwrap();
-        assert_eq!(tonemapped.format(), &formats::RGB8_SRGB);
+        let tonemapped = pq.convert_to(&formats::RGB8_SRGB, &sdr_policy);
+        #[cfg(feature = "bt2446a")]
+        assert_eq!(tonemapped.unwrap().format(), &formats::RGB8_SRGB);
+        #[cfg(not(feature = "bt2446a"))]
+        assert!(matches!(
+            tonemapped.unwrap_err().error(),
+            zenpixels_convert::ConvertError::FeatureRequired("bt2446a"),
+        ));
         let hlg = PixelBuf::new(2, 1, PixelFormat::RGB16_BT2100_HLG_SCENE).unwrap();
         let hdr_policy = ConvertPolicy::permissive()
             .with_sdr_white(white)

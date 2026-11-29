@@ -321,7 +321,8 @@ mod tests {
     fn fast_cbrt_accuracy() {
         let test_values: [f32; 10] = [0.0, 0.001, 0.01, 0.1, 0.5, 1.0, 2.0, 8.0, 27.0, 100.0];
         for &x in &test_values {
-            let expected = x.cbrt();
+            // Keep the oracle independent of the target libc's cbrtf.
+            let expected = libm::cbrtf(x);
             let got = fast_cbrt(x);
             let err = (got - expected).abs();
             assert!(
@@ -373,7 +374,7 @@ mod tests {
                 let g = i as f32 / 4096.0;
                 let [l, a, b] = rgb_to_oklab(g, g, g, m1.rows());
                 assert!(a.hypot(b) < 1e-6, "{p:?} gray {g}: a {a}, b {b}");
-                assert!((l - g.cbrt()).abs() < 2e-6, "{p:?} gray {g}: L {l}");
+                assert!((l - libm::cbrtf(g)).abs() < 2e-6, "{p:?} gray {g}: L {l}");
             }
         }
     }

@@ -4,17 +4,18 @@
 //! sealed planes, and image-crate CICP interop).
 
 extern crate alloc;
+#[cfg(feature = "icc")]
 use alloc::sync::Arc;
 
-#[cfg(feature = "icc")]
-use zenpixels::IccColorSpace;
 use zenpixels::{
     AlignedSamples, AlphaMode, BandSizing, BandedBuf, BitPacking, ColorSpace, DualLayerHdrBuf,
     ExactDepth, F16Sample, FloatFacts, GainMapMetadata, HdrMetadata, HlgMode, PixelBuf,
     PixelFormat, PixelSink, PixelSource, PixelStorage, PlanarBuf, PlanarView, PlaneBuf,
-    PlaneFormat, PlaneRole, PlaneView, RenderingIntent, SampleFacts, SampleLayout, SampleType,
-    SignalRange, Transfer,
+    PlaneFormat, PlaneRole, PlaneView, SampleFacts, SampleLayout, SampleType, SignalRange,
+    Transfer,
 };
+#[cfg(feature = "icc")]
+use zenpixels::{IccColorSpace, RenderingIntent};
 
 #[test]
 fn pixel_buf_clone_preserves_alignment_and_with_spec_checks_bpp() {
@@ -128,6 +129,7 @@ fn try_into_vec_zero_copy_preserves_self_on_error_and_strided_gather_preserves_a
     assert_eq!(gathered, vec![[1, 2], [3, 4], [5, 6]]);
 }
 
+#[cfg(panic = "unwind")]
 #[test]
 #[should_panic]
 fn pixel_buf_source_row_panics_out_of_bounds_even_with_trailing_capacity() {
@@ -143,6 +145,7 @@ fn pixel_buf_source_row_panics_out_of_bounds_even_with_trailing_capacity() {
     let _ = PixelSource::source_row(&buf, 1);
 }
 
+#[cfg(panic = "unwind")]
 #[test]
 #[should_panic]
 fn pixel_buf_sink_row_mut_panics_out_of_bounds_even_with_trailing_capacity() {
@@ -315,14 +318,12 @@ fn icc_from_icc_for_intent_rejects_absolute_colorimetric() {
     );
 }
 
+#[cfg(feature = "image")]
 #[test]
-fn stage_d_api_clarity_regressions() {
-    use zenpixels::{
-        AlphaMode, ChannelOrder, Chromaticity, ColorOrigin, ColorSpace, InPlaceTransformDecision,
-        InPlaceTransformOutput, PixelBuf, PixelFormat, SampleFacts, SampleLayout,
-    };
+fn image_srgb_defaults_preserve_channel_roles() {
+    use zenpixels::ChannelOrder;
 
-    // 1. `try_image_srgb_default_color` distinguishes Bgr (no alpha), Rgbx/Bgrx (Undefined),
+    // `try_image_srgb_default_color` distinguishes Bgr (no alpha), Rgbx/Bgrx (Undefined),
     //    Rgba/Bgra (Straight), Gray/GrayAlpha, and refuses Cmyk / Generic!
     assert_eq!(
         PixelBuf::try_image_srgb_default_color(ChannelOrder::Rgb)
@@ -372,8 +373,13 @@ fn stage_d_api_clarity_regressions() {
         PixelBuf::try_image_srgb_default_color(ChannelOrder::Generic(4)),
         None
     );
+}
 
-    // 2. `InPlaceTransformDecision::{Unchanged, Updated}` contract on `PixelBuf::transform_in_place`.
+#[test]
+fn stage_d_api_clarity_regressions() {
+    use zenpixels::{Chromaticity, ColorOrigin, InPlaceTransformDecision, InPlaceTransformOutput};
+
+    // `InPlaceTransformDecision::{Unchanged, Updated}` contract on `PixelBuf::transform_in_place`.
     let mut buf =
         PixelBuf::from_typed(vec![10u8, 20, 30, 255], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
     buf.transform_in_place(|_, _| InPlaceTransformDecision::Unchanged)
@@ -396,11 +402,11 @@ fn stage_d_api_clarity_regressions() {
     assert_eq!(buf.format().color.alpha(), AlphaMode::Opaque);
     assert!(buf.facts().all_opaque);
 
-    // 3. `Chromaticity::new_unbounded_primary` accepts imaginary AP0 primaries while `new` rejects them.
+    // `Chromaticity::new_unbounded_primary` accepts imaginary AP0 primaries while `new` rejects them.
     assert!(Chromaticity::new(0.0001, -0.0770).is_none());
     assert!(Chromaticity::new_unbounded_primary(0.0001, -0.0770).is_some());
 
-    // 4. `HashInclusions::default()` is `PixelsAndColor` (facts-independent).
+    // `HashInclusions::default()` is `PixelsAndColor` (facts-independent).
     #[cfg(feature = "hash")]
     {
         assert_eq!(
@@ -797,21 +803,24 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
         "failed transform_in_place must not leave stale facts"
     );
 
-    // Panic inside transform_in_place MUST clear facts (never leave stale facts behind).
-    buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
-    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = buf.transform_in_place(|bytes, input| {
-            assert!(input.facts.all_opaque);
-            bytes[3] = 128;
-            panic!("boom mid-transform");
-        });
-    }));
-    assert!(panicked.is_err());
-    assert_eq!(
-        buf.facts(),
-        SampleFacts::NONE,
-        "panicking transform_in_place must clear facts"
-    );
+    #[cfg(panic = "unwind")]
+    {
+        // Panic inside transform_in_place MUST clear facts (never leave stale facts behind).
+        buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = buf.transform_in_place(|bytes, input| {
+                assert!(input.facts.all_opaque);
+                bytes[3] = 128;
+                panic!("boom mid-transform");
+            });
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(
+            buf.facts(),
+            SampleFacts::NONE,
+            "panicking transform_in_place must clear facts"
+        );
+    }
 
     // 4.2: mutate_with_facts receives (PixelViewMut, old_facts), works over External CoW, and commits returned facts.
     let ext_bytes: Arc<[u8]> = Arc::from([10u8, 20, 30, 128, 40, 50, 60, 200]);
@@ -844,17 +853,20 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
     ));
     assert_eq!(ext_buf.facts(), SampleFacts::NONE);
 
-    // Panicking inside mutate_with_facts clears facts safely.
-    ext_buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
-    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = ext_buf.mutate_with_facts(|mut view, old_facts| {
-            assert!(old_facts.all_opaque);
-            view.row_mut(0)[3] = 42;
-            panic!("boom mid-mutate");
-        });
-    }));
-    assert!(panicked.is_err());
-    assert_eq!(ext_buf.facts(), SampleFacts::NONE);
+    #[cfg(panic = "unwind")]
+    {
+        // Panicking inside mutate_with_facts clears facts safely.
+        ext_buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = ext_buf.mutate_with_facts(|mut view, old_facts| {
+                assert!(old_facts.all_opaque);
+                view.row_mut(0)[3] = 42;
+                panic!("boom mid-mutate");
+            });
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(ext_buf.facts(), SampleFacts::NONE);
+    }
 
     // Successful Updated commit preserves caller-proven facts & origin.
     let mut ok_buf =
@@ -1077,34 +1089,37 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         &[101 << 6, 201 << 6, 301 << 6]
     );
 
-    // Panic inside PrePost MUST still run denorm so storage stays valid P010 (not shifted LSB)!
-    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = p010.mutate_rows_with_packing::<u16, _, _, _>(
-            BitPackingTransform::pre_post(
-                |_p, row: &mut [u16]| {
-                    for s in row {
-                        *s >>= 6;
-                    }
+    #[cfg(panic = "unwind")]
+    {
+        // Panic inside PrePost MUST still run denorm so storage stays valid P010 (not shifted LSB)!
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = p010.mutate_rows_with_packing::<u16, _, _, _>(
+                BitPackingTransform::pre_post(
+                    |_p, row: &mut [u16]| {
+                        for s in row {
+                            *s >>= 6;
+                        }
+                    },
+                    |_p, row: &mut [u16]| {
+                        for s in row {
+                            *s <<= 6;
+                        }
+                    },
+                ),
+                |_y, row| {
+                    row[0] = 500;
+                    panic!("boom mid-row");
                 },
-                |_p, row: &mut [u16]| {
-                    for s in row {
-                        *s <<= 6;
-                    }
-                },
-            ),
-            |_y, row| {
-                row[0] = 500;
-                panic!("boom mid-row");
-            },
+            );
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(
+            p010.row_samples_with::<u16>(0, BitPackingAccess::PassThrough)
+                .unwrap(),
+            &[500 << 6, 201 << 6, 301 << 6],
+            "denorm guard must restore P010 shift even on panic"
         );
-    }));
-    assert!(panicked.is_err());
-    assert_eq!(
-        p010.row_samples_with::<u16>(0, BitPackingAccess::PassThrough)
-            .unwrap(),
-        &[500 << 6, 201 << 6, 301 << 6],
-        "denorm guard must restore P010 shift even on panic"
-    );
+    }
 
     // Padded rows reject contiguous accessors cleanly while preserving row accessors.
     let mut padded = PixelBuf::new_aligned(
@@ -1474,17 +1489,20 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
     banded.assume_band_facts(1, opaque_gray_8).unwrap();
     assert_eq!(banded.facts(), opaque_gray_8);
 
-    // Panic safety: panic inside mutate_band_with_facts clears band 1 + summary, keeps bands 0 & 2!
-    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = banded.mutate_band_with_facts(1, |_view, _old| -> Result<SampleFacts, _> {
-            panic!("simulated band failure");
-        });
-    }));
-    assert!(panicked.is_err());
-    assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
-    assert_eq!(banded.band_facts(1), Some(SampleFacts::NONE));
-    assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
-    assert_eq!(banded.facts(), SampleFacts::NONE);
+    #[cfg(panic = "unwind")]
+    {
+        // Panic safety: panic inside mutate_band_with_facts clears band 1 + summary, keeps bands 0 & 2!
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = banded.mutate_band_with_facts(1, |_view, _old| -> Result<SampleFacts, _> {
+                panic!("simulated band failure");
+            });
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
+        assert_eq!(banded.band_facts(1), Some(SampleFacts::NONE));
+        assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
+        assert_eq!(banded.facts(), SampleFacts::NONE);
+    }
 
     // 2. Parallel multi-threaded mutation via with_bands_mut (proves BandMut<'_>: Send!)
     let mut f32_banded =
@@ -1494,32 +1512,38 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
     f32_banded
         .with_bands_mut(|bands| {
             assert_eq!(bands.len(), 3);
+            let update_band = |band: &mut zenpixels::BandMut<'_>| {
+                let idx = band.index();
+                assert_eq!(band.start_y(), (idx as u32) * 2);
+                assert!(band.starting_facts().float.is_normal_unit_interval());
+                if idx == 2 {
+                    // Band 2 writes extended HDR (>1.0) -> FINITE | NON_NEGATIVE (not AT_MOST_ONE)
+                    for y in 0..band.view_mut().height() {
+                        for v in band.view_mut().row_samples_mut::<f32>(y).unwrap() {
+                            *v = 2.5;
+                        }
+                    }
+                    band.commit_facts(SampleFacts::from_float(
+                        FloatFacts::FINITE
+                            | FloatFacts::NO_SUBNORMALS
+                            | FloatFacts::NON_NEGATIVE
+                            | FloatFacts::POSITIVE,
+                    ));
+                } else {
+                    // Bands 0 & 1 left untouched -> keep starting facts!
+                    band.keep_starting_facts();
+                }
+            };
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::scope(|s| {
                 for band in bands.iter_mut() {
-                    s.spawn(move || {
-                        let idx = band.index();
-                        assert_eq!(band.start_y(), (idx as u32) * 2);
-                        assert!(band.starting_facts().float.is_normal_unit_interval());
-                        if idx == 2 {
-                            // Band 2 writes extended HDR (>1.0) -> FINITE | NON_NEGATIVE (not AT_MOST_ONE)
-                            for y in 0..band.view_mut().height() {
-                                for v in band.view_mut().row_samples_mut::<f32>(y).unwrap() {
-                                    *v = 2.5;
-                                }
-                            }
-                            band.commit_facts(SampleFacts::from_float(
-                                FloatFacts::FINITE
-                                    | FloatFacts::NO_SUBNORMALS
-                                    | FloatFacts::NON_NEGATIVE
-                                    | FloatFacts::POSITIVE,
-                            ));
-                        } else {
-                            // Bands 0 & 1 left untouched -> keep starting facts!
-                            band.keep_starting_facts();
-                        }
-                    });
+                    s.spawn(move || update_band(band));
                 }
             });
+            #[cfg(target_arch = "wasm32")]
+            for band in bands.iter_mut() {
+                update_band(band);
+            }
         })
         .unwrap();
 

@@ -1070,10 +1070,12 @@ fn web_hdr_preset_composition_and_zero_bit_parity() {
     let rgb8: Vec<u8> = (0..width as usize * 3)
         .map(|i| ((i * 37 + 11) % 256) as u8)
         .collect();
+    #[cfg(feature = "hdr-transfers")]
     let rgb16: Vec<u16> = (0..width as usize * 3)
         .map(|i| ((i * 2503 + 17) % 65536) as u16)
         .collect();
     let p3_srgb = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+    #[cfg(feature = "hdr-transfers")]
     let lin_2020 = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
         .with_white(DiffuseWhite::BT2408);
