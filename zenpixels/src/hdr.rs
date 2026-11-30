@@ -14,11 +14,10 @@ use core::num::NonZeroU32;
 /// white / SDR reference white) anchor that bridges relative-linear pixel
 /// data to absolute display light.
 ///
-/// This is the single scalar the rest of the industry uses for that bridge:
-/// OpenEXR's `whiteLuminance` ("nits of RGB (1,1,1)"), JPEG XL's
-/// `intensity_target`, libheif's `ndwt` (nominal diffuse white), and
-/// libplacebo's SDR-white constant. The cross-vendor default is
-/// [`BT2408`](Self::BT2408) = 203 cd/m².
+/// [`BT2408`](Self::BT2408) is the 203 cd/m² HDR reference-white preset.
+/// Format descriptors carry an optional anchor. Conversion policies can
+/// supply one when a conversion needs to relate relative light to absolute
+/// luminance.
 ///
 /// It is a *typed* anchor on purpose: HDR code mixes nits, PQ-encoded `[0,1]`,
 /// log2 gain, and headroom ratios — passing a bare `f32` invites unit
@@ -36,9 +35,7 @@ impl fmt::Debug for DiffuseWhite {
 }
 
 impl DiffuseWhite {
-    /// ITU-R BT.2408 HDR reference white: **203 cd/m²**. The cross-industry
-    /// default anchor for relative-linear HDR (matches Chrome `SDRWhiteLevel`,
-    /// Skia skcms, CSS `rec2100-linear`, and libplacebo).
+    /// ITU-R BT.2408 HDR reference white at **203 cd/m²**.
     pub const BT2408: Self = Self::new_or_panic(203.0);
 
     /// Construct a diffuse white anchor of `nits` cd/m², returning `None` unless

@@ -2107,10 +2107,11 @@ impl ColorSpace {
         }
     }
 
-    /// Return the attached luminance of relative-linear `1.0` (XYZ `Y = 1.0`).
+    /// Return the optional luminance anchor for relative-linear `1.0` (XYZ `Y = 1.0`).
     ///
-    /// This reads the descriptor's explicit anchor. It derives no value from the
-    /// transfer, white-point chromaticity, display peak, or ICC profile.
+    /// The anchor scales relative values in luminance conversions, including
+    /// values above `1.0`. PQ signal values carry their own absolute scale.
+    /// Display-rendered HLG uses the peak in its rendering conditions.
     #[inline]
     #[must_use]
     pub const fn diffuse_white(&self) -> Option<DiffuseWhite> {
@@ -3981,7 +3982,8 @@ impl GainMapMetadata {
 /// Single-pixel color value used for explicit alpha matting and fills.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color {
-    /// Linear-light RGB in `primaries` (`1.0` = SDR diffuse white).
+    /// Relative linear-light RGB in `primaries`. A neutral value of `1.0`
+    /// represents diffuse white at the conversion's luminance anchor.
     pub rgb_linear: [f32; 3],
     /// Primaries of `rgb_linear`.
     pub primaries: Primaries,
@@ -3994,7 +3996,10 @@ impl Color {
         primaries: Primaries::Bt709,
     };
 
-    /// Opaque sRGB diffuse white `[1, 1, 1]`.
+    /// Diffuse white in linear sRGB primaries (`[1.0; 3]`, D65).
+    ///
+    /// For alpha compositing, the conversion transforms the matte into its
+    /// working primaries. Its luminance follows the conversion's white anchor.
     pub const WHITE: Self = Self {
         rgb_linear: [1.0, 1.0, 1.0],
         primaries: Primaries::Bt709,

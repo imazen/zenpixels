@@ -61,34 +61,69 @@ You only need four types on day one:
 
 ### Validate and measure an image
 
-`facts()` reads attached evidence in constant time. Use `PixelFactsExt` when
-samples need to be checked directly, for example on input from a decoder or
-external buffer. `validate_samples` checks the active pixels against the format.
-`verify_facts` checks the specific content claims you supply.
+`PixelBuf` owns the sample bytes. `PixelView` borrows them. Dimensions, stride,
+and `SampleLayout` tell you where each sample lives, and `ColorSpace` tells you
+how to interpret it. Constructors check that the bytes can be viewed with the
+given layout. Use `PixelFactsExt` when you also need to check the sample values.
+
+| What do you need to know? | API |
+|---|---|
+| What evidence is already attached to this image? | `facts()` copies the inline metadata in constant time. |
+| Do the current values satisfy the requested bounds? | `validate_samples(bounds)` checks the active samples using the format. |
+| Is a particular claim true of these pixels? | `verify_facts(expected)` checks the requested predicates against the active samples. |
+| What can I prove about these pixels for downstream conversion? | `measure_facts()` scans for supported opacity, grayscale, depth, and float properties and returns a fresh `SampleFacts`. |
+
+Straight RGBA8 may legitimately contain translucent pixels. Alpha `128`
+passes format validation and fails an all-opaque claim. If the descriptor
+declares `AlphaMode::Opaque`, that same value fails format validation too.
 
 ```rust
 use zenpixels_convert::{PixelBuf, PixelFactsExt, PixelFormat, SampleBounds, SampleFacts};
 
-let mut image = PixelBuf::new_white(4, 2, PixelFormat::RGBA8_SRGB)?;
+let image = PixelBuf::from_typed(vec![17u8, 85, 153, 128], 1, 1, PixelFormat::RGBA8_SRGB)?;
 image.validate_samples(SampleBounds::Format)?;
-image.verify_facts(SampleFacts::NONE.with_all_opaque(true))?;
-
-let measured = image.measure_facts();
-image.assume_facts(measured);
-assert!(image.facts().all_opaque);
+assert!(image.verify_facts(SampleFacts::NONE.with_all_opaque(true)).is_err());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+Facts travel with the buffer or view as a small value beside its format, even
+when the sample bytes are borrowed or externally owned. Each positive flag
+asserts a property. For example, `all_opaque == false` leaves opacity unknown.
+You can attach a fresh measurement to the same pixels with
+`buf.assume_facts(facts)`. Planners trust attached facts, which may come from
+construction, measurement, or a caller assertion. Mutable pixel access
+clears the attached facts.
+
 `SampleBounds::Format` requires finite tagged float color and normalized alpha,
 including maximum alpha when declared opaque. It permits finite extended float
-color and narrow-range headroom and footroom.
-`SampleBounds::Nominal` adds the nominal color-code limits for narrow-range
-integers and `[0, 1]` for RGB, gray, and CMYK floats. Both modes ignore row and
-unused-channel padding and check numeric values in the active format.
+color and narrow-range headroom and footroom. `SampleBounds::Nominal` adds
+the nominal color-code limits for narrow-range integers and `[0, 1]` for RGB,
+gray, and CMYK floats. Both policies check numerical values. Row padding,
+RGBX/BGRX padding, and unused packed bits are outside their scope. File-format
+conformance and color-profile behavior are separate from these checks.
 
-For RGB and gray, `PixelBuf::new_white` fills the format’s top signal code. For PQ that code
-represents 10,000 cd/m². `ColorSpace::diffuse_white()` separately reports the
-luminance assigned to relative linear `1.0` during luminance conversion.
+### White fill and luminance
+
+`Color::WHITE` is relative-linear `[1.0; 3]` in sRGB/BT.709 primaries with a
+D65 white point. As an alpha matte, it is transformed into the working
+primaries and takes the luminance of the resolved white anchor.
+
+`ColorSpace::diffuse_white()` reads the optional luminance anchor for
+relative-linear `1.0`. With `DiffuseWhite::BT2408`, linear `1.0` represents
+203 cd/m² and neutral linear `2.0` represents 406 cd/m² in a luminance
+conversion. When crossing between PQ and relative light, the relative
+format's anchor takes precedence over the conversion policy's fallback.
+A display peak comes from the rendering target, such as
+`HlgRendering::peak()`. A content peak comes from image measurement or
+metadata. [ITU-R BT.2408, §2.1](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-BT.2408-9-2026-PDF-E.pdf)
+
+For RGB and gray, `PixelBuf::new_white` fills nominal signal white, the code
+for normalized signal `1.0`. For example, it writes `255` in full-range U8
+or `235` in narrow-range U8. The transfer determines what that code
+represents. In PQ it represents 10,000 cd/m². In display-rendered HLG it
+represents the configured display peak. Scene HLG and unanchored SDR carry
+relative values. `new_white` uses model-specific values for formats such as
+XYZ and CMYK. [ITU-R BT.2100, tables 4, 5 and 9](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-3-202502-I%21%21PDF-E.pdf)
 
 ---
 

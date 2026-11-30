@@ -698,12 +698,18 @@ pub trait PixelFactsExt: sealed::Sealed {
     #[must_use]
     fn measure_facts(&self) -> SampleFacts;
 
-    /// Validate stored sample bounds, ignoring cached or caller-asserted facts.
+    /// Check stored values against the requested [`SampleBounds`].
+    ///
+    /// Reads the current samples when the format's representation cannot
+    /// establish a bound by itself. Attached facts play no role in this check.
     fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError>;
 
-    /// Check caller-supplied facts directly against stored samples. Unproven
-    /// flags impose no requirement. Exact depth is checked against the
-    /// requested code grid, including when the measured minimum depth differs.
+    /// Check caller-supplied facts directly against stored samples.
+    ///
+    /// Only asserted properties impose requirements. For example, straight
+    /// alpha at 50% can pass format validation and fail an all-opaque claim.
+    /// Exact depth is checked against the requested code grid, including when
+    /// the measured minimum depth differs.
     fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError>;
 }
 

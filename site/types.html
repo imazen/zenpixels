@@ -1266,7 +1266,8 @@ assert!(hdr.content_light_level.is_some());`,
       ['all_opaque / all_grayscale / binary_alpha', 'Unlocks lossless AlphaPolicy::DiscardIfOpaque and lossless compact_to_buf'],
     ],
     contracts: [
-      'Measured via view.measure_facts() or seeded automatically by PixelBuf::new / new_white / into_opaque_verified().',
+      'Stored inline with buffer or view metadata. Fill constructors seed known facts, and measure_facts() returns fresh evidence from the active samples.',
+      'verify_facts(expected) checks requested properties against the samples. validate_samples(bounds) checks numeric bounds, including declared opaque alpha.',
       'Automatically reset to SampleFacts::NONE on mutable pixel borrows so stale proofs can never silently miscompile downstream SIMD or lossless checks.',
     ],
     gotchas: [
@@ -1276,10 +1277,9 @@ assert!(hdr.content_light_level.is_some());`,
     rustdoc: 'rustdoc/zenpixels/struct.SampleFacts.html',
     drilldown: 'types-and-relationships.html#samplefacts-exactdepth-and-floatfacts',
     keywords: 'facts floatfacts exactdepth opaque grayscale nan unit interval scan',
-    code: `use zenpixels_convert::{FloatFacts, PixelBuf, PixelFactsExt, PixelFormat, SampleBounds, SampleFacts};
+    code: `use zenpixels_convert::{FloatFacts, PixelBuf, PixelFactsExt, PixelFormat, SampleFacts};
 
-let mut buf = PixelBuf::new(4, 1, PixelFormat::RGBF32_LINEAR)?;
-buf.validate_samples(SampleBounds::Nominal)?;
+let mut buf = PixelBuf::from_typed(vec![0.0f32, 0.25, 1.0], 1, 1, PixelFormat::RGBF32_LINEAR)?;
 let facts = buf.measure_facts();
 assert!(facts.float.contains(FloatFacts::UNIT_INTERVAL));
 buf.assume_facts(facts);

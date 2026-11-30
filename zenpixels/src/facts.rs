@@ -240,7 +240,11 @@ impl core::ops::BitAnd for FloatFacts {
     }
 }
 
-/// Unified sample evidence cached on owned buffers and propagated through conversion plans.
+/// Positive claims about active sample values, stored as inline image metadata.
+///
+/// Each true flag or populated field asserts its property. [`Self::NONE`]
+/// carries no claims. Fill constructors can seed these fields, and callers
+/// can attach measured or asserted values for a conversion plan to use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[doc(alias = "content_facts")]

@@ -395,8 +395,8 @@ pub enum BufFill {
     /// Zeroed black pixels (alpha slot filled to channel maximum when `AlphaMode::Opaque`).
     #[default]
     Black,
-    /// Opaque white fill in the format's sample encoding. RGB and gray use the
-    /// top signal code (`MAX` / `1.0` for full range, `235 << shift` for narrow
+    /// Opaque white fill in the format's sample encoding. RGB and gray use
+    /// nominal signal white (`MAX` / `1.0` for full range, `235 << shift` for narrow
     /// integer range). See [`PixelBuf::new_white`] for its HDR meaning.
     White,
 }
@@ -2382,10 +2382,15 @@ impl PixelBuf {
     /// Fallibly allocate a tightly packed buffer filled with the format's white sample pattern
     /// and canonical maximum on any alpha slot.
     ///
-    /// RGB and gray use the top code of the declared signal range. On PQ that
-    /// code represents 10,000 cd/m². On display-rendered HLG it represents the
-    /// selected display peak. For a luminance-calibrated fill, convert linear
-    /// samples with an explicit [`DiffuseWhite`](crate::DiffuseWhite) anchor.
+    /// RGB and gray use the code for nominal signal white (`1.0` after range
+    /// normalization). On PQ that code represents 10,000 cd/m². On
+    /// display-rendered HLG it represents the selected display peak. Linear
+    /// RGB uses `1.0` even when the format can store larger values.
+    ///
+    /// XYZ uses the format's white-point chromaticity at `Y = 1.0`. Oklab
+    /// uses `[1, 0, 0]` and non-inverted CMYK uses zero ink. For a
+    /// luminance-calibrated fill, convert from linear samples with an explicit
+    /// [`DiffuseWhite`](crate::DiffuseWhite) anchor.
     pub fn new_white(
         width: u32,
         height: u32,
