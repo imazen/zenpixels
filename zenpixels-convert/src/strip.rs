@@ -1064,7 +1064,7 @@ pub(crate) fn detect_fast_row(
     preserve_extended: bool,
     white_nits: f32,
 ) -> Option<FastRow> {
-    if matte_active || !src.layout.packing.is_full() || !dst.layout.packing.is_full() {
+    if matte_active || !src.layout().packing().is_full() || !dst.layout().packing().is_full() {
         return None;
     }
     let round = match policy_depth {
@@ -1092,21 +1092,21 @@ pub(crate) fn detect_fast_row(
         } => Some((*alpha, *white)),
         _ => None,
     };
-    if src.layout.sample == SampleType::U8
-        && dst.layout.sample == SampleType::U8
-        && src.layout.order.is_rgb_family()
-        && dst.layout.order.is_rgb_family()
+    if src.layout().sample() == SampleType::U8
+        && dst.layout().sample() == SampleType::U8
+        && src.layout().order().is_rgb_family()
+        && dst.layout().order().is_rgb_family()
         && gamut_policy == GamutPolicy::Clip
         && let (Some((sa, sw)), Some((da, dw))) =
-            (rgb_srgb_fields(&src.color), rgb_srgb_fields(&dst.color))
-        && !src.color.same_rgb_chromaticity(&dst.color)
+            (rgb_srgb_fields(src.color()), rgb_srgb_fields(dst.color()))
+        && !src.color().same_rgb_chromaticity(dst.color())
         && sw == dw
         && sa != AlphaMode::Premultiplied
         && da != AlphaMode::Premultiplied
-        && let Some(matrix) = src.color.gamut_matrix_to(&dst.color)
+        && let Some(matrix) = src.color().gamut_matrix_to(dst.color())
     {
-        let fill_opaque = !src.layout.order.has_alpha_slot()
-            || !dst.layout.order.has_alpha_slot()
+        let fill_opaque = !src.layout().order().has_alpha_slot()
+            || !dst.layout().order().has_alpha_slot()
             || sa == AlphaMode::Opaque
             || da == AlphaMode::Opaque;
         let max_row_l1 = matrix
@@ -1116,28 +1116,31 @@ pub(crate) fn detect_fast_row(
         if allow_approximate && max_row_l1 <= 6.0 {
             return Some(FastRow::Srgb8MatrixApproxQ14 {
                 tables: crate::strip_simd::Q14MatrixTables::new(&matrix, round),
-                src_order: src.layout.order,
-                dst_order: dst.layout.order,
+                src_order: src.layout().order(),
+                dst_order: dst.layout().order(),
                 fill_opaque,
                 round,
             });
         }
         return Some(FastRow::Srgb8MatrixExact {
             matrix,
-            src_order: src.layout.order,
-            dst_order: dst.layout.order,
+            src_order: src.layout().order(),
+            dst_order: dst.layout().order(),
             fill_opaque,
             round,
         });
     }
 
-    if src.layout.order != dst.layout.order {
+    if src.layout().order() != dst.layout().order() {
         return None;
     }
-    let ch = src.layout.channels();
-    let is_rgba = matches!(src.layout.order, ChannelOrder::Rgba | ChannelOrder::Bgra);
+    let ch = src.layout().channels();
+    let is_rgba = matches!(
+        src.layout().order(),
+        ChannelOrder::Rgba | ChannelOrder::Bgra
+    );
     let is_plain_color = matches!(
-        src.layout.order,
+        src.layout().order(),
         ChannelOrder::Rgb
             | ChannelOrder::Bgr
             | ChannelOrder::Gray
@@ -1149,7 +1152,7 @@ pub(crate) fn detect_fast_row(
     }
 
     // Extract matching primaries / range / alpha / white.
-    let (st, dt) = match (&src.color, &dst.color) {
+    let (st, dt) = match (&src.color(), &dst.color()) {
         (
             ColorSpace::Rgb {
                 transfer: st,
@@ -1180,7 +1183,7 @@ pub(crate) fn detect_fast_row(
                 ..
             },
         ) => {
-            if !src.color.same_rgb_chromaticity(&dst.color)
+            if !src.color().same_rgb_chromaticity(dst.color())
                 || sr != dr
                 || *sr != SignalRange::Full
                 || sa != da
@@ -1214,7 +1217,7 @@ pub(crate) fn detect_fast_row(
             if sr != dr
                 || *sr != SignalRange::Full
                 || sa != da
-                || (*sa == AlphaMode::Opaque && src.layout.order.has_alpha_slot())
+                || (*sa == AlphaMode::Opaque && src.layout().order().has_alpha_slot())
                 || (*sa == AlphaMode::Premultiplied && !st.same_curve(*dt))
             {
                 return None;
@@ -1236,7 +1239,7 @@ pub(crate) fn detect_fast_row(
 
     use SampleType as S;
     if st.same_curve(dt) {
-        return match (src.layout.sample, dst.layout.sample) {
+        return match (src.layout().sample(), dst.layout().sample()) {
             (S::F16, S::F32) => Some(FastRow::F16ToF32 { channels: ch }),
             (S::F32, S::F16) => Some(FastRow::F32ToF16 { channels: ch }),
             (S::U8, S::F32) => Some(FastRow::U8ToF32 { channels: ch }),
@@ -1254,8 +1257,8 @@ pub(crate) fn detect_fast_row(
     }
 
     // sRGB U8 <-> Linear F32 direct fast paths.
-    if src.layout.sample == S::U8
-        && dst.layout.sample == S::F32
+    if src.layout().sample() == S::U8
+        && dst.layout().sample() == S::F32
         && st == Transfer::Srgb
         && dt == Transfer::Linear
     {
@@ -1264,8 +1267,8 @@ pub(crate) fn detect_fast_row(
             is_rgba,
         });
     }
-    if src.layout.sample == S::F32
-        && dst.layout.sample == S::U8
+    if src.layout().sample() == S::F32
+        && dst.layout().sample() == S::U8
         && st == Transfer::Linear
         && dt == Transfer::Srgb
     {
@@ -1281,7 +1284,7 @@ pub(crate) fn detect_fast_row(
     // HLG <-> Linear always resolves through `resolve_hlg` into the BT.2100-3 display strip path.
     // PQ -> Linear under `GamutPolicy::Clip` must clamp to `[0, 1]` in the strip path (B34), so
     // only use `FastRow::TransferF32` for PQ -> Linear when NOT clipping (i.e. PreserveExtended/Forbid).
-    if src.layout.sample == S::F32 && dst.layout.sample == S::F32 {
+    if src.layout().sample() == S::F32 && dst.layout().sample() == S::F32 {
         let supported = |t: Transfer| {
             matches!(
                 t,
@@ -1938,8 +1941,8 @@ pub(crate) fn exec_strip_row(
 
     // Fuse full-packing U8 unpack + leading sRGB EOTF directly through the
     // exact 256-entry sRGB LUT (0-bit identical between SCALAR & ALL!).
-    let fuse_u8_srgb = src_layout.sample == SampleType::U8
-        && src_layout.packing.is_full()
+    let fuse_u8_srgb = src_layout.sample() == SampleType::U8
+        && src_layout.packing().is_full()
         && matches!(
             ops.first(),
             Some(MicroOp::Eotf {
@@ -1954,7 +1957,7 @@ pub(crate) fn exec_strip_row(
         let len = (width - x).min(STRIP_LEN);
         let s_slice = &src_row[x * src_bpp..(x + len) * src_bpp];
         if fuse_u8_srgb {
-            unpack_strip_u8_srgb_lut(src_layout.order, s_slice, &mut strip, len);
+            unpack_strip_u8_srgb_lut(src_layout.order(), s_slice, &mut strip, len);
         } else if let Some(unpack_simd) = accel.strip_unpack
             && unpack_simd(src_layout, s_slice, &mut strip, len)
         {
@@ -2078,46 +2081,46 @@ fn unpack_strip_scalar(
     accel: &Accelerators,
 ) {
     // Handle BitPacking::Bitfields (RGB565 / RGB10A2) first.
-    if layout.packing.is_packed_word() {
+    if layout.packing().is_packed_word() {
         let bpp = layout.bytes_per_pixel();
         let ch = layout.channels();
         for i in 0..len {
-            let word = read_word_u32(layout.sample, &src[i * bpp..]);
+            let word = read_word_u32(layout.sample(), &src[i * bpp..]);
             let mut vals = [0.0f32; 4];
             vals[3] = 1.0;
             for c in 0..ch {
-                let code = layout.packing.extract_code(layout.sample, c, word);
-                let max = layout.packing.max_code(layout.sample, c).max(1);
+                let code = layout.packing().extract_code(layout.sample(), c, word);
+                let max = layout.packing().max_code(layout.sample(), c).max(1);
                 vals[c] = (code as f32) / (max as f32);
             }
-            store_ordered(layout.order, vals, strip, i);
+            store_ordered(layout.order(), vals, strip, i);
         }
         return;
     }
 
     // Handle BitPacking::Lsb / Msb (10/12-bit P010 / U10_LSB / etc.).
-    if !layout.packing.is_full() {
+    if !layout.packing().is_full() {
         let ch = layout.channels();
-        let sz = layout.sample.byte_size();
+        let sz = layout.sample().byte_size();
         let bpp = ch * sz;
-        let max = layout.packing.max_code(layout.sample, 0).max(1) as f32;
+        let max = layout.packing().max_code(layout.sample(), 0).max(1) as f32;
         let inv = 1.0 / max;
         for i in 0..len {
             let base = i * bpp;
             let mut vals = [0.0f32; 4];
             vals[3] = 1.0;
             for c in 0..ch {
-                let w = read_word_u32(layout.sample, &src[base + c * sz..]);
-                let code = layout.packing.extract_code(layout.sample, c, w);
+                let w = read_word_u32(layout.sample(), &src[base + c * sz..]);
+                let code = layout.packing().extract_code(layout.sample(), c, w);
                 vals[c] = (code as f32) * inv;
             }
-            store_ordered(layout.order, vals, strip, i);
+            store_ordered(layout.order(), vals, strip, i);
         }
         return;
     }
 
     let ch = layout.channels();
-    match layout.sample {
+    match layout.sample() {
         SampleType::U8 => {
             const INV: f32 = 1.0 / 255.0;
             for i in 0..len {
@@ -2126,7 +2129,7 @@ fn unpack_strip_scalar(
                 for c in 0..ch {
                     vals[c] = f32::from(src[i * ch + c]) * INV;
                 }
-                store_ordered(layout.order, vals, strip, i);
+                store_ordered(layout.order(), vals, strip, i);
             }
         }
         SampleType::U16 => {
@@ -2138,7 +2141,7 @@ fn unpack_strip_scalar(
                     let o = (i * ch + c) * 2;
                     vals[c] = f32::from(u16::from_ne_bytes([src[o], src[o + 1]])) * INV;
                 }
-                store_ordered(layout.order, vals, strip, i);
+                store_ordered(layout.order(), vals, strip, i);
             }
         }
         SampleType::F16 => {
@@ -2161,7 +2164,7 @@ fn unpack_strip_scalar(
                 for c in 0..ch {
                     vals[c] = decoded[i * ch + c];
                 }
-                store_ordered(layout.order, vals, strip, i);
+                store_ordered(layout.order(), vals, strip, i);
             }
         }
         SampleType::F32 => {
@@ -2172,7 +2175,7 @@ fn unpack_strip_scalar(
                     let o = (i * ch + c) * 4;
                     vals[c] = f32::from_ne_bytes([src[o], src[o + 1], src[o + 2], src[o + 3]]);
                 }
-                store_ordered(layout.order, vals, strip, i);
+                store_ordered(layout.order(), vals, strip, i);
             }
         }
         _ => {}
@@ -3029,45 +3032,45 @@ fn pack_strip_scalar(
     accel: &Accelerators,
 ) {
     // Handle BitPacking::Bitfields (RGB565 / RGB10A2).
-    if layout.packing.is_packed_word() {
+    if layout.packing().is_packed_word() {
         let bpp = layout.bytes_per_pixel();
         let ch = layout.channels();
         for i in 0..len {
-            let ordered = load_ordered(layout.order, strip, i);
+            let ordered = load_ordered(layout.order(), strip, i);
             let mut word = 0u32;
             for c in 0..ch {
-                let max = layout.packing.max_code(layout.sample, c);
+                let max = layout.packing().max_code(layout.sample(), c);
                 let q = quantize_to_u32(ordered[c], max, depth_policy, base_x + i, row_y);
-                word |= layout.packing.pack_code(layout.sample, c, q);
+                word |= layout.packing().pack_code(layout.sample(), c, q);
             }
-            write_word_u32(layout.sample, &mut dst[i * bpp..], word);
+            write_word_u32(layout.sample(), &mut dst[i * bpp..], word);
         }
         return;
     }
 
     // Handle BitPacking::Lsb / Msb (P010 / U10_LSB / etc.).
-    if !layout.packing.is_full() {
+    if !layout.packing().is_full() {
         let ch = layout.channels();
-        let sz = layout.sample.byte_size();
+        let sz = layout.sample().byte_size();
         let bpp = ch * sz;
-        let max = layout.packing.max_code(layout.sample, 0);
+        let max = layout.packing().max_code(layout.sample(), 0);
         for i in 0..len {
-            let ordered = load_ordered(layout.order, strip, i);
+            let ordered = load_ordered(layout.order(), strip, i);
             let base = i * bpp;
             for c in 0..ch {
                 let q = quantize_to_u32(ordered[c], max, depth_policy, base_x + i, row_y);
-                let packed = layout.packing.pack_code(layout.sample, c, q);
-                write_word_u32(layout.sample, &mut dst[base + c * sz..], packed);
+                let packed = layout.packing().pack_code(layout.sample(), c, q);
+                write_word_u32(layout.sample(), &mut dst[base + c * sz..], packed);
             }
         }
         return;
     }
 
     let ch = layout.channels();
-    match layout.sample {
+    match layout.sample() {
         SampleType::U8 => {
             for i in 0..len {
-                let ordered = load_ordered(layout.order, strip, i);
+                let ordered = load_ordered(layout.order(), strip, i);
                 for c in 0..ch {
                     dst[i * ch + c] =
                         quantize_to_u32(ordered[c], 255, depth_policy, base_x + i, row_y) as u8;
@@ -3076,7 +3079,7 @@ fn pack_strip_scalar(
         }
         SampleType::U16 => {
             for i in 0..len {
-                let ordered = load_ordered(layout.order, strip, i);
+                let ordered = load_ordered(layout.order(), strip, i);
                 for c in 0..ch {
                     let q =
                         quantize_to_u32(ordered[c], 65535, depth_policy, base_x + i, row_y) as u16;
@@ -3090,7 +3093,7 @@ fn pack_strip_scalar(
             let mut flat = [0.0f32; STRIP_LEN * 4];
             let mut bits = [0u16; STRIP_LEN * 4];
             for i in 0..len {
-                let ordered = load_ordered(layout.order, strip, i);
+                let ordered = load_ordered(layout.order(), strip, i);
                 for c in 0..ch {
                     flat[i * ch + c] = ordered[c];
                 }
@@ -3108,7 +3111,7 @@ fn pack_strip_scalar(
         }
         SampleType::F32 => {
             for i in 0..len {
-                let ordered = load_ordered(layout.order, strip, i);
+                let ordered = load_ordered(layout.order(), strip, i);
                 for c in 0..ch {
                     let o = (i * ch + c) * 4;
                     dst[o..o + 4].copy_from_slice(&ordered[c].to_ne_bytes());
@@ -3211,15 +3214,15 @@ pub(crate) fn detect_byte_fast_path(
     }
     // Identical spec -> direct memcpy regardless of color space or bit packing, EXCEPT
     // when an unverified `AlphaMode::Opaque` alpha slot must be canonicalized to max!
-    let needs_same_spec_opaque_fill = src.color.alpha() == AlphaMode::Opaque
-        && src.layout.order.has_alpha_slot()
+    let needs_same_spec_opaque_fill = src.color().alpha() == AlphaMode::Opaque
+        && src.layout().order().has_alpha_slot()
         && !src_proven_opaque;
     if src == dst && !needs_same_spec_opaque_fill {
         return Some(ByteFastPath::Memcpy);
     }
 
     // Check that color meaning agrees (ignoring alpha presence changes handled by layout).
-    let colors_agree = match (&src.color, &dst.color) {
+    let colors_agree = match (&src.color(), &dst.color()) {
         (
             ColorSpace::Rgb {
                 transfer: st,
@@ -3250,7 +3253,7 @@ pub(crate) fn detect_byte_fast_path(
                 ..
             },
         ) => {
-            src.color.same_rgb_chromaticity(&dst.color)
+            src.color().same_rgb_chromaticity(dst.color())
                 && st.same_curve(*dt)
                 && sr == dr
                 && sw == dw
@@ -3371,70 +3374,70 @@ pub(crate) fn detect_byte_fast_path(
     // opaque (canonicalizing AlphaMode::Opaque on either source or destination — including
     // Opaque -> Opaque — so unverified alpha bytes never leak). Does NOT apply to 3ch->4ch or
     // 1ch->4ch insertion, which already fill opaque alpha in the layout match block below.
-    let needs_opaque_fill = (src.color.alpha() == AlphaMode::Opaque
-        || dst.color.alpha() == AlphaMode::Opaque)
-        && (src.layout.order.has_alpha_slot() || src.layout.order.has_padding_slot())
-        && dst.layout.order.has_alpha_slot()
+    let needs_opaque_fill = (src.color().alpha() == AlphaMode::Opaque
+        || dst.color().alpha() == AlphaMode::Opaque)
+        && (src.layout().order().has_alpha_slot() || src.layout().order().has_padding_slot())
+        && dst.layout().order().has_alpha_slot()
         && !src_proven_opaque;
 
-    let src_is_narrow = src.color.range() == Some(SignalRange::Narrow);
+    let src_is_narrow = src.color().range() == Some(SignalRange::Narrow);
 
     // Non-full-packing integer exact paths (before the `is_full()` bailout):
     // 1. Same effective bit-depth integer repacking (B02: e.g. 25-bit U32 Bitfields shift 0 -> 1,
     //    or 10/12-bit LSB <-> MSB without touching f32).
     // 2. Narrow-range integer bit-shift preserving ITU-R BT.2100-3 Table 9 footroom & headroom (B33).
     if colors_agree
-        && src.layout.order == dst.layout.order
+        && src.layout().order() == dst.layout().order()
         && matches!(
-            src.layout.sample,
+            src.layout().sample(),
             SampleType::U8 | SampleType::U16 | SampleType::U32
         )
         && matches!(
-            dst.layout.sample,
+            dst.layout().sample(),
             SampleType::U8 | SampleType::U16 | SampleType::U32
         )
     {
-        let ch_count = src.layout.channels();
+        let ch_count = src.layout().channels();
         let all_ch_same_max = (0..ch_count).all(|c| {
-            src.layout.packing.max_code(src.layout.sample, c)
-                == dst.layout.packing.max_code(dst.layout.sample, c)
+            src.layout().packing().max_code(src.layout().sample(), c)
+                == dst.layout().packing().max_code(dst.layout().sample(), c)
         });
         if all_ch_same_max {
-            if src.layout.sample == dst.layout.sample
-                && src.layout.packing == dst.layout.packing
+            if src.layout().sample() == dst.layout().sample()
+                && src.layout().packing() == dst.layout().packing()
                 && !needs_opaque_fill
             {
                 return Some(ByteFastPath::Memcpy);
             }
-            if !src.layout.packing.is_full() || !dst.layout.packing.is_full() {
+            if !src.layout().packing().is_full() || !dst.layout().packing().is_full() {
                 return Some(ByteFastPath::RepackIntSameDepth {
-                    src_sample: src.layout.sample,
-                    dst_sample: dst.layout.sample,
-                    src_packing: src.layout.packing,
-                    dst_packing: dst.layout.packing,
+                    src_sample: src.layout().sample(),
+                    dst_sample: dst.layout().sample(),
+                    src_packing: src.layout().packing(),
+                    dst_packing: dst.layout().packing(),
                     channels: ch_count,
                     fill_opaque_alpha: needs_opaque_fill,
                 });
             }
         } else if src_is_narrow
-            && !src.layout.packing.is_packed_word()
-            && !dst.layout.packing.is_packed_word()
+            && !src.layout().packing().is_packed_word()
+            && !dst.layout().packing().is_packed_word()
             && policy_depth != DepthPolicy::OrderedDither
         {
-            let src_max = src.layout.packing.max_code(src.layout.sample, 0);
-            let dst_max = dst.layout.packing.max_code(dst.layout.sample, 0);
+            let src_max = src.layout().packing().max_code(src.layout().sample(), 0);
+            let dst_max = dst.layout().packing().max_code(dst.layout().sample(), 0);
             let src_bits = (32 - src_max.leading_zeros()) as u8;
             let dst_bits = (32 - dst_max.leading_zeros()) as u8;
             if (8..=16).contains(&src_bits) && (8..=16).contains(&dst_bits) {
                 let round = !matches!(policy_depth, DepthPolicy::Truncate);
                 return Some(ByteFastPath::NarrowBitShift {
-                    src_sample: src.layout.sample,
-                    dst_sample: dst.layout.sample,
-                    src_packing: src.layout.packing,
-                    dst_packing: dst.layout.packing,
+                    src_sample: src.layout().sample(),
+                    dst_sample: dst.layout().sample(),
+                    src_packing: src.layout().packing(),
+                    dst_packing: dst.layout().packing(),
                     channels: ch_count,
-                    has_alpha: src.layout.order.has_alpha_slot(),
-                    has_padding: src.layout.order.has_padding_slot(),
+                    has_alpha: src.layout().order().has_alpha_slot(),
+                    has_padding: src.layout().order().has_padding_slot(),
                     fill_opaque_alpha: needs_opaque_fill,
                     src_bits,
                     dst_bits,
@@ -3444,17 +3447,20 @@ pub(crate) fn detect_byte_fast_path(
         }
     }
 
-    if !src.layout.packing.is_full() || !dst.layout.packing.is_full() {
+    if !src.layout().packing().is_full() || !dst.layout().packing().is_full() {
         return None;
     }
 
     // Check direct RGBA8 / BGRA8 straight <-> premultiplied (same transfer/primaries/range/order).
     // If `src_proven_opaque` is true, `colors_agree` above already handles it as `Memcpy`!
     if !src_proven_opaque
-        && src.layout.sample == SampleType::U8
-        && dst.layout.sample == SampleType::U8
-        && src.layout.order == dst.layout.order
-        && matches!(src.layout.order, ChannelOrder::Rgba | ChannelOrder::Bgra)
+        && src.layout().sample() == SampleType::U8
+        && dst.layout().sample() == SampleType::U8
+        && src.layout().order() == dst.layout().order()
+        && matches!(
+            src.layout().order(),
+            ChannelOrder::Rgba | ChannelOrder::Bgra
+        )
         && let (
             ColorSpace::Rgb {
                 transfer: st,
@@ -3484,8 +3490,8 @@ pub(crate) fn detect_byte_fast_path(
                 white: dw,
                 ..
             },
-        ) = (&src.color, &dst.color)
-        && src.color.same_rgb_chromaticity(&dst.color)
+        ) = (&src.color(), &dst.color())
+        && src.color().same_rgb_chromaticity(dst.color())
         && st.same_curve(*dt)
         && sr == dr
         && *sr == SignalRange::Full
@@ -3510,10 +3516,10 @@ pub(crate) fn detect_byte_fast_path(
     // matching `garb::bytes::{rgb,bgr,rgba,bgra}_to_gray_{bt709,bt601,bt2020}` bit-for-bit!
     if luma_domain == LumaDomain::Encoded
         && matches!(policy_depth, DepthPolicy::Round | DepthPolicy::Forbid)
-        && src.layout.sample == SampleType::U8
-        && dst.layout.sample == SampleType::U8
-        && src.layout.order.is_rgb_family()
-        && dst.layout.order == ChannelOrder::Gray
+        && src.layout().sample() == SampleType::U8
+        && dst.layout().sample() == SampleType::U8
+        && src.layout().order().is_rgb_family()
+        && dst.layout().order() == ChannelOrder::Gray
         && let (
             ColorSpace::Rgb {
                 primaries: sp,
@@ -3528,7 +3534,7 @@ pub(crate) fn detect_byte_fast_path(
                 alpha: AlphaMode::None,
                 white: dw,
             },
-        ) = (&src.color, &dst.color)
+        ) = (&src.color(), &dst.color())
         && st.same_curve(*dt)
         && sr == dr
         && sw == dw
@@ -3547,8 +3553,8 @@ pub(crate) fn detect_byte_fast_path(
         };
         if let Some(matrix) = matrix {
             return Some(ByteFastPath::Rgb8ToGray8 {
-                bgr: src.layout.order.is_bgr(),
-                four_ch: src.layout.channels() == 4,
+                bgr: src.layout().order().is_bgr(),
+                four_ch: src.layout().channels() == 4,
                 matrix,
             });
         }
@@ -3559,7 +3565,7 @@ pub(crate) fn detect_byte_fast_path(
     }
 
     // Same layout (e.g. proven-opaque Straight <-> Premul on any sample type, or Straight -> Opaque when proven opaque)
-    if src.layout == dst.layout && !needs_opaque_fill {
+    if src.layout() == dst.layout() && !needs_opaque_fill {
         return Some(ByteFastPath::Memcpy);
     }
 
@@ -3567,10 +3573,10 @@ pub(crate) fn detect_byte_fast_path(
     use SampleType as S;
     if needs_opaque_fill {
         return match (
-            src.layout.sample,
-            src.layout.order,
-            dst.layout.sample,
-            dst.layout.order,
+            src.layout().sample(),
+            src.layout().order(),
+            dst.layout().sample(),
+            dst.layout().order(),
         ) {
             (S::U8, O::Rgba, S::U8, O::Rgba)
             | (S::U8, O::Bgra, S::U8, O::Bgra)
@@ -3617,10 +3623,10 @@ pub(crate) fn detect_byte_fast_path(
     }
 
     match (
-        src.layout.sample,
-        src.layout.order,
-        dst.layout.sample,
-        dst.layout.order,
+        src.layout().sample(),
+        src.layout().order(),
+        dst.layout().sample(),
+        dst.layout().order(),
     ) {
         // U8 byte layouts
         (S::U8, O::Rgb, S::U8, O::Rgba) => Some(ByteFastPath::Rgb8ToRgba8),

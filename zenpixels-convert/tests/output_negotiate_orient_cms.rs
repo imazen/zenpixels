@@ -43,7 +43,9 @@ fn output_plan_zero_copy_identity_and_atomic_signaling() {
     );
 
     // Non-identity: sRGB -> Display P3 Auto emits Display P3 CICP + bundled P3 ICC!
-    let p3_spec = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+    let p3_spec = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
     let p3_plan = OutputPlan::build(
         PixelFormat::RGB8_SRGB,
         p3_spec,
@@ -69,14 +71,14 @@ fn negotiate_selects_lowest_loss_and_respects_policy() {
 
     // Under lossless policy (forbids alpha drop & depth loss), BGRA8 beats RGBA16 (smaller bpp, lossless swizzle!)
     let best = Negotiate::select(&src, &supported, &ConvertPolicy::lossless()).unwrap();
-    assert_eq!(best.format, PixelFormat::BGRA8_SRGB);
-    assert_eq!(best.loss, LossKind::None);
+    assert_eq!(best.format(), &PixelFormat::BGRA8_SRGB);
+    assert_eq!(best.loss(), LossKind::None);
 
     // If exact identity is in supported list, it wins immediately (effort = 0).
     let supported_with_id = [PixelFormat::BGRA8_SRGB, PixelFormat::RGBA8_SRGB];
     let best_id = Negotiate::select(&src, &supported_with_id, &ConvertPolicy::lossless()).unwrap();
-    assert_eq!(best_id.format, PixelFormat::RGBA8_SRGB);
-    assert_eq!(best_id.cost.effort, 0);
+    assert_eq!(best_id.format(), &PixelFormat::RGBA8_SRGB);
+    assert_eq!(best_id.cost().effort, 0);
 }
 
 #[test]
@@ -95,7 +97,7 @@ fn orient_all_8_orientations_and_pixel_widths_match_forward_map_oracle() {
     ];
 
     for spec in specs {
-        let bpp = spec.layout.bytes_per_pixel();
+        let bpp = spec.layout().bytes_per_pixel();
         let mut src = PixelBuf::new(w, h, spec.clone()).unwrap();
         {
             let mut mv = src.as_view_mut();
@@ -149,7 +151,8 @@ fn safe_icc_substitution_without_cms_matches_adobe_oracle() {
             alpha: AlphaMode::Straight,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let sub_plan = zenpixels_convert::RowPlan::build(
         icc_spec.clone(),
         PixelFormat::RGBA8_SRGB,
@@ -176,7 +179,8 @@ fn safe_icc_substitution_without_cms_matches_adobe_oracle() {
             alpha: AlphaMode::Straight,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let direct_plan = zenpixels_convert::RowPlan::build(
         direct_spec,
         PixelFormat::RGBA8_SRGB,
@@ -211,7 +215,8 @@ fn safe_icc_substitution_without_cms_matches_adobe_oracle() {
             alpha: AlphaMode::Straight,
             intent: RenderingIntent::AbsoluteColorimetric,
         },
-    );
+    )
+    .unwrap();
     assert!(
         zenpixels_convert::RowPlan::build(
             abs_spec,
@@ -242,7 +247,8 @@ fn moxcms_icc_transform_and_safe_substitution() {
             alpha: AlphaMode::Straight,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let src_px: [u8; 16] = [
         180, 90, 40, 200, // midtone
         12, 6, 3, 77, // toe

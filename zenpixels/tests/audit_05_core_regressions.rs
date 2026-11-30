@@ -69,9 +69,9 @@ fn pixel_buf_clone_preserves_alignment_and_with_spec_checks_bpp() {
 
     // relabel_format accepts identical bytes_per_pixel (RGB8 -> BGR8).
     let rgb2 = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
-    let bgr_spec = PixelFormat::new(SampleLayout::BGR8, ColorSpace::SRGB);
+    let bgr_spec = PixelFormat::new(SampleLayout::BGR8, ColorSpace::SRGB).unwrap();
     let bgr = rgb2.relabel_format(bgr_spec).unwrap();
-    assert_eq!(bgr.format().layout, SampleLayout::BGR8);
+    assert_eq!(bgr.format().layout(), SampleLayout::BGR8);
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
         },
     );
     assert!(
-        gray_hlg_display.validate().is_err(),
+        gray_hlg_display.is_err(),
         "HLG Display OOTF is undefined on Gray"
     );
 
@@ -272,7 +272,7 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
         },
     );
     assert!(
-        trunc_spec.validate().is_err(),
+        trunc_spec.is_err(),
         "truncated 128-byte ICC must fail structural validation"
     );
 
@@ -287,7 +287,7 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
         },
     );
     assert!(
-        mismatch.validate().is_err(),
+        mismatch.is_err(),
         "GRAY ICC profile must be rejected on 3-channel RGB layout"
     );
 
@@ -300,7 +300,8 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     assert!(matched.validate().is_ok());
 }
 
@@ -393,13 +394,14 @@ fn stage_d_api_clarity_regressions() {
             format: PixelFormat::new(
                 SampleLayout::RGBA8,
                 ColorSpace::SRGB_ALPHA.with_alpha(AlphaMode::Opaque),
-            ),
+            )
+            .unwrap(),
             origin: ColorOrigin::assumed(),
             facts: SampleFacts::NONE.with_all_opaque(true),
         })
     })
     .unwrap();
-    assert_eq!(buf.format().color.alpha(), AlphaMode::Opaque);
+    assert_eq!(buf.format().color().alpha(), AlphaMode::Opaque);
     assert!(buf.facts().all_opaque);
 
     // `Chromaticity::new_unbounded_primary` accepts imaginary AP0 primaries while `new` rejects them.
@@ -431,7 +433,8 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let valid_base = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
     let valid_gm = PixelBuf::new(2, 2, untagged_gm_spec.clone()).unwrap();
     let valid_meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
@@ -452,7 +455,7 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     assert!(parts.alternate_color_space.is_none());
 
     // Non-RGB/Gray/ICC base (CMYK) rejected; transfer-tagged gain map rejected; bitfields gain map rejected.
-    let cmyk_base = PixelBuf::new(4, 4, PixelFormat::cmyk8(None)).unwrap();
+    let cmyk_base = PixelBuf::new(4, 4, PixelFormat::cmyk8(None).unwrap()).unwrap();
     let ok_gm = PixelBuf::new(2, 2, untagged_gm_spec.clone()).unwrap();
     assert!(
         DualLayerHdrBuf::new(
@@ -485,7 +488,8 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
                 total_channels: 3,
                 alpha: AlphaMode::None,
             },
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert!(
@@ -589,7 +593,8 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     assert!(xyz_spec.validate().is_ok());
     let cmyka_spec = PixelFormat::new(
         SampleLayout::CMYKA8,
@@ -598,7 +603,8 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
             inverted: false,
             alpha: AlphaMode::Straight,
         },
-    );
+    )
+    .unwrap();
     assert!(cmyka_spec.validate().is_ok());
     assert_eq!(ChannelOrder::Cmyka.channels(), 5);
     assert!(
@@ -637,13 +643,13 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     assert_eq!(six_buf.planes().len(), 6);
     let six_view = six_buf.as_view();
     assert_eq!(six_view.planes().len(), 6);
-    assert_eq!(six_view.planes()[5].format().role, PlaneRole::extra(0));
+    assert_eq!(six_view.planes()[5].format().role(), PlaneRole::extra(0));
 }
 
 #[cfg(feature = "image")]
 #[test]
 fn image_crate_interop_propagates_p3_cicp_and_rejects_mismatches() {
-    let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3);
+    let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap();
     let mut buf = PixelBuf::new(2, 1, p3_spec).unwrap();
     buf.as_view_mut()
         .row_mut(0)
@@ -663,7 +669,7 @@ fn image_crate_interop_propagates_p3_cicp_and_rejects_mismatches() {
     // from_rgb8_image preserves Display P3!
     let roundtripped = PixelBuf::from_rgb8_image(img).unwrap();
     assert_eq!(
-        roundtripped.format().color.to_cicp_lossy(),
+        roundtripped.format().color().to_cicp_lossy(),
         Some(zenpixels::Cicp::DISPLAY_P3)
     );
     assert_eq!(roundtripped.as_view().row(0), &[255, 0, 0, 0, 255, 0]);
@@ -676,7 +682,7 @@ fn image_crate_interop_propagates_p3_cicp_and_rejects_mismatches() {
     ));
     let linear_f32 =
         PixelBuf::from_dynamic_image_with_color(dyn_f32, ColorSpace::LINEAR_SRGB).unwrap();
-    assert_eq!(linear_f32.format().color, ColorSpace::LINEAR_SRGB);
+    assert_eq!(linear_f32.format().color(), &ColorSpace::LINEAR_SRGB);
 }
 
 #[test]
@@ -871,7 +877,8 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
                 format: PixelFormat::new(
                     SampleLayout::RGBA8,
                     ColorSpace::SRGB_ALPHA.with_alpha(AlphaMode::Opaque),
-                ),
+                )
+                .unwrap(),
                 origin: ColorOrigin::assumed(),
                 facts: input.facts.with_binary_alpha(true),
             })
@@ -959,7 +966,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
     let packed = PixelBuf::new(
         2,
         1,
-        PixelFormat::new(SampleLayout::RGB10A2, ColorSpace::SRGB_ALPHA),
+        PixelFormat::new(SampleLayout::RGB10A2, ColorSpace::SRGB_ALPHA).unwrap(),
     )
     .unwrap();
     assert!(matches!(
@@ -995,9 +1002,12 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
 
     // BitPacking::P010 (10-bit MSB-shifted in U16 container): Fail, PassThrough, Norm, and PrePost!
     let p010_fmt = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::P010),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         ColorSpace::SRGB,
-    );
+    )
+    .unwrap();
     // 10-bit code 100 << 6 = 6400, 200 << 6 = 12800, 300 << 6 = 19200
     let mut p010 =
         PixelBuf::from_samples(vec![100u16 << 6, 200 << 6, 300 << 6], 1, 1, p010_fmt).unwrap();
@@ -1204,7 +1214,8 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
                 total_channels: 3,
                 alpha: AlphaMode::None,
             },
-        );
+        )
+        .unwrap();
         let rgb_i16 =
             PixelBuf::from_typed(vec![Rgb::new(-5i16, 0, 1234)], 1, 1, rgb_i16_fmt).unwrap();
         assert_eq!(
@@ -1214,8 +1225,9 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
 
         let rgb_f64_fmt = PixelFormat::new(
             SampleLayout::new(SampleType::F64, ChannelOrder::Rgb),
-            PixelFormat::RGBF32_LINEAR.color,
-        );
+            PixelFormat::RGBF32_LINEAR.color().clone(),
+        )
+        .unwrap();
         let mut rgb_f64 =
             PixelBuf::from_typed(vec![Rgb::new(0.25f64, 0.5, 0.75)], 1, 1, rgb_f64_fmt).unwrap();
         rgb_f64.try_cow_contiguous_typed_mut::<Rgb<f64>>().unwrap()[0].g = 0.9;
@@ -1245,7 +1257,8 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
             PixelFormat::new(
                 SampleLayout::GRAYA16,
                 ColorSpace::GRAY_SRGB.with_alpha(AlphaMode::Straight),
-            ),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -1260,7 +1273,8 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
             PixelFormat::new(
                 SampleLayout::GRAYAF32,
                 ColorSpace::GRAY_LINEAR.with_alpha(AlphaMode::Straight),
-            ),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(gaf32.row_as::<GrayAlpha<f32>>(0).unwrap()[0].v, 0.5);

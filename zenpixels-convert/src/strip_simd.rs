@@ -29,7 +29,7 @@ macro_rules! unpack_strip_body {
         if $len > 64 {
             return false;
         }
-        let order = $layout.order;
+        let order = $layout.order();
         let is_bgr = matches!(
             order,
             ChannelOrder::Bgr | ChannelOrder::Bgra | ChannelOrder::Bgrx
@@ -46,7 +46,7 @@ macro_rules! unpack_strip_body {
         );
         // StripBuf is 64-px padded (multiple of 8 & 4): every arm executes a pure SIMD-only loop
         // with a stack-padded final chunk for partial tails or unaligned U16/F32 rows (zero scalar tails!).
-        match ($layout.sample, $layout.channels()) {
+        match ($layout.sample(), $layout.channels()) {
             (SampleType::U8, 3) => {
                 let inv = $vec::splat_t($token, INV_255);
                 let mut pad = [0u8; $n3];
@@ -291,7 +291,7 @@ pub(crate) fn simd_unpack_strip(
     strip: &mut StripBuf,
     len: usize,
 ) -> bool {
-    if !layout.packing.is_full() {
+    if !layout.packing().is_full() {
         return false;
     }
     archmage::attuned!(
@@ -325,7 +325,7 @@ macro_rules! pack_strip_body {
         if $len > 64 {
             return false;
         }
-        let order = $layout.order;
+        let order = $layout.order();
         let is_bgr = matches!(
             order,
             ChannelOrder::Bgr | ChannelOrder::Bgra | ChannelOrder::Bgrx
@@ -342,7 +342,7 @@ macro_rules! pack_strip_body {
 
         // StripBuf is 64-px padded (multiple of 8 & 4): every arm executes a pure SIMD-only loop
         // with a stack-padded final chunk for partial tails (zero scalar tails, zero align branches).
-        match ($layout.sample, $layout.channels()) {
+        match ($layout.sample(), $layout.channels()) {
             (SampleType::U8, 3) => {
                 let scale = $vec::splat_t($token, 255.0);
                 let d = &mut $dst[..$len * 3];
@@ -631,7 +631,7 @@ pub(crate) fn simd_pack_strip(
     len: usize,
     policy: DepthPolicy,
 ) -> bool {
-    if !layout.packing.is_full() {
+    if !layout.packing().is_full() {
         return false;
     }
     archmage::attuned!(

@@ -330,34 +330,34 @@ pub fn unpack_code_planes_into(
 ) -> Result<ExactDepth, At<CodesError>> {
     let (x, y) = source_origin;
     let spec = destination.format().clone();
-    if !spec.layout.packing.is_full() {
+    if !spec.layout().packing().is_full() {
         return Err(whereat::at!(CodesError::Destination { actual: spec }));
     }
-    let storage_bits: u8 = match spec.layout.sample {
+    let storage_bits: u8 = match spec.layout().sample() {
         SampleType::U8 => 8,
         SampleType::U16 => 16,
         _ => return Err(whereat::at!(CodesError::Destination { actual: spec })),
     };
-    let has_alpha = match spec.layout.order {
+    let has_alpha = match spec.layout().order() {
         ChannelOrder::Gray | ChannelOrder::Rgb => false,
         ChannelOrder::GrayAlpha | ChannelOrder::Rgba => true,
         _ => return Err(whereat::at!(CodesError::Destination { actual: spec })),
     };
-    let dst_range = spec.color.range().unwrap_or(SignalRange::Full);
+    let dst_range = spec.color().range().unwrap_or(SignalRange::Full);
     if dst_range != range {
         return Err(whereat::at!(CodesError::RangeMismatch {
             source: range,
             destination: dst_range,
         }));
     }
-    let channels = spec.layout.channels();
+    let channels = spec.layout().channels();
     if components.len() != channels {
         return Err(whereat::at!(CodesError::ComponentCount {
             expected: channels,
             actual: components.len(),
         }));
     }
-    let canonical = match SampleEncoding::new(spec.layout.sample, storage_bits, 0) {
+    let canonical = match SampleEncoding::new(spec.layout().sample(), storage_bits, 0) {
         Ok(encoding) => encoding,
         Err(_) => return Err(whereat::at!(CodesError::Destination { actual: spec })),
     };
@@ -397,7 +397,7 @@ pub fn unpack_code_planes_into(
         components,
         range,
         has_alpha,
-        spec.layout.sample,
+        spec.layout().sample(),
         storage_bits,
     )
     .ok_or_else(|| whereat::at!(CodesError::Destination { actual: spec }))?;

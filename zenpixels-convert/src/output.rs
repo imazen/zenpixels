@@ -163,22 +163,22 @@ impl OutputPlan {
         signaling: OutputSignaling,
     ) -> Result<Self, At<ConvertError>> {
         let same_spec = src == dst;
-        let src_opaque_slot =
-            src.color.alpha() == zenpixels::AlphaMode::Opaque && src.layout.order.has_alpha_slot();
+        let src_opaque_slot = src.color().alpha() == zenpixels::AlphaMode::Opaque
+            && src.layout().order().has_alpha_slot();
         let policy_all_opaque = policy.source_facts.all_opaque;
         let is_identity = same_spec && (!src_opaque_slot || policy_all_opaque);
         let image_plan = ImagePlan::build(src, dst, policy, peak)?;
         // Eagerly validate signaling rules that don't depend on runtime `ColorOrigin`.
         match &signaling {
             OutputSignaling::SameAsOrigin => {
-                if !same_color_meaning(&src.color, &dst.color) {
+                if !same_color_meaning(src.color(), dst.color()) {
                     return Err(err_at(ConvertError::OutputSignalingMismatch));
                 }
             }
             _ => {
                 let _ = resolve_output_signaling(
-                    &src.color,
-                    &dst.color,
+                    src.color(),
+                    dst.color(),
                     &signaling,
                     &ColorOrigin::assumed(),
                 )?;
@@ -218,13 +218,14 @@ impl OutputPlan {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         let signaling =
-            resolve_output_signaling(&self.src.color, &self.dst.color, &self.signaling, origin)?;
-        let hdr =
-            if self.dst.can_represent_hdr() && same_photometry(&self.src.color, &self.dst.color) {
-                view.hdr()
-            } else {
-                HdrMetadata::default()
-            };
+            resolve_output_signaling(self.src.color(), self.dst.color(), &self.signaling, origin)?;
+        let hdr = if self.dst.can_represent_hdr()
+            && same_photometry(self.src.color(), self.dst.color())
+        {
+            view.hdr()
+        } else {
+            HdrMetadata::default()
+        };
         let runtime_opaque = self.policy_all_opaque || view.facts().all_opaque;
         if self.same_spec && (!self.src_opaque_slot || runtime_opaque) {
             return Ok(EncodeReady {
@@ -247,17 +248,18 @@ impl OutputPlan {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         let signaling = resolve_output_signaling(
-            &self.src.color,
-            &self.dst.color,
+            self.src.color(),
+            self.dst.color(),
             &self.signaling,
             buf.origin(),
         )?;
-        let hdr =
-            if self.dst.can_represent_hdr() && same_photometry(&self.src.color, &self.dst.color) {
-                buf.hdr()
-            } else {
-                HdrMetadata::default()
-            };
+        let hdr = if self.dst.can_represent_hdr()
+            && same_photometry(self.src.color(), self.dst.color())
+        {
+            buf.hdr()
+        } else {
+            HdrMetadata::default()
+        };
         let runtime_opaque = self.policy_all_opaque || buf.facts().all_opaque;
         if self.same_spec && (!self.src_opaque_slot || runtime_opaque) {
             return Ok(EncodeReady {
@@ -294,7 +296,7 @@ impl OutputPlan {
         &self,
         origin: &ColorOrigin,
     ) -> Result<ResolvedSignaling, At<ConvertError>> {
-        resolve_output_signaling(&self.src.color, &self.dst.color, &self.signaling, origin)
+        resolve_output_signaling(self.src.color(), self.dst.color(), &self.signaling, origin)
     }
 
     /// Build a streaming [`RowPlan`](crate::RowPlan) matching this output plan so
@@ -334,7 +336,7 @@ impl OutputPlan {
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         let plan = Self::build(
             src.format(),
-            &negotiated.format,
+            negotiated.format(),
             &eff_policy,
             peak,
             signaling,
@@ -359,7 +361,7 @@ impl OutputPlan {
                 .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         let plan = Self::build(
             src.format(),
-            &negotiated.format,
+            negotiated.format(),
             &eff_policy,
             peak,
             signaling,
@@ -611,7 +613,7 @@ fn resolve_output_signaling(
             }
             // Untagged / assumed origin carries no tags — preserve `(None, None)` verbatim
             // rather than inventing a CICP tuple (B12).
-            if origin.icc.is_none() && origin.cicp.is_none() {
+            if origin.icc().is_none() && origin.cicp().is_none() {
                 return Ok(ResolvedSignaling {
                     cicp: None,
                     icc: None,
@@ -620,7 +622,7 @@ fn resolve_output_signaling(
             let is_narrow = dst_color.range() == Some(zenpixels::SignalRange::Narrow);
             // Verify that preserved origin ICC and CICP actually agree with `dst_color`
             // (never leak historical P3/CMYK/YCbCr provenance onto converted sRGB pixels!).
-            let icc = if let Some(orig_icc) = origin.icc.as_ref() {
+            let icc = if let Some(orig_icc) = origin.icc().as_ref() {
                 if is_narrow {
                     return Err(err_at(ConvertError::OutputSignalingMismatch));
                 }
@@ -629,7 +631,7 @@ fn resolve_output_signaling(
             } else {
                 None
             };
-            let cicp = if let Some(orig_cicp) = origin.cicp {
+            let cicp = if let Some(orig_cicp) = origin.cicp() {
                 if !origin_cicp_agrees(orig_cicp, dst_color) {
                     return Err(err_at(ConvertError::OutputSignalingMismatch));
                 }

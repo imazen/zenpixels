@@ -40,14 +40,26 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
         })
         .collect();
 
-    let p3_u8 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
-    let p3_f32 = PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::DisplayP3);
-    let rgba8_premul = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Premultiplied);
-    let bt709_f32 = PixelFormat::RGBF32_LINEAR.with_transfer(Transfer::Bt709);
-    let g22_f32 = PixelFormat::RGBF32_LINEAR.with_transfer(Transfer::Gamma22);
+    let p3_u8 = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
+    let p3_f32 = PixelFormat::RGBF32_LINEAR
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
+    let rgba8_premul = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Premultiplied)
+        .unwrap();
+    let bt709_f32 = PixelFormat::RGBF32_LINEAR
+        .with_transfer(Transfer::Bt709)
+        .unwrap();
+    let g22_f32 = PixelFormat::RGBF32_LINEAR
+        .with_transfer(Transfer::Gamma22)
+        .unwrap();
     let adobe_f32 = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::AdobeRgb)
-        .with_transfer(Transfer::AdobeRgb);
+        .unwrap()
+        .with_transfer(Transfer::AdobeRgb)
+        .unwrap();
 
     #[allow(unused_mut)]
     let mut routes: Vec<(&str, RowPlan, &[u8])> = vec![
@@ -206,7 +218,9 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
             "adobe_eotf",
             RowPlan::build(
                 adobe_f32,
-                PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::AdobeRgb),
+                PixelFormat::RGBF32_LINEAR
+                    .with_primaries(Primaries::AdobeRgb)
+                    .unwrap(),
                 &ConvertPolicy::permissive().with_accelerators(Accelerators::ALL),
                 None,
             )
@@ -216,7 +230,9 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
         (
             "u16_p3_to_u16_srgb",
             RowPlan::build(
-                PixelFormat::RGB16_SRGB.with_primaries(Primaries::DisplayP3),
+                PixelFormat::RGB16_SRGB
+                    .with_primaries(Primaries::DisplayP3)
+                    .unwrap(),
                 PixelFormat::RGB16_SRGB,
                 &ConvertPolicy::permissive().with_accelerators(Accelerators::ALL),
                 None,
@@ -242,7 +258,9 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
         routes.push((
             "p3_soft_compress",
             RowPlan::build(
-                PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::DisplayP3),
+                PixelFormat::RGBF32_LINEAR
+                    .with_primaries(Primaries::DisplayP3)
+                    .unwrap(),
                 PixelFormat::RGBF32_LINEAR,
                 &ConvertPolicy::permissive()
                     .with_gamut(GamutPolicy::SoftCompress)
@@ -262,6 +280,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                 PixelFormat::RGB16_BT2100_PQ,
                 PixelFormat::RGBF32_LINEAR
                     .with_primaries(Primaries::Bt2020)
+                    .unwrap()
                     .with_white(DiffuseWhite::BT2408),
                 &ConvertPolicy::working_linear().with_accelerators(Accelerators::ALL),
                 None,
@@ -278,13 +297,15 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                 alpha: AlphaMode::None,
                 white: Some(DiffuseWhite::BT2408),
             },
-        );
+        )
+        .unwrap();
         routes.push((
             "hlg16_display_to_lin2020_f32",
             RowPlan::build(
                 hlg,
                 PixelFormat::RGBF32_LINEAR
                     .with_primaries(Primaries::Bt2020)
+                    .unwrap()
                     .with_white(DiffuseWhite::BT2408),
                 &ConvertPolicy::working_linear().with_accelerators(Accelerators::ALL),
                 None,
@@ -325,7 +346,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
         .iter()
         .map(|(_, plan, src)| {
             let mut dst =
-                vec![0u8; w as usize * plan.destination_format().layout.bytes_per_pixel()];
+                vec![0u8; w as usize * plan.destination_format().layout().bytes_per_pixel()];
             plan.convert_row(src, &mut dst, w).unwrap();
             dst
         })

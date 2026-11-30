@@ -17,11 +17,6 @@ cms-contract:
     cargo test --manifest-path cms-contract/Cargo.toml
     cargo clippy --manifest-path cms-contract/Cargo.toml --all-targets -- -D warnings
 
-# Standalone no-icc-db / minimal-feature consumer gate.
-icc-collapse-check:
-    cargo test --manifest-path tools/icc-collapse-no-db/Cargo.toml
-    cargo clippy --manifest-path tools/icc-collapse-no-db/Cargo.toml --all-targets -- -D warnings
-
 # Clippy across workspace feature matrix
 clippy:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -46,13 +41,6 @@ wasm-check:
     cargo check --manifest-path site/converter-wasm/Cargo.toml --target wasm32-unknown-unknown
     cargo clippy --manifest-path site/converter-wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
     cargo test --manifest-path site/converter-wasm/Cargo.toml
-
-# Unpublished IQA API satellite crate (`zenpsy-api`)
-iqa-check:
-    cargo test --manifest-path zenpsy-api/Cargo.toml --no-default-features
-    cargo test --manifest-path zenpsy-api/Cargo.toml --features std
-    cargo clippy --manifest-path zenpsy-api/Cargo.toml --all-targets --all-features -- -D warnings
-    RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path zenpsy-api/Cargo.toml --all-features --no-deps
 
 # Keep the public API snapshot runner available (pinned nightly)
 apidoc_toolchain := "nightly-2026-07-13"
@@ -332,7 +320,7 @@ iqa-check:
     cargo test --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
     cargo test --locked --manifest-path zenpsy-api/Cargo.toml --features std
     cargo clippy --locked --manifest-path zenpsy-api/Cargo.toml --all-targets --all-features -- -D warnings
-    RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path zenpsy-api/Cargo.toml --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path zenpsy-api/Cargo.toml --all-features --no-deps
 
 iqa-portability-check:
     cargo +1.88.0 check --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
@@ -760,12 +748,6 @@ refinement-check:
 downstream-cohort-check CONSUMER OUTPUT:
     python3 tools/downstream-cohort/check.py {{CONSUMER}} {{OUTPUT}}
 
-# Pixel/plane hashing and both implementations of the ICC golden algorithm.
-hash-check:
-    cargo test --locked -p zenpixels --features hash
-    cargo test --locked -p zenpixels --no-default-features --features icc --lib icc::murmur3_tests
-    cargo clippy --locked -p zenpixels -p icc-gen --lib --bin icc-gen --test hashing --features zenpixels/hash -- -D warnings
-
 # Backend comparison: timing excludes construction/allocation; raw packets are retained by zenbench.
 hash-bench *ARGS:
     cargo bench --manifest-path benchmarks/pixel-hash/Cargo.toml --bench pixel_hash -- {{ARGS}}
@@ -809,6 +791,7 @@ hash-regression-summarize INPUT OUTPUT:
 # Portable XXH3-64 pixel/plane hashing and row-partition invariance checks.
 hash-check:
     cargo test -p zenpixels --features hash
+    cargo test --locked -p zenpixels --no-default-features --features icc --lib icc::murmur3_tests
     cargo test -p zenpixels-convert --all-features --test row_partition_and_tiers
     cargo clippy -p zenpixels --all-targets --features hash -- -D warnings
 

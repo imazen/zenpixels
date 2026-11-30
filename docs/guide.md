@@ -50,8 +50,8 @@ You only need four types on day one:
 - **Owned `const` values** (for `PixelBuf` constructors or builder chaining `.with_alpha(...)`): `PixelFormat::RGB8_SRGB`, `PixelFormat::RGBA8_SRGB`, `PixelFormat::RGBF32_LINEAR`, `PixelFormat::GRAY8_SRGB`, `PixelFormat::RGB16_BT2100_PQ`, `PixelFormat::RGB16_BT2100_HLG_1000`, etc.
 - **Borrowed `'static` statics** (for zero-allocation `PixelView` / `PixelViewMut` constructors and planner endpoints): `&formats::RGB8_SRGB`, `&formats::RGBA8_SRGB`, `&formats::RGBF32_LINEAR`, `&formats::GRAY8_SRGB`, `&formats::RGB16_BT2100_PQ`, etc.
   *(Because `PixelFormat` owns an `Arc<[u8]>` in `ColorSpace::Icc` and therefore has non-trivial `Drop`, Rust does not static-promote `&PixelFormat::RGB8_SRGB`; `&formats::RGB8_SRGB` borrows a true `'static` item with zero heap allocation.)*
-- Note on defaults: `PixelFormat::RGBA8_SRGB` and `BGRA8_SRGB` default to `AlphaMode::Straight`; modify any spec with `.with_alpha(...)`, `.with_primaries(...)`, `.with_transfer(...)`, `.with_range(...)`, `.with_white(...)` (or checked `.try_with_*()`). To build an `PixelFormat` by intentionally assuming default color for a raw `SampleLayout`, use `PixelFormat::from_layout_assuming_color(layout)`.
-- Note on validation: `PixelFormat::new(layout, color)` and `ParametricFormat::new(layout, color)` are unchecked `const` constructors; call `.validate()` or pass them to any buffer/plan constructor (which validates automatically).
+- Note on defaults: `PixelFormat::RGBA8_SRGB` and `BGRA8_SRGB` default to `AlphaMode::Straight`; change alpha, primaries, transfer, or range with the fallible `with_*` methods. `with_white` preserves format compatibility. To build a `PixelFormat` by intentionally assuming default color for a raw `SampleLayout`, use `PixelFormat::from_layout_assuming_color(layout)`.
+- `PixelFormat::new(layout, color)?` checks layout and color compatibility, including any active ICC profile. Use `ParametricFormat::try_new` for custom checked `const` formats. `SampleLayout::try_with_packing` and `PlaneFormat::try_with_packing` check packing against storage and channel count.
 
 **Auxiliary metadata carried on buffers/views:**
 - `Orientation` — EXIF orientation (`Identity`, `Rotate90`, `FlipH`, etc.), carried directly on all image/planar/banded/dual-layer buffers and views.
@@ -110,7 +110,7 @@ Not every fallible API returns `whereat::At<E>`. The boundary is consistent:
 | Fast zeroed buffer for decoders that overwrite every pixel | `PixelBuf::new_raw_zeroed(w, h, spec)` | Skips alpha-fill pass; **refuses** `AlphaMode::Opaque` on alpha-bearing layouts (`BufferError::UnverifiedOpaqueAlpha`) |
 | Fresh buffer preflighted for an interop target | `PixelBuf::new_for_interop(w, h, spec, target)` | Checks `InteropTarget` compatibility upfront (does not convert) |
 | Adopt tightly packed `Vec<u8>` | `PixelBuf::from_bytes(vec, w, h, spec)` | Handles odd-address allocators; use `from_bytes_recover` to get `vec` back on error |
-| Adopt typed `Vec<P>` (`u8`, `u16`, `f32`, `[u8; 3]`, `Rgb<u8>`, …) | `PixelBuf::from_typed(vec, w, h, spec)` | Validates `P` against `spec.layout` (annotate literals like `vec![255u8, ...]`); use `from_typed_recover` to recover on error |
+| Adopt typed `Vec<P>` (`u8`, `u16`, `f32`, `[u8; 3]`, `Rgb<u8>`, …) | `PixelBuf::from_typed(vec, w, h, spec)` | Validates `P` against `spec.layout()` (annotate literals like `vec![255u8, ...]`); use `from_typed_recover` to recover on error |
 | Adopt scalar channel `Vec<S>` (`u8`/`u16`/`f32`/`F16Sample`) | `PixelBuf::from_samples(vec, w, h, spec)` | Checks sample type only |
 | Adopt external owned storage zero-copy (`Arc<[u8]>`, `Box<[T]>`, FFI) | `PixelBuf::from_external(storage, w, h, stride, spec)` | Mutable zero-copy: `from_external_mut`; returns `(err, storage)` on error |
 | Rebuild from `PixelBufParts` / raw `PixelStorage` | `PixelBuf::from_parts(parts)` / `from_storage_parts(...)` | Use `from_parts_recover` to keep parts on error |
@@ -127,7 +127,7 @@ Not every fallible API returns `whereat::At<E>`. The boundary is consistent:
 use zenpixels::{AlphaMode, BufferError, PixelFormat, PixelBuf};
 
 // 1. `new_raw_zeroed` refuses unverified `AlphaMode::Opaque` on alpha-bearing layouts:
-let opaque_rgba = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque);
+let opaque_rgba = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque)?;
 let err = PixelBuf::new_raw_zeroed(4, 4, opaque_rgba).unwrap_err();
 assert_eq!(*err.error(), BufferError::UnverifiedOpaqueAlpha);
 
@@ -141,7 +141,7 @@ for y in 0..buf.height() {
 // `into_opaque_verified` scans all active pixels itself (no prior `assume_facts` needed):
 let opaque = buf.into_opaque_verified()?;
 assert!(opaque.facts().all_opaque);
-assert_eq!(opaque.format().color.alpha(), AlphaMode::Opaque);
+assert_eq!(opaque.format().color().alpha(), AlphaMode::Opaque);
 // (Or `into_opaque_filled()` to fill alpha to max, or `assume_opaque()` if caller guarantees it.)
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -312,7 +312,7 @@ let adobe_spec = PixelFormat::new(
         alpha: AlphaMode::None,
         intent: RenderingIntent::RelativeColorimetric,
     },
-);
+)?;
 # let src = PixelBuf::new_white(2, 2, adobe_spec)?;
 
 // Disable matrix+TRC fast substitution so the CMS backend actually executes:
@@ -350,7 +350,7 @@ let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     OutputSignaling::Auto,
 )?;
 assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));
-# assert_eq!(chosen.index, 0);
+# assert_eq!(chosen.index(), 0);
 
 // Reusable OutputPlan (borrows specs & policy; checks DESTINATION signaling eagerly):
 let plan = OutputPlan::build(
@@ -387,7 +387,7 @@ Plane constructors (`PlaneView`, `PlaneViewMut`, `PlaneBuf`) keep byte vs. sampl
 - **Strided typed samples (5 args):** `from_samples_strided(samples, width, height, SampleStride(stride_samples), plane_spec)` takes an explicit [`SampleStride`] measured in **`S` elements** (not bytes).
 - **Strided raw bytes (5 args):** `new` / `from_external` take `(data, width, height, stride_bytes, plane_spec)`; `.stride_bytes()` always returns **bytes**.
 - `code_u32(x, y, component)` and `as_code_plane(component)` take `component = 0` for 1-channel planes (`Y`, `Cb`, `Cr`, `R`, `G`, `B`, `Alpha`) and `0` or `1` for semi-planar `CbCr`/`CrCb`.
-- `PlanarConvertExt` methods (`reconstruct_to_buf`, `reconstruct_into`, `reconstruct_f32`) read source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`, `effective_alpha()`, `chroma_siting()`, `crop_origin()`) **identically** from `PlanarView`. `reconstruct_into` validates that `dst.format().color` matches the derived destination color space (refusing mismatched primaries/transfer/range/alpha rather than silently converting) and sets `dst.set_orientation(src.orientation())`.
+- `PlanarConvertExt` methods (`reconstruct_to_buf`, `reconstruct_into`, `reconstruct_f32`) read source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`, `effective_alpha()`, `chroma_siting()`, `crop_origin()`) **identically** from `PlanarView`. `reconstruct_into` validates that `dst.format().color()` matches the derived destination color space (refusing mismatched primaries/transfer/range/alpha rather than silently converting) and sets `dst.set_orientation(src.orientation())`.
 
 ### 10-bit 4:2:0 YCbCr → Pre-Allocated `BGRA8` (Zero Allocation)
 
@@ -398,12 +398,12 @@ use zenpixels_convert::{
     SignalRange, PlanarConvertExt,
 };
 
-let y_spec = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB);
+let y_spec = PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?;
 let cb_spec = PlaneFormat::new(PlaneRole::Cb, SampleType::U16)
-    .with_packing(BitPacking::U10_LSB)
+    .try_with_packing(BitPacking::U10_LSB)?
     .with_subsampling(2, 2);
 let cr_spec = PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
-    .with_packing(BitPacking::U10_LSB)
+    .try_with_packing(BitPacking::U10_LSB)?
     .with_subsampling(2, 2);
 
 // Tight typed planes (for padded strides, use `from_samples_strided(..., SampleStride(n), spec)`):
@@ -597,23 +597,23 @@ use zenpixels_convert::{
 # let mut rgba8_opaque = PixelBuf::from_typed(vec![200u8, 100, 50, 255, 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255], 2, 2, PixelFormat::RGBA8_SRGB)?;
 // Inspect & allocating compaction (e.g. neutral opaque RGBA16 -> GRAY8):
 let report = CompactionReport::measure(&rgba16_neutral.as_view());
-assert_eq!(report.requires_alpha, Some(false));
-assert_eq!(report.requires_chroma, Some(false));
-assert_eq!(report.requires_u16_precision, Some(false));
+assert_eq!(report.requires_alpha(), Some(false));
+assert_eq!(report.requires_chroma(), Some(false));
+assert_eq!(report.requires_u16_precision(), Some(false));
 let compact = compact_to_buf(&rgba16_neutral.as_view())?.unwrap();
-assert_eq!(compact.format().layout, SampleLayout::GRAY8);
+assert_eq!(compact.format().layout(), SampleLayout::GRAY8);
 
 // Zero-reallocation in-place compaction on opaque RGBA8:
 // 1. Retag alpha to AlphaMode::Opaque without shifting lanes:
 let outcome = compact_in_place(&mut rgba8_opaque, AlphaCompaction::RetagOpaque)?;
 assert_eq!(outcome, CompactOutcome::Compacted);
-assert_eq!(rgba8_opaque.format().color.alpha(), AlphaMode::Opaque);
-assert_eq!(rgba8_opaque.format().layout, SampleLayout::RGBA8);
+assert_eq!(rgba8_opaque.format().color().alpha(), AlphaMode::Opaque);
+assert_eq!(rgba8_opaque.format().layout(), SampleLayout::RGBA8);
 
 // 2. Physically drop unused alpha lane in-place (reusing the same allocation):
 let outcome = compact_in_place(&mut rgba8_opaque, AlphaCompaction::DropUnusedLanes)?;
 assert!(outcome.is_compacted());
-assert_eq!(rgba8_opaque.format().layout, SampleLayout::RGB8);
+assert_eq!(rgba8_opaque.format().layout(), SampleLayout::RGB8);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

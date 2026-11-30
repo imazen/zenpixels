@@ -175,17 +175,17 @@ impl ExactDepth {
     /// Validate that this evidence is compatible with `format` without requiring a pixel buffer.
     pub const fn validate_format(self, format: &PixelFormat) -> Result<(), ExactDepthError> {
         let spec = format;
-        if !spec.layout.packing.is_full() {
+        if !spec.layout().packing().is_full() {
             return Err(ExactDepthError::UnsupportedStorage);
         }
         let Ok(roles) = Roles::of(spec) else {
-            return match spec.layout.sample {
+            return match spec.layout().sample() {
                 SampleType::U8 | SampleType::U16 => Err(ExactDepthError::UnsupportedLayout),
                 _ => Err(ExactDepthError::UnsupportedStorage),
             };
         };
         if !matches!(
-            (self.storage, spec.layout.sample),
+            (self.storage, spec.layout().sample()),
             (SampleType::U8, SampleType::U8) | (SampleType::U16, SampleType::U16)
         ) {
             return Err(ExactDepthError::FormatMismatch);
@@ -227,7 +227,7 @@ impl ExactDepth {
         } else {
             SignalRange::Full
         };
-        Self::new(spec.layout.sample, range, color.bits(), alpha_bits)
+        Self::new(spec.layout().sample(), range, color.bits(), alpha_bits)
     }
 
     /// Whether every active sample of `view` lies on this statement's color & alpha grids.
@@ -426,20 +426,20 @@ struct Roles {
 
 impl Roles {
     const fn of(spec: &PixelFormat) -> Result<Self, ExactDepthError> {
-        if !spec.layout.packing.is_full() {
+        if !spec.layout().packing().is_full() {
             return Err(ExactDepthError::UnsupportedStorage);
         }
-        let storage_bits = match spec.layout.sample {
+        let storage_bits = match spec.layout().sample() {
             SampleType::U8 => 8,
             SampleType::U16 => 16,
             _ => return Err(ExactDepthError::UnsupportedStorage),
         };
-        let channels = spec.layout.order.channels();
-        let (alpha, padding) = match spec.layout.order {
+        let channels = spec.layout().order().channels();
+        let (alpha, padding) = match spec.layout().order() {
             ChannelOrder::Gray | ChannelOrder::Rgb | ChannelOrder::Bgr => (None, None),
             ChannelOrder::GrayAlpha | ChannelOrder::Rgba | ChannelOrder::Bgra => {
                 if matches!(
-                    spec.color.alpha(),
+                    spec.color().alpha(),
                     AlphaMode::Straight | AlphaMode::Premultiplied | AlphaMode::Opaque
                 ) {
                     (Some(channels - 1), None)
@@ -450,7 +450,7 @@ impl Roles {
             ChannelOrder::Rgbx | ChannelOrder::Bgrx => (None, Some(channels - 1)),
             _ => return Err(ExactDepthError::UnsupportedLayout),
         };
-        let narrow = match spec.color {
+        let narrow = match spec.color() {
             ColorSpace::Rgb { range, .. }
             | ColorSpace::RgbCustom { range, .. }
             | ColorSpace::Gray { range, .. } => {

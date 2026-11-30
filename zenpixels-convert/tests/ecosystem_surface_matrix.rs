@@ -52,6 +52,7 @@ fn gray_gain_format() -> PixelFormat {
             alpha: AlphaMode::None,
         },
     )
+    .unwrap()
 }
 
 fn make_dual(width: u32, height: u32) -> DualLayerHdrBuf {
@@ -164,9 +165,12 @@ fn packed_buffer_view_ownership_typed_rows_bitpacking_and_external_cow() {
     }
 
     let p010_fmt = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::P010),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         ColorSpace::SRGB,
-    );
+    )
+    .unwrap();
     let mut p010 =
         PixelBuf::from_samples(vec![100u16 << 6, 200 << 6, 300 << 6], 1, 1, p010_fmt).unwrap();
     assert!(p010.row_as::<[u16; 3]>(0).is_err());
@@ -222,7 +226,9 @@ fn packed_buffer_view_ownership_typed_rows_bitpacking_and_external_cow() {
         .unwrap();
     assert_eq!(recovered.as_ptr(), backing_ptr);
 
-    let custom_format = PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow);
+    let custom_format = PixelFormat::RGB8_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
     let arc_format = Arc::new(custom_format.clone());
     let bytes = [1u8, 2, 3];
     let cow_view =
@@ -286,7 +292,7 @@ fn color_metadata_provenance_custom_primaries_cicp_hdr_and_orientation() {
             },
         ),
     ] {
-        PixelFormat::new(layout, color).validate().unwrap();
+        PixelFormat::new(layout, color).unwrap().validate().unwrap();
     }
     assert_ne!(Transfer::Srgb, Transfer::Linear);
 
@@ -319,9 +325,9 @@ fn color_metadata_provenance_custom_primaries_cicp_hdr_and_orientation() {
     let o_cicp = ColorOrigin::from_cicp(cicp);
     let o_icc = ColorOrigin::from_icc(Arc::clone(&profile));
     let o_both = ColorOrigin::from_icc_and_cicp(Arc::clone(&profile), cicp);
-    assert_eq!(o_cicp.cicp, Some(cicp));
-    assert!(o_icc.icc.is_some());
-    assert_eq!(o_both.cicp, Some(cicp));
+    assert_eq!(o_cicp.cicp(), Some(cicp));
+    assert!(o_icc.icc().is_some());
+    assert_eq!(o_both.cicp(), Some(cicp));
 
     let hdr = HdrMetadata::new(
         Some(ContentLightLevel::new(1000, 400)),
@@ -396,9 +402,12 @@ fn planar_semiplanar_auxiliary_crop_and_parallel_plane_mutation() {
     )
     .unwrap();
     assert_eq!(owned_plane.width(), 3);
-    let u10 = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB);
+    let u10 = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(BitPacking::U10_LSB)
+        .unwrap();
     let p010 = PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
-        .with_packing(BitPacking::P010)
+        .try_with_packing(BitPacking::P010)
+        .unwrap()
         .with_subsampling_420();
     let nv12 = PlanarBuf::new(
         5,
@@ -421,8 +430,8 @@ fn planar_semiplanar_auxiliary_crop_and_parallel_plane_mutation() {
     assert_eq!(nv12.plane_by_role(PlaneRole::CbCr).unwrap().width(), 3);
     assert_eq!(nv21.plane_by_role(PlaneRole::CrCb).unwrap().height(), 2);
     let highbit = PlanarBuf::new(5, 3, &[u10, p010]).unwrap();
-    assert_eq!(highbit.planes()[0].format().packing, BitPacking::U10_LSB);
-    assert_eq!(highbit.planes()[1].format().packing, BitPacking::P010);
+    assert_eq!(highbit.planes()[0].format().packing(), BitPacking::U10_LSB);
+    assert_eq!(highbit.planes()[1].format().packing(), BitPacking::P010);
 
     let planar_rgb = PlanarBuf::new(
         3,

@@ -188,31 +188,31 @@ fn hash_packed_header<H: Hasher>(
     let mut p = Portable(state);
     width.hash(&mut p);
     height.hash(&mut p);
-    spec.layout.sample.hash(&mut p);
-    spec.layout.order.hash(&mut p);
-    spec.layout.packing.hash(&mut p);
+    spec.layout().sample().hash(&mut p);
+    spec.layout().order().hash(&mut p);
+    spec.layout().packing().hash(&mut p);
     match inclusions {
         HashInclusions::SamplesAndLayout => {}
         HashInclusions::PixelsAndColor => {
-            spec.color.hash(&mut p);
+            spec.color().hash(&mut p);
         }
         HashInclusions::PixelsColorAndFacts => {
-            spec.color.hash(&mut p);
+            spec.color().hash(&mut p);
             facts.hash(&mut p);
         }
     }
 }
 
 fn hash_packed_row<H: Hasher>(row: &[u8], width: u32, spec: &PixelFormat, state: &mut H) {
-    let layout = spec.layout;
+    let layout = spec.layout();
     let bpp = layout.bytes_per_pixel();
-    let channels = layout.order.channels();
-    let ignore_last = matches!(layout.order, ChannelOrder::Rgbx | ChannelOrder::Bgrx)
-        || (layout.order.has_alpha_slot() && spec.color.alpha() == AlphaMode::Opaque);
+    let channels = layout.order().channels();
+    let ignore_last = matches!(layout.order(), ChannelOrder::Rgbx | ChannelOrder::Bgrx)
+        || (layout.order().has_alpha_slot() && spec.color().alpha() == AlphaMode::Opaque);
     let active_channels = channels - usize::from(ignore_last);
 
-    if layout.packing == BitPacking::Full {
-        let elem_size = layout.sample.byte_size();
+    if layout.packing() == BitPacking::Full {
+        let elem_size = layout.sample().byte_size();
         if !ignore_last {
             write_samples_le(row, elem_size, state);
         } else {
@@ -228,21 +228,21 @@ fn hash_packed_row<H: Hasher>(row: &[u8], width: u32, spec: &PixelFormat, state:
                 write_samples_le(&buf[..len], elem_size, state);
             }
         }
-    } else if layout.packing.is_packed_word() {
-        let word_bytes = layout.sample.byte_size();
+    } else if layout.packing().is_packed_word() {
+        let word_bytes = layout.sample().byte_size();
         for px in row.chunks_exact(word_bytes).take(width as usize) {
-            let w = read_ne_u32(layout.sample, px);
+            let w = read_ne_u32(layout.sample(), px);
             for c in 0..active_channels {
-                let code = layout.packing.extract_code(layout.sample, c, w);
+                let code = layout.packing().extract_code(layout.sample(), c, w);
                 state.write(&code.to_le_bytes());
             }
         }
     } else {
-        let elem_size = layout.sample.byte_size();
+        let elem_size = layout.sample().byte_size();
         for px in row.chunks_exact(bpp).take(width as usize) {
             for c in 0..active_channels {
-                let w = read_ne_u32(layout.sample, &px[c * elem_size..]);
-                let code = layout.packing.extract_code(layout.sample, c, w);
+                let w = read_ne_u32(layout.sample(), &px[c * elem_size..]);
+                let code = layout.packing().extract_code(layout.sample(), c, w);
                 state.write(&code.to_le_bytes());
             }
         }
@@ -269,34 +269,34 @@ fn hash_plane_into<H: Hasher>(plane: &PlaneView<'_>, inclusions: HashInclusions,
         let mut p = Portable(state);
         plane.width().hash(&mut p);
         plane.height().hash(&mut p);
-        spec.sample.hash(&mut p);
+        spec.sample().hash(&mut p);
         spec.components().hash(&mut p);
-        spec.packing.hash(&mut p);
+        spec.packing().hash(&mut p);
         if !matches!(inclusions, HashInclusions::SamplesAndLayout) {
-            spec.role.hash(&mut p);
-            spec.subsampling.hash(&mut p);
+            spec.role().hash(&mut p);
+            spec.subsampling().hash(&mut p);
         }
     }
-    let elem_size = spec.sample.byte_size();
+    let elem_size = spec.sample().byte_size();
     let comps = spec.components() as usize;
     let elem_bytes = spec.bytes_per_element();
     for y in 0..plane.height() {
         let row = plane.row(y);
-        if spec.packing == BitPacking::Full {
+        if spec.packing() == BitPacking::Full {
             write_samples_le(row, elem_size, state);
-        } else if spec.packing.is_packed_word() {
+        } else if spec.packing().is_packed_word() {
             for px in row.chunks_exact(elem_size).take(plane.width() as usize) {
-                let w = read_ne_u32(spec.sample, px);
+                let w = read_ne_u32(spec.sample(), px);
                 for c in 0..comps {
-                    let code = spec.packing.extract_code(spec.sample, c, w);
+                    let code = spec.packing().extract_code(spec.sample(), c, w);
                     state.write(&code.to_le_bytes());
                 }
             }
         } else {
             for px in row.chunks_exact(elem_bytes).take(plane.width() as usize) {
                 for c in 0..comps {
-                    let w = read_ne_u32(spec.sample, &px[c * elem_size..]);
-                    let code = spec.packing.extract_code(spec.sample, c, w);
+                    let w = read_ne_u32(spec.sample(), &px[c * elem_size..]);
+                    let code = spec.packing().extract_code(spec.sample(), c, w);
                     state.write(&code.to_le_bytes());
                 }
             }

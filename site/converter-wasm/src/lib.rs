@@ -140,9 +140,7 @@ fn spec_from_json(v: &Value) -> Result<PixelFormat, String> {
         },
         _ => return Err("Unsupported channel order".into()),
     };
-    let spec = PixelFormat::new(layout, color);
-    spec.validate().map_err(|e| e.to_string())?;
-    Ok(spec)
+    PixelFormat::new(layout, color).map_err(|e| e.to_string())
 }
 
 fn integer(v: &Value, name: &str, max: u32) -> Result<u32, String> {
@@ -162,7 +160,7 @@ fn run(v: &Value) -> Result<Value, String> {
     let rows = integer(v, "rows", 4)?;
     let stride = integer(v, "stride", 4096)? as usize;
     let source = v["bytes"].as_array().ok_or("Missing bytes array")?;
-    let row_bytes = width as usize * from.layout.bytes_per_pixel();
+    let row_bytes = width as usize * from.layout().bytes_per_pixel();
     if stride < row_bytes || source.len() != stride * rows as usize {
         return Err("Input bytes do not match dimensions/stride".into());
     }
@@ -238,7 +236,7 @@ fn run(v: &Value) -> Result<Value, String> {
             )
             .map_err(|e| format!("{:?}", e.error()))?;
     }
-    let out_stride = width as usize * to.layout.bytes_per_pixel();
+    let out_stride = width as usize * to.layout().bytes_per_pixel();
     let mut out_bytes = Vec::with_capacity(out_stride * rows as usize);
     for y in 0..rows {
         out_bytes.extend_from_slice(output.as_view().row(y));
@@ -323,7 +321,7 @@ pub fn format_catalog() -> String {
     for &(id, l, layout_name) in named_specs {
         entries.push(json!({
             "id": id,
-            "ct": format!("{:?}", l.sample),
+            "ct": format!("{:?}", l.sample()),
             "layout": layout_name,
             "bytes": l.bytes_per_pixel(),
             "generic": false

@@ -88,7 +88,8 @@ fn imagespec_const_promotion_pixelformat_copy_and_niches() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(icc_spec.as_parametric(), None);
 
     // 3. NonZeroU32 niches keep Option<DiffuseWhite>, Option<Nits>, Option<Gamma> at 4 bytes!
@@ -108,7 +109,8 @@ fn speccow_zero_arc_bumps_across_views_crops_and_mut_views() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(Arc::strong_count(&profile), 2);
 
     let mut buf = PixelBuf::new(8, 8, icc_spec).unwrap();
@@ -295,7 +297,7 @@ fn icc_structural_validation_wired_into_imagespec() {
         },
     );
     assert_eq!(
-        *bad_spec.validate().unwrap_err().error(),
+        *bad_spec.unwrap_err().error(),
         ColorError::InvalidIccProfile
     );
 
@@ -308,14 +310,17 @@ fn icc_structural_validation_wired_into_imagespec() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     assert!(ok_spec.validate().is_ok());
 }
 
 #[test]
 fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     // 1. `new` black-fills and sets Opaque alpha to MAX.
-    let op_rgba8 = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque);
+    let op_rgba8 = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Opaque)
+        .unwrap();
     let black = PixelBuf::new(2, 2, op_rgba8.clone()).unwrap();
     assert!(black.facts().all_opaque);
     assert_eq!(black.as_view().row(0), &[0, 0, 0, 255, 0, 0, 0, 255]);
@@ -328,7 +333,9 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
         &[255, 255, 255, 255, 255, 255, 255, 255]
     );
 
-    let narrow_rgb8 = PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow);
+    let narrow_rgb8 = PixelFormat::RGB8_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
     let white_narrow = PixelBuf::new_white(2, 1, narrow_rgb8).unwrap();
     assert_eq!(
         white_narrow.as_view().row(0),
@@ -338,7 +345,8 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     let rgb10a2_spec = PixelFormat::new(
         SampleLayout::RGB10A2,
         ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
-    );
+    )
+    .unwrap();
     let white_10a2 = PixelBuf::new_white(1, 1, rgb10a2_spec.clone()).unwrap();
     let w10 = u32::from_ne_bytes(white_10a2.as_view().row(0).try_into().unwrap());
     assert_eq!(w10, 0xFFFF_FFFF);
@@ -347,7 +355,7 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     let ok_px: &[f32] = white_oklab.as_view().row_as(0).unwrap();
     assert_eq!(ok_px, &[1.0, 0.0, 0.0, 1.0]);
 
-    let white_cmyk = PixelBuf::new_white(1, 1, PixelFormat::cmyk8(None)).unwrap();
+    let white_cmyk = PixelBuf::new_white(1, 1, PixelFormat::cmyk8(None).unwrap()).unwrap();
     assert_eq!(white_cmyk.as_view().row(0), &[0, 0, 0, 0]);
 
     // 3. `new_raw_zeroed` refuses `AlphaMode::Opaque` on alpha-bearing layouts, accepts `Undefined`.
@@ -380,14 +388,14 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
 
     // `into_opaque_filled` repairs alpha to 255 and retags as Opaque.
     let filled = fast.clone().into_opaque_filled().unwrap();
-    assert_eq!(filled.format().color.alpha(), AlphaMode::Opaque);
+    assert_eq!(filled.format().color().alpha(), AlphaMode::Opaque);
     assert!(filled.facts().all_opaque);
     assert_eq!(filled.as_view().row(0), &[10, 20, 30, 255, 40, 50, 60, 255]);
 
     // Fixing alpha then calling `into_opaque_verified` succeeds zero-copy.
     fast.as_view_mut().row_mut(0)[7] = 255;
     let verified = fast.into_opaque_verified().unwrap();
-    assert_eq!(verified.format().color.alpha(), AlphaMode::Opaque);
+    assert_eq!(verified.format().color().alpha(), AlphaMode::Opaque);
     assert!(verified.facts().all_opaque);
 
     // `assume_opaque` retags in O(1) without scanning.
@@ -400,7 +408,7 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     )
     .unwrap();
     fast2 = fast2.assume_opaque().unwrap();
-    assert_eq!(fast2.format().color.alpha(), AlphaMode::Opaque);
+    assert_eq!(fast2.format().color().alpha(), AlphaMode::Opaque);
     assert!(fast2.facts().all_opaque);
 
     // No-alpha layout rejects all three opaque retags.
@@ -483,7 +491,8 @@ fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let base_r90 = PixelBuf::new(4, 2, ParametricFormat::RGB8_SRGB)
         .unwrap()
         .with_orientation(Orientation::Rotate90);
@@ -543,7 +552,9 @@ fn planar_zero_copy_codec_apis_and_strict_role_validation() {
     // 1. Zero-copy typed sample plane construction + row_as + code_u32 + CodePlane bridge.
     let mut y_samples: Vec<u16> = vec![100, 200, 300, 400, 500, 600, 700, 800];
     let y_ptr = y_samples.as_ptr();
-    let y_spec = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB);
+    let y_spec = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(BitPacking::U10_LSB)
+        .unwrap();
 
     {
         let mut pvm = PlaneViewMut::from_samples(&mut y_samples, 4, 2, y_spec).unwrap();
@@ -1096,7 +1107,9 @@ fn option_1a_static_spec_refs_and_zero_alloc_view_construction() {
     ));
 
     // Custom (non-preset) specs fall back to `FormatCow::Owned(Arc<PixelFormat>)` only via explicit APIs.
-    let custom = PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow);
+    let custom = PixelFormat::RGB8_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
     assert!(custom.as_static_ref().is_none());
     assert!(matches!(
         FormatCow::from_owned(custom.clone()),

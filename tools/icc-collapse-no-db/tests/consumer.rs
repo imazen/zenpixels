@@ -91,7 +91,8 @@ fn c03_load_bearing_reduction_without_icc_db_preserves_icc_and_drops_opaque_alph
             alpha: AlphaMode::Straight,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let row = [64u8, 64, 64, 255, 128, 128, 128, 255];
     let mut padded = Vec::new();
     for _ in 0..2 {
@@ -100,13 +101,13 @@ fn c03_load_bearing_reduction_without_icc_db_preserves_icc_and_drops_opaque_alph
     }
     let view = PixelView::new(&padded, 2, 2, 12, &p3_rgba).unwrap();
     let report = analyze_compaction(&view);
-    assert_eq!(report.requires_alpha, Some(false));
-    assert_eq!(report.requires_chroma, Some(false));
+    assert_eq!(report.requires_alpha(), Some(false));
+    assert_eq!(report.requires_chroma(), Some(false));
     // Must drop opaque alpha (RGBA8 -> RGB8) while keeping RGB ICC (cannot drop to Gray8 without Gray ICC!).
     let reduced_format = report.candidate_format(&p3_rgba);
-    assert_eq!(reduced_format.layout, SampleLayout::RGB8);
+    assert_eq!(reduced_format.layout(), SampleLayout::RGB8);
     assert!(matches!(
-        reduced_format.color,
+        reduced_format.color(),
         ColorSpace::Icc {
             color_channels: 3,
             alpha: AlphaMode::None,
@@ -115,8 +116,12 @@ fn c03_load_bearing_reduction_without_icc_db_preserves_icc_and_drops_opaque_alph
     ));
 
     let mut buf = PixelBuf::from_bytes(row.repeat(2), 2, 2, p3_rgba).unwrap();
-    assert!(compact_in_place(&mut buf, AlphaCompaction::DropUnusedLanes).unwrap().is_compacted());
-    assert_eq!(buf.format().layout, SampleLayout::RGB8);
+    assert!(
+        compact_in_place(&mut buf, AlphaCompaction::DropUnusedLanes)
+            .unwrap()
+            .is_compacted()
+    );
+    assert_eq!(buf.format().layout(), SampleLayout::RGB8);
     assert_eq!(buf.as_view().row(0), &[64, 64, 64, 128, 128, 128]);
     assert_eq!(buf.as_view().row(1), &[64, 64, 64, 128, 128, 128]);
 

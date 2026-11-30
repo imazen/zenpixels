@@ -154,7 +154,8 @@ fn from_bytes_f16_and_f32_and_f64_copy_safely_from_odd_address() {
             total_channels: 1,
             alpha: zenpixels::AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let buf_f64 = PixelBuf::from_bytes(raw_f64, 2, 1, spec_f64).unwrap();
     assert_eq!(
         (buf_f64.as_view().row(0).as_ptr() as usize) % core::mem::align_of::<f64>(),

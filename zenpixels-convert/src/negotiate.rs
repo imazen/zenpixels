@@ -41,13 +41,43 @@ pub struct FormatCost {
 #[non_exhaustive]
 pub struct NegotiatedFormat {
     /// Index into the caller's `supported` slice.
-    pub index: usize,
+    index: usize,
     /// Chosen destination pixel format.
-    pub format: PixelFormat,
+    format: PixelFormat,
     /// Worst-case loss category.
-    pub loss: LossKind,
+    loss: LossKind,
     /// Deterministic ranking cost.
-    pub cost: FormatCost,
+    cost: FormatCost,
+}
+
+impl NegotiatedFormat {
+    /// Index of the selected entry in the candidate slice.
+    #[inline]
+    #[must_use]
+    pub const fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Format at the selected index.
+    #[inline]
+    #[must_use]
+    pub const fn format(&self) -> &PixelFormat {
+        &self.format
+    }
+
+    /// Worst-case loss class of the selected conversion.
+    #[inline]
+    #[must_use]
+    pub const fn loss(&self) -> LossKind {
+        self.loss
+    }
+
+    /// Ordering cost of the selected conversion.
+    #[inline]
+    #[must_use]
+    pub const fn cost(&self) -> FormatCost {
+        self.cost
+    }
 }
 
 /// Format negotiator selecting the best feasible candidate from a codec's supported list.
@@ -167,9 +197,9 @@ fn score_candidate(
 
     let effort = if pre.is_identity {
         0
-    } else if same_color_meaning(&src.color, &cand.color)
+    } else if same_color_meaning(src.color(), cand.color())
         && !pre.range_change
-        && src.color.alpha() == cand.color.alpha()
+        && src.color().alpha() == cand.color().alpha()
     {
         1
     } else {
@@ -180,7 +210,7 @@ fn score_candidate(
         loss_rank,
         loss_mask,
         effort,
-        bytes_per_pixel: cand.layout.bytes_per_pixel().min(255) as u8,
+        bytes_per_pixel: cand.layout().bytes_per_pixel().min(255) as u8,
     };
     Some(NegotiatedFormat {
         index,
@@ -196,22 +226,22 @@ fn native_route_feasible(
     policy: &ConvertPolicy,
     matte_active: bool,
 ) -> bool {
-    let st = color_transfer(&src.color);
-    let dt = color_transfer(&dst.color);
-    let sp = color_primaries(&src.color);
-    let dp = color_primaries(&dst.color);
+    let st = color_transfer(src.color());
+    let dt = color_transfer(dst.color());
+    let sp = color_primaries(src.color());
+    let dp = color_primaries(dst.color());
 
     if (st.is_hdr() || dt.is_hdr()) && !cfg!(feature = "hdr-transfers") {
         return false;
     }
-    if (matches!(src.color, ColorSpace::Oklab { .. })
-        || matches!(dst.color, ColorSpace::Oklab { .. }))
+    if (matches!(src.color(), ColorSpace::Oklab { .. })
+        || matches!(dst.color(), ColorSpace::Oklab { .. }))
         && !cfg!(feature = "oklab")
     {
         return false;
     }
-    if (matches!(src.color, ColorSpace::Perceptual { .. })
-        || matches!(dst.color, ColorSpace::Perceptual { .. }))
+    if (matches!(src.color(), ColorSpace::Perceptual { .. })
+        || matches!(dst.color(), ColorSpace::Perceptual { .. }))
         && !cfg!(feature = "perceptual")
     {
         return false;
@@ -222,21 +252,21 @@ fn native_route_feasible(
 
     let src_is_pq = st == Transfer::Pq;
     let dst_is_pq = dt == Transfer::Pq;
-    if src_is_pq && !dst_is_pq && dst.color.white().is_none() && policy.sdr_white.is_none() {
+    if src_is_pq && !dst_is_pq && dst.color().white().is_none() && policy.sdr_white.is_none() {
         return false;
     }
-    if !src_is_pq && dst_is_pq && src.color.white().is_none() && policy.sdr_white.is_none() {
+    if !src_is_pq && dst_is_pq && src.color().white().is_none() && policy.sdr_white.is_none() {
         return false;
     }
 
-    let gamut_changes = !sp.same_chromaticity(dp) && src.color.is_rgb() && dst.color.is_rgb();
+    let gamut_changes = !sp.same_chromaticity(dp) && src.color().is_rgb() && dst.color().is_rgb();
     if gamut_changes && (sp.is_unknown() || dp.is_unknown()) {
         return false;
     }
 
     // B09: RGB -> Gray requires resolvable luma weights (FromSourcePrimaries on Unknown fails).
-    if src.color.is_rgb()
-        && matches!(dst.color, ColorSpace::Gray { .. })
+    if src.color().is_rgb()
+        && matches!(dst.color(), ColorSpace::Gray { .. })
         && crate::strip::resolve_luma_weights(policy.luma, sp).is_none()
     {
         return false;
@@ -248,7 +278,7 @@ fn native_route_feasible(
     let is_hdr_to_sdr = (st.is_hdr()
         && !dt.is_hdr()
         && matches!(
-            dst.color,
+            dst.color(),
             ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
         ))
         || (crate::plan::is_scene_linear_hdr_candidate(src, dst)
@@ -264,19 +294,19 @@ fn native_route_feasible(
         || gamut_changes
         || matte_active
         || matches!(
-            src.color,
+            src.color(),
             ColorSpace::Oklab { .. } | ColorSpace::Perceptual { .. } | ColorSpace::Xyz { .. }
         )
         || matches!(
-            dst.color,
+            dst.color(),
             ColorSpace::Oklab { .. } | ColorSpace::Perceptual { .. } | ColorSpace::Xyz { .. }
         )
-        || (src.color.is_rgb()
-            && matches!(dst.color, ColorSpace::Gray { .. })
+        || (src.color().is_rgb()
+            && matches!(dst.color(), ColorSpace::Gray { .. })
             && policy.luma_domain == crate::policy::LumaDomain::LinearLight)
-        || (src.color.white() != dst.color.white()
-            && src.color.white().is_some()
-            && dst.color.white().is_some());
+        || (src.color().white() != dst.color().white()
+            && src.color().white().is_some()
+            && dst.color().white().is_some());
 
     if (need_linear || !st.same_curve(dt)) && (st == Transfer::Unknown || dt == Transfer::Unknown) {
         return false;
@@ -294,13 +324,13 @@ fn native_route_feasible(
     };
     if matches!(st, Transfer::Hlg(zenpixels::HlgMode::Scene))
         && !matches!(dt, Transfer::Hlg(zenpixels::HlgMode::Scene))
-        && (policy.hlg_rendering.is_none() || !is_bt2020_full(&src.color))
+        && (policy.hlg_rendering.is_none() || !is_bt2020_full(src.color()))
     {
         return false;
     }
     if matches!(dt, Transfer::Hlg(zenpixels::HlgMode::Scene))
         && !matches!(st, Transfer::Hlg(zenpixels::HlgMode::Scene))
-        && (policy.hlg_rendering.is_none() || !is_bt2020_full(&dst.color))
+        && (policy.hlg_rendering.is_none() || !is_bt2020_full(dst.color()))
     {
         return false;
     }

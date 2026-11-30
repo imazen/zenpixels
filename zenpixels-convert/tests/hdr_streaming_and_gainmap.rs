@@ -20,7 +20,9 @@ use zenpixels_convert::{DiffuseWhite, GainMapMetadata, Unstoppable};
 #[test]
 fn row_plan_convert_row_allocates_zero_bytes() {
     let plan = RowPlan::build(
-        PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3),
+        PixelFormat::RGB8_SRGB
+            .with_primaries(Primaries::DisplayP3)
+            .unwrap(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::permissive(),
         None,
@@ -207,9 +209,12 @@ fn dual_layer_hdr_gain_map_extract_and_apply_roundtrip() {
 fn ycbcr_p010_and_8bit_420_to_rgb_f32() {
     // 10-bit P010 semi-planar 4:2:0 narrow-range BT.2020 pure white: Y=940, Cb=512, Cr=512 -> RGB=(1,1,1)
     let specs = [
-        PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::P010),
+        PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
-            .with_packing(BitPacking::P010)
+            .try_with_packing(BitPacking::P010)
+            .unwrap()
             .with_subsampling(2, 2),
     ];
     let mut planar = PlanarBuf::new(8, 6, &specs)
@@ -245,7 +250,7 @@ fn ycbcr_p010_and_8bit_420_to_rgb_f32() {
     let px = rgb.as_view().row_as::<f32>(0).unwrap();
     assert!((px[0] - 1.0).abs() < 1e-4 && (px[1] - 1.0).abs() < 1e-4 && (px[2] - 1.0).abs() < 1e-4);
     assert!(matches!(
-        rgb.format().color,
+        rgb.format().color(),
         ColorSpace::Rgb {
             primaries: Primaries::Bt2020,
             transfer: Transfer::Pq,
@@ -289,7 +294,8 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let mut gm = PixelBuf::new(gm_w, gm_h, gm_spec.clone()).unwrap();
     for y in 0..gm_h {
         for (x, b) in gm.as_view_mut().row_mut(y).iter_mut().enumerate() {
@@ -310,7 +316,7 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
     let cfg_bi =
         GainMapApplyConfig::from_headroom_stops(2.5).with_resample(GainMapResample::Bilinear);
     let mut applier = GainMapApplier::for_view(&dual, &cfg_bi).unwrap();
-    let bpp = applier.destination_format().layout.bytes_per_pixel();
+    let bpp = applier.destination_format().layout().bytes_per_pixel();
     let mut seq_rows: Vec<Vec<u8>> = Vec::new();
     let fetches = Cell::new(0u32);
     let gm_view = gm.as_view();
@@ -455,7 +461,8 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let mut gm_const = PixelBuf::new(7, 5, gm_spec.clone()).unwrap();
     for y in 0..5 {
         gm_const.as_view_mut().row_mut(y).fill(128);
@@ -790,8 +797,8 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         .with_headroom_stops(0.0, 2.5);
     let (gm_10, meta_10) =
         extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg_10, &Unstoppable).unwrap();
-    assert_eq!(gm_10.format().layout.sample, SampleType::U16);
-    assert_eq!(gm_10.format().layout.packing, BitPacking::U10_LSB);
+    assert_eq!(gm_10.format().layout().sample(), SampleType::U16);
+    assert_eq!(gm_10.format().layout().packing(), BitPacking::U10_LSB);
     // Verify top 6 bits are strictly zero on every 10-bit code!
     for y in 0..h {
         for &code in gm_10
@@ -826,6 +833,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     // 4. GainMapColorSpace::Alternate (sRGB base + Display P3 HDR alternate)!
     let p3_hdr_spec = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::DisplayP3)
+        .unwrap()
         .with_white(DiffuseWhite::BT2408);
     let mut hdr_p3 = PixelBuf::new(8, 8, p3_hdr_spec.clone()).unwrap();
     {
@@ -856,7 +864,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         sdr_flat.as_view(),
         gm_alt.as_view(),
         meta_alt,
-        Some(&p3_hdr_spec.color),
+        Some(p3_hdr_spec.color()),
         Orientation::Identity,
     )
     .unwrap();
@@ -867,7 +875,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     )
     .unwrap();
     assert!(matches!(
-        rec_alt.format().color,
+        rec_alt.format().color(),
         ColorSpace::Rgb {
             primaries: Primaries::DisplayP3,
             transfer: Transfer::Linear,
@@ -942,7 +950,8 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let mut gm = PixelBuf::new(gm_w, gm_h, gm_spec).unwrap();
     {
         let mut gv = gm.as_view_mut();
@@ -1188,7 +1197,8 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let mut gm = PixelBuf::new(4, 3, gm_spec.clone()).unwrap();
     gm.as_view_mut().row_mut(0).fill(200);
     let dual = DualLayerHdrView::new(
@@ -1318,19 +1328,12 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         .is_err(),
         "mismatched base/alt slice lengths must be rejected"
     );
-    // 0-bit Lsb packing is unrepresentable via NonZeroU8 (`BitPacking::lsb(0) == None`),
-    // and oversized bit width (10-bit on U8) must be rejected by encode_row_linear_f32.
+    // Zero and oversized code widths are refused at construction.
     assert!(BitPacking::lsb(0).is_none());
     assert!(
-        ext1.encode_row_linear_f32(
-            &[0.5, 0.5, 0.5],
-            &[1.0, 1.0, 1.0],
-            zenpixels_convert::gainmap::LinearInputChannels::Rgb,
-            SampleLayout::GRAY8.with_packing(BitPacking::U10_LSB),
-            &mut buf16
-        )
-        .is_err(),
-        "out-of-range bit packing on U8 must be rejected"
+        SampleLayout::GRAY8
+            .try_with_packing(BitPacking::U10_LSB)
+            .is_err()
     );
     let mut ext3 = GainMapRowExtractor::from_config(
         &GainMapExtractConfig::default().with_multi_channel(true),
@@ -1394,8 +1397,14 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
 
     // A09 + B07: Newly allocated AlphaMode::Opaque buffer initializes stored alpha to 255,
     // and non-black RGB pixels reconstruct faithfully when targeting RGBF32 under ForbidLoss!
-    let mut opaque_base =
-        PixelBuf::new(8, 4, PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque)).unwrap();
+    let mut opaque_base = PixelBuf::new(
+        8,
+        4,
+        PixelFormat::RGBA8_SRGB
+            .with_alpha(AlphaMode::Opaque)
+            .unwrap(),
+    )
+    .unwrap();
     for y in 0..4 {
         for px in opaque_base.as_view().row(y).as_chunks::<4>().0 {
             assert_eq!(
@@ -1425,7 +1434,7 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         &Unstoppable,
     )
     .unwrap();
-    assert_eq!(rgb_out.format().layout.order, ChannelOrder::Rgb);
+    assert_eq!(rgb_out.format().layout().order(), ChannelOrder::Rgb);
     let out_px = rgb_out.as_view().row_as::<f32>(0).unwrap();
     assert!(
         out_px[0] > out_px[1] && out_px[1] > out_px[2] && out_px[2] > 0.01,

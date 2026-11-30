@@ -108,14 +108,17 @@ impl<'a> PixelView<'a> {
             w,
             h,
             stride,
-            FormatCow::from_owned(ImgrefImageSpec::new(P::LAYOUT, color)),
+            FormatCow::from_owned(
+                ImgrefImageSpec::new(P::LAYOUT, color)
+                    .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
+            ),
         )
     }
 
     /// Borrow as a zero-copy [`imgref::ImgRef<'a, P>`] when layout, alignment, and pixel-whole stride match.
     pub fn as_imgref<P: PixelType>(&self) -> Result<imgref::ImgRef<'a, P>, At<BufferError>> {
         let bpp = core::mem::size_of::<P>();
-        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout != P::LAYOUT {
+        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout() != P::LAYOUT {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         if self.stride_bytes() % bpp != 0 {
@@ -148,8 +151,8 @@ impl<'a> PixelView<'a> {
     pub fn as_sample_imgref<S: StorageSample>(
         &self,
     ) -> Result<imgref::ImgRef<'a, S>, At<BufferError>> {
-        let layout = self.format().layout;
-        if layout.packing.is_packed_word() || layout.sample != S::SAMPLE_TYPE {
+        let layout = self.format().layout();
+        if layout.packing().is_packed_word() || layout.sample() != S::SAMPLE_TYPE {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         let sz = core::mem::size_of::<S>();
@@ -157,7 +160,7 @@ impl<'a> PixelView<'a> {
             return Err(err_at(BufferError::AlignmentViolation));
         }
         let width_samples = (self.width() as usize)
-            .checked_mul(layout.order.channels())
+            .checked_mul(layout.order().channels())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let stride_samples = self.stride_bytes() / sz;
         let req =
@@ -207,7 +210,10 @@ impl<'a> PixelViewMut<'a> {
             w,
             h,
             stride,
-            FormatCow::from_owned(ImgrefImageSpec::new(P::LAYOUT, color)),
+            FormatCow::from_owned(
+                ImgrefImageSpec::new(P::LAYOUT, color)
+                    .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
+            ),
         )
     }
 
@@ -216,7 +222,7 @@ impl<'a> PixelViewMut<'a> {
         &mut self,
     ) -> Result<imgref::ImgRefMut<'_, P>, At<BufferError>> {
         let bpp = core::mem::size_of::<P>();
-        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout != P::LAYOUT {
+        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout() != P::LAYOUT {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         if self.stride_bytes() % bpp != 0 {
@@ -246,7 +252,7 @@ impl<'a> PixelViewMut<'a> {
         self,
     ) -> Result<imgref::ImgRefMut<'a, P>, At<BufferError>> {
         let bpp = core::mem::size_of::<P>();
-        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout != P::LAYOUT {
+        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout() != P::LAYOUT {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         if self.stride_bytes() % bpp != 0 {
@@ -275,8 +281,8 @@ impl<'a> PixelViewMut<'a> {
     pub fn as_sample_imgref_mut<S: StorageSample>(
         &mut self,
     ) -> Result<imgref::ImgRefMut<'_, S>, At<BufferError>> {
-        let layout = self.format().layout;
-        if layout.packing.is_packed_word() || layout.sample != S::SAMPLE_TYPE {
+        let layout = self.format().layout();
+        if layout.packing().is_packed_word() || layout.sample() != S::SAMPLE_TYPE {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         let sz = core::mem::size_of::<S>();
@@ -284,7 +290,7 @@ impl<'a> PixelViewMut<'a> {
             return Err(err_at(BufferError::AlignmentViolation));
         }
         let width_samples = (self.width() as usize)
-            .checked_mul(layout.order.channels())
+            .checked_mul(layout.order().channels())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let stride_samples = self.stride_bytes() / sz;
         let h = self.height() as usize;
@@ -323,7 +329,8 @@ impl PixelBuf {
         }
         let w = u32::try_from(img.width()).map_err(|_| err_at(BufferError::InvalidDimensions))?;
         let h = u32::try_from(img.height()).map_err(|_| err_at(BufferError::InvalidDimensions))?;
-        let spec = ImgrefImageSpec::new(P::LAYOUT, color);
+        let spec = ImgrefImageSpec::new(P::LAYOUT, color)
+            .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         let (buf, _, _) = img.into_contiguous_buf();
         Self::from_pod_bytes_unchecked(buf, w, h, spec)
     }
@@ -335,7 +342,7 @@ impl PixelBuf {
     #[allow(clippy::result_large_err)]
     pub fn into_imgvec_zero_copy<P: PixelType>(self) -> Result<imgref::ImgVec<P>, Self> {
         let bpp = core::mem::size_of::<P>();
-        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout != P::LAYOUT {
+        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout() != P::LAYOUT {
             return Err(self);
         }
         let w = self.width() as usize;
@@ -349,7 +356,7 @@ impl PixelBuf {
     /// Move into an [`imgref::ImgVec<P>`], zero-copy when allocation alignment & capacity match.
     pub fn into_imgvec<P: PixelType>(self) -> Result<imgref::ImgVec<P>, At<BufferError>> {
         let bpp = core::mem::size_of::<P>();
-        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout != P::LAYOUT {
+        if bpp == 0 || bpp != P::LAYOUT.bytes_per_pixel() || self.format().layout() != P::LAYOUT {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         let w = self.width() as usize;
@@ -662,10 +669,10 @@ impl PixelBuf {
         if !self.format().supports_interop(InteropTarget::ImageBuffer) {
             return Err(err_at(BufferError::InteropUnsupported));
         }
-        let img_cicp = color_space_to_image_cicp(&self.format().color)
+        let img_cicp = color_space_to_image_cicp(self.format().color())
             .ok_or_else(|| err_at(BufferError::InteropUnsupported))?;
         let order_matches = matches!(
-            (self.format().layout.order, P::COLOR_TYPE),
+            (self.format().layout().order(), P::COLOR_TYPE),
             (
                 ChannelOrder::Gray,
                 image::ExtendedColorType::L8 | image::ExtendedColorType::L16
@@ -684,14 +691,14 @@ impl PixelBuf {
                     | image::ExtendedColorType::Rgba32F
             )
         );
-        if !order_matches || self.format().layout.sample != P::Subpixel::SAMPLE_TYPE {
+        if !order_matches || self.format().layout().sample() != P::Subpixel::SAMPLE_TYPE {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         let w = self.width();
         let h = self.height();
         let needs_opaque_fix =
-            self.format().color.alpha() == AlphaMode::Opaque && !self.facts().all_opaque;
-        let channels = self.format().layout.order.channels();
+            self.format().color().alpha() == AlphaMode::Opaque && !self.facts().all_opaque;
+        let channels = self.format().layout().order().channels();
         let mut samples = self.into_vec::<P::Subpixel>()?;
         if needs_opaque_fix {
             canonicalize_opaque_alpha_samples(&mut samples, channels);
@@ -780,7 +787,10 @@ impl<'a> PixelView<'a> {
             w,
             h,
             stride,
-            FormatCow::from_owned(PixelFormat::new(layout, color)),
+            FormatCow::from_owned(
+                PixelFormat::new(layout, color)
+                    .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
+            ),
         )
     }
 
@@ -831,7 +841,10 @@ impl<'a> PixelViewMut<'a> {
             w,
             h,
             stride,
-            FormatCow::from_owned(PixelFormat::new(layout, color)),
+            FormatCow::from_owned(
+                PixelFormat::new(layout, color)
+                    .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
+            ),
         )
     }
 
@@ -873,7 +886,13 @@ impl PixelBuf {
             .ok_or_else(|| err_at(BufferError::InteropUnsupported))?;
         let (w, h) = img.dimensions();
         let layout = SampleLayout::new(P::Subpixel::SAMPLE_TYPE, order);
-        Self::from_samples(img.into_raw(), w, h, PixelFormat::new(layout, color))
+        Self::from_samples(
+            img.into_raw(),
+            w,
+            h,
+            PixelFormat::new(layout, color)
+                .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
+        )
     }
 
     /// Adopt any `image::ImageBuffer<P, Vec<P::Subpixel>>` **zero-copy** with an explicit
@@ -896,7 +915,13 @@ impl PixelBuf {
         }
         let (w, h) = img.dimensions();
         let layout = SampleLayout::new(P::Subpixel::SAMPLE_TYPE, order);
-        Self::from_samples(img.into_raw(), w, h, PixelFormat::new(layout, color))
+        Self::from_samples(
+            img.into_raw(),
+            w,
+            h,
+            PixelFormat::new(layout, color)
+                .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
+        )
     }
 
     /// Adopt an `image::DynamicImage` **zero-copy** across all 10 standard variants, reading
@@ -982,7 +1007,10 @@ impl PixelBuf {
         if !self.format().supports_interop(InteropTarget::DynamicImage) {
             return Err(err_at(BufferError::InteropUnsupported));
         }
-        match (self.format().layout.sample, self.format().layout.order) {
+        match (
+            self.format().layout().sample(),
+            self.format().layout().order(),
+        ) {
             (SampleType::U8, ChannelOrder::Gray) => {
                 Ok(image::DynamicImage::ImageLuma8(self.into_image_buffer()?))
             }

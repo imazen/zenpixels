@@ -177,6 +177,7 @@ fn icc_spec(
             intent: RenderingIntent::RelativeColorimetric,
         },
     )
+    .unwrap()
 }
 
 #[test]
@@ -237,7 +238,8 @@ fn lcms_p3_icc_to_srgb_rgb8_rgb16_rgbf32_zero_alloc() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let plan_f32 = RowPlan::build(
         icc_spec(SampleLayout::RGBF32, p3_icc, 3, AlphaMode::None),
         srgb_f32,
@@ -321,7 +323,8 @@ fn lcms_preserves_alpha_exact_on_matrix_and_clut_profiles_including_f32() {
                 alpha: AlphaMode::Straight,
                 white: None,
             },
-        );
+        )
+        .unwrap();
         let tf = Lcms
             .build_transform(
                 &icc_spec(SampleLayout::RGBAF32, icc, 3, AlphaMode::Straight),
@@ -354,7 +357,8 @@ fn lcms_cmyk_u8_u16_f32_standard_and_inverted_zero_alloc() {
             inverted: false,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let plan8 = RowPlan::build(cmyk8, PixelFormat::RGBA8_SRGB, &policy, None).unwrap();
     // 0% ink = paper white; 100% K = black.
     let src8 = [0u8, 0, 0, 0, 0, 0, 0, 255];
@@ -382,7 +386,8 @@ fn lcms_cmyk_u8_u16_f32_standard_and_inverted_zero_alloc() {
             inverted: true,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let plan8_inv = RowPlan::build(cmyk8_inv, PixelFormat::RGB8_SRGB, &policy, None).unwrap();
     let src8_inv = [255u8, 255, 255, 255, 255, 255, 255, 0];
     let mut dst8_inv = [0u8; 6];
@@ -404,7 +409,8 @@ fn lcms_cmyk_u8_u16_f32_standard_and_inverted_zero_alloc() {
             inverted: true,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let dst_rgbf = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::Rgb {
@@ -414,7 +420,8 @@ fn lcms_cmyk_u8_u16_f32_standard_and_inverted_zero_alloc() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let plan_f = RowPlan::build(cmyk_f32_inv, dst_rgbf, &policy, None).unwrap();
     let src_f = [1.0f32, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0];
     let mut dst_f = [0.0f32; 6];
@@ -524,7 +531,8 @@ fn lcms_and_moxcms_agree_on_p3_and_cmyk() {
             inverted: false,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let cl = Lcms.build_transform(&cmyk_src, &dst8).unwrap();
     let cm = zenpixels_convert::MoxCms
         .build_transform(&cmyk_src, &dst8)

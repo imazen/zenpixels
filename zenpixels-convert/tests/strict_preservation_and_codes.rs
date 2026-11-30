@@ -33,8 +33,12 @@ use zenpixels_convert::{
 fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassociation() {
     // B01: sRGB8 [1,2,3] -> Linear8 [0,0,0] and Adobe-gamma -> sRGB8 MUST be refused under lossless()!
     let srgb8 = PixelFormat::RGB8_SRGB;
-    let lin8 = PixelFormat::RGB8_SRGB.with_transfer(Transfer::Linear);
-    let adobe_bt709 = PixelFormat::RGB8_SRGB.with_transfer(Transfer::AdobeRgb);
+    let lin8 = PixelFormat::RGB8_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let adobe_bt709 = PixelFormat::RGB8_SRGB
+        .with_transfer(Transfer::AdobeRgb)
+        .unwrap();
     let err_lin = RowPlan::build(
         srgb8.clone(),
         lin8.clone(),
@@ -68,7 +72,7 @@ fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassoc
         &ConvertPolicy::permissive(),
     )
     .unwrap();
-    assert_ne!(perm_neg.cost.loss_rank, 0);
+    assert_ne!(perm_neg.cost().loss_rank, 0);
     let _ = LossKind::None;
 
     // Permissive witness actually transforms sRGB8 [1,2,3] -> Linear8 [0,0,0] (proving collision!).
@@ -79,7 +83,7 @@ fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassoc
     assert_eq!(out, [0, 0, 0]);
 
     // Same-transfer swizzle RGB8 -> BGR8 IS lossless!
-    let bgr8 = PixelFormat::new(SampleLayout::BGR8, ColorSpace::SRGB);
+    let bgr8 = PixelFormat::new(SampleLayout::BGR8, ColorSpace::SRGB).unwrap();
     let swiz = RowPlan::build(srgb8.clone(), bgr8, &ConvertPolicy::lossless(), None).unwrap();
     let mut swiz_out = [0u8; 3];
     swiz.convert_row(&[1, 2, 3], &mut swiz_out, 1).unwrap();
@@ -89,14 +93,18 @@ fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassoc
     // while LSB4 -> U8 (255 % 15 == 0) succeeds exact!
     let lsb3 = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::Rgb)
-            .with_packing(BitPacking::lsb(3).unwrap()),
+            .try_with_packing(BitPacking::lsb(3).unwrap())
+            .unwrap(),
         ColorSpace::SRGB,
-    );
+    )
+    .unwrap();
     let lsb4 = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::Rgb)
-            .with_packing(BitPacking::lsb(4).unwrap()),
+            .try_with_packing(BitPacking::lsb(4).unwrap())
+            .unwrap(),
         ColorSpace::SRGB,
-    );
+    )
+    .unwrap();
     assert_eq!(
         *RowPlan::build(lsb3, srgb8.clone(), &ConvertPolicy::lossless(), None)
             .unwrap_err()
@@ -110,23 +118,25 @@ fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassoc
 
     // B02: Gray U32 25-bit field shift 0 -> shift 1 preserves code 16_777_217 bit-exact!
     let g25_s0 = PixelFormat::new(
-        SampleLayout::new(SampleType::U32, ChannelOrder::Gray).with_packing(
-            BitPacking::Bitfields {
+        SampleLayout::new(SampleType::U32, ChannelOrder::Gray)
+            .try_with_packing(BitPacking::Bitfields {
                 bits: [25, 0, 0, 0],
                 shifts: [0, 0, 0, 0],
-            },
-        ),
+            })
+            .unwrap(),
         ColorSpace::GRAY_SRGB,
-    );
+    )
+    .unwrap();
     let g25_s1 = PixelFormat::new(
-        SampleLayout::new(SampleType::U32, ChannelOrder::Gray).with_packing(
-            BitPacking::Bitfields {
+        SampleLayout::new(SampleType::U32, ChannelOrder::Gray)
+            .try_with_packing(BitPacking::Bitfields {
                 bits: [25, 0, 0, 0],
                 shifts: [1, 0, 0, 0],
-            },
-        ),
+            })
+            .unwrap(),
         ColorSpace::GRAY_SRGB,
-    );
+    )
+    .unwrap();
     let p25 = RowPlan::build(g25_s0, g25_s1, &ConvertPolicy::lossless(), None).unwrap();
     let src_word: u32 = 16_777_217; // > 2^24 (would lose LSB if rounded through f32!)
     let mut dst_word: u32 = 0;
@@ -141,7 +151,9 @@ fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassoc
     // B03: Straight <-> Premultiplied on non-opaque RGBA8 MUST be refused under lossless(),
     // while proven-opaque RGBA8 Straight -> Premul succeeds losslessly!
     let straight = PixelFormat::RGBA8_SRGB;
-    let premul = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Premultiplied);
+    let premul = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Premultiplied)
+        .unwrap();
     assert_eq!(
         *RowPlan::build(
             straight.clone(),
@@ -202,7 +214,8 @@ fn b04_d01_opaque_same_profile_icc_without_cms_and_cross_profile_lossless_refusa
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     let dst_rgba8 = PixelFormat::new(
         SampleLayout::RGBA8,
         ColorSpace::Icc {
@@ -211,7 +224,8 @@ fn b04_d01_opaque_same_profile_icc_without_cms_and_cross_profile_lossless_refusa
             alpha: AlphaMode::Opaque,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     let dst_rgb16 = PixelFormat::new(
         SampleLayout::RGB16,
         ColorSpace::Icc {
@@ -220,7 +234,8 @@ fn b04_d01_opaque_same_profile_icc_without_cms_and_cross_profile_lossless_refusa
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     let p_add_a = RowPlan::build(
         src_rgb8.clone(),
         dst_rgba8,
@@ -250,7 +265,8 @@ fn b04_d01_opaque_same_profile_icc_without_cms_and_cross_profile_lossless_refusa
                 alpha: AlphaMode::None,
                 intent: RenderingIntent::RelativeColorimetric,
             },
-        );
+        )
+        .unwrap();
         let pol = ConvertPolicy::lossless()
             .with_icc_substitution(false)
             .with_cms(Arc::new(zenpixels_convert::MoxCms));
@@ -312,7 +328,9 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
         vec![10u8, 20, 30, 0],
         1,
         1,
-        PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque),
+        PixelFormat::RGBA8_SRGB
+            .with_alpha(AlphaMode::Opaque)
+            .unwrap(),
     )
     .unwrap();
     let pf = scan_facts(&poisoned.as_view());
@@ -333,9 +351,9 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
     )
     .unwrap();
     let report: CompactionReport = analyze_compaction(&buf16.as_view());
-    assert_eq!(report.requires_alpha, Some(false));
-    assert_eq!(report.requires_chroma, Some(false));
-    assert_eq!(report.requires_u16_precision, Some(false));
+    assert_eq!(report.requires_alpha(), Some(false));
+    assert_eq!(report.requires_chroma(), Some(false));
+    assert_eq!(report.requires_u16_precision(), Some(false));
     assert_eq!(
         report.candidate_format(buf16.format()),
         PixelFormat::GRAY8_SRGB
@@ -359,11 +377,13 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
         vec![0x1010u16, 0x8080, 0xEBEB],
         1,
         1,
-        PixelFormat::RGB16_SRGB.with_range(SignalRange::Narrow),
+        PixelFormat::RGB16_SRGB
+            .with_range(SignalRange::Narrow)
+            .unwrap(),
     )
     .unwrap();
     let nr = analyze_compaction(&narrow16.as_view());
-    assert_eq!(nr.requires_u16_precision, None);
+    assert_eq!(nr.requires_u16_precision(), None);
     assert_eq!(nr.candidate_format(narrow16.format()), *narrow16.format());
 }
 
@@ -379,7 +399,8 @@ fn b09_unknown_primaries_luma_refusal_and_explicit_primaries() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let gray_lin = PixelFormat::GRAYF32_LINEAR;
     assert_eq!(
         *RowPlan::build(
@@ -410,7 +431,9 @@ fn b09_unknown_primaries_luma_refusal_and_explicit_primaries() {
     )
     .unwrap();
     let p_p3 = RowPlan::build(
-        PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::DisplayP3),
+        PixelFormat::RGBF32_LINEAR
+            .with_primaries(Primaries::DisplayP3)
+            .unwrap(),
         gray_lin,
         &ConvertPolicy::permissive(),
         None,
@@ -442,7 +465,7 @@ fn b09_unknown_primaries_luma_refusal_and_explicit_primaries() {
 
 #[test]
 fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels() {
-    // B10: Empty, truncated, bad-size, DeviceLink, and wrong-data-space ICC MUST fail OutputPlan!
+    // B10: Reject empty, truncated, and DeviceLink ICC before output planning.
     let mut devicelink = vec![0u8; 132];
     devicelink[0..4].copy_from_slice(&132u32.to_be_bytes());
     devicelink[12..16].copy_from_slice(b"link");
@@ -458,16 +481,9 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
                 intent: RenderingIntent::Perceptual,
             },
         );
-        let plan = OutputPlan::build(
-            spec.clone(),
-            spec,
-            &ConvertPolicy::permissive(),
-            PeakSource::Measured,
-            OutputSignaling::Auto,
-        );
         assert!(
-            plan.is_err(),
-            "OutputPlan::Auto must reject structurally invalid/DeviceLink ICC"
+            spec.is_err(),
+            "PixelFormat must reject structurally invalid and DeviceLink profiles"
         );
     }
 
@@ -478,7 +494,7 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
         Transfer::Gamma22,
         Transfer::Gamma(Gamma::new(2.4).unwrap()),
     ] {
-        let gray_spec = PixelFormat::GRAY8_SRGB.with_transfer(tf);
+        let gray_spec = PixelFormat::GRAY8_SRGB.with_transfer(tf).unwrap();
         let res = OutputPlan::build(
             gray_spec.clone(),
             gray_spec,
@@ -527,7 +543,8 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let p3_same = OutputPlan::build(
         p3_icc_spec.clone(),
         p3_icc_spec,
@@ -539,7 +556,7 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
     let dual_origin = ColorOrigin::from_icc_and_cicp(p3_icc.clone(), Cicp::DISPLAY_P3);
     let dual_sig = p3_same.resolve_signaling(&dual_origin).unwrap();
     assert_eq!(dual_sig.cicp(), Some(Cicp::DISPLAY_P3));
-    assert_eq!(dual_sig.icc().as_deref(), Some(p3_icc.as_ref()));
+    assert_eq!(dual_sig.icc(), Some(p3_icc.as_ref()));
     let conflict_origin = ColorOrigin::from_icc_and_cicp(p3_icc, Cicp::BT2100_PQ_YCBCR_FULL);
     assert!(p3_same.resolve_signaling(&conflict_origin).is_err());
 
@@ -555,7 +572,7 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
 
     // B42: Borrowed vs owned OutputPlan checks ACTUAL transformed P3 -> sRGB pixels (not just tag!),
     // and execute_view rejects mismatched spec!
-    let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3);
+    let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap();
     let out_plan = OutputPlan::build(
         p3_spec.clone(),
         PixelFormat::RGB8_SRGB,
@@ -592,9 +609,15 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
 #[test]
 fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
     // A02: Gamma22 (2.2) vs AdobeRgb (563/256) at 0.5 produce distinct binary64 reference values!
-    let g22 = PixelFormat::RGBF32_LINEAR.with_transfer(Transfer::Gamma22);
-    let adobe = PixelFormat::RGBF32_LINEAR.with_transfer(Transfer::AdobeRgb);
-    let dci = PixelFormat::RGBF32_LINEAR.with_transfer(Transfer::DciCinema);
+    let g22 = PixelFormat::RGBF32_LINEAR
+        .with_transfer(Transfer::Gamma22)
+        .unwrap();
+    let adobe = PixelFormat::RGBF32_LINEAR
+        .with_transfer(Transfer::AdobeRgb)
+        .unwrap();
+    let dci = PixelFormat::RGBF32_LINEAR
+        .with_transfer(Transfer::DciCinema)
+        .unwrap();
     let lin = PixelFormat::RGBF32_LINEAR;
     let half = [0.5f32, 0.5, 0.5];
     let one = [1.0f32, 1.0, 1.0];
@@ -660,13 +683,19 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
 
     // B33: Narrow-range BT.2100-3 Table 9 bit-shift preserves footroom & headroom!
     let n12 = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::U12_LSB),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
+            .try_with_packing(BitPacking::U12_LSB)
+            .unwrap(),
         ColorSpace::SRGB.with_range(SignalRange::Narrow),
-    );
+    )
+    .unwrap();
     let n10 = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::U10_LSB),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
+            .try_with_packing(BitPacking::U10_LSB)
+            .unwrap(),
         ColorSpace::SRGB.with_range(SignalRange::Narrow),
-    );
+    )
+    .unwrap();
     let p_12_10 = RowPlan::build(n12, n10, &ConvertPolicy::permissive(), None).unwrap();
     let mut o10 = [0u16; 3];
     p_12_10
@@ -679,8 +708,12 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
     assert_eq!(o10, [4, 69, 1000]);
 
     // U8 narrow -> U16 narrow lossless widening: [15, 235, 236] -> [3840, 60160, 60416] (<< 8 exact!).
-    let n8 = PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow);
-    let n16 = PixelFormat::RGB16_SRGB.with_range(SignalRange::Narrow);
+    let n8 = PixelFormat::RGB8_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
+    let n16 = PixelFormat::RGB16_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
     let p_8_16 = RowPlan::build(n8, n16, &ConvertPolicy::lossless(), None).unwrap();
     let mut o16 = [0u16; 3];
     p_8_16
@@ -693,14 +726,16 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
     #[cfg(feature = "hdr-transfers")]
     {
         use zenpixels_convert::GamutPolicy;
-        let pq_f32 = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_PQ);
+        let pq_f32 = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_PQ).unwrap();
         let lin_rgb = PixelFormat::RGBF32_LINEAR
             .with_primaries(Primaries::Bt2020)
+            .unwrap()
             .with_white(DiffuseWhite::new(100.0).unwrap());
         let lin_bgr = PixelFormat::new(
             SampleLayout::new(SampleType::F32, ChannelOrder::Bgr),
-            lin_rgb.color.clone(),
-        );
+            lin_rgb.color().clone(),
+        )
+        .unwrap();
         let pol_clip = ConvertPolicy::permissive().with_gamut(GamutPolicy::Clip);
         let p_rgb = RowPlan::build(pq_f32.clone(), lin_rgb.clone(), &pol_clip, None).unwrap();
         let p_bgr = RowPlan::build(pq_f32.clone(), lin_bgr, &pol_clip, None).unwrap();
@@ -744,6 +779,7 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
     // B34: Tiny white ratio producing subnormal output MUST NOT claim `FloatFacts::NO_SUBNORMALS`!
     let src_tiny = PixelFormat::RGB8_SRGB
         .with_transfer(Transfer::Linear)
+        .unwrap()
         .with_white(DiffuseWhite::new(1e-35).unwrap());
     let dst_huge = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::new(10_000.0).unwrap());
     let p_sub = RowPlan::build(src_tiny, dst_huge, &ConvertPolicy::permissive(), None).unwrap();
@@ -813,7 +849,8 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     let hdr = HdrMetadata::new(
         Some(ContentLightLevel::new(1000, 400)),
         Some(MasteringDisplay::new(
@@ -853,7 +890,9 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
 
     // Load-bearing RGB -> Gray collapse MUST preserve original source `ColorOrigin` provenance
     // and refuse collapsing non-D65 primaries (`DciP3`) to D65 Gray!
-    let p3_rgb_spec = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+    let p3_rgb_spec = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
     let mut neutral_p3 = PixelBuf::from_typed(vec![128u8, 128, 128, 64, 64, 64], 2, 1, p3_rgb_spec)
         .unwrap()
         .with_origin(orig.clone())
@@ -876,7 +915,9 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
     assert_eq!(neutral_p3.origin(), &orig);
 
     // Non-D65 DCI-P3 RGB MUST NOT collapse to D65 Gray!
-    let dci_spec = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DciP3);
+    let dci_spec = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DciP3)
+        .unwrap();
     let neutral_dci = PixelBuf::from_typed(vec![128u8, 128, 128], 1, 1, dci_spec.clone()).unwrap();
     let dci_rep = analyze_compaction(&neutral_dci.as_view());
     assert_eq!(dci_rep.candidate_format(&dci_spec), dci_spec);
@@ -889,7 +930,9 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
     // (`[9, 14, 0, 1]` BT.2020 10-bit transfer alias == `Transfer::Bt709` canonical `[9, 1, 0, 1]`)!
     let bt2020_709 = PixelFormat::RGB16_SRGB
         .with_primaries(Primaries::Bt2020)
-        .with_transfer(Transfer::Bt709);
+        .unwrap()
+        .with_transfer(Transfer::Bt709)
+        .unwrap();
     let alias_cicp = Cicp::new(9, 14, 0, true);
     let alias_origin = ColorOrigin::from_cicp(alias_cicp);
     let plan = OutputPlan::build(
@@ -910,7 +953,9 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
 fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     // P0-1: Discarding premultiplied alpha under permissive() MUST unpremultiply consistently
     // across BOTH U8 -> RGB8 and U8 -> RGB16 (and -> RGBA8 Opaque)!
-    let premul_spec = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Premultiplied);
+    let premul_spec = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Premultiplied)
+        .unwrap();
     let premul_buf =
         PixelBuf::from_typed(vec![64u8, 0, 0, 128], 1, 1, premul_spec.clone()).unwrap();
     let out_rgb8 = convert_to_buf_with_peak(
@@ -939,7 +984,9 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     );
     let out_opaque = convert_to_buf_with_peak(
         &premul_buf.as_view(),
-        PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque),
+        PixelFormat::RGBA8_SRGB
+            .with_alpha(AlphaMode::Opaque)
+            .unwrap(),
         &ConvertPolicy::permissive(),
         PeakSource::Declared,
     )
@@ -960,7 +1007,9 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     logo.assume_facts(measured);
     let premul_out = convert_to_buf_with_peak(
         &logo.as_view(),
-        PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Premultiplied),
+        PixelFormat::RGBA8_SRGB
+            .with_alpha(AlphaMode::Premultiplied)
+            .unwrap(),
         &ConvertPolicy::permissive(),
         PeakSource::Declared,
     )
@@ -978,7 +1027,9 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
 
     // P1-1: Unverified `Opaque -> Opaque` canonicalizes poisoned alpha=0 to 255 (both RGBA8 and GrayAlpha8),
     // while fresh `PixelBuf::new(..., Opaque)` keeps `all_opaque = true` and uses zero-copy `Memcpy`!
-    let op_rgba_spec = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque);
+    let op_rgba_spec = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Opaque)
+        .unwrap();
     let poisoned = PixelBuf::from_typed(vec![10u8, 20, 30, 0], 1, 1, op_rgba_spec.clone()).unwrap();
     let canon = convert_to_buf_with_peak(
         &poisoned.as_view(),
@@ -993,7 +1044,8 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     let op_ga_spec = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::GrayAlpha),
         ColorSpace::GRAY_SRGB.with_alpha(AlphaMode::Opaque),
-    );
+    )
+    .unwrap();
     let poisoned_ga = PixelBuf::from_typed(vec![77u8, 0], 1, 1, op_ga_spec.clone()).unwrap();
     let canon_ga = convert_to_buf_with_peak(
         &poisoned_ga.as_view(),
@@ -1070,7 +1122,9 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         vec![200u8, 50, 50],
         1,
         1,
-        PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3),
+        PixelFormat::RGB8_SRGB
+            .with_primaries(Primaries::DisplayP3)
+            .unwrap(),
     )
     .unwrap()
     .with_origin(p3_origin);

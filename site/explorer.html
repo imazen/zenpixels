@@ -1083,7 +1083,7 @@ function rustCode(R, st) {
       if (cfg.transfer === "Hlg") uses.add("HlgMode");
       colorExpr = `ColorSpace::Rgb { primaries: Primaries::${cfg.primaries}, transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, white: None }`;
     }
-    lines.push(`let format = PixelFormat::new(layout, ${colorExpr});`);
+    lines.push(`let format = PixelFormat::new(layout, ${colorExpr})?;`);
   }
   lines.push(`format.validate()?;`);
   lines.push(`assert_eq!(format.layout.bytes_per_pixel(), ${CT[f.ct].bytes * f.chans.length});`, "");

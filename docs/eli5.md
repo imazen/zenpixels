@@ -130,7 +130,7 @@ assert_eq!(buf.facts(), SampleFacts::NONE);
       ConvertPolicy, DepthPolicy, PixelBuf, PixelFormat, Primaries, PixelConvertExt, formats,
   };
 
-  let p3_srgb = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+  let p3_srgb = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3)?;
   let src = PixelBuf::from_typed(vec![0u8, 255, 128], 1, 1, p3_srgb.clone())?;
   let policy = ConvertPolicy::lossless().with_depth(DepthPolicy::Round);
 

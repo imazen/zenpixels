@@ -687,10 +687,10 @@ fn fused_u16_impl(
 /// - Uses SIMD-accelerated predicates across contiguous or strided rows.
 #[must_use]
 pub fn scan_facts(view: &PixelView<'_>) -> SampleFacts {
-    let layout = view.format().layout;
-    let float = if layout.sample == SampleType::F32 && layout.packing.is_full() {
+    let layout = view.format().layout();
+    let float = if layout.sample() == SampleType::F32 && layout.packing().is_full() {
         view.measure_float_facts()
-    } else if layout.sample == SampleType::F16 && layout.packing.is_full() {
+    } else if layout.sample() == SampleType::F16 && layout.packing().is_full() {
         measure_f16_float_facts(view)
     } else {
         FloatFacts::NONE
@@ -698,9 +698,9 @@ pub fn scan_facts(view: &PixelView<'_>) -> SampleFacts {
 
     let depth = ExactDepth::measure(view).ok();
 
-    if !layout.packing.is_full() {
-        let all_opaque = !layout.order.has_alpha_slot();
-        let all_grayscale = matches!(layout.order, ChannelOrder::Gray | ChannelOrder::GrayAlpha);
+    if !layout.packing().is_full() {
+        let all_opaque = !layout.order().has_alpha_slot();
+        let all_grayscale = matches!(layout.order(), ChannelOrder::Gray | ChannelOrder::GrayAlpha);
         return SampleFacts::NONE
             .with_float(float)
             .with_depth(depth)
@@ -709,11 +709,11 @@ pub fn scan_facts(view: &PixelView<'_>) -> SampleFacts {
             .with_binary_alpha(all_opaque);
     }
 
-    let has_alpha = layout.order.has_alpha_slot();
-    let is_gray_layout = matches!(layout.order, ChannelOrder::Gray | ChannelOrder::GrayAlpha);
-    let is_rgb_family = layout.order.is_rgb_family();
+    let has_alpha = layout.order().has_alpha_slot();
+    let is_gray_layout = matches!(layout.order(), ChannelOrder::Gray | ChannelOrder::GrayAlpha);
+    let is_rgb_family = layout.order().is_rgb_family();
 
-    let (all_opaque, all_grayscale) = match (layout.sample, layout.order) {
+    let (all_opaque, all_grayscale) = match (layout.sample(), layout.order()) {
         (SampleType::U8, ChannelOrder::Rgba | ChannelOrder::Bgra) => {
             let mut req = FusedRequest {
                 check_opaque: true,
@@ -786,7 +786,7 @@ pub fn scan_facts(view: &PixelView<'_>) -> SampleFacts {
             let ch = layout.channels();
             let scan_alpha = has_alpha;
             let scan_chroma = is_rgb_family;
-            let padding = layout.order.has_padding_slot();
+            let padding = layout.order().has_padding_slot();
             let mut flags = [false, false, true]; // skip low_bits (ExactDepth measured it)
             for y in 0..view.height() {
                 let row = view.row(y);
@@ -942,9 +942,9 @@ fn scan_rows_f32(
 }
 
 fn scan_binary_alpha_float(view: &PixelView<'_>) -> bool {
-    let layout = view.format().layout;
+    let layout = view.format().layout();
     let ch = layout.channels();
-    match layout.sample {
+    match layout.sample() {
         SampleType::F32 => {
             for y in 0..view.height() {
                 for px in view.row(y).chunks_exact(ch * 4) {

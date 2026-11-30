@@ -186,10 +186,10 @@ impl RowPlan {
         }
 
         // 4. Resolve photometry, transfers, HDR white anchors, and HLG BEFORE FastRow or Strip!
-        let src_tf = color_transfer(&src.color);
-        let dst_tf = color_transfer(&dst.color);
-        let src_range = color_range(&src.color);
-        let dst_range = color_range(&dst.color);
+        let src_tf = color_transfer(src.color());
+        let dst_tf = color_transfer(dst.color());
+        let src_range = color_range(src.color());
+        let dst_range = color_range(dst.color());
         let src_bits = effective_color_bits(src);
         let dst_bits = effective_color_bits(dst);
 
@@ -197,7 +197,7 @@ impl RowPlan {
         let dst_is_pq = matches!(dst_tf, Transfer::Pq);
 
         let relative_white_scale = if !src_is_pq && !dst_is_pq {
-            match (src.color.white(), dst.color.white()) {
+            match (src.color().white(), dst.color().white()) {
                 (Some(sw), Some(dw)) if ((sw.nits() / dw.nits()) - 1.0).abs() > 1e-6 => {
                     sw.nits() / dw.nits()
                 }
@@ -209,8 +209,8 @@ impl RowPlan {
         let has_relative_white_rescale = (relative_white_scale - 1.0).abs() > 1e-6;
 
         let need_linear_space = needs_linear_domain(
-            &src.color,
-            &dst.color,
+            src.color(),
+            dst.color(),
             matte_color.is_some(),
             has_relative_white_rescale,
             policy,
@@ -229,19 +229,19 @@ impl RowPlan {
         }
 
         let white = if src_is_pq && !dst_is_pq {
-            dst.color
+            dst.color()
                 .white()
                 .or(policy.sdr_white)
                 .ok_or_else(|| err_at(ConvertError::MissingHdrAnchor))?
         } else if !src_is_pq && dst_is_pq {
-            src.color
+            src.color()
                 .white()
                 .or(policy.sdr_white)
                 .ok_or_else(|| err_at(ConvertError::MissingHdrAnchor))?
         } else {
-            src.color
+            src.color()
                 .white()
-                .or_else(|| dst.color.white())
+                .or_else(|| dst.color().white())
                 .or(policy.sdr_white)
                 .unwrap_or(DiffuseWhite::BT2408)
         };
@@ -252,9 +252,9 @@ impl RowPlan {
         let src_hlg_white_nits = if src_is_pq || dst_is_pq {
             white_nits
         } else {
-            src.color
+            src.color()
                 .white()
-                .or_else(|| dst.color.white())
+                .or_else(|| dst.color().white())
                 .or(policy.sdr_white)
                 .unwrap_or(DiffuseWhite::BT2408)
                 .nits()
@@ -262,22 +262,22 @@ impl RowPlan {
         let dst_hlg_white_nits = if src_is_pq || dst_is_pq {
             white_nits
         } else {
-            dst.color
+            dst.color()
                 .white()
-                .or_else(|| src.color.white())
+                .or_else(|| src.color().white())
                 .or(policy.sdr_white)
                 .unwrap_or(DiffuseWhite::BT2408)
                 .nits()
         };
 
         let preserve_extended =
-            policy.gamut == GamutPolicy::PreserveExtended && dst.layout.sample.is_float();
+            policy.gamut == GamutPolicy::PreserveExtended && dst.layout().sample().is_float();
 
         // Resolve HLG display rendering BEFORE FastRow detection so identical semantics apply
         // regardless of channel order / layout!
         #[allow(unused_variables)]
         let (src_hlg_tf, src_prepared_hlg) = resolve_hlg(
-            &src.color,
+            src.color(),
             src_tf,
             dst_tf,
             policy.hlg_rendering,
@@ -287,7 +287,7 @@ impl RowPlan {
         )?;
         #[allow(unused_variables)]
         let (dst_hlg_tf, dst_prepared_hlg) = resolve_hlg(
-            &dst.color,
+            dst.color(),
             dst_tf,
             src_tf,
             policy.hlg_rendering,
@@ -382,24 +382,24 @@ impl RowPlan {
         }
 
         // 6b. Unpremultiply source if premultiplied (when transfer/gamut/matte/alpha changes).
-        let src_premul = src.color.alpha() == AlphaMode::Premultiplied;
-        let dst_premul = dst.color.alpha() == AlphaMode::Premultiplied;
+        let src_premul = src.color().alpha() == AlphaMode::Premultiplied;
+        let dst_premul = dst.color().alpha() == AlphaMode::Premultiplied;
         if src_premul && (need_linear_space || !dst_premul) {
             ops.push(MicroOp::Unpremul);
         }
 
         // 6c. Source EOTF (into linear light) or Oklab/Perceptual/XYZ decode into linear RGB.
-        let mut cur_primaries = color_primaries(&src.color);
-        let dst_primaries = color_primaries(&dst.color);
-        let mut cur_is_gray = matches!(src.color, ColorSpace::Gray { .. });
+        let mut cur_primaries = color_primaries(src.color());
+        let dst_primaries = color_primaries(dst.color());
+        let mut cur_is_gray = matches!(src.color(), ColorSpace::Gray { .. });
         let mut already_in_dst_xyz = false;
 
-        match &src.color {
+        match &src.color() {
             ColorSpace::Xyz { white_point, .. } => {
                 if let ColorSpace::Xyz {
                     white_point: dst_wp,
                     ..
-                } = &dst.color
+                } = &dst.color()
                     && *white_point == *dst_wp
                     && matte_color.is_none()
                     && policy.gamut != GamutPolicy::SoftCompress
@@ -475,7 +475,7 @@ impl RowPlan {
         }
 
         // If source was Gray and destination is RGB/Oklab/Perceptual, broadcast Y -> R,G,B.
-        if cur_is_gray && !matches!(dst.color, ColorSpace::Gray { .. }) {
+        if cur_is_gray && !matches!(dst.color(), ColorSpace::Gray { .. }) {
             ops.push(MicroOp::GrayToRgb);
             cur_is_gray = false;
             cur_primaries = if !dst_primaries.is_unknown() {
@@ -548,7 +548,7 @@ impl RowPlan {
             // Input strip is relative-linear (`1.0 = white_nits`); ToneMapper expects `1.0 = src_peak_nits`.
             // Output of ToneMapper is `1.0 = target_peak_nits`. If destination declares a different
             // SDR diffuse white than `target_peak_nits`, rescale cleanly.
-            let out_scale = match dst.color.white() {
+            let out_scale = match dst.color().white() {
                 Some(dw) if ((target_peak_nits / dw.nits()) - 1.0).abs() > 1e-6 => {
                     target_peak_nits / dw.nits()
                 }
@@ -568,7 +568,7 @@ impl RowPlan {
         }
 
         // 6g. Linear-light 3×3 Gamut Matrix (ALWAYS BEFORE encoding or clamping!).
-        if !cur_is_gray && dst.color.is_rgb() && !cur_primaries.same_chromaticity(dst_primaries) {
+        if !cur_is_gray && dst.color().is_rgb() && !cur_primaries.same_chromaticity(dst_primaries) {
             let m = cur_primaries
                 .gamut_matrix_to(dst_primaries)
                 .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
@@ -578,7 +578,7 @@ impl RowPlan {
 
         // 6h. Gamut mapping (`SoftCompress` or `ClampUnit` in linear light before OETF!).
         let mut clamped_color = false;
-        if !cur_is_gray && dst.color.is_rgb() {
+        if !cur_is_gray && dst.color().is_rgb() {
             match policy.gamut {
                 GamutPolicy::SoftCompress => {
                     #[cfg(not(feature = "oklab"))]
@@ -601,7 +601,7 @@ impl RowPlan {
                 GamutPolicy::Clip => {
                     if !dst_tf.is_hdr()
                         && !matches!(dst_tf, Transfer::DciCinema)
-                        && (pre.gamut_narrows || is_hdr_to_sdr || !dst.layout.sample.is_float())
+                        && (pre.gamut_narrows || is_hdr_to_sdr || !dst.layout().sample().is_float())
                     {
                         ops.push(MicroOp::ClampUnit);
                         clamped_color = true;
@@ -616,25 +616,25 @@ impl RowPlan {
         // defer `RgbToGray` until AFTER step 6j's destination OETF so luma weights evaluate in
         // destination encoded space rather than linear light!
         let defer_encoded_luma = !cur_is_gray
-            && matches!(dst.color, ColorSpace::Gray { .. })
+            && matches!(dst.color(), ColorSpace::Gray { .. })
             && need_linear_space
             && policy.luma_domain == LumaDomain::Encoded;
-        let deferred_luma_weights = if !cur_is_gray && matches!(dst.color, ColorSpace::Gray { .. })
-        {
-            let weights = strip::resolve_luma_weights(policy.luma, cur_primaries)
-                .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-            if defer_encoded_luma {
-                Some(weights)
+        let deferred_luma_weights =
+            if !cur_is_gray && matches!(dst.color(), ColorSpace::Gray { .. }) {
+                let weights = strip::resolve_luma_weights(policy.luma, cur_primaries)
+                    .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+                if defer_encoded_luma {
+                    Some(weights)
+                } else {
+                    ops.push(MicroOp::RgbToGray(weights));
+                    None
+                }
             } else {
-                ops.push(MicroOp::RgbToGray(weights));
                 None
-            }
-        } else {
-            None
-        };
+            };
 
         // 6j. Encode to destination color model (`Xyz`, `Oklab`, `Perceptual`, or `Oetf`).
-        match &dst.color {
+        match &dst.color() {
             ColorSpace::Xyz { white_point, .. } => {
                 if !already_in_dst_xyz {
                     let m = cur_primaries
@@ -695,7 +695,7 @@ impl RowPlan {
                         #[cfg(feature = "hdr-transfers")]
                         hlg: dst_prepared_hlg,
                         preserve_extended,
-                        gray_only: matches!(dst.color, ColorSpace::Gray { .. })
+                        gray_only: matches!(dst.color(), ColorSpace::Gray { .. })
                             && !defer_encoded_luma,
                     });
                     if !preserve_extended && !dst_hlg_tf.is_hdr() {
@@ -712,9 +712,9 @@ impl RowPlan {
 
         // 6k. Destination alpha normalization / premultiplication.
         let mut alpha_filled_opaque = matte_color.is_some()
-            || !src.layout.order.has_alpha_slot()
-            || src.color.alpha() == AlphaMode::Opaque;
-        if matches!(dst.color.alpha(), AlphaMode::Opaque) {
+            || !src.layout().order().has_alpha_slot()
+            || src.color().alpha() == AlphaMode::Opaque;
+        if matches!(dst.color().alpha(), AlphaMode::Opaque) {
             ops.push(MicroOp::FillOpaqueAlpha);
             alpha_filled_opaque = true;
         }
@@ -729,11 +729,11 @@ impl RowPlan {
             ops.push(MicroOp::CompressNarrow { bits: dst_bits });
         }
 
-        let src_opaque_alpha = src.color.alpha() == AlphaMode::Opaque;
+        let src_opaque_alpha = src.color().alpha() == AlphaMode::Opaque;
         let safe_no_subnormals = !has_relative_white_rescale
-            && !src.layout.sample.is_float()
-            && dst.layout.sample == SampleType::F32
-            && matches!(src.layout.sample, SampleType::U8 | SampleType::U16)
+            && !src.layout().sample().is_float()
+            && dst.layout().sample() == SampleType::F32
+            && matches!(src.layout().sample(), SampleType::U8 | SampleType::U16)
             && !pre.gamut_narrows
             && !is_hdr_to_sdr
             && matte_color.is_none()
@@ -778,8 +778,8 @@ impl RowPlan {
         // CMS backends do not composite linear mattes, convert premultiplied alpha,
         // apply Bayer ordered dithering, or run OKLch soft gamut compression.
         if matte_active
-            || src.color.alpha() == AlphaMode::Premultiplied
-            || dst.color.alpha() == AlphaMode::Premultiplied
+            || src.color().alpha() == AlphaMode::Premultiplied
+            || dst.color().alpha() == AlphaMode::Premultiplied
             || policy.depth == DepthPolicy::OrderedDither
             || policy.gamut == GamutPolicy::SoftCompress
         {
@@ -790,23 +790,23 @@ impl RowPlan {
             .as_ref()
             .ok_or_else(|| err_at(ConvertError::CmsRequired))?;
         let transform = cms.build_transform(&src, &dst)?;
-        let depth = if dst.layout.sample == SampleType::U8 && dst.layout.packing.is_full() {
-            ExactDepth::new(SampleType::U8, color_range(&dst.color), 8, 8).ok()
+        let depth = if dst.layout().sample() == SampleType::U8 && dst.layout().packing().is_full() {
+            ExactDepth::new(SampleType::U8, color_range(dst.color()), 8, 8).ok()
         } else {
             None
         };
         let all_opaque = matches!(
-            dst.color.alpha(),
+            dst.color().alpha(),
             AlphaMode::None | AlphaMode::Opaque | AlphaMode::Undefined
         );
         let output_facts = SampleFacts::NONE
             .with_depth(depth)
             .with_all_opaque(all_opaque)
-            .with_all_grayscale(matches!(dst.color, ColorSpace::Gray { .. }))
+            .with_all_grayscale(matches!(dst.color(), ColorSpace::Gray { .. }))
             .with_binary_alpha(all_opaque);
         let clip_f32_color = policy.gamut == GamutPolicy::Clip
-            && dst.layout.sample == SampleType::F32
-            && match &dst.color {
+            && dst.layout().sample() == SampleType::F32
+            && match &dst.color() {
                 ColorSpace::Rgb { transfer, .. }
                 | ColorSpace::RgbCustom { transfer, .. }
                 | ColorSpace::Gray { transfer, .. } => !transfer.is_hdr(),
@@ -889,10 +889,10 @@ impl RowPlan {
     ) -> Result<(), At<ConvertError>> {
         let w = width_pixels as usize;
         let need_src = w
-            .checked_mul(self.src.layout.bytes_per_pixel())
+            .checked_mul(self.src.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
         let need_dst = w
-            .checked_mul(self.dst.layout.bytes_per_pixel())
+            .checked_mul(self.dst.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
         if src_row.len() < need_src || dst_row.len() < need_dst {
             return Err(err_at(ConvertError::DimensionMismatch));
@@ -925,8 +925,8 @@ impl RowPlan {
                 src_opaque_alpha,
             } => {
                 strip::exec_strip_row(
-                    self.src.layout,
-                    self.dst.layout,
+                    self.src.layout(),
+                    self.dst.layout(),
                     ops,
                     self.depth_policy,
                     *src_opaque_alpha,
@@ -945,8 +945,8 @@ impl RowPlan {
                 let dst_active = &mut dst_row[..need_dst];
                 transform.transform_row(&src_row[..need_src], dst_active, width_pixels)?;
                 if *clip_f32_color {
-                    let ch = self.dst.layout.channels();
-                    let color_ch = if self.dst.layout.order.has_alpha_slot() {
+                    let ch = self.dst.layout().channels();
+                    let color_ch = if self.dst.layout().order().has_alpha_slot() {
                         ch - 1
                     } else {
                         ch
@@ -1095,29 +1095,26 @@ impl ImagePlan {
         policy: &ConvertPolicy,
         peak: PeakSource,
     ) -> Result<Self, At<ConvertError>> {
-        src.validate().map_err(|e| err_at((*e.error()).into()))?;
-        dst.validate().map_err(|e| err_at((*e.error()).into()))?;
-
-        let u16_narrowable = src.layout.sample == SampleType::U16
-            && src.layout.packing.is_full()
-            && !dst.layout.sample.is_float()
-            && color_range(&src.color) == color_range(&dst.color)
-            && same_color_meaning(&src.color, &dst.color)
+        let u16_narrowable = src.layout().sample() == SampleType::U16
+            && src.layout().packing().is_full()
+            && !dst.layout().sample().is_float()
+            && color_range(src.color()) == color_range(dst.color())
+            && same_color_meaning(src.color(), dst.color())
             && is_depth_reducing(src, dst, policy.source_facts);
 
         let reassociates_alpha = matches!(
-            (src.color.alpha(), dst.color.alpha()),
+            (src.color().alpha(), dst.color().alpha()),
             (AlphaMode::Straight, AlphaMode::Premultiplied)
                 | (AlphaMode::Premultiplied, AlphaMode::Straight)
         );
 
         let needs_runtime_facts = (policy.alpha == AlphaPolicy::DiscardIfOpaque
             && matches!(
-                src.color.alpha(),
+                src.color().alpha(),
                 AlphaMode::Straight | AlphaMode::Premultiplied
             )
             && matches!(
-                dst.color.alpha(),
+                dst.color().alpha(),
                 AlphaMode::None | AlphaMode::Undefined | AlphaMode::Opaque
             )
             && !policy.source_facts.all_opaque)
@@ -1126,18 +1123,18 @@ impl ImagePlan {
                 && !policy.source_facts.all_opaque)
             || (policy.depth == DepthPolicy::Forbid && u16_narrowable)
             || ((policy.depth == DepthPolicy::Forbid || policy.gamut == GamutPolicy::Forbid)
-                && !matches!(src.color, ColorSpace::Gray { .. })
-                && matches!(dst.color, ColorSpace::Gray { .. })
+                && !matches!(src.color(), ColorSpace::Gray { .. })
+                && matches!(dst.color(), ColorSpace::Gray { .. })
                 && !policy.source_facts.all_grayscale)
             || (policy.gamut == GamutPolicy::Forbid
-                && src.layout.sample.is_float()
-                && !dst.layout.sample.is_float()
+                && src.layout().sample().is_float()
+                && !dst.layout().sample().is_float()
                 && !policy.source_facts.float.is_unit_interval());
 
-        let is_hdr_tonemap = color_transfer(&src.color).is_hdr()
-            && !color_transfer(&dst.color).is_hdr()
+        let is_hdr_tonemap = color_transfer(src.color()).is_hdr()
+            && !color_transfer(dst.color()).is_hdr()
             && matches!(
-                dst.color,
+                dst.color(),
                 ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
             )
             && policy.tone_map_hdr_to_sdr;
@@ -1184,10 +1181,10 @@ impl ImagePlan {
             probe_policy.source_facts.all_opaque = true;
         }
         if probe_policy.depth == DepthPolicy::Forbid && u16_narrowable {
-            let sr = color_range(&src.color);
+            let sr = color_range(src.color());
             let min_c = min_color_bits(dst).max(if sr == SignalRange::Narrow { 8 } else { 1 });
-            let min_a = if dst.layout.order.has_alpha_slot() {
-                raw_channel_bits(dst, dst.layout.channels() - 1).min(16)
+            let min_a = if dst.layout().order().has_alpha_slot() {
+                raw_channel_bits(dst, dst.layout().channels() - 1).min(16)
             } else {
                 16
             };
@@ -1195,14 +1192,14 @@ impl ImagePlan {
                 ExactDepth::new(SampleType::U16, sr, min_c.min(16), min_a.max(1)).ok();
         }
         if (probe_policy.depth == DepthPolicy::Forbid || probe_policy.gamut == GamutPolicy::Forbid)
-            && !matches!(src.color, ColorSpace::Gray { .. })
-            && matches!(dst.color, ColorSpace::Gray { .. })
+            && !matches!(src.color(), ColorSpace::Gray { .. })
+            && matches!(dst.color(), ColorSpace::Gray { .. })
         {
             probe_policy.source_facts.all_grayscale = true;
         }
         if probe_policy.gamut == GamutPolicy::Forbid
-            && src.layout.sample.is_float()
-            && !dst.layout.sample.is_float()
+            && src.layout().sample().is_float()
+            && !dst.layout().sample().is_float()
         {
             probe_policy.source_facts.float = FloatFacts::UNIT_INTERVAL;
         }
@@ -1265,9 +1262,9 @@ impl ImagePlan {
         for y in 0..h {
             row_plan.convert_row_at(y, src.source_row(y), dst.sink_row_mut(y), w)?;
         }
-        let preserves_icc_hdr = matches!(self.dst.color, ColorSpace::Icc { .. })
-            && !(self.src.layout.sample.is_float() && !self.dst.layout.sample.is_float());
-        let out_hdr = if same_photometry(&self.src.color, &self.dst.color)
+        let preserves_icc_hdr = matches!(self.dst.color(), ColorSpace::Icc { .. })
+            && !(self.src.layout().sample().is_float() && !self.dst.layout().sample().is_float());
+        let out_hdr = if same_photometry(self.src.color(), self.dst.color())
             && (self.dst.can_represent_hdr() || preserves_icc_hdr)
         {
             src.source_hdr()
@@ -1280,7 +1277,7 @@ impl ImagePlan {
             }
             _ => row_plan.output_facts(),
         };
-        if same_color_meaning(&self.src.color, &self.dst.color)
+        if same_color_meaning(self.src.color(), self.dst.color())
             && let Some(orig) = src.source_origin()
         {
             dst.sink_set_origin(orig.clone());
@@ -1492,10 +1489,10 @@ impl ImagePlan {
         src: &dyn PixelSource,
         policy: &ConvertPolicy,
     ) -> Result<Option<Nits>, At<ConvertError>> {
-        let is_transfer_hdr = color_transfer(&self.src.color).is_hdr()
-            && !color_transfer(&self.dst.color).is_hdr()
+        let is_transfer_hdr = color_transfer(self.src.color()).is_hdr()
+            && !color_transfer(self.dst.color()).is_hdr()
             && matches!(
-                self.dst.color,
+                self.dst.color(),
                 ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
             );
         let is_linear_hdr_cand = is_scene_linear_hdr_candidate(&self.src, &self.dst);
@@ -1537,9 +1534,9 @@ impl ImagePlan {
                     }
                     let white = self
                         .src
-                        .color
+                        .color()
                         .white()
-                        .or_else(|| self.dst.color.white())
+                        .or_else(|| self.dst.color().white())
                         .or(policy.sdr_white)
                         .unwrap_or(DiffuseWhite::BT2408);
                     let measured = crate::measure::measure_max_nits_streaming_dyn(
@@ -1582,9 +1579,9 @@ impl ImagePlan {
             PeakSource::Measured => {
                 let white = self
                     .src
-                    .color
+                    .color()
                     .white()
-                    .or_else(|| self.dst.color.white())
+                    .or_else(|| self.dst.color().white())
                     .or(policy.sdr_white)
                     .unwrap_or(DiffuseWhite::BT2408);
                 let measured = crate::measure::measure_max_nits_streaming_dyn(
@@ -1793,12 +1790,9 @@ pub(crate) fn preflight_and_classify(
     dst: &PixelFormat,
     policy: &ConvertPolicy,
 ) -> Result<PreflightOutcome, At<ConvertError>> {
-    src.validate().map_err(|e| err_at((*e.error()).into()))?;
-    dst.validate().map_err(|e| err_at((*e.error()).into()))?;
-
     if src == dst {
-        let needs_opaque_canon = src.color.alpha() == AlphaMode::Opaque
-            && src.layout.order.has_alpha_slot()
+        let needs_opaque_canon = src.color().alpha() == AlphaMode::Opaque
+            && src.layout().order().has_alpha_slot()
             && !policy.source_facts.all_opaque;
         let can_canon_fast = needs_opaque_canon
             && strip::detect_byte_fast_path(
@@ -1813,12 +1807,13 @@ pub(crate) fn preflight_and_classify(
             .is_some();
         let can_canon_strip = needs_opaque_canon
             && !can_canon_fast
-            && (src.layout.sample.is_standard_color() || src.layout.packing.is_packed_word())
+            && (src.layout().sample().is_standard_color()
+                || src.layout().packing().is_packed_word())
             && !matches!(
-                src.color,
+                src.color(),
                 ColorSpace::Icc { .. } | ColorSpace::Cmyk { .. } | ColorSpace::Untagged { .. }
             )
-            && (!color_transfer(&src.color).is_hdr() || cfg!(feature = "hdr-transfers"));
+            && (!color_transfer(src.color()).is_hdr() || cfg!(feature = "hdr-transfers"));
         return Ok(PreflightOutcome {
             matte_color: None,
             range_change: false,
@@ -1835,24 +1830,24 @@ pub(crate) fn preflight_and_classify(
     }
 
     let raw_uses_cms = matches!(
-        (&src.color, &dst.color),
+        (&src.color(), &dst.color()),
         (ColorSpace::Icc { .. } | ColorSpace::Cmyk { .. }, _)
             | (_, ColorSpace::Icc { .. } | ColorSpace::Cmyk { .. })
     );
 
     if matches!(
-        (&src.color, &dst.color),
+        (&src.color(), &dst.color()),
         (ColorSpace::Untagged { .. }, _) | (_, ColorSpace::Untagged { .. })
     ) {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
 
     let src_has_meaningful_alpha = matches!(
-        src.color.alpha(),
+        src.color().alpha(),
         AlphaMode::Straight | AlphaMode::Premultiplied
     );
     let dst_drops_alpha = matches!(
-        dst.color.alpha(),
+        dst.color().alpha(),
         AlphaMode::None | AlphaMode::Undefined | AlphaMode::Opaque
     );
     let drops_alpha = src_has_meaningful_alpha && dst_drops_alpha;
@@ -1890,17 +1885,17 @@ pub(crate) fn preflight_and_classify(
     let uses_cms = raw_uses_cms && !byte_fast_path_available;
 
     if !uses_cms && !byte_fast_path_available {
-        if !src.layout.sample.is_standard_color() && !src.layout.packing.is_packed_word() {
+        if !src.layout().sample().is_standard_color() && !src.layout().packing().is_packed_word() {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        if !dst.layout.sample.is_standard_color() && !dst.layout.packing.is_packed_word() {
+        if !dst.layout().sample().is_standard_color() && !dst.layout().packing().is_packed_word() {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
     }
 
     // Policy checks apply UNIFORMLY to native AND CMS routes!
     let reassociates_alpha = matches!(
-        (src.color.alpha(), dst.color.alpha()),
+        (src.color().alpha(), dst.color().alpha()),
         (AlphaMode::Straight, AlphaMode::Premultiplied)
             | (AlphaMode::Premultiplied, AlphaMode::Straight)
     );
@@ -1908,19 +1903,19 @@ pub(crate) fn preflight_and_classify(
 
     let cross_profile_cms = uses_cms
         && (try_substitute_icc(src, policy).is_none() || try_substitute_icc(dst, policy).is_none())
-        && !same_color_meaning(&src.color, &dst.color);
+        && !same_color_meaning(src.color(), dst.color());
 
     let range_change = check_range_policy(src, dst, policy)?;
 
     let depth_reduces = is_depth_reducing(src, dst, policy.source_facts)
         || lossy_reassociation
-        || (cross_profile_cms && !dst.layout.sample.is_float());
+        || (cross_profile_cms && !dst.layout().sample().is_float());
     if depth_reduces && policy.depth == DepthPolicy::Forbid {
         return Err(err_at(ConvertError::DepthReductionForbidden));
     }
 
-    let drops_chroma = !matches!(src.color, ColorSpace::Gray { .. })
-        && matches!(dst.color, ColorSpace::Gray { .. });
+    let drops_chroma = !matches!(src.color(), ColorSpace::Gray { .. })
+        && matches!(dst.color(), ColorSpace::Gray { .. });
     let chroma_proven_gray = !drops_chroma || policy.source_facts.all_grayscale;
     if drops_chroma
         && !chroma_proven_gray
@@ -1929,24 +1924,24 @@ pub(crate) fn preflight_and_classify(
         return Err(err_at(ConvertError::GamutLossForbidden));
     }
 
-    let src_tf = color_transfer(&src.color);
-    let dst_tf = color_transfer(&dst.color);
+    let src_tf = color_transfer(src.color());
+    let dst_tf = color_transfer(dst.color());
     let is_hdr_to_sdr = src_tf.is_hdr()
         && !dst_tf.is_hdr()
         && matches!(
-            dst.color,
+            dst.color(),
             ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
         );
 
     let gamut_narrows =
-        is_gamut_narrowing(color_primaries(&src.color), color_primaries(&dst.color))
+        is_gamut_narrowing(color_primaries(src.color()), color_primaries(dst.color()))
             || cross_profile_cms;
-    let unproven_float_to_int = src.layout.sample.is_float()
-        && !dst.layout.sample.is_float()
+    let unproven_float_to_int = src.layout().sample().is_float()
+        && !dst.layout().sample().is_float()
         && !policy.source_facts.float.is_unit_interval();
     if policy.gamut == GamutPolicy::Forbid
         && (gamut_narrows
-            || (is_hdr_to_sdr && !dst.layout.sample.is_float())
+            || (is_hdr_to_sdr && !dst.layout().sample().is_float())
             || unproven_float_to_int)
     {
         return Err(err_at(ConvertError::GamutLossForbidden));
@@ -1955,7 +1950,7 @@ pub(crate) fn preflight_and_classify(
     // forbid silent clipping under `lossless()` (`PreserveExtended` + `DepthPolicy::Forbid`).
     if policy.gamut == GamutPolicy::PreserveExtended
         && policy.depth == DepthPolicy::Forbid
-        && !dst.layout.sample.is_float()
+        && !dst.layout().sample().is_float()
         && (gamut_narrows || is_hdr_to_sdr)
     {
         return Err(err_at(ConvertError::GamutLossForbidden));
@@ -1970,8 +1965,8 @@ pub(crate) fn preflight_and_classify(
             return Err(err_at(ConvertError::CmsRequired));
         }
         if matte_color.is_some()
-            || src.color.alpha() == AlphaMode::Premultiplied
-            || dst.color.alpha() == AlphaMode::Premultiplied
+            || src.color().alpha() == AlphaMode::Premultiplied
+            || dst.color().alpha() == AlphaMode::Premultiplied
             || policy.depth == DepthPolicy::OrderedDither
             || policy.gamut == GamutPolicy::SoftCompress
         {
@@ -2139,26 +2134,26 @@ pub(crate) fn same_photometry(a: &ColorSpace, b: &ColorSpace) -> bool {
 
 fn is_src_proven_opaque(src: &PixelFormat, facts: SampleFacts) -> bool {
     matches!(
-        src.color.alpha(),
+        src.color().alpha(),
         AlphaMode::None | AlphaMode::Undefined | AlphaMode::Opaque
-    ) || !src.layout.order.has_alpha_slot()
+    ) || !src.layout().order().has_alpha_slot()
         || facts.all_opaque
 }
 
 pub(crate) fn is_scene_linear_hdr_candidate(src: &PixelFormat, dst: &PixelFormat) -> bool {
-    matches!(color_transfer(&src.color), Transfer::Linear)
-        && src.layout.sample.is_float()
+    matches!(color_transfer(src.color()), Transfer::Linear)
+        && src.layout().sample().is_float()
         && !dst.can_represent_hdr()
         && matches!(
-            dst.color,
+            dst.color(),
             ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
         )
 }
 
 fn linear_sdr_ceiling_nits(src: &PixelFormat, dst: &PixelFormat, policy: &ConvertPolicy) -> f32 {
-    src.color
+    src.color()
         .white()
-        .or_else(|| dst.color.white())
+        .or_else(|| dst.color().white())
         .or(policy.sdr_white)
         .unwrap_or(DiffuseWhite::BT2408)
         .nits()
@@ -2187,7 +2182,7 @@ pub(crate) fn try_substitute_icc(
     if !policy.allow_icc_substitution {
         return None;
     }
-    match &spec.color {
+    match &spec.color() {
         ColorSpace::Cmyk { .. } => None,
         ColorSpace::Icc {
             profile,
@@ -2231,28 +2226,29 @@ pub(crate) fn try_substitute_icc(
             } else {
                 return None;
             };
-            let candidate = PixelFormat::new(spec.layout, color);
-            candidate.validate().ok()?;
-            Some(candidate)
+            PixelFormat::new(spec.layout(), color).ok()
         }
         _ => Some(spec.clone()),
     }
 }
 
 fn effective_color_bits(spec: &PixelFormat) -> u8 {
-    if !spec.layout.packing.is_full() {
-        let mc = spec.layout.packing.max_code(spec.layout.sample, 0);
+    if !spec.layout().packing().is_full() {
+        let mc = spec.layout().packing().max_code(spec.layout().sample(), 0);
         return (32 - mc.leading_zeros()) as u8;
     }
-    spec.layout.sample.bits()
+    spec.layout().sample().bits()
 }
 
 fn raw_channel_bits(spec: &PixelFormat, channel: usize) -> u8 {
-    if !spec.layout.packing.is_full() {
-        let mc = spec.layout.packing.max_code(spec.layout.sample, channel);
+    if !spec.layout().packing().is_full() {
+        let mc = spec
+            .layout()
+            .packing()
+            .max_code(spec.layout().sample(), channel);
         return (32 - mc.leading_zeros()) as u8;
     }
-    match spec.layout.sample {
+    match spec.layout().sample() {
         SampleType::U8 | SampleType::I8 => 8,
         SampleType::U16 | SampleType::I16 => 16,
         SampleType::F16 => 11, // IEEE binary16 significand precision (11 bits)
@@ -2265,9 +2261,9 @@ fn raw_channel_bits(spec: &PixelFormat, channel: usize) -> u8 {
 }
 
 fn min_color_bits(spec: &PixelFormat) -> u8 {
-    let ch = spec.layout.channels();
+    let ch = spec.layout().channels();
     let color_ch = ch.saturating_sub(usize::from(
-        spec.layout.order.has_alpha_slot() || spec.layout.order.has_padding_slot(),
+        spec.layout().order().has_alpha_slot() || spec.layout().order().has_padding_slot(),
     ));
     let mut min_b = u8::MAX;
     for c in 0..color_ch {
@@ -2286,8 +2282,8 @@ fn min_color_bits(spec: &PixelFormat) -> u8 {
 ///   and checks color and alpha grids independently, consulting validated [`ExactDepth`]
 ///   evidence when the nominal grid does not nest (B02).
 fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleFacts) -> bool {
-    let src_is_float = src.layout.sample.is_float();
-    let dst_is_float = dst.layout.sample.is_float();
+    let src_is_float = src.layout().sample().is_float();
+    let dst_is_float = dst.layout().sample().is_float();
 
     // Floating-point -> integer is always precision-reducing (loses extended range & sub-LSB precision).
     if src_is_float && !dst_is_float {
@@ -2299,21 +2295,21 @@ fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleFacts) -
     // B01: Any non-identity color math (transfer, gamut matrix, color model, signal range,
     // or diffuse-white rescale) into an integer destination is non-injective / precision-reducing.
     if !dst_is_float {
-        let src_tf = color_transfer(&src.color);
-        let dst_tf = color_transfer(&dst.color);
+        let src_tf = color_transfer(src.color());
+        let dst_tf = color_transfer(dst.color());
         let transfer_changes = !src_tf.same_curve(dst_tf);
-        let gamut_changes = src.color.is_rgb()
-            && dst.color.is_rgb()
-            && !color_primaries(&src.color).same_chromaticity(color_primaries(&dst.color));
+        let gamut_changes = src.color().is_rgb()
+            && dst.color().is_rgb()
+            && !color_primaries(src.color()).same_chromaticity(color_primaries(dst.color()));
         let model_changes_lossy = (matches!(
-            src.color,
+            src.color(),
             ColorSpace::Xyz { .. } | ColorSpace::Oklab { .. } | ColorSpace::Perceptual { .. }
         ) || matches!(
-            dst.color,
+            dst.color(),
             ColorSpace::Xyz { .. } | ColorSpace::Oklab { .. } | ColorSpace::Perceptual { .. }
-        )) && !same_color_meaning(&src.color, &dst.color);
-        let range_changes = color_range(&src.color) != color_range(&dst.color);
-        let white_changes = match (src.color.white(), dst.color.white()) {
+        )) && !same_color_meaning(src.color(), dst.color());
+        let range_changes = color_range(src.color()) != color_range(dst.color());
+        let white_changes = match (src.color().white(), dst.color().white()) {
             (Some(a), Some(b)) => ((a.nits() / b.nits()) - 1.0).abs() > 1e-6,
             _ => false,
         };
@@ -2327,19 +2323,19 @@ fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleFacts) -
         }
     }
 
-    let src_ch = src.layout.channels();
-    let dst_ch = dst.layout.channels();
-    let src_has_alpha = src.layout.order.has_alpha_slot();
-    let dst_has_alpha = dst.layout.order.has_alpha_slot();
+    let src_ch = src.layout().channels();
+    let dst_ch = dst.layout().channels();
+    let src_has_alpha = src.layout().order().has_alpha_slot();
+    let dst_has_alpha = dst.layout().order().has_alpha_slot();
     let src_color_ch = src_ch.saturating_sub(usize::from(
-        src_has_alpha || src.layout.order.has_padding_slot(),
+        src_has_alpha || src.layout().order().has_padding_slot(),
     ));
     let dst_color_ch = dst_ch.saturating_sub(usize::from(
-        dst_has_alpha || dst.layout.order.has_padding_slot(),
+        dst_has_alpha || dst.layout().order().has_padding_slot(),
     ));
 
     if !src_is_float && !dst_is_float {
-        let range = color_range(&src.color);
+        let range = color_range(src.color());
         // Check every color channel pair for exact code-grid inclusion (B02).
         for sc in 0..src_color_ch {
             let s_bits = raw_channel_bits(src, sc);
@@ -2362,11 +2358,11 @@ fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleFacts) -
         if src_has_alpha
             && dst_has_alpha
             && matches!(
-                src.color.alpha(),
+                src.color().alpha(),
                 AlphaMode::Straight | AlphaMode::Premultiplied
             )
             && matches!(
-                dst.color.alpha(),
+                dst.color().alpha(),
                 AlphaMode::Straight | AlphaMode::Premultiplied
             )
         {
@@ -2396,11 +2392,11 @@ fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleFacts) -
     if src_has_alpha
         && dst_has_alpha
         && matches!(
-            src.color.alpha(),
+            src.color().alpha(),
             AlphaMode::Straight | AlphaMode::Premultiplied
         )
         && matches!(
-            dst.color.alpha(),
+            dst.color().alpha(),
             AlphaMode::Straight | AlphaMode::Premultiplied
         )
     {
@@ -2419,8 +2415,8 @@ fn check_range_policy(
     dst: &PixelFormat,
     policy: &ConvertPolicy,
 ) -> Result<bool, At<ConvertError>> {
-    let sr = color_range(&src.color);
-    let dr = color_range(&dst.color);
+    let sr = color_range(src.color());
+    let dr = color_range(dst.color());
     if sr != dr {
         if policy.range == RangePolicy::Forbid {
             return Err(err_at(ConvertError::RangeConversionForbidden));
@@ -2720,12 +2716,12 @@ fn derive_output_facts_byte(
     src_facts: SampleFacts,
     bp: ByteFastPath,
 ) -> SampleFacts {
-    let float = if dst.layout.sample.is_float() {
+    let float = if dst.layout().sample().is_float() {
         src_facts.float
     } else {
         FloatFacts::NONE
     };
-    let dst_range = color_range(&dst.color);
+    let dst_range = color_range(dst.color());
     let valid_src_depth = src_facts.depth.filter(|d| d.validate_format(src).is_ok());
     let fills_alpha = matches!(
         bp,
@@ -2802,26 +2798,26 @@ fn derive_output_facts_byte(
         | ByteFastPath::Rgba8PremulToStraight
         | ByteFastPath::Rgb8ToGray8 { .. } => false,
     };
-    let all_opaque = !dst.layout.order.has_alpha_slot()
+    let all_opaque = !dst.layout().order().has_alpha_slot()
         || fills_alpha
-        || !src.layout.order.has_alpha_slot()
+        || !src.layout().order().has_alpha_slot()
         || src_facts.all_opaque;
     let binary_alpha = all_opaque || src_facts.binary_alpha;
     // Full-range U8 -> U16 widening (`v * 257`) preserves an N-bit sub-grid ONLY when N divides 8
     // (`1, 2, 4, 8`): e.g. U8 3-bit code `36` widens to `9252 != round(65535/7) = 9362`!
     let widen_u8_full_bits = |b: u8| if b > 0 && 8 % b == 0 { b } else { 8 };
-    let depth = match dst.layout.sample {
-        SampleType::U8 if dst.layout.packing.is_full() => {
-            if src.layout.sample == SampleType::U8 && src.layout.packing.is_full() {
+    let depth = match dst.layout().sample() {
+        SampleType::U8 if dst.layout().packing().is_full() => {
+            if src.layout().sample() == SampleType::U8 && src.layout().packing().is_full() {
                 if let Some(d) = valid_src_depth {
                     let c_bits = if preserves_color_values {
                         d.color_bits()
                     } else {
                         8
                     };
-                    let a_bits = if all_opaque && dst.layout.order.has_alpha_slot() {
+                    let a_bits = if all_opaque && dst.layout().order().has_alpha_slot() {
                         1
-                    } else if dst.layout.order.has_alpha_slot() {
+                    } else if dst.layout().order().has_alpha_slot() {
                         d.alpha_bits()
                     } else {
                         8
@@ -2835,12 +2831,12 @@ fn derive_output_facts_byte(
                 ExactDepth::new(SampleType::U8, dst_range, 8, if all_opaque { 1 } else { 8 }).ok()
             }
         }
-        SampleType::U16 if dst.layout.packing.is_full() => match bp {
+        SampleType::U16 if dst.layout().packing().is_full() => match bp {
             ByteFastPath::U8ToU16Exact => {
                 let c_bits = valid_src_depth.map_or(8, |d| widen_u8_full_bits(d.color_bits()));
-                let a_bits = if all_opaque && dst.layout.order.has_alpha_slot() {
+                let a_bits = if all_opaque && dst.layout().order().has_alpha_slot() {
                     1
-                } else if dst.layout.order.has_alpha_slot() {
+                } else if dst.layout().order().has_alpha_slot() {
                     valid_src_depth.map_or(8, |d| widen_u8_full_bits(d.alpha_bits()))
                 } else {
                     16
@@ -2853,9 +2849,9 @@ fn derive_output_facts_byte(
                 ..
             } if src_bits < 16 => {
                 let c_bits = valid_src_depth.map_or(src_bits, |d| d.color_bits());
-                let a_bits = if all_opaque && dst.layout.order.has_alpha_slot() {
+                let a_bits = if all_opaque && dst.layout().order().has_alpha_slot() {
                     1
-                } else if dst.layout.order.has_alpha_slot() {
+                } else if dst.layout().order().has_alpha_slot() {
                     valid_src_depth.map_or(src_bits, |d| {
                         if src_bits == 8 {
                             widen_u8_full_bits(d.alpha_bits())
@@ -2868,14 +2864,14 @@ fn derive_output_facts_byte(
                 };
                 ExactDepth::new(SampleType::U16, SignalRange::Narrow, c_bits, a_bits).ok()
             }
-            _ if src.layout.sample == SampleType::U16 && src.layout.packing.is_full() => {
+            _ if src.layout().sample() == SampleType::U16 && src.layout().packing().is_full() => {
                 valid_src_depth.and_then(|d| {
                     let c_bits = if preserves_color_values {
                         d.color_bits()
                     } else {
                         16
                     };
-                    let a_bits = if !dst.layout.order.has_alpha_slot() {
+                    let a_bits = if !dst.layout().order().has_alpha_slot() {
                         16
                     } else if all_opaque {
                         1
@@ -2889,8 +2885,8 @@ fn derive_output_facts_byte(
         },
         _ => None,
     };
-    let all_grayscale = matches!(dst.color, ColorSpace::Gray { .. })
-        || matches!(src.color, ColorSpace::Gray { .. })
+    let all_grayscale = matches!(dst.color(), ColorSpace::Gray { .. })
+        || matches!(src.color(), ColorSpace::Gray { .. })
         || src_facts.all_grayscale;
     SampleFacts::NONE
         .with_float(float)
@@ -2912,10 +2908,10 @@ fn derive_output_facts_math(
     safe_no_subnormals: bool,
 ) -> SampleFacts {
     let dst_is_rgb_or_gray = matches!(
-        dst.color,
+        dst.color(),
         ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
     );
-    let float = if dst.layout.sample.is_float() && dst_is_rgb_or_gray {
+    let float = if dst.layout().sample().is_float() && dst_is_rgb_or_gray {
         if is_f16_cast_only {
             // F32 -> F16 overflows > 65504 to +/-inf and preserves NaN/Inf; only UNIT_INTERVAL
             // survives safely as UNIT_INTERVAL (subnormals can arise in F16!).
@@ -2925,9 +2921,9 @@ fn derive_output_facts_math(
                 FloatFacts::NONE
             }
         } else if clamped_color {
-            let alpha_unit = !dst.layout.order.has_alpha_slot()
+            let alpha_unit = !dst.layout().order().has_alpha_slot()
                 || alpha_filled_opaque
-                || !src.layout.sample.is_float()
+                || !src.layout().sample().is_float()
                 || src_facts.float.is_unit_interval();
             if alpha_unit {
                 if safe_no_subnormals {
@@ -2947,17 +2943,17 @@ fn derive_output_facts_math(
     };
 
     let all_opaque = matches!(
-        dst.color.alpha(),
+        dst.color().alpha(),
         AlphaMode::None | AlphaMode::Opaque | AlphaMode::Undefined
     ) || matte_applied
         || alpha_filled_opaque
         || src_facts.all_opaque;
     let binary_alpha = all_opaque || src_facts.binary_alpha;
     // Never propagate U8 exactness into U16 after transfer/gamut/narrow/premul math!
-    let depth = if dst.layout.sample == SampleType::U8 && dst.layout.packing.is_full() {
+    let depth = if dst.layout().sample() == SampleType::U8 && dst.layout().packing().is_full() {
         ExactDepth::new(
             SampleType::U8,
-            color_range(&dst.color),
+            color_range(dst.color()),
             8,
             if all_opaque { 1 } else { 8 },
         )
@@ -2965,7 +2961,7 @@ fn derive_output_facts_math(
     } else {
         None
     };
-    let all_grayscale = matches!(dst.color, ColorSpace::Gray { .. });
+    let all_grayscale = matches!(dst.color(), ColorSpace::Gray { .. });
     SampleFacts::NONE
         .with_float(float)
         .with_depth(depth)

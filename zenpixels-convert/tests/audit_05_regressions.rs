@@ -30,7 +30,9 @@ fn exhaustive_256x256_rgba8_straight_to_premul_simd_matches_scalar_and_exact_ora
         }
     }
     let source_format = PixelFormat::RGBA8_SRGB;
-    let destination_format = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Premultiplied);
+    let destination_format = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Premultiplied)
+        .unwrap();
     let src = PixelBuf::from_typed(src_bytes, 256, 256, source_format).unwrap();
 
     for (depth_policy, round) in [(DepthPolicy::Round, true), (DepthPolicy::Truncate, false)] {
@@ -125,10 +127,10 @@ fn narrow_range_u8_to_u16_and_p010_follow_bt2100_table_9() {
         vec![16u8, 128, 235],
         1,
         1,
-        PixelFormat::new(SampleLayout::RGB8, narrow_rgb.clone()),
+        PixelFormat::new(SampleLayout::RGB8, narrow_rgb.clone()).unwrap(),
     )
     .unwrap();
-    let destination_format = PixelFormat::new(SampleLayout::RGB16, narrow_rgb);
+    let destination_format = PixelFormat::new(SampleLayout::RGB16, narrow_rgb).unwrap();
     let out = convert_to_buf(
         &src.as_view(),
         destination_format,
@@ -140,7 +142,9 @@ fn narrow_range_u8_to_u16_and_p010_follow_bt2100_table_9() {
     assert_eq!(px[2], 235 << 8, "narrow 8-bit white 235 must map to 60160");
 
     // 2. P010 (10-bit MSB in U16) Narrow -> RGBF32 Full: 10-bit black 64 -> 0.0, white 940 -> 1.0.
-    let p010_layout = SampleLayout::RGB16.with_packing(BitPacking::P010);
+    let p010_layout = SampleLayout::RGB16
+        .try_with_packing(BitPacking::P010)
+        .unwrap();
     let p010_narrow = PixelFormat::new(
         p010_layout,
         ColorSpace::Rgb {
@@ -150,7 +154,8 @@ fn narrow_range_u8_to_u16_and_p010_follow_bt2100_table_9() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let mut raw = Vec::new();
     for code10 in [64u16, 502u16, 940u16] {
         raw.extend_from_slice(&(code10 << 6).to_ne_bytes());
@@ -165,7 +170,8 @@ fn narrow_range_u8_to_u16_and_p010_follow_bt2100_table_9() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let out_f32 =
         convert_to_buf(&src_p010.as_view(), dst_f32, &ConvertPolicy::permissive()).unwrap();
     let f = out_f32.as_view().row_as::<f32>(0).unwrap();
@@ -241,7 +247,7 @@ fn rgba_and_bgra_srgb_u8_to_lin_f32_alpha_and_fused_lin_to_srgb_zero_bit_parity(
             os.as_view().row(0),
             ov.as_view().row(0),
             "fused LinF32->SrgbU8 mismatch for {:?}",
-            destination_format.layout
+            destination_format.layout()
         );
     }
 }
@@ -254,7 +260,9 @@ fn unpremul_subnormal_alpha_no_nan_and_opaque_alpha_canonicalization() {
     for v in [0.0f32, subnormal, 1.0e-38, subnormal] {
         raw.extend_from_slice(&v.to_ne_bytes());
     }
-    let premul_spec = PixelFormat::RGBAF32_LINEAR.with_alpha(AlphaMode::Premultiplied);
+    let premul_spec = PixelFormat::RGBAF32_LINEAR
+        .with_alpha(AlphaMode::Premultiplied)
+        .unwrap();
     let src = PixelBuf::from_bytes(raw, 1, 1, premul_spec).unwrap();
     let out = convert_to_buf(
         &src.as_view(),
@@ -271,7 +279,9 @@ fn unpremul_subnormal_alpha_no_nan_and_opaque_alpha_canonicalization() {
     }
 
     // 2. AlphaMode::Opaque canonicalizes junk alpha to 255 / 1.0 on BOTH byte fast path and strip path.
-    let opaque_u8 = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque);
+    let opaque_u8 = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Opaque)
+        .unwrap();
     let src_op =
         PixelBuf::from_typed(vec![10u8, 20, 30, 0, 40, 50, 60, 17], 2, 1, opaque_u8).unwrap();
     let dst_straight = convert_to_buf(
@@ -298,7 +308,7 @@ fn unpremul_subnormal_alpha_no_nan_and_opaque_alpha_canonicalization() {
 
 #[test]
 fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
-    let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3);
+    let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap();
     let srgb_spec = PixelFormat::RGB8_SRGB;
 
     // 1. Identity plan rejects mismatched buffer/view spec!
@@ -339,7 +349,8 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
     let adobe_spec = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::SRGB.with_primaries(Primaries::AdobeRgb),
-    );
+    )
+    .unwrap();
     let err_cicp = OutputPlan::build(
         adobe_spec.clone(),
         adobe_spec,
@@ -353,7 +364,9 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
     ));
 
     // 4. Auto on Narrow range never attaches a full-range ICC profile.
-    let narrow_spec = PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow);
+    let narrow_spec = PixelFormat::RGB8_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
     let narrow_plan = OutputPlan::build(
         narrow_spec.clone(),
         narrow_spec.clone(),
@@ -388,7 +401,7 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
     #[cfg(feature = "bt2446a")]
     {
         use zenpixels_convert::{HdrMetadata, Nits};
-        let hdr_spec = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_PQ);
+        let hdr_spec = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_PQ).unwrap();
         let hdr_buf = PixelBuf::new(1, 1, hdr_spec.clone())
             .unwrap()
             .with_hdr(HdrMetadata::new(
@@ -431,11 +444,11 @@ fn policy_lossless_gates_chroma_bitfield_alpha_f16_mantissa_and_unproven_float()
     );
 
     // 2. RGBA8 -> RGB10A2 rejected (8-bit alpha narrowed to 2-bit alpha!).
-    let rgb10a2 = PixelFormat::new(SampleLayout::RGB10A2, ColorSpace::SRGB_ALPHA);
+    let rgb10a2 = PixelFormat::new(SampleLayout::RGB10A2, ColorSpace::SRGB_ALPHA).unwrap();
     assert!(RowPlan::build(PixelFormat::RGBA8_SRGB, rgb10a2, &lossless, None).is_err());
 
     // 3. RGB16 -> RGBF16 rejected (16-bit integer precision > 11-bit F16 mantissa!).
-    let rgb16 = PixelFormat::new(SampleLayout::RGB16, ColorSpace::LINEAR_SRGB);
+    let rgb16 = PixelFormat::new(SampleLayout::RGB16, ColorSpace::LINEAR_SRGB).unwrap();
     let rgbf16 = PixelFormat::RGBF16_LINEAR;
     assert!(RowPlan::build(rgb16, rgbf16, &lossless, None).is_err());
 
@@ -495,15 +508,18 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
     );
 
     // 2. HlgMode::Scene without HlgRendering fails identically for same-order and swizzled RGB/BGR!
-    let hlg_scene_rgb = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_HLG_SCENE);
+    let hlg_scene_rgb =
+        PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_HLG_SCENE).unwrap();
     let lin2020_rgb = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::LINEAR_SRGB.with_primaries(Primaries::Bt2020),
-    );
+    )
+    .unwrap();
     let lin2020_bgr = PixelFormat::new(
         SampleLayout::new(SampleType::F32, ChannelOrder::Bgr),
-        lin2020_rgb.color.clone(),
-    );
+        lin2020_rgb.color().clone(),
+    )
+    .unwrap();
     assert!(
         RowPlan::build(
             hlg_scene_rgb.clone(),
@@ -545,8 +561,10 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
     assert!((f[1] - 0.5 * ratio).abs() < 1e-5);
 
     // 4. Transfer::Unknown rejected on transfer change / linear math, allowed on layout copy.
-    let unknown_rgb = PixelFormat::RGB8_SRGB.with_transfer(Transfer::Unknown);
-    let unknown_bgr = PixelFormat::new(SampleLayout::BGR8, unknown_rgb.color.clone());
+    let unknown_rgb = PixelFormat::RGB8_SRGB
+        .with_transfer(Transfer::Unknown)
+        .unwrap();
+    let unknown_bgr = PixelFormat::new(SampleLayout::BGR8, unknown_rgb.color().clone()).unwrap();
     assert!(
         RowPlan::build(
             unknown_rgb.clone(),
@@ -629,7 +647,7 @@ fn bt2446a_respects_baked_peaks_and_rejects_tiny_peaks() {
     assert_eq!(managed.requirements(), Requirements::SOURCE_PEAK_ONLY);
 
     // Tiny peak < 1e-3 must fail cleanly rather than producing NaN.
-    let source_format = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_PQ);
+    let source_format = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_PQ).unwrap();
     let tiny_pol =
         ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap());
     assert!(
@@ -686,7 +704,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
             alpha: AlphaMode::Straight,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
 
     // 1. ConvertPolicy::lossless() with CMS must REJECT alpha drop (RGBA -> RGB) BEFORE CMS!
     let pol_lossless_mox = ConvertPolicy::lossless().with_cms(Arc::new(MoxCms));
@@ -719,7 +738,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
             alpha: AlphaMode::Premultiplied,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     let pol_mox = ConvertPolicy::permissive()
         .with_icc_substitution(false)
         .with_cms(Arc::new(MoxCms));
@@ -746,7 +766,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
             alpha: AlphaMode::Opaque,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     let buf_op = PixelBuf::from_typed(vec![128u8, 64, 32, 0], 1, 1, src_p3_opaque).unwrap();
     let out_mox = convert_to_buf(&buf_op.as_view(), PixelFormat::RGBA8_SRGB, &pol_mox).unwrap();
     let out_lcms = convert_to_buf(&buf_op.as_view(), PixelFormat::RGBA8_SRGB, &pol_lcms).unwrap();
@@ -783,7 +804,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::AbsoluteColorimetric,
         },
-    );
+    )
+    .unwrap();
     let src_dci_rel = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::Icc {
@@ -792,7 +814,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let dst_p3_rel = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::Icc {
@@ -801,7 +824,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let gray_abs_src = PixelBuf::from_typed(vec![180u8, 180, 180], 1, 1, src_dci_abs).unwrap();
     let gray_rel_src = PixelBuf::from_typed(vec![180u8, 180, 180], 1, 1, src_dci_rel).unwrap();
     let out_rel_mox =
@@ -908,7 +932,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
                 alpha: AlphaMode::None,
                 intent: RenderingIntent::Perceptual,
             },
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     let src_rel = PixelBuf::from_typed(
@@ -923,7 +948,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
                 alpha: AlphaMode::None,
                 intent: RenderingIntent::RelativeColorimetric,
             },
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     for (name, pol) in [("MoxCms", &pol_mox), ("Lcms", &pol_lcms)] {
@@ -955,7 +981,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let g_mox = convert_to_buf(&src_gray.as_view(), dst_p3.clone(), &pol_mox).unwrap();
     let g_lcms = convert_to_buf(&src_gray.as_view(), dst_p3, &pol_lcms).unwrap();
     let max_diff = g_mox
@@ -1046,8 +1073,8 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         &zenpixels_convert::PlanarReconstructionOptions::nearest(),
     )
     .unwrap();
-    assert_eq!(rgba_out.format().layout, SampleLayout::RGBAF32);
-    assert_eq!(rgba_out.format().color.alpha(), AlphaMode::Straight);
+    assert_eq!(rgba_out.format().layout(), SampleLayout::RGBAF32);
+    assert_eq!(rgba_out.format().color().alpha(), AlphaMode::Straight);
     let px_a = rgba_out.as_view().row_as::<f32>(0).unwrap();
     assert!((px_a[3] - 128.0 / 255.0).abs() < 1e-5);
 
@@ -1127,7 +1154,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         )
         .unwrap();
         let dual = extract_gain_map(&sdr.as_view(), &hdr_buf.as_view(), per_ch_meta).unwrap();
-        assert_eq!(dual.gain_map().format().layout, SampleLayout::RGB8);
+        assert_eq!(dual.gain_map().format().layout(), SampleLayout::RGB8);
         assert_eq!(dual.metadata(), per_ch_meta);
 
         let applied = apply_gain_map_with(
@@ -1137,7 +1164,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         )
         .unwrap();
         assert_eq!(
-            applied.format().color.white(),
+            applied.format().color().white(),
             Some(DiffuseWhite::new(100.0).unwrap())
         );
 
@@ -1160,7 +1187,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             vec![255u8], // code 255 -> L = max_gain_stops = +2.0
             1,
             1,
-            PixelFormat::new(SampleLayout::GRAY8, untagged_1.clone()),
+            PixelFormat::new(SampleLayout::GRAY8, untagged_1.clone()).unwrap(),
         )
         .unwrap();
         let rev_meta = GainMapMetadata::new(
@@ -1218,9 +1245,12 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             1,
             1,
             PixelFormat::new(
-                SampleLayout::GRAY16.with_packing(BitPacking::U10_LSB),
+                SampleLayout::GRAY16
+                    .try_with_packing(BitPacking::U10_LSB)
+                    .unwrap(),
                 untagged_1.clone(),
-            ),
+            )
+            .unwrap(),
         )
         .unwrap();
         let unequal_off_meta = GainMapMetadata::new(
@@ -1284,7 +1314,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             vec![255u8],
             1,
             1,
-            PixelFormat::new(SampleLayout::GRAY8, untagged_1),
+            PixelFormat::new(SampleLayout::GRAY8, untagged_1).unwrap(),
         )
         .unwrap();
         // B26: DualLayerHdrBuf::new refuses GainMapColorSpace::Alternate without alternate_color_space
@@ -1307,7 +1337,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         )
         .unwrap();
         assert!(matches!(
-            alt_out.format().color,
+            alt_out.format().color(),
             ColorSpace::Rgb {
                 primaries: Primaries::DisplayP3,
                 transfer: Transfer::Linear,
@@ -1324,7 +1354,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         vec![10u8, 20, 30],
         1,
         1,
-        PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3),
+        PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap(),
     )
     .unwrap();
     let mut srgb_dst = PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB).unwrap();
@@ -1405,7 +1435,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     // 3. EmbedIcc works for structured ColorSpace::Gray (BT.709, Linear) when icc-db is enabled!
     #[cfg(feature = "icc-db")]
     for tf in [Transfer::Bt709, Transfer::Linear] {
-        let gray_spec = PixelFormat::GRAY8_SRGB.with_transfer(tf);
+        let gray_spec = PixelFormat::GRAY8_SRGB.with_transfer(tf).unwrap();
         let plan = OutputPlan::build(
             gray_spec.clone(),
             gray_spec,
@@ -1423,7 +1453,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
 
     // 4. ConvertPolicy::lossless() rejects Display P3 U8 -> sRGB U8 (bounded gamut clip!),
     // while allowing Display P3 F32 -> sRGB F32 (unbounded float PreserveExtended!).
-    let p3_u8 = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3);
+    let p3_u8 = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap();
     assert!(
         RowPlan::build(
             p3_u8,
@@ -1437,7 +1467,8 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     let p3_f32 = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::DISPLAY_P3.with_transfer(Transfer::Linear),
-    );
+    )
+    .unwrap();
     assert!(
         RowPlan::build(
             p3_f32,
@@ -1481,8 +1512,12 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     );
 
     // 6. Full-range U16 ExactDepth(8) must NOT bypass lossless narrow-range U16->U8 depth check!
-    let u16_narrow = PixelFormat::RGB16_SRGB.with_range(SignalRange::Narrow);
-    let u8_narrow = PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow);
+    let u16_narrow = PixelFormat::RGB16_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
+    let u8_narrow = PixelFormat::RGB8_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
     let pol_u8_proven = ConvertPolicy::lossless().with_source_facts(SampleFacts::from_depth(
         ExactDepth::new(SampleType::U16, SignalRange::Full, 8, 8).unwrap(),
     ));
@@ -1495,14 +1530,15 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     let unknown_tf_p3 = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::DISPLAY_P3.with_transfer(Transfer::Unknown),
-    );
+    )
+    .unwrap();
     let neg = Negotiate::select(
         &unknown_tf_p3,
         &[PixelFormat::RGB8_SRGB, unknown_tf_p3.clone()],
         &ConvertPolicy::permissive(),
     )
     .unwrap();
-    assert_eq!(neg.format, unknown_tf_p3);
+    assert_eq!(neg.format(), &unknown_tf_p3);
     assert!(
         Negotiate::select(
             &unknown_tf_p3,
@@ -1524,7 +1560,8 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
                 alpha: AlphaMode::None,
                 intent: RenderingIntent::RelativeColorimetric,
             },
-        );
+        )
+        .unwrap();
         let pol_mox_nosub = ConvertPolicy::permissive()
             .with_icc_substitution(false)
             .with_cms(Arc::new(MoxCms));
@@ -1555,7 +1592,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
             &pol_mox_nosub,
         )
         .unwrap();
-        assert_eq!(picked.format, PixelFormat::RGB8_SRGB);
+        assert_eq!(picked.format(), &PixelFormat::RGB8_SRGB);
     }
 
     // 8. Transfer::Gamma(DCI_2_6) & ColorSpace::Xyz <-> Rgb roundtrip!
@@ -1568,7 +1605,8 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let xyz_spec = PixelFormat::new(
         SampleLayout::XYZF32,
         ColorSpace::Xyz {
@@ -1576,7 +1614,8 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let mut dci_buf = PixelBuf::new(2, 1, dci_spec.clone()).unwrap();
     dci_buf
         .as_view_mut()
@@ -1641,11 +1680,13 @@ fn exhaustive_p3_srgb_option_a_exact_and_option_b_1lsb_parity() {
         let source_format = PixelFormat::new(
             SampleLayout::RGB8,
             ColorSpace::SRGB.with_primaries(src_prim),
-        );
+        )
+        .unwrap();
         let destination_format = PixelFormat::new(
             SampleLayout::RGB8,
             ColorSpace::SRGB.with_primaries(dst_prim),
-        );
+        )
+        .unwrap();
         let plan_a_all = RowPlan::build(
             source_format.clone(),
             destination_format.clone(),
@@ -1771,8 +1812,9 @@ fn exhaustive_p3_srgb_option_a_exact_and_option_b_1lsb_parity() {
     ];
     for &(sl, sa) in &orders {
         for &(dl, da) in &orders {
-            let source_format = PixelFormat::new(sl, ColorSpace::DISPLAY_P3.with_alpha(sa));
-            let destination_format = PixelFormat::new(dl, ColorSpace::SRGB.with_alpha(da));
+            let source_format =
+                PixelFormat::new(sl, ColorSpace::DISPLAY_P3.with_alpha(sa)).unwrap();
+            let destination_format = PixelFormat::new(dl, ColorSpace::SRGB.with_alpha(da)).unwrap();
             let w = 37usize;
             let mut src_row = vec![0u8; w * sl.bytes_per_pixel()];
             for (i, b) in src_row.iter_mut().enumerate() {
@@ -1807,8 +1849,8 @@ fn exhaustive_p3_srgb_option_a_exact_and_option_b_1lsb_parity() {
                     d_all, d_sca,
                     "srgb8_matrix parity mismatch approx={approx} {sl:?}->{dl:?}"
                 );
-                if dl.order.has_alpha_slot()
-                    && (!sl.order.has_alpha_slot()
+                if dl.order().has_alpha_slot()
+                    && (!sl.order().has_alpha_slot()
                         || sa == AlphaMode::Opaque
                         || da == AlphaMode::Opaque)
                 {
@@ -1841,7 +1883,8 @@ fn image_plan_convert_and_pixel_convert_ext_cover_all_carriers_and_dyn() {
         ColorSpace::SRGB
             .with_primaries(Primaries::DisplayP3)
             .with_alpha(AlphaMode::Straight),
-    );
+    )
+    .unwrap();
     let mut buf = PixelBuf::from_typed(pixels.clone(), 2, 2, p3_rgba8.clone()).unwrap();
     buf.set_orientation(zenpixels_convert::Orientation::Rotate90);
     let facts = scan_facts(&buf.as_view());

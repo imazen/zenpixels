@@ -204,6 +204,7 @@ fn icc_spec(layout: SampleLayout, profile: Arc<[u8]>, alpha: AlphaMode) -> Pixel
             intent: RenderingIntent::RelativeColorimetric,
         },
     )
+    .unwrap()
 }
 
 fn rgb_spec(
@@ -222,6 +223,7 @@ fn rgb_spec(
             white: None,
         },
     )
+    .unwrap()
 }
 
 fn bench_4k_rgb_u8(
@@ -543,7 +545,8 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
             inverted: false,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let cmyk8_inv = PixelFormat::new(
         SampleLayout::CMYK8_INVERTED,
         ColorSpace::Cmyk {
@@ -551,7 +554,8 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
             inverted: true,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let rgb8 = PixelFormat::RGB8_SRGB;
 
     let s_row = Arc::new(fill_u8(ROW_W as usize * 4));
@@ -595,7 +599,8 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
             inverted: false,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let rgb16 = PixelFormat::RGB16_SRGB;
     let s16 = Arc::new(fill_u16(ROW_W as usize * 4));
     suite.compare("cmyk16_to_rgb16_4096px", |g| {
@@ -632,7 +637,8 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
             inverted: false,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let rgbf = rgb_spec(
         SampleLayout::RGBF32,
         Primaries::Bt709,

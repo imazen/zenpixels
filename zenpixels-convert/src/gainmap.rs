@@ -1003,9 +1003,6 @@ impl GainMapApplier {
         if base_w == 0 || base_h == 0 || gm_w == 0 || gm_h == 0 {
             return Err(err_at(ConvertError::DimensionMismatch));
         }
-        gm_spec
-            .validate()
-            .map_err(|e| err_at((*e.error()).into()))?;
         if !metadata.is_valid() {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
@@ -1015,19 +1012,19 @@ impl GainMapApplier {
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         validate_gain_map_spec(&gm_spec)?;
 
-        let (_, base_white_opt) = resolve_linear_rgb_primaries(&base_spec.color)
+        let (_, base_white_opt) = resolve_linear_rgb_primaries(base_spec.color())
             .unwrap_or((crate::plan::RgbPrimaries::BT709, None));
         let base_white = base_white_opt
             .or(config.policy.sdr_white)
             .unwrap_or(DiffuseWhite::BT2408);
 
         let app_primaries = if sw == 0.0 {
-            resolve_linear_rgb_primaries(&base_spec.color)
+            resolve_linear_rgb_primaries(base_spec.color())
                 .map(|(p, _)| p)
                 .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?
         } else {
             match metadata.application_space() {
-                GainMapColorSpace::Base => resolve_linear_rgb_primaries(&base_spec.color)
+                GainMapColorSpace::Base => resolve_linear_rgb_primaries(base_spec.color())
                     .map(|(p, _)| p)
                     .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?,
                 GainMapColorSpace::Alternate => {
@@ -1064,39 +1061,39 @@ impl GainMapApplier {
             }
         }
 
-        let has_alpha = base_spec.layout.order.has_alpha_slot();
+        let has_alpha = base_spec.layout().order().has_alpha_slot();
         let ch = if has_alpha { 4usize } else { 3usize };
         let w_usize = base_w as usize;
         let w_pad = w_usize
             .checked_next_multiple_of(8)
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
         let base_row_bytes = w_usize
-            .checked_mul(base_spec.layout.bytes_per_pixel())
+            .checked_mul(base_spec.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
         let gm_row_bytes = (gm_w as usize)
-            .checked_mul(gm_spec.layout.bytes_per_pixel())
+            .checked_mul(gm_spec.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
         let dst_bpp = config
             .destination_format
             .as_ref()
-            .map_or(ch * 4, |t| t.layout.bytes_per_pixel());
+            .map_or(ch * 4, |t| t.layout().bytes_per_pixel());
         let dst_row_bytes = w_usize
             .checked_mul(dst_bpp)
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
 
-        let gm_layout = gm_spec.layout;
+        let gm_layout = gm_spec.layout();
         let gm_ch = gm_layout.channels();
         let gm_max = [
-            gm_layout.packing.max_code(gm_layout.sample, 0).max(1) as f32,
-            gm_layout.packing.max_code(gm_layout.sample, 1).max(1) as f32,
-            gm_layout.packing.max_code(gm_layout.sample, 2).max(1) as f32,
+            gm_layout.packing().max_code(gm_layout.sample(), 0).max(1) as f32,
+            gm_layout.packing().max_code(gm_layout.sample(), 1).max(1) as f32,
+            gm_layout.packing().max_code(gm_layout.sample(), 2).max(1) as f32,
         ];
         let shared_meta = matches!(metadata.channels(), GainMapChannels::Shared(_));
         let same_size = base_w == gm_w && base_h == gm_h;
         let is_zero_weight = sw == 0.0;
         let use_u8_lut = !is_zero_weight
-            && gm_layout.sample == SampleType::U8
-            && gm_layout.packing.is_full()
+            && gm_layout.sample() == SampleType::U8
+            && gm_layout.packing().is_full()
             && (same_size || config.resample == GainMapResample::Nearest);
 
         // Phase 2: Build horizontal resampling weights (O(width)) and probe vertical max taps
@@ -1117,10 +1114,10 @@ impl GainMapApplier {
             (Some(hw), slots)
         };
 
-        // Phase 3: Build `RowPlan`s (`RowPlan::build` validates `base_spec` & `destination_format`).
+        // Phase 3: Build conversion row plans.
         let app_alpha = if !has_alpha {
             AlphaMode::None
-        } else if color_alpha_mode(&base_spec.color) == AlphaMode::Opaque {
+        } else if color_alpha_mode(base_spec.color()) == AlphaMode::Opaque {
             AlphaMode::Opaque
         } else {
             AlphaMode::Straight
@@ -1137,7 +1134,8 @@ impl GainMapApplier {
                 app_alpha,
                 Some(base_white),
             ),
-        );
+        )
+        .map_err(|e| err_at((*e.error()).into()))?;
         let mut row_pol = config.policy.clone();
         row_pol.sdr_white = Some(base_white);
         let accel = accelerators::resolve(row_pol.accelerators);
@@ -1572,7 +1570,7 @@ impl GainMapApplier {
         decode_gm_row_planar(
             raw_row,
             self.gm_w as usize,
-            self.gm_spec.layout,
+            self.gm_spec.layout(),
             self.gm_max,
             &mut self.gm_decode_scratch,
         );
@@ -1637,7 +1635,7 @@ impl GainMapApplier {
             decode_gm_row_planar(
                 raw,
                 w,
-                self.gm_spec.layout,
+                self.gm_spec.layout(),
                 self.gm_max,
                 &mut self.gm_decode_scratch,
             );
@@ -1781,10 +1779,10 @@ fn decode_gm_row_planar(
 ) {
     let ch = layout.channels();
     let inv = [1.0 / max_code[0], 1.0 / max_code[1], 1.0 / max_code[2]];
-    let full = layout.packing.is_full();
+    let full = layout.packing().is_full();
 
     // Fast path for the dominant UltraHDR 1-ch full-packing U8 gain map.
-    if layout.sample == SampleType::U8 && full && ch == 1 {
+    if layout.sample() == SampleType::U8 && full && ch == 1 {
         let inv0 = inv[0];
         for (dst, &b) in dst_planar[..width].iter_mut().zip(row[..width].iter()) {
             *dst = f32::from(b) * inv0;
@@ -1793,7 +1791,7 @@ fn decode_gm_row_planar(
     }
 
     // Compact unified decoder for 3-ch U8, bit-packed U8/U16 (10/12-bit), full U16, and F32.
-    let bps = match layout.sample {
+    let bps = match layout.sample() {
         SampleType::U8 => 1usize,
         SampleType::U16 => 2usize,
         SampleType::F32 => 4usize,
@@ -1803,13 +1801,13 @@ fn decode_gm_row_planar(
         for c in 0..ch {
             let elem = x * ch + c;
             let o = elem * bps;
-            let v = match layout.sample {
+            let v = match layout.sample() {
                 SampleType::U8 => {
                     let raw = u32::from(row[o]);
                     let code = if full {
                         raw
                     } else {
-                        layout.packing.extract_code(SampleType::U8, c, raw)
+                        layout.packing().extract_code(SampleType::U8, c, raw)
                     };
                     (code as f32) * inv[c]
                 }
@@ -1818,7 +1816,7 @@ fn decode_gm_row_planar(
                     let code = if full {
                         raw
                     } else {
-                        layout.packing.extract_code(SampleType::U16, c, raw)
+                        layout.packing().extract_code(SampleType::U16, c, raw)
                     };
                     (code as f32) * inv[c]
                 }
@@ -1835,22 +1833,22 @@ fn decode_gm_row_planar(
 
 fn validate_gain_map_spec(spec: &PixelFormat) -> Result<(), At<ConvertError>> {
     let ok_color = matches!(
-        spec.color,
+        spec.color(),
         ColorSpace::Untagged {
             total_channels: 1 | 3,
             alpha: AlphaMode::None,
         }
     );
     let ok_sample = matches!(
-        spec.layout.sample,
+        spec.layout().sample(),
         SampleType::U8 | SampleType::U16 | SampleType::F32
     );
     let ok_packing = matches!(
-        spec.layout.packing,
+        spec.layout().packing(),
         BitPacking::Full | BitPacking::Lsb { .. } | BitPacking::Msb { .. }
     );
-    let ok_order = is_valid_gain_map_order(spec.layout.order);
-    let ok_ch = matches!(spec.layout.channels(), 1 | 3);
+    let ok_order = is_valid_gain_map_order(spec.layout().order());
+    let ok_ch = matches!(spec.layout().channels(), 1 | 3);
     if !ok_color || !ok_sample || !ok_packing || !ok_order || !ok_ch {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
@@ -2215,20 +2213,22 @@ impl GainMapExtractConfig {
 
     fn gain_map_spec(&self) -> Result<PixelFormat, At<ConvertError>> {
         let layout = match (self.sample_type, self.multi_channel) {
-            (SampleType::U8, false) => SampleLayout::GRAY8.with_packing(self.packing),
-            (SampleType::U8, true) => SampleLayout::RGB8.with_packing(self.packing),
-            (SampleType::U16, false) => SampleLayout::GRAY16.with_packing(self.packing),
-            (SampleType::U16, true) => SampleLayout::RGB16.with_packing(self.packing),
+            (SampleType::U8, false) => SampleLayout::GRAY8,
+            (SampleType::U8, true) => SampleLayout::RGB8,
+            (SampleType::U16, false) => SampleLayout::GRAY16,
+            (SampleType::U16, true) => SampleLayout::RGB16,
             _ => return Err(err_at(ConvertError::UnsupportedRoute)),
-        };
+        }
+        .try_with_packing(self.packing)
+        .map_err(|e| err_at(zenpixels::ColorError::Layout(e).into()))?;
         let spec = PixelFormat::new(
             layout,
             ColorSpace::Untagged {
                 total_channels: if self.multi_channel { 3 } else { 1 },
                 alpha: AlphaMode::None,
             },
-        );
-        spec.validate().map_err(|e| err_at((*e.error()).into()))?;
+        )
+        .map_err(|e| err_at((*e.error()).into()))?;
         validate_gain_map_spec(&spec)?;
         Ok(spec)
     }
@@ -2358,12 +2358,12 @@ impl GainMapRowExtractor {
             return Err(err_at(ConvertError::DimensionMismatch));
         }
         let gm_ch = gm_layout.channels();
-        if !matches!(gm_layout.sample, SampleType::U8 | SampleType::U16)
+        if !matches!(gm_layout.sample(), SampleType::U8 | SampleType::U16)
             || !matches!(
-                gm_layout.packing,
+                gm_layout.packing(),
                 BitPacking::Full | BitPacking::Lsb { .. } | BitPacking::Msb { .. }
             )
-            || !is_valid_gain_map_order(gm_layout.order)
+            || !is_valid_gain_map_order(gm_layout.order())
             || !matches!(gm_ch, 1 | 3)
         {
             return Err(err_at(ConvertError::UnsupportedRoute));
@@ -2380,7 +2380,6 @@ impl GainMapRowExtractor {
                 alpha: AlphaMode::None,
             },
         )
-        .validate()
         .map_err(|e| err_at((*e.error()).into()))?;
 
         let pixels = base_linear.len() / channels;
@@ -2391,7 +2390,7 @@ impl GainMapRowExtractor {
             return Err(err_at(ConvertError::DimensionMismatch));
         }
 
-        let max_code = gm_layout.packing.max_code(gm_layout.sample, 0).max(1);
+        let max_code = gm_layout.packing().max_code(gm_layout.sample(), 0).max(1);
         let max_f = max_code as f32;
 
         if gm_ch == 3 {
@@ -2554,8 +2553,8 @@ fn quantize_log2_gain(
 
 #[inline(always)]
 fn write_gm_code(layout: SampleLayout, dst: &mut [u8], elem_idx: usize, comp: usize, code: u32) {
-    let packed = layout.packing.pack_code(layout.sample, comp, code);
-    match layout.sample {
+    let packed = layout.packing().pack_code(layout.sample(), comp, code);
+    match layout.sample() {
         SampleType::U8 => dst[elem_idx] = packed as u8,
         SampleType::U16 => {
             let o = elem_idx * 2;
@@ -2673,6 +2672,7 @@ pub fn extract_gain_map(
                 alpha: AlphaMode::None,
             },
         )
+        .map_err(|e| err_at((*e.error()).into()))?
     } else {
         PixelFormat::new(
             SampleLayout::GRAY8,
@@ -2681,6 +2681,7 @@ pub fn extract_gain_map(
                 alpha: AlphaMode::None,
             },
         )
+        .map_err(|e| err_at((*e.error()).into()))?
     };
     let (mut gain_buf, _) = extract_gain_map_internal(
         base_src,
@@ -2699,9 +2700,9 @@ pub fn extract_gain_map(
         .map_err(|e| err_at((*e.error()).into()))?;
     gain_buf.set_orientation(base_src.orientation());
     let alt_color = if metadata.application_space() == GainMapColorSpace::Alternate
-        || alternate_src.format().color != base_src.format().color
+        || alternate_src.format().color() != base_src.format().color()
     {
-        Some(alternate_src.format().color.clone())
+        Some(alternate_src.format().color().clone())
     } else {
         None
     };
@@ -2743,7 +2744,7 @@ fn extract_gain_map_internal(
         .direction()
         .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
 
-    let (base_primaries, base_white_opt) = resolve_linear_rgb_primaries(&base_src.format().color)
+    let (base_primaries, base_white_opt) = resolve_linear_rgb_primaries(base_src.format().color())
         .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
     let base_white = base_white_opt
         .or(base_policy.sdr_white)
@@ -2751,9 +2752,11 @@ fn extract_gain_map_internal(
 
     let app_primaries = match metadata.application_space() {
         GainMapColorSpace::Base => base_primaries,
-        GainMapColorSpace::Alternate => resolve_linear_rgb_primaries(&alternate_src.format().color)
-            .map(|(p, _)| p)
-            .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?,
+        GainMapColorSpace::Alternate => {
+            resolve_linear_rgb_primaries(alternate_src.format().color())
+                .map(|(p, _)| p)
+                .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?
+        }
     };
 
     let linear_rgb = PixelFormat::new(
@@ -2764,7 +2767,8 @@ fn extract_gain_map_internal(
             AlphaMode::None,
             Some(base_white),
         ),
-    );
+    )
+    .map_err(|e| err_at((*e.error()).into()))?;
     let policy = base_policy
         .clone()
         .with_sdr_white(base_white)
@@ -2797,7 +2801,7 @@ fn extract_gain_map_internal(
     let mut dummy_row = Vec::new();
     if measure_only {
         let b = (gm_w as usize)
-            .checked_mul(gm_spec.layout.bytes_per_pixel())
+            .checked_mul(gm_spec.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
         dummy_row
             .try_reserve_exact(b)
@@ -2830,7 +2834,7 @@ fn extract_gain_map_internal(
                 &base_row,
                 &alt_row,
                 LinearInputChannels::Rgb,
-                gm_spec.layout,
+                gm_spec.layout(),
                 dst_slice,
             )?;
         }
@@ -2874,7 +2878,7 @@ fn extract_gain_map_internal(
                     &gm_base_row,
                     &gm_alt_row,
                     LinearInputChannels::Rgb,
-                    gm_spec.layout,
+                    gm_spec.layout(),
                     dst_slice,
                 )?;
             }
@@ -2944,7 +2948,7 @@ fn extract_gain_map_internal(
                     &gm_base_row,
                     &gm_alt_row,
                     LinearInputChannels::Rgb,
-                    gm_spec.layout,
+                    gm_spec.layout(),
                     dst_slice,
                 )?;
             }
@@ -3019,7 +3023,7 @@ fn extract_gain_map_internal(
                     &gm_base_row,
                     &gm_alt_row,
                     LinearInputChannels::Rgb,
-                    gm_spec.layout,
+                    gm_spec.layout(),
                     dst_slice,
                 )?;
             }

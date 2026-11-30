@@ -495,7 +495,7 @@ let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     PeakSource::Measured,
     OutputSignaling::Auto,
 )?;
-assert_eq!(chosen.format.layout.channels(), 3);
+assert_eq!(chosen.format().layout().channels(), 3);
 assert_eq!(ready.cicp(), Some(Cicp::DISPLAY_P3));
 // Encoder now writes ready.pixels().as_view() alongside ready.cicp() / ready.icc() / ready.hdr()!`,
   },
@@ -577,7 +577,7 @@ let icc_fmt = PixelFormat::new(
         alpha: AlphaMode::None,
         intent: RenderingIntent::RelativeColorimetric,
     },
-);
+)?;
 let src = PixelBuf::from_typed(vec![255u8, 0, 0, 0, 255, 0], 2, 1, icc_fmt)?;
 
 // Wire MoxCms (or Lcms) once via ColorServices; permissive() also enables matrix+TRC substitution
@@ -654,8 +654,8 @@ assert_eq!(row0_px[0], rgb::Rgba::new(px[0], px[1], px[2], px[3]));
 
 // 3. Lossless content compaction (detects opaque alpha + U8-exact 16-bit samples):
 let report = CompactionReport::measure(&buf.as_view());
-assert_eq!(report.requires_alpha, Some(false));
-assert_eq!(report.requires_u16_precision, Some(false));
+assert_eq!(report.requires_alpha(), Some(false));
+assert_eq!(report.requires_u16_precision(), Some(false));
 let compact = compact_to_buf(&buf.as_view())?.expect("shrinks RGBA16 -> RGB8");
 assert_eq!(compact.format(), &PixelFormat::RGB8_SRGB);`,
   },

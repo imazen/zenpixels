@@ -22,10 +22,10 @@ use zenpixels_convert::{
 };
 
 fn pattern_bytes(spec: &PixelFormat, width: u32) -> Vec<u8> {
-    let bpp = spec.layout.bytes_per_pixel();
+    let bpp = spec.layout().bytes_per_pixel();
     let total = (width as usize) * bpp;
     let mut out = vec![0u8; total];
-    match spec.layout.sample {
+    match spec.layout().sample() {
         SampleType::U8 => {
             for (i, b) in out.iter_mut().enumerate() {
                 *b = ((i.wrapping_mul(73).wrapping_add(19) ^ (i >> 2)) & 0xFF) as u8;
@@ -33,7 +33,7 @@ fn pattern_bytes(spec: &PixelFormat, width: u32) -> Vec<u8> {
         }
         SampleType::U16 => {
             for (i, chunk) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                let v = if spec.layout.packing == BitPacking::P010 {
+                let v = if spec.layout().packing() == BitPacking::P010 {
                     (((i.wrapping_mul(97) + 13) & 0x3FF) as u16) << 6
                 } else {
                     ((i.wrapping_mul(9973).wrapping_add(12345)) & 0xFFFF) as u16
@@ -90,8 +90,8 @@ fn verify_partition_and_canary(
     )
     .unwrap_or_else(|e| panic!("{name} SCALAR build failed: {e}"));
 
-    let sbpp = source_format.layout.bytes_per_pixel();
-    let dbpp = destination_format.layout.bytes_per_pixel();
+    let sbpp = source_format.layout().bytes_per_pixel();
+    let dbpp = destination_format.layout().bytes_per_pixel();
     let widths = [
         1u32, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129, 257,
     ];
@@ -148,10 +148,18 @@ fn verify_partition_and_canary(
 #[test]
 fn row_partition_and_odd_stride_canary_invariance_matrix() {
     let perm = ConvertPolicy::permissive();
-    let p3_u8 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
-    let p3_u16 = PixelFormat::RGB16_SRGB.with_primaries(Primaries::DisplayP3);
-    let p3_f32 = PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::DisplayP3);
-    let rgba8_premul = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Premultiplied);
+    let p3_u8 = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
+    let p3_u16 = PixelFormat::RGB16_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
+    let p3_f32 = PixelFormat::RGBF32_LINEAR
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
+    let rgba8_premul = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Premultiplied)
+        .unwrap();
     let rgb8_narrow = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::Rgb {
@@ -161,7 +169,8 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let rgb565 = PixelFormat::new(
         SampleLayout::RGB565,
         ColorSpace::Rgb {
@@ -171,7 +180,8 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let rgb10a2 = PixelFormat::new(
         SampleLayout::RGB10A2,
         ColorSpace::Rgb {
@@ -181,9 +191,12 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             alpha: AlphaMode::Straight,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let p010_rgb = PixelFormat::new(
-        SampleLayout::RGB16.with_packing(BitPacking::P010),
+        SampleLayout::RGB16
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         ColorSpace::Rgb {
             primaries: Primaries::Bt709,
             transfer: Transfer::Srgb,
@@ -191,7 +204,8 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
 
     let cases: Vec<(&str, PixelFormat, PixelFormat, ConvertPolicy, Option<Nits>)> = vec![
         (
@@ -401,7 +415,9 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
         );
         verify_partition_and_canary(
             "P3_F32->sRGB_F32_SoftCompress",
-            PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::DisplayP3),
+            PixelFormat::RGBF32_LINEAR
+                .with_primaries(Primaries::DisplayP3)
+                .unwrap(),
             PixelFormat::RGBF32_LINEAR,
             perm.clone().with_gamut(GamutPolicy::SoftCompress),
             None,
@@ -419,12 +435,14 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
                 alpha: AlphaMode::None,
                 white: Some(DiffuseWhite::BT2408),
             },
-        );
+        )
+        .unwrap();
         verify_partition_and_canary(
             "HLG16_Display->Lin2020_F32",
             hlg_disp,
             PixelFormat::RGBF32_LINEAR
                 .with_primaries(Primaries::Bt2020)
+                .unwrap()
                 .with_white(DiffuseWhite::BT2408),
             ConvertPolicy::working_linear(),
             None,
@@ -444,7 +462,9 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
 fn portable_xxh3_digests_are_invariant_across_simd_and_stride() {
     let w = 67u32;
     let h = 5u32;
-    let source_format = PixelFormat::RGBA8_SRGB.with_primaries(Primaries::DisplayP3);
+    let source_format = PixelFormat::RGBA8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
     let mut src_tight = PixelBuf::new(w, h, source_format.clone()).unwrap();
     let mut src_strided =
         PixelBuf::new_aligned(w, h, source_format.clone(), RowAlign::Cache64).unwrap();

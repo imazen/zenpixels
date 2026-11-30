@@ -36,7 +36,7 @@ fn assert_scalar_simd_bit_exact(
     let plan_simd = RowPlan::build(source_format, destination_format.clone(), &p_simd, hdr_peak)
         .unwrap_or_else(|e| panic!("{label}: simd build failed: {e}"));
 
-    let dst_len = (width as usize) * destination_format.layout.bytes_per_pixel();
+    let dst_len = (width as usize) * destination_format.layout().bytes_per_pixel();
     let mut out_scalar = vec![0xA5u8; dst_len];
     let mut out_simd = vec![0x5Au8; dst_len];
 
@@ -196,7 +196,7 @@ fn parity_srgb_gamut_f16_oklab_and_extended_floats() {
     assert_scalar_simd_bit_exact(
         "LinearF32->SrgbF32(extended)",
         PixelFormat::RGBF32_LINEAR,
-        PixelFormat::new(SampleLayout::RGBF32, ColorSpace::SRGB),
+        PixelFormat::new(SampleLayout::RGBF32, ColorSpace::SRGB).unwrap(),
         ConvertPolicy::working_linear().with_gamut(GamutPolicy::PreserveExtended),
         f32_bytes,
         width,
@@ -205,7 +205,7 @@ fn parity_srgb_gamut_f16_oklab_and_extended_floats() {
     );
     assert_scalar_simd_bit_exact(
         "SrgbF32->LinearF32(extended)",
-        PixelFormat::new(SampleLayout::RGBF32, ColorSpace::SRGB),
+        PixelFormat::new(SampleLayout::RGBF32, ColorSpace::SRGB).unwrap(),
         PixelFormat::RGBF32_LINEAR,
         ConvertPolicy::working_linear().with_gamut(GamutPolicy::PreserveExtended),
         f32_bytes,
@@ -215,11 +215,17 @@ fn parity_srgb_gamut_f16_oklab_and_extended_floats() {
     );
 
     // Cross-gamut 3x3 (DisplayP3 <-> Bt709 <-> Bt2020 <-> AdobeRgb)
-    let p3_srgb = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
-    let bt2020_u16 = PixelFormat::RGB16_SRGB.with_primaries(Primaries::Bt2020);
+    let p3_srgb = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
+    let bt2020_u16 = PixelFormat::RGB16_SRGB
+        .with_primaries(Primaries::Bt2020)
+        .unwrap();
     let adobe_u16 = PixelFormat::RGB16_SRGB
         .with_primaries(Primaries::AdobeRgb)
-        .with_transfer(Transfer::Gamma22);
+        .unwrap()
+        .with_transfer(Transfer::Gamma22)
+        .unwrap();
     let rgb8: Vec<u8> = (0..width as usize * 3)
         .map(|i| ((i * 41 + 9) % 256) as u8)
         .collect();
@@ -329,9 +335,11 @@ fn parity_hlg_pq_narrow_matte_and_bitpacking() {
         let hlg_spec = PixelFormat::new(
             SampleLayout::RGB16,
             ColorSpace::BT2100_HLG_SCENE.with_transfer(Transfer::Hlg(HlgMode::Display(hlg_lift))),
-        );
+        )
+        .unwrap();
         let lin_2020 = PixelFormat::RGBF32_LINEAR
             .with_primaries(Primaries::Bt2020)
+            .unwrap()
             .with_white(DiffuseWhite::BT2408);
         assert_scalar_simd_bit_exact(
             "HLG(lift)->LinearF32",
@@ -362,7 +370,9 @@ fn parity_hlg_pq_narrow_matte_and_bitpacking() {
     let rgba8: Vec<u8> = (0..width as usize * 4)
         .map(|i| ((i * 31 + 16) % 256) as u8)
         .collect();
-    let narrow_spec = PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow);
+    let narrow_spec = PixelFormat::RGB8_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
     assert_scalar_simd_bit_exact(
         "Narrow->Full",
         narrow_spec.clone(),
@@ -383,12 +393,15 @@ fn parity_hlg_pq_narrow_matte_and_bitpacking() {
         0,
         None,
     );
-    let rgb565_spec = PixelFormat::new(SampleLayout::RGB565, ColorSpace::SRGB);
-    let rgb10a2_spec = PixelFormat::new(SampleLayout::RGB10A2, ColorSpace::SRGB_ALPHA);
+    let rgb565_spec = PixelFormat::new(SampleLayout::RGB565, ColorSpace::SRGB).unwrap();
+    let rgb10a2_spec = PixelFormat::new(SampleLayout::RGB10A2, ColorSpace::SRGB_ALPHA).unwrap();
     let p010_rgb_spec = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::P010),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         ColorSpace::SRGB.with_alpha(AlphaMode::None),
-    );
+    )
+    .unwrap();
     assert_scalar_simd_bit_exact(
         "RGBA8->RGB10A2",
         PixelFormat::RGBA8_SRGB,
@@ -517,7 +530,8 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
     let rgba8_premul = PixelFormat::new(
         SampleLayout::RGBA8,
         ColorSpace::SRGB_ALPHA.with_alpha(AlphaMode::Premultiplied),
-    );
+    )
+    .unwrap();
     assert_scalar_simd_bit_exact(
         "RGBA8_Straight->Premul",
         PixelFormat::RGBA8_SRGB,
@@ -540,8 +554,8 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
     );
 
     // Direct sRGB U8 <-> Linear F32 & F32 <-> U8/U16 depth
-    let rgbf32_srgb = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::SRGB);
-    let rgbaf32_srgb = PixelFormat::new(SampleLayout::RGBAF32, ColorSpace::SRGB_ALPHA);
+    let rgbf32_srgb = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::SRGB).unwrap();
+    let rgbaf32_srgb = PixelFormat::new(SampleLayout::RGBAF32, ColorSpace::SRGB_ALPHA).unwrap();
     assert_scalar_simd_bit_exact(
         "RGB8_sRGB->RGBF32_Lin",
         PixelFormat::RGB8_SRGB,
@@ -614,8 +628,11 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
     );
 
     // BT.709 & Gamma 2.2 (clamped & extended)
-    let rgbf32_bt709 = rgbf32_srgb.clone().with_transfer(Transfer::Bt709);
-    let rgbf32_g22 = rgbf32_srgb.clone().with_transfer(Transfer::Gamma22);
+    let rgbf32_bt709 = rgbf32_srgb.clone().with_transfer(Transfer::Bt709).unwrap();
+    let rgbf32_g22 = rgbf32_srgb
+        .clone()
+        .with_transfer(Transfer::Gamma22)
+        .unwrap();
     assert_scalar_simd_bit_exact(
         "BT709_F32->Lin(Clamped)",
         rgbf32_bt709.clone(),
@@ -678,7 +695,9 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
     );
 
     // Strip SIMD unpack/pack + gamut + gray
-    let p3_f32_lin = PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::DisplayP3);
+    let p3_f32_lin = PixelFormat::RGBF32_LINEAR
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
     assert_scalar_simd_bit_exact(
         "P3_LinF32->sRGB_LinF32",
         p3_f32_lin,
@@ -691,7 +710,9 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
     );
     assert_scalar_simd_bit_exact(
         "P3_U16->sRGB_U16",
-        PixelFormat::RGB16_SRGB.with_primaries(Primaries::DisplayP3),
+        PixelFormat::RGB16_SRGB
+            .with_primaries(Primaries::DisplayP3)
+            .unwrap(),
         PixelFormat::RGB16_SRGB,
         pol.clone(),
         rgb16_bytes,
@@ -715,11 +736,13 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
     {
         let lin_2020 = PixelFormat::RGBF32_LINEAR
             .with_primaries(Primaries::Bt2020)
+            .unwrap()
             .with_white(DiffuseWhite::BT2408);
-        let pq_f32 = lin_2020.clone().with_transfer(Transfer::Pq);
+        let pq_f32 = lin_2020.clone().with_transfer(Transfer::Pq).unwrap();
         let hlg_scene_f32 = lin_2020
             .clone()
-            .with_transfer(Transfer::Hlg(HlgMode::Scene));
+            .with_transfer(Transfer::Hlg(HlgMode::Scene))
+            .unwrap();
         assert_scalar_simd_bit_exact(
             "PQ_U16->Lin2020_F32",
             PixelFormat::RGB16_BT2100_PQ,
@@ -799,7 +822,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
 
     let make_base = |w: u32, h: u32, spec: PixelFormat| -> PixelBuf {
         let mut buf = PixelBuf::new(w, h, spec.clone()).unwrap();
-        let bpp = spec.layout.bytes_per_pixel();
+        let bpp = spec.layout().bytes_per_pixel();
         let mut v = buf.as_view_mut();
         for y in 0..h {
             let row = v.row_mut(y);
@@ -830,6 +853,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
                     alpha: AlphaMode::None,
                 },
             )
+            .unwrap()
         } else {
             PixelFormat::new(
                 SampleLayout::GRAY8,
@@ -838,6 +862,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
                     alpha: AlphaMode::None,
                 },
             )
+            .unwrap()
         };
         let mut buf = PixelBuf::new(w, h, spec).unwrap();
         let mut v = buf.as_view_mut();
@@ -856,7 +881,8 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
                 total_channels: 1,
                 alpha: AlphaMode::None,
             },
-        );
+        )
+        .unwrap();
         let mut buf = PixelBuf::new(w, h, spec).unwrap();
         let mut v = buf.as_view_mut();
         for y in 0..h {
@@ -1075,10 +1101,13 @@ fn web_hdr_preset_composition_and_zero_bit_parity() {
     let rgb16: Vec<u16> = (0..width as usize * 3)
         .map(|i| ((i * 2503 + 17) % 65536) as u16)
         .collect();
-    let p3_srgb = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+    let p3_srgb = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
     #[cfg(feature = "hdr-transfers")]
     let lin_2020 = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
+        .unwrap()
         .with_white(DiffuseWhite::BT2408);
 
     for (label, src_fmt, dst_fmt, policy, input) in [
@@ -1127,7 +1156,7 @@ fn web_hdr_preset_composition_and_zero_bit_parity() {
             None,
         )
         .unwrap();
-        let dst_len = width as usize * dst_fmt.layout.bytes_per_pixel();
+        let dst_len = width as usize * dst_fmt.layout().bytes_per_pixel();
         let mut out_s = vec![0u8; dst_len];
         let mut out_w = vec![0u8; dst_len];
         plan_s.convert_row_at(0, input, &mut out_s, width).unwrap();

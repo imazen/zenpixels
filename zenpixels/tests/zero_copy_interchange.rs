@@ -40,7 +40,8 @@ fn vec_sample_and_pixel_zero_copy_roundtrips_preserve_pointer_identity() {
     let spec_ga = PixelFormat::new(
         SampleLayout::GRAYAF16,
         ColorSpace::GRAY_LINEAR.with_alpha(zenpixels::AlphaMode::Straight),
-    );
+    )
+    .unwrap();
     let buf = PixelBuf::from_typed(ga, 2, 1, spec_ga).unwrap();
     let back = buf.into_vec_zero_copy::<GrayAlphaF16>().unwrap();
     assert_eq!(back.as_ptr(), ga_ptr);

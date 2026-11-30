@@ -111,9 +111,15 @@ fn gbr_identity_8_10_12_16_bit_exact_roundtrip_odd_dims() {
         (SampleType::U16, BitPacking::Full),
     ] {
         let planes = [
-            PlaneFormat::new(PlaneRole::Y, sample).with_packing(packing),
-            PlaneFormat::new(PlaneRole::Cb, sample).with_packing(packing),
-            PlaneFormat::new(PlaneRole::Cr, sample).with_packing(packing),
+            PlaneFormat::new(PlaneRole::Y, sample)
+                .try_with_packing(packing)
+                .unwrap(),
+            PlaneFormat::new(PlaneRole::Cb, sample)
+                .try_with_packing(packing)
+                .unwrap(),
+            PlaneFormat::new(PlaneRole::Cr, sample)
+                .try_with_packing(packing)
+                .unwrap(),
         ];
         let spec = PlanarCaptureSpec::full_frame(w, h, planes, ChromaSiting::Unknown, Cicp::SRGB);
         let plan =
@@ -226,9 +232,15 @@ fn ycbcr_444_narrow_and_full_match_exact_rational_reference_zero_bit_exact() {
         ),
     ] {
         let planes = [
-            PlaneFormat::new(PlaneRole::Y, sample).with_packing(packing),
-            PlaneFormat::new(PlaneRole::Cb, sample).with_packing(packing),
-            PlaneFormat::new(PlaneRole::Cr, sample).with_packing(packing),
+            PlaneFormat::new(PlaneRole::Y, sample)
+                .try_with_packing(packing)
+                .unwrap(),
+            PlaneFormat::new(PlaneRole::Cb, sample)
+                .try_with_packing(packing)
+                .unwrap(),
+            PlaneFormat::new(PlaneRole::Cr, sample)
+                .try_with_packing(packing)
+                .unwrap(),
         ];
         let cicp = Cicp::new(1, 13, mc, full_range);
         let spec = PlanarCaptureSpec::full_frame(w, h, planes, ChromaSiting::Center, cicp);
@@ -545,9 +557,12 @@ fn subsampled_420_nv12_p010_odd_crop_and_padded_strides_zero_alloc_borrowed_scra
     )
     .unwrap();
 
-    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::P010);
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(BitPacking::P010)
+        .unwrap();
     let uv_fmt = PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
-        .with_packing(BitPacking::P010)
+        .try_with_packing(BitPacking::P010)
+        .unwrap()
         .with_subsampling(2, 2);
     let spec = PlanarCaptureSpec::new(
         coded,
@@ -903,7 +918,8 @@ fn gamut_widening_allowed_under_forbid_and_narrow_f32_refused() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let spec_bt709 = PlanarCaptureSpec::full_frame(
         4,
         4,
@@ -1078,12 +1094,16 @@ fn monochrome_planar_rgb_f32_hdr_pq_hlg_and_hdr_metadata_clearing() {
     #[cfg(feature = "hdr-transfers")]
     {
         let pq_planes = [
-            PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB),
+            PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+                .try_with_packing(BitPacking::U10_LSB)
+                .unwrap(),
             PlaneFormat::new(PlaneRole::Cb, SampleType::U16)
-                .with_packing(BitPacking::U10_LSB)
+                .try_with_packing(BitPacking::U10_LSB)
+                .unwrap()
                 .with_subsampling_420(),
             PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
-                .with_packing(BitPacking::U10_LSB)
+                .try_with_packing(BitPacking::U10_LSB)
+                .unwrap()
                 .with_subsampling_420(),
         ];
         let pq_spec = PlanarCaptureSpec::full_frame(
@@ -1199,7 +1219,8 @@ fn color_services_strict_no_icc_and_provider_swaps() {
             alpha: AlphaMode::None,
             intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let dst_icc_same_bgr = PixelFormat::new(
         SampleLayout::BGR8,
         ColorSpace::Icc {
@@ -1208,7 +1229,8 @@ fn color_services_strict_no_icc_and_provider_swaps() {
             alpha: AlphaMode::None,
             intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let dst_icc_diff = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::Icc {
@@ -1217,7 +1239,8 @@ fn color_services_strict_no_icc_and_provider_swaps() {
             alpha: AlphaMode::None,
             intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
 
     let strict = ColorServices::strict_no_icc();
     assert!(strict.is_frozen());
@@ -1235,7 +1258,8 @@ fn color_services_strict_no_icc_and_provider_swaps() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let src_srgb = make_rgb8_pattern(4, 2);
     let out_p3 = convert_to_buf(&src_srgb.as_view(), &dst_p3_fmt, &policy_strict).unwrap();
     assert_eq!(out_p3.format(), &dst_p3_fmt);
@@ -1249,7 +1273,7 @@ fn color_services_strict_no_icc_and_provider_swaps() {
         .unwrap();
     assert_eq!(row_out, [30, 20, 10, 60, 50, 40]);
 
-    // 1c. Malformed same-profile ICC MUST be refused even for identity under StrictNoIcc!
+    // 1c. Refuse malformed active ICC before it can reach the planner.
     let bad_icc = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::Icc {
@@ -1259,7 +1283,10 @@ fn color_services_strict_no_icc_and_provider_swaps() {
             intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
         },
     );
-    assert!(RowPlan::build(&bad_icc, &bad_icc, &policy_strict, None).is_err());
+    assert_eq!(
+        *bad_icc.unwrap_err().error(),
+        zenpixels_convert::ColorError::InvalidIccProfile
+    );
 
     // 1d. ICC evaluation AND matrix+TRC ICC substitution MUST BOTH BE REFUSED under StrictNoIcc!
     let err_sub =

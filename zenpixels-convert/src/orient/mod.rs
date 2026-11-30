@@ -127,13 +127,13 @@ pub fn apply_orientation_banded_into(
     let w = src.width();
     let h = src.height();
     let (ow, oh) = orientation.output_dimensions(w, h);
-    if dst.width() != ow || dst.height() != oh || dst.format().layout != src.format().layout {
+    if dst.width() != ow || dst.height() != oh || dst.format().layout() != src.format().layout() {
         return Err(err_at(ConvertError::DimensionMismatch));
     }
-    if dst.format().color != src.format().color {
+    if dst.format().color() != src.format().color() {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
-    if w == 0 || h == 0 || src.format().layout.bytes_per_pixel() == 0 {
+    if w == 0 || h == 0 || src.format().layout().bytes_per_pixel() == 0 {
         return Ok(());
     }
 
@@ -215,17 +215,17 @@ pub fn apply_orientation_into(
 ) -> Result<(), At<ConvertError>> {
     let w = src.width();
     let h = src.height();
-    let bpp = src.format().layout.bytes_per_pixel();
+    let bpp = src.format().layout().bytes_per_pixel();
     let (ow, oh) = orientation.output_dimensions(w, h);
 
     if dst.width() != ow
         || dst.height() != oh
-        || dst.format().layout.bytes_per_pixel() != bpp
-        || dst.format().layout != src.format().layout
+        || dst.format().layout().bytes_per_pixel() != bpp
+        || dst.format().layout() != src.format().layout()
     {
         return Err(err_at(ConvertError::DimensionMismatch));
     }
-    if dst.format().color != src.format().color {
+    if dst.format().color() != src.format().color() {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
     if w == 0 || h == 0 || bpp == 0 {

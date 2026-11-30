@@ -10,10 +10,10 @@
 #
 #   pub modules                                15
 #   pub types (struct/enum/trait/alias)       237
-#   pub consts/statics                       1316
+#   pub consts/statics                       1346
 #   free functions                             28
-#   inherent methods                          948
-#   struct fields                             304
+#   inherent methods                          952
+#   struct fields                             276
 #   enum variants                             552
 #   re-exports                                  1
 #   trait roster entries (type × trait)       687
@@ -21,21 +21,21 @@
 #   auto-trait exceptions                      19
 #
 # per-module pub lines:
-#   (root)                         1529
+#   (root)                         1545
 #   buffer                          762
 #   cicp                            102
-#   color                           509
+#   color                           506
 #   facts                            36
 #   formats                          21
 #   hdr                              31
 #   icc                              26
-#   layout                          188
+#   layout                          181
 #   orientation                      11
 #   pixel_types                      49
 #   sample                           41
 #   storage                          96
 
-## items (2799 lines)
+## items (2790 lines)
 
 pub mod zenpixels
 pub use At
@@ -919,13 +919,14 @@ pub const color::Color::WHITE: Self
 pub const fn color::Color::linear([f32; 3], color::Primaries) -> Self [also: (root)]
 pub fn color::Color::to_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<[f32; 3]>
 pub fn color::Color::to_primaries(self, color::Primaries) -> core::option::Option<[f32; 3]>
-pub color::ColorOrigin::cicp: core::option::Option<cicp::Cicp>
-pub color::ColorOrigin::icc: core::option::Option<alloc::sync::Arc<[u8]>>
-pub color::ColorOrigin::kind: color::OriginKind
 pub const fn color::ColorOrigin::assumed() -> Self [also: (root)]
+pub const fn color::ColorOrigin::cicp(&self) -> core::option::Option<cicp::Cicp> [also: (root)]
 pub const fn color::ColorOrigin::from_cicp(cicp::Cicp) -> Self [also: (root)]
 pub fn color::ColorOrigin::from_icc(alloc::sync::Arc<[u8]>) -> Self
 pub fn color::ColorOrigin::from_icc_and_cicp(alloc::sync::Arc<[u8]>, cicp::Cicp) -> Self
+pub const fn color::ColorOrigin::gama_chrm() -> Self [also: (root)]
+pub const fn color::ColorOrigin::icc(&self) -> core::option::Option<&alloc::sync::Arc<[u8]>> [also: (root)]
+pub const fn color::ColorOrigin::kind(&self) -> color::OriginKind [also: (root)]
 pub const color::CustomPrimaries::ACES_AP0: Self
 pub const color::CustomPrimaries::ACES_CG: Self
 pub const color::CustomPrimaries::PROPHOTO_RGB: Self
@@ -979,8 +980,6 @@ pub color::HdrMetadata::content_light_level: core::option::Option<hdr::ContentLi
 pub color::HdrMetadata::mastering: core::option::Option<hdr::MasteringDisplay>
 pub const fn color::HdrMetadata::is_empty(&self) -> bool [also: (root)]
 pub const fn color::HdrMetadata::new(core::option::Option<hdr::ContentLightLevel>, core::option::Option<hdr::MasteringDisplay>) -> Self [also: (root)]
-pub color::ParametricFormat::color: color::ParametricColor
-pub color::ParametricFormat::layout: layout::SampleLayout
 pub const color::ParametricFormat::BGR8_SRGB: Self
 pub const color::ParametricFormat::BGRA8_SRGB: Self
 pub const color::ParametricFormat::BGRX8_SRGB: Self
@@ -1003,20 +1002,21 @@ pub const color::ParametricFormat::RGBAF32_LINEAR: Self
 pub const color::ParametricFormat::RGBF16_LINEAR: Self
 pub const color::ParametricFormat::RGBF32_LINEAR: Self
 pub const color::ParametricFormat::RGBX8_SRGB: Self
+pub const fn color::ParametricFormat::color(&self) -> color::ParametricColor [also: (root)]
+pub const fn color::ParametricFormat::layout(&self) -> layout::SampleLayout [also: (root)]
 pub const fn color::ParametricFormat::new(layout::SampleLayout, color::ParametricColor) -> Self [also: (root)]
 pub const fn color::ParametricFormat::to_pixel_format(self) -> color::PixelFormat [also: (root)]
+pub const fn color::ParametricFormat::try_new(layout::SampleLayout, color::ParametricColor) -> core::result::Result<Self, color::ColorError> [also: (root)]
 pub const fn color::ParametricFormat::try_with_primaries(self, color::Primaries) -> core::option::Option<Self> [also: (root)]
 pub const fn color::ParametricFormat::try_with_range(self, color::SignalRange) -> core::option::Option<Self> [also: (root)]
 pub const fn color::ParametricFormat::try_with_transfer(self, color::Transfer) -> core::option::Option<Self> [also: (root)]
 pub const fn color::ParametricFormat::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self> [also: (root)]
 pub fn color::ParametricFormat::validate(self) -> core::result::Result<(), whereat::at::At<color::ColorError>>
-pub const fn color::ParametricFormat::with_alpha(self, color::AlphaMode) -> Self [also: (root)]
-pub const fn color::ParametricFormat::with_primaries(self, color::Primaries) -> Self [also: (root)]
-pub const fn color::ParametricFormat::with_range(self, color::SignalRange) -> Self [also: (root)]
-pub const fn color::ParametricFormat::with_transfer(self, color::Transfer) -> Self [also: (root)]
+pub const fn color::ParametricFormat::with_alpha(self, color::AlphaMode) -> core::result::Result<Self, color::ColorError> [also: (root)]
+pub const fn color::ParametricFormat::with_primaries(self, color::Primaries) -> core::result::Result<Self, color::ColorError> [also: (root)]
+pub const fn color::ParametricFormat::with_range(self, color::SignalRange) -> core::result::Result<Self, color::ColorError> [also: (root)]
+pub const fn color::ParametricFormat::with_transfer(self, color::Transfer) -> core::result::Result<Self, color::ColorError> [also: (root)]
 pub const fn color::ParametricFormat::with_white(self, hdr::DiffuseWhite) -> Self [also: (root)]
-pub color::PixelFormat::color: color::ColorSpace
-pub color::PixelFormat::layout: layout::SampleLayout
 pub const color::PixelFormat::BGR8_SRGB: Self
 pub const color::PixelFormat::BGRA8_SRGB: Self
 pub const color::PixelFormat::BGRX8_SRGB: Self
@@ -1041,10 +1041,12 @@ pub const color::PixelFormat::RGBX8_SRGB: Self
 pub const fn color::PixelFormat::as_parametric(&self) -> core::option::Option<color::ParametricFormat> [also: (root)]
 pub fn color::PixelFormat::as_static_ref(&self) -> core::option::Option<&'static Self>
 pub fn color::PixelFormat::can_represent_hdr(&self) -> bool
-pub const fn color::PixelFormat::cmyk8(core::option::Option<alloc::sync::Arc<[u8]>>) -> Self [also: (root)]
+pub fn color::PixelFormat::cmyk8(core::option::Option<alloc::sync::Arc<[u8]>>) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub const fn color::PixelFormat::color(&self) -> &color::ColorSpace [also: (root)]
 pub fn color::PixelFormat::from_layout_assuming_color(layout::SampleLayout) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub const fn color::PixelFormat::from_parametric(color::ParametricFormat) -> Self [also: (root)]
-pub const fn color::PixelFormat::new(layout::SampleLayout, color::ColorSpace) -> Self [also: (root)]
+pub const fn color::PixelFormat::layout(&self) -> layout::SampleLayout [also: (root)]
+pub fn color::PixelFormat::new(layout::SampleLayout, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub fn color::PixelFormat::supports_interop(&self, layout::InteropTarget) -> bool
 pub fn color::PixelFormat::try_with_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_primaries(self, color::Primaries) -> core::option::Option<Self>
@@ -1052,11 +1054,11 @@ pub fn color::PixelFormat::try_with_range(self, color::SignalRange) -> core::opt
 pub fn color::PixelFormat::try_with_transfer(self, color::Transfer) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self>
 pub fn color::PixelFormat::validate(&self) -> core::result::Result<(), whereat::at::At<color::ColorError>>
-pub fn color::PixelFormat::with_alpha(self, color::AlphaMode) -> Self
-pub fn color::PixelFormat::with_custom_primaries(self, color::CustomPrimaries) -> Self
-pub fn color::PixelFormat::with_primaries(self, color::Primaries) -> Self
-pub fn color::PixelFormat::with_range(self, color::SignalRange) -> Self
-pub fn color::PixelFormat::with_transfer(self, color::Transfer) -> Self
+pub fn color::PixelFormat::with_alpha(self, color::AlphaMode) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::with_custom_primaries(self, color::CustomPrimaries) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::with_primaries(self, color::Primaries) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::with_range(self, color::SignalRange) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::with_transfer(self, color::Transfer) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub fn color::PixelFormat::with_white(self, hdr::DiffuseWhite) -> Self
 pub color::SignedFraction::denominator: core::num::nonzero::NonZeroU32
 pub color::SignedFraction::numerator: i32
@@ -1360,10 +1362,6 @@ pub layout::PixelRect::width: u32
 pub layout::PixelRect::x: u32
 pub layout::PixelRect::y: u32
 pub const fn layout::PixelRect::new(u32, u32, u32, u32) -> Self [also: (root)]
-pub layout::PlaneFormat::packing: layout::BitPacking
-pub layout::PlaneFormat::role: layout::PlaneRole
-pub layout::PlaneFormat::sample: layout::SampleType
-pub layout::PlaneFormat::subsampling: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
 pub const layout::PlaneFormat::SUBSAMPLING_411: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
 pub const layout::PlaneFormat::SUBSAMPLING_420: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
 pub const layout::PlaneFormat::SUBSAMPLING_422: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
@@ -1374,21 +1372,22 @@ pub const fn layout::PlaneFormat::bytes_per_element(self) -> usize [also: (root)
 pub const fn layout::PlaneFormat::components(self) -> u8 [also: (root)]
 pub const fn layout::PlaneFormat::cropped_plane_dimensions(self, layout::PixelRect) -> core::option::Option<(u32, u32)> [also: (root)]
 pub const fn layout::PlaneFormat::new(layout::PlaneRole, layout::SampleType) -> Self [also: (root)]
+pub const fn layout::PlaneFormat::packing(self) -> layout::BitPacking [also: (root)]
 pub const fn layout::PlaneFormat::plane_dimensions_for_frame(self, u32, u32) -> (u32, u32) [also: (root)]
+pub const fn layout::PlaneFormat::role(self) -> layout::PlaneRole [also: (root)]
+pub const fn layout::PlaneFormat::sample(self) -> layout::SampleType [also: (root)]
 pub const fn layout::PlaneFormat::sample_encoding(self) -> core::option::Option<sample::SampleEncoding> [also: (root)]
+pub const fn layout::PlaneFormat::subsampling(self) -> (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8) [also: (root)]
 pub const fn layout::PlaneFormat::subsampling_divisors(self) -> (u8, u8) [also: (root)]
+pub const fn layout::PlaneFormat::try_with_packing(self, layout::BitPacking) -> core::result::Result<Self, layout::LayoutError> [also: (root)]
 pub const fn layout::PlaneFormat::try_with_subsampling(self, u8, u8) -> core::option::Option<Self> [also: (root)]
 pub const fn layout::PlaneFormat::validate(self) -> core::result::Result<(), layout::LayoutError> [also: (root)]
-pub const fn layout::PlaneFormat::with_packing(self, layout::BitPacking) -> Self [also: (root)]
 pub const fn layout::PlaneFormat::with_subsampling(self, u8, u8) -> Self [also: (root)]
 pub const fn layout::PlaneFormat::with_subsampling_411(self) -> Self [also: (root)]
 pub const fn layout::PlaneFormat::with_subsampling_420(self) -> Self [also: (root)]
 pub const fn layout::PlaneFormat::with_subsampling_422(self) -> Self [also: (root)]
 pub const fn layout::PlaneFormat::with_subsampling_440(self) -> Self [also: (root)]
 pub const fn layout::PlaneFormat::with_subsampling_nz(self, core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8) -> Self [also: (root)]
-pub layout::SampleLayout::order: layout::ChannelOrder
-pub layout::SampleLayout::packing: layout::BitPacking
-pub layout::SampleLayout::sample: layout::SampleType
 pub const layout::SampleLayout::BGR8: Self
 pub const layout::SampleLayout::BGRA8: Self
 pub const layout::SampleLayout::BGRX8: Self
@@ -1426,8 +1425,12 @@ pub const fn layout::SampleLayout::bytes_per_pixel(self) -> usize [also: (root)]
 pub const fn layout::SampleLayout::channels(self) -> usize [also: (root)]
 pub const fn layout::SampleLayout::min_alignment(self) -> usize [also: (root)]
 pub const fn layout::SampleLayout::new(layout::SampleType, layout::ChannelOrder) -> Self [also: (root)]
+pub const fn layout::SampleLayout::order(self) -> layout::ChannelOrder [also: (root)]
+pub const fn layout::SampleLayout::packing(self) -> layout::BitPacking [also: (root)]
+pub const fn layout::SampleLayout::sample(self) -> layout::SampleType [also: (root)]
+pub const fn layout::SampleLayout::try_new(layout::SampleType, layout::ChannelOrder) -> core::result::Result<Self, layout::LayoutError> [also: (root)]
+pub const fn layout::SampleLayout::try_with_packing(self, layout::BitPacking) -> core::result::Result<Self, layout::LayoutError> [also: (root)]
 pub const fn layout::SampleLayout::validate(self) -> core::result::Result<(), layout::LayoutError> [also: (root)]
-pub const fn layout::SampleLayout::with_packing(self, layout::BitPacking) -> Self [also: (root)]
 pub const fn layout::SampleStride::new(usize) -> Self [also: (root)]
 pub const fn layout::SampleStride::samples(self) -> usize [also: (root)]
 pub mod orientation
@@ -2204,9 +2207,6 @@ pub const color::Color::WHITE: Self
 pub fn color::Color::to_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<[f32; 3]>
 pub fn color::Color::to_primaries(self, color::Primaries) -> core::option::Option<[f32; 3]>
 #[non_exhaustive] pub struct ColorOrigin [also: color]
-pub ColorOrigin::cicp: core::option::Option<cicp::Cicp>
-pub ColorOrigin::icc: core::option::Option<alloc::sync::Arc<[u8]>>
-pub ColorOrigin::kind: color::OriginKind
 pub fn color::ColorOrigin::from_icc(alloc::sync::Arc<[u8]>) -> Self
 pub fn color::ColorOrigin::from_icc_and_cicp(alloc::sync::Arc<[u8]>, cicp::Cicp) -> Self
 pub struct ContentLightLevel [also: hdr]
@@ -2360,8 +2360,6 @@ pub const cicp::MatrixCoefficients::UNSPECIFIED: Self
 pub const cicp::MatrixCoefficients::YCGCO: Self
 pub struct Nits(_) [also: hdr]
 #[non_exhaustive] pub struct ParametricFormat [also: color]
-pub ParametricFormat::color: color::ParametricColor
-pub ParametricFormat::layout: layout::SampleLayout
 pub const color::ParametricFormat::BGR8_SRGB: Self
 pub const color::ParametricFormat::BGRA8_SRGB: Self
 pub const color::ParametricFormat::BGRX8_SRGB: Self
@@ -2481,8 +2479,6 @@ pub PixelBufParts::storage: storage::PixelStorage
 pub PixelBufParts::stride_bytes: usize
 pub PixelBufParts::width: u32
 #[non_exhaustive] pub struct PixelFormat [also: color]
-pub PixelFormat::color: color::ColorSpace
-pub PixelFormat::layout: layout::SampleLayout
 pub const color::PixelFormat::BGR8_SRGB: Self
 pub const color::PixelFormat::BGRA8_SRGB: Self
 pub const color::PixelFormat::BGRX8_SRGB: Self
@@ -2506,7 +2502,9 @@ pub const color::PixelFormat::RGBF32_LINEAR: Self
 pub const color::PixelFormat::RGBX8_SRGB: Self
 pub fn color::PixelFormat::as_static_ref(&self) -> core::option::Option<&'static Self>
 pub fn color::PixelFormat::can_represent_hdr(&self) -> bool
+pub fn color::PixelFormat::cmyk8(core::option::Option<alloc::sync::Arc<[u8]>>) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub fn color::PixelFormat::from_layout_assuming_color(layout::SampleLayout) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::new(layout::SampleLayout, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub fn color::PixelFormat::supports_interop(&self, layout::InteropTarget) -> bool
 pub fn color::PixelFormat::try_with_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_primaries(self, color::Primaries) -> core::option::Option<Self>
@@ -2514,11 +2512,11 @@ pub fn color::PixelFormat::try_with_range(self, color::SignalRange) -> core::opt
 pub fn color::PixelFormat::try_with_transfer(self, color::Transfer) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self>
 pub fn color::PixelFormat::validate(&self) -> core::result::Result<(), whereat::at::At<color::ColorError>>
-pub fn color::PixelFormat::with_alpha(self, color::AlphaMode) -> Self
-pub fn color::PixelFormat::with_custom_primaries(self, color::CustomPrimaries) -> Self
-pub fn color::PixelFormat::with_primaries(self, color::Primaries) -> Self
-pub fn color::PixelFormat::with_range(self, color::SignalRange) -> Self
-pub fn color::PixelFormat::with_transfer(self, color::Transfer) -> Self
+pub fn color::PixelFormat::with_alpha(self, color::AlphaMode) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::with_custom_primaries(self, color::CustomPrimaries) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::with_primaries(self, color::Primaries) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::with_range(self, color::SignalRange) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub fn color::PixelFormat::with_transfer(self, color::Transfer) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub fn color::PixelFormat::with_white(self, hdr::DiffuseWhite) -> Self
 pub struct PixelRect [also: layout]
 pub PixelRect::height: u32
@@ -2699,10 +2697,6 @@ pub fn buffer::PlaneBuf::storage(&self) -> &storage::PixelStorage
 pub fn buffer::PlaneBuf::try_clone(&self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PlaneBuf::try_cow_view_mut(&mut self) -> core::result::Result<buffer::PlaneViewMut<'_>, whereat::at::At<buffer::BufferError>>
 #[non_exhaustive] pub struct PlaneFormat [also: layout]
-pub PlaneFormat::packing: layout::BitPacking
-pub PlaneFormat::role: layout::PlaneRole
-pub PlaneFormat::sample: layout::SampleType
-pub PlaneFormat::subsampling: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
 pub const layout::PlaneFormat::SUBSAMPLING_411: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
 pub const layout::PlaneFormat::SUBSAMPLING_420: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
 pub const layout::PlaneFormat::SUBSAMPLING_422: (core::num::nonzero::NonZeroU8, core::num::nonzero::NonZeroU8)
@@ -2753,9 +2747,6 @@ pub SampleFacts::float: facts::FloatFacts
 pub const facts::SampleFacts::NONE: Self
 pub fn facts::SampleFacts::with_depth(self, impl core::convert::Into<core::option::Option<ExactDepth>>) -> Self
 #[non_exhaustive] pub struct SampleLayout [also: layout]
-pub SampleLayout::order: layout::ChannelOrder
-pub SampleLayout::packing: layout::BitPacking
-pub SampleLayout::sample: layout::SampleType
 pub const layout::SampleLayout::BGR8: Self
 pub const layout::SampleLayout::BGRA8: Self
 pub const layout::SampleLayout::BGRX8: Self

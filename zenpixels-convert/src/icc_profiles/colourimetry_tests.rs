@@ -462,7 +462,8 @@ fn exported_pq_dense_neutral_roundtrip_has_no_black_plateau() {
                 alpha: AlphaMode::None,
                 intent: RenderingIntent::RelativeColorimetric,
             },
-        );
+        )
+        .unwrap();
         let lin_spec = PixelFormat::new(
             layout,
             ColorSpace::Icc {
@@ -471,7 +472,8 @@ fn exported_pq_dense_neutral_roundtrip_has_no_black_plateau() {
                 alpha: AlphaMode::None,
                 intent: RenderingIntent::RelativeColorimetric,
             },
-        );
+        )
+        .unwrap();
         for reverse in [false, true] {
             let input: alloc::vec::Vec<f32> = (0..=65535)
                 .flat_map(|code| {

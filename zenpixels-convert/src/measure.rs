@@ -11,7 +11,7 @@ use zenpixels::{
 };
 
 use crate::accelerators::Accelerators;
-use crate::error::ConvertError;
+use crate::error::{ConvertError, err_at};
 use crate::policy::{ConvertPolicy, DepthPolicy, GamutPolicy};
 use crate::tonemap::{BT2020_LB, BT2020_LG, BT2020_LR};
 
@@ -237,7 +237,7 @@ fn measurement_linear_color(
             alpha: zenpixels::AlphaMode::None,
             white: Some(white),
         },
-        LightLevelMethod::MaxRgb => match &spec.color {
+        LightLevelMethod::MaxRgb => match &spec.color() {
             ColorSpace::Rgb { primaries, .. } if *primaries != zenpixels::Primaries::Unknown => {
                 ColorSpace::Rgb {
                     primaries: *primaries,
@@ -298,7 +298,8 @@ fn measure_histogram_dyn(
     let linear_spec = PixelFormat::new(
         zenpixels::SampleLayout::RGBF32,
         measurement_linear_color(spec, white, method),
-    );
+    )
+    .map_err(|e| err_at((*e.error()).into()))?;
     let mut policy = ConvertPolicy::working_linear()
         .with_sdr_white(white)
         .with_depth(DepthPolicy::Round)
@@ -454,7 +455,7 @@ fn measure_max_smoothed_dyn(
 
     // Zero-allocation fast path for unpremultiplied full-packing Linear F32 RGB(A) in matching primaries.
     let target_linear_color = measurement_linear_color(spec, white, method);
-    let fast_linear_match = match &spec.color {
+    let fast_linear_match = match &spec.color() {
         ColorSpace::Rgb {
             transfer: Transfer::Linear,
             range: zenpixels::SignalRange::Full,
@@ -468,22 +469,22 @@ fn measure_max_smoothed_dyn(
             alpha,
             white: src_white,
             ..
-        } if spec.color.same_rgb_chromaticity(&target_linear_color)
+        } if spec.color().same_rgb_chromaticity(&target_linear_color)
             && *alpha != zenpixels::AlphaMode::Premultiplied =>
         {
             Some(*src_white)
         }
         _ => None,
     };
-    if spec.layout.packing.is_full()
-        && spec.layout.sample == SampleType::F32
+    if spec.layout().packing().is_full()
+        && spec.layout().sample() == SampleType::F32
         && matches!(
-            spec.layout.order,
+            spec.layout().order(),
             zenpixels::ChannelOrder::Rgb | zenpixels::ChannelOrder::Rgba
         )
         && let Some(src_white) = fast_linear_match
     {
-        let ch = spec.layout.channels();
+        let ch = spec.layout().channels();
         let eff_white = src_white.unwrap_or(white).nits();
         let mut max_rel = 0.0_f32;
         let mut sum_rel = 0.0_f64;
@@ -525,7 +526,8 @@ fn measure_max_smoothed_dyn(
     }
 
     // General streaming path: 1 fallibly-allocated RGBF32 row via RowPlan.
-    let linear_spec = PixelFormat::new(zenpixels::SampleLayout::RGBF32, target_linear_color);
+    let linear_spec = PixelFormat::new(zenpixels::SampleLayout::RGBF32, target_linear_color)
+        .map_err(|e| err_at((*e.error()).into()))?;
     let mut policy = ConvertPolicy::working_linear()
         .with_sdr_white(white)
         .with_depth(DepthPolicy::Round)
@@ -593,8 +595,8 @@ pub(crate) fn measure_max_nits_streaming_dyn(
     }
 
     // Zero-allocation fast paths for unpremultiplied native-primaries Linear F32 or Full PQ U16 RGB.
-    if spec.layout.packing.is_full() {
-        let fast_lin_white = match &spec.color {
+    if spec.layout().packing().is_full() {
+        let fast_lin_white = match &spec.color() {
             ColorSpace::Rgb {
                 primaries,
                 transfer: Transfer::Linear,
@@ -616,9 +618,9 @@ pub(crate) fn measure_max_nits_streaming_dyn(
             _ => None,
         };
         if let Some(src_white) = fast_lin_white
-            && spec.layout.sample == SampleType::F32
+            && spec.layout().sample() == SampleType::F32
         {
-            let ch = spec.layout.channels();
+            let ch = spec.layout().channels();
             let eff_white = src_white.unwrap_or(white).nits();
             let mut max_v = 0.0f32;
             for y in 0..h {
@@ -635,7 +637,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
             return Ok(max_v * eff_white);
         }
         let fast_pq = matches!(
-            &spec.color,
+            &spec.color(),
             ColorSpace::Rgb {
                 primaries,
                 transfer: Transfer::Pq,
@@ -645,7 +647,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
             } if *primaries != zenpixels::Primaries::Unknown
                 && *alpha != zenpixels::AlphaMode::Premultiplied
         ) || matches!(
-            &spec.color,
+            &spec.color(),
             ColorSpace::RgbCustom {
                 transfer: Transfer::Pq,
                 range: zenpixels::SignalRange::Full,
@@ -653,8 +655,8 @@ pub(crate) fn measure_max_nits_streaming_dyn(
                 ..
             } if *alpha != zenpixels::AlphaMode::Premultiplied
         );
-        if fast_pq && spec.layout.sample == SampleType::U16 {
-            let ch = spec.layout.channels();
+        if fast_pq && spec.layout().sample() == SampleType::U16 {
+            let ch = spec.layout().channels();
             let mut max_code = 0u16;
             for y in 0..h {
                 let row = src.source_row(y);
@@ -680,7 +682,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
     }
 
     // General zero-histogram streaming max reducer: 1 fallibly-allocated f32 row via RowPlan!
-    let eff_hlg = match &spec.color {
+    let eff_hlg = match &spec.color() {
         ColorSpace::Rgb {
             transfer: Transfer::Hlg(HlgMode::Display(r)),
             ..
@@ -694,7 +696,8 @@ pub(crate) fn measure_max_nits_streaming_dyn(
     let linear_spec = PixelFormat::new(
         zenpixels::SampleLayout::RGBF32,
         measurement_linear_color(spec, white, LightLevelMethod::MaxRgb),
-    );
+    )
+    .map_err(|e| err_at((*e.error()).into()))?;
     let mut policy = ConvertPolicy::working_linear()
         .with_sdr_white(white)
         .with_depth(DepthPolicy::Round)

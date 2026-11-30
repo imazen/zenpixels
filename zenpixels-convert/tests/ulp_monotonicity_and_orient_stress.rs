@@ -33,6 +33,7 @@ fn transfer_spec_u16(tf: Transfer) -> PixelFormat {
             white,
         },
     )
+    .unwrap()
 }
 
 fn linear_gray_f32() -> PixelFormat {
@@ -45,6 +46,7 @@ fn linear_gray_f32() -> PixelFormat {
             white: Some(DiffuseWhite::BT2408),
         },
     )
+    .unwrap()
 }
 
 #[test]
@@ -152,7 +154,8 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
                 alpha: AlphaMode::None,
                 white: Some(DiffuseWhite::BT2408),
             },
-        );
+        )
+        .unwrap();
         let lin_rgb = PixelFormat::new(
             SampleLayout::RGBF32,
             ColorSpace::Rgb {
@@ -162,7 +165,8 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
                 alpha: AlphaMode::None,
                 white: Some(DiffuseWhite::BT2408),
             },
-        );
+        )
+        .unwrap();
         let hlg_up = RowPlan::build(hlg_rgb16.clone(), lin_rgb.clone(), &pol, None).unwrap();
         let hlg_dn = RowPlan::build(lin_rgb, hlg_rgb16, &pol, None).unwrap();
         let ramp_rgb: Vec<u16> = (0u16..=65535).flat_map(|v| [v, v, v]).collect();
@@ -216,7 +220,8 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
             alpha: AlphaMode::None,
             white: Some(DiffuseWhite::BT2408),
         },
-    );
+    )
+    .unwrap();
     let dci_lin = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::Rgb {
@@ -226,7 +231,8 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
             alpha: AlphaMode::None,
             white: Some(DiffuseWhite::BT2408),
         },
-    );
+    )
+    .unwrap();
     let clip_pol = ConvertPolicy::permissive().with_accelerators(Accelerators::ALL);
     let dci_up = RowPlan::build(dci_rgb16.clone(), dci_lin.clone(), &pol, None).unwrap();
     let dci_dn = RowPlan::build(dci_lin, dci_rgb16, &clip_pol, None).unwrap();
@@ -308,8 +314,8 @@ fn orientation_dense_dimensions_misaligned_strides_and_group_closure() {
     ];
 
     for spec in &specs {
-        let bpp = spec.layout.bytes_per_pixel();
-        let align = spec.layout.sample.min_alignment();
+        let bpp = spec.layout().bytes_per_pixel();
+        let align = spec.layout().sample().min_alignment();
         for &(w, h) in dim_pairs {
             // Sample-aligned, non-pixel-aligned strides (+5*align src, +7*align dst with canary).
             // For U8 (align=1), these are truly odd byte strides (+5, +7); for U16/F32 they
@@ -387,7 +393,8 @@ fn orientation_dense_dimensions_misaligned_strides_and_group_closure() {
             alpha: AlphaMode::Premultiplied,
             white: None,
         },
-    );
+    )
+    .unwrap();
     for round in [true, false] {
         let depth = if round {
             zenpixels_convert::DepthPolicy::Round

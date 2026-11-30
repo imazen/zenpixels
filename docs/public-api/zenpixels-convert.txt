@@ -10,10 +10,10 @@
 #
 #   pub modules                                23
 #   pub types (struct/enum/trait/alias)       120
-#   pub consts/statics                        199
+#   pub consts/statics                        213
 #   free functions                             76
 #   inherent methods                          305
-#   struct fields                             182
+#   struct fields                             168
 #   enum variants                             206
 #   re-exports                                  4
 #   trait roster entries (type × trait)       274
@@ -21,17 +21,17 @@
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          451
+#   (root)                          458
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
-#   compact                          17
+#   compact                          14
 #   error                            23
 #   gainmap                          98
 #   gamut                            11
 #   icc_profiles                     10
 #   measure                          30
-#   negotiate                        21
+#   negotiate                        17
 #   oklab                             9
 #   orient                            8
 #   output                           38
@@ -43,7 +43,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (955 lines)
+## items (948 lines)
 
 pub mod zenpixels_convert
 pub use <<zenpixels::*>>
@@ -182,11 +182,11 @@ pub compact::AlphaCompaction::RetagOpaque
 pub compact::CompactOutcome::Compacted
 pub compact::CompactOutcome::Unchanged
 pub const fn compact::CompactOutcome::is_compacted(self) -> bool [also: (root)]
-pub compact::CompactionReport::requires_alpha: core::option::Option<bool>
-pub compact::CompactionReport::requires_chroma: core::option::Option<bool>
-pub compact::CompactionReport::requires_u16_precision: core::option::Option<bool>
 pub const fn compact::CompactionReport::any_analyzed(&self) -> bool [also: (root)]
 pub fn compact::CompactionReport::candidate_format(&self, &zenpixels::color::PixelFormat) -> zenpixels::color::PixelFormat
+pub const fn compact::CompactionReport::requires_alpha(&self) -> core::option::Option<bool> [also: (root)]
+pub const fn compact::CompactionReport::requires_chroma(&self) -> core::option::Option<bool> [also: (root)]
+pub const fn compact::CompactionReport::requires_u16_precision(&self) -> core::option::Option<bool> [also: (root)]
 pub fn compact::CompactionReport::measure(&zenpixels::buffer::PixelView<'_>) -> Self
 pub mod error
 pub error::ConvertError::AllocationFailed
@@ -368,10 +368,10 @@ pub negotiate::FormatCost::loss_mask: u8
 pub negotiate::FormatCost::loss_rank: u8
 pub fn negotiate::Negotiate::select(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
 pub fn negotiate::Negotiate::select_parametric(&zenpixels::color::PixelFormat, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
-pub negotiate::NegotiatedFormat::cost: negotiate::FormatCost
-pub negotiate::NegotiatedFormat::format: zenpixels::color::PixelFormat
-pub negotiate::NegotiatedFormat::index: usize
-pub negotiate::NegotiatedFormat::loss: negotiate::LossKind
+pub const fn negotiate::NegotiatedFormat::cost(&self) -> negotiate::FormatCost [also: (root)]
+pub const fn negotiate::NegotiatedFormat::format(&self) -> &zenpixels::color::PixelFormat [also: (root)]
+pub const fn negotiate::NegotiatedFormat::index(&self) -> usize [also: (root)]
+pub const fn negotiate::NegotiatedFormat::loss(&self) -> negotiate::LossKind [also: (root)]
 pub mod oklab
 pub struct oklab::OklabSpace
 pub fn oklab::OklabSpace::for_custom_primaries(zenpixels::color::CustomPrimaries) -> core::option::Option<Self>
@@ -793,9 +793,6 @@ pub fn cms::ColorServices::with_cms(self, cms::CmsChoice) -> Self
 pub fn cms::ColorServices::with_cms_binding(cms::CmsBinding) -> Self
 pub fn cms::ColorServices::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 #[non_exhaustive] pub struct CompactionReport [also: compact]
-pub CompactionReport::requires_alpha: core::option::Option<bool>
-pub CompactionReport::requires_chroma: core::option::Option<bool>
-pub CompactionReport::requires_u16_precision: core::option::Option<bool>
 pub fn compact::CompactionReport::candidate_format(&self, &zenpixels::color::PixelFormat) -> zenpixels::color::PixelFormat
 pub fn compact::CompactionReport::measure(&zenpixels::buffer::PixelView<'_>) -> Self
 #[non_exhaustive] pub struct ConvertPolicy [also: policy]
@@ -878,10 +875,6 @@ pub struct Negotiate [also: negotiate]
 pub fn negotiate::Negotiate::select(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
 pub fn negotiate::Negotiate::select_parametric(&zenpixels::color::PixelFormat, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
 #[non_exhaustive] pub struct NegotiatedFormat [also: negotiate]
-pub NegotiatedFormat::cost: negotiate::FormatCost
-pub NegotiatedFormat::format: zenpixels::color::PixelFormat
-pub NegotiatedFormat::index: usize
-pub NegotiatedFormat::loss: negotiate::LossKind
 pub struct OutputPlan [also: output]
 pub fn output::OutputPlan::adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::adapt_for_encode_parametric<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>

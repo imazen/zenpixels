@@ -93,7 +93,7 @@ enum ProfileKind {
 
 impl ProfileKind {
     fn spec(&self, layout: SampleLayout, intent: RenderingIntent) -> PixelFormat {
-        let alpha = if layout.order.has_alpha_slot() {
+        let alpha = if layout.order().has_alpha_slot() {
             AlphaMode::Straight
         } else {
             AlphaMode::None
@@ -109,7 +109,7 @@ impl ProfileKind {
             Self::Icc(profile) => ColorSpace::Icc {
                 profile: Arc::clone(profile),
                 color_channels: if matches!(
-                    layout.order,
+                    layout.order(),
                     ChannelOrder::Gray | ChannelOrder::GrayAlpha
                 ) {
                     1
@@ -120,7 +120,7 @@ impl ProfileKind {
                 intent,
             },
         };
-        PixelFormat::new(layout, color)
+        PixelFormat::new(layout, color).unwrap()
     }
 }
 
@@ -159,7 +159,7 @@ fn row(layout: SampleLayout, n: usize) -> Vec<u8> {
     for i in 0..n {
         for c in 0..layout.channels() {
             let v = if c < 3 { color(i, c) } else { alpha(i) };
-            match layout.sample {
+            match layout.sample() {
                 SampleType::U8 => out.push((v * 255.0).round() as u8),
                 SampleType::U16 => {
                     out.extend_from_slice(&((v * 65535.0).round() as u16).to_ne_bytes());
@@ -179,7 +179,7 @@ fn run(t: &dyn CmsTransform, src: &[u8], n: usize, to: SampleLayout) -> Vec<u8> 
 }
 
 fn codes(layout: SampleLayout, bytes: &[u8]) -> Vec<f64> {
-    match layout.sample {
+    match layout.sample() {
         SampleType::U8 => bytes.iter().map(|&v| f64::from(v)).collect(),
         SampleType::U16 => bytes
             .as_chunks::<2>()
@@ -218,26 +218,39 @@ fn worst(layout: SampleLayout, a: &[u8], b: &[u8]) -> f64 {
 
 #[test]
 fn garbage_icc_is_never_accepted() {
-    let dst = PixelFormat::RGB8_SRGB;
     let mut truncated = P3.to_vec();
     truncated.truncate(200);
+    let format = |bytes: &[u8]| {
+        PixelFormat::new(
+            SampleLayout::RGB8,
+            ColorSpace::Icc {
+                profile: Arc::from(bytes),
+                color_channels: 3,
+                alpha: AlphaMode::None,
+                intent: RenderingIntent::RelativeColorimetric,
+            },
+        )
+    };
+
+    for bad in [&b"not a profile"[..], &truncated, &[]] {
+        assert_eq!(
+            *format(bad).unwrap_err().error(),
+            zenpixels_convert::ColorError::InvalidIccProfile,
+            "accepted {} malformed ICC bytes",
+            bad.len()
+        );
+    }
+
+    // A valid header without transform tags reaches the backend.
+    let mut header = P3[..132].to_vec();
+    header[..4].copy_from_slice(&132u32.to_be_bytes());
+    header[128..132].fill(0);
+    let src = format(&header).unwrap();
     for (name, cms) in backends() {
-        for bad in [&b"not a profile"[..], &truncated, &[]] {
-            let src = PixelFormat::new(
-                SampleLayout::RGB8,
-                ColorSpace::Icc {
-                    profile: Arc::from(bad),
-                    color_channels: 3,
-                    alpha: AlphaMode::None,
-                    intent: RenderingIntent::RelativeColorimetric,
-                },
-            );
-            assert!(
-                cms.build_transform(&src, &dst).is_err(),
-                "{name} accepted {} garbage ICC bytes",
-                bad.len()
-            );
-        }
+        assert!(
+            cms.build_transform(&src, &PixelFormat::RGB8_SRGB).is_err(),
+            "{name} accepted a profile without transform tags"
+        );
     }
 }
 
@@ -301,7 +314,7 @@ fn alpha_is_carried_exactly() {
                 SampleLayout::RGBA16,
                 SampleLayout::RGBAF32,
             ] {
-                let sample = layout.sample.byte_size();
+                let sample = layout.sample().byte_size();
                 let src = src_p.spec(layout, RenderingIntent::RelativeColorimetric);
                 let dst = dst_p.spec(layout, RenderingIntent::RelativeColorimetric);
                 let t = build(cms, &src, &dst);
@@ -331,7 +344,7 @@ fn white_and_black_hold() {
                 let dst = dst_p.spec(layout, RenderingIntent::RelativeColorimetric);
                 let t = build(cms, &src, &dst);
                 for (level, target) in [(1.0f32, 255.0), (0.0, 0.0)] {
-                    let input: Vec<u8> = match layout.sample {
+                    let input: Vec<u8> = match layout.sample() {
                         SampleType::U8 => vec![(level * 255.0) as u8; 3],
                         SampleType::U16 => {
                             let v = (level * 65535.0) as u16;
@@ -394,7 +407,8 @@ fn relative_intent_maps_paper_white_to_destination_white() {
             alpha: AlphaMode::None,
             inverted: false,
         },
-    );
+    )
+    .unwrap();
     let dst = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::Rgb {
@@ -404,7 +418,8 @@ fn relative_intent_maps_paper_white_to_destination_white() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let t = LcmsPort.build_transform(&src, &dst).unwrap();
     let input = [0.0f32; 4];
     let mut output = [0.0f32; 3];
@@ -433,6 +448,7 @@ fn rgbf32_srgb() -> PixelFormat {
             white: None,
         },
     )
+    .unwrap()
 }
 
 #[test]
@@ -446,7 +462,8 @@ fn f32_cmyk_ink_polarity_and_limits() {
             alpha: AlphaMode::None,
             inverted: false,
         },
-    );
+    )
+    .unwrap();
     let flipped_spec = PixelFormat::new(
         SampleLayout::new(SampleType::F32, ChannelOrder::CmykInverted),
         ColorSpace::Cmyk {
@@ -454,7 +471,8 @@ fn f32_cmyk_ink_polarity_and_limits() {
             alpha: AlphaMode::None,
             inverted: true,
         },
-    );
+    )
+    .unwrap();
     for (name, cms) in backends() {
         let plain = build(cms, &plain_spec, &dst);
         let flipped = build(cms, &flipped_spec, &dst);
@@ -496,7 +514,7 @@ fn backends_agree() {
             let a = run(build(mox, &src, &dst).as_ref(), &input, 4096, layout);
             let b = run(build(lcms, &src, &dst).as_ref(), &input, 4096, layout);
             let (d, idx, vx, vy) = worst_with_witness(layout, &a, &b);
-            let limit = if layout.sample == SampleType::U8 {
+            let limit = if layout.sample() == SampleType::U8 {
                 1.0
             } else {
                 0.2
@@ -521,7 +539,8 @@ fn f32_cmyk_backends_agree() {
             alpha: AlphaMode::None,
             inverted: false,
         },
-    );
+    )
+    .unwrap();
     let dst = rgbf32_srgb();
     let ink: Vec<u8> = (0..4096 * 4)
         .flat_map(|i: u32| (((i * 37 + i / 4 * 11) % 101) as f32 / 100.0).to_ne_bytes())
@@ -563,7 +582,8 @@ fn gray_round_trips_and_carries_alpha() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let dst_rgb = PixelFormat::RGB8_SRGB;
     let [(_, mox), (_, lcms)] = backends();
     let ramp: Vec<u8> = (0..=255).collect();
@@ -592,7 +612,8 @@ fn gray_round_trips_and_carries_alpha() {
             alpha: AlphaMode::Straight,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let dst_rgba = PixelFormat::RGBA8_SRGB;
     let with_alpha: Vec<u8> = (0..=255u8).flat_map(|v| [v, 255 - v]).collect();
     for (name, cms) in backends() {
@@ -614,7 +635,8 @@ fn eight_bit_cmyk_and_inverted_polarity_agree() {
             alpha: AlphaMode::None,
             inverted: false,
         },
-    );
+    )
+    .unwrap();
     let src_inv = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::CmykInverted),
         ColorSpace::Cmyk {
@@ -622,7 +644,8 @@ fn eight_bit_cmyk_and_inverted_polarity_agree() {
             alpha: AlphaMode::None,
             inverted: true,
         },
-    );
+    )
+    .unwrap();
     let dst = PixelFormat::RGB8_SRGB;
     let ink: Vec<u8> = (0..1024 * 4)
         .map(|i| ((i * 53 + 17) & 0xFF) as u8)
@@ -721,7 +744,8 @@ fn float_mpe_and_absolute_intent_guards_hold() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let src_perc = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::Icc {
@@ -730,7 +754,8 @@ fn float_mpe_and_absolute_intent_guards_hold() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     let dst = PixelFormat::RGB8_SRGB;
     assert!(!MoxCms.supports_formats(&src_rel, &dst));
     assert!(MoxCms.build_transform(&src_rel, &dst).is_err());

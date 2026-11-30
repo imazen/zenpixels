@@ -17,7 +17,9 @@ fn linear_bt709_to_srgb_u8_display_p3_applies_gamut_matrix_before_clamping() {
     // that maps INSIDE Display P3 gamut! If clamping happened before the 3x3 matrix,
     // R would be clipped to 0.0 and shift the resulting P3 color visibly.
     let src = PixelFormat::RGBF32_LINEAR; // Bt709
-    let dst = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+    let dst = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
 
     let px_in = [-0.15f32, 0.85, 0.05];
     let expected_lin_p3 = Primaries::Bt709
@@ -46,7 +48,9 @@ fn linear_bt709_to_srgb_u8_display_p3_applies_gamut_matrix_before_clamping() {
 #[cfg(feature = "oklab")]
 #[test]
 fn display_p3_oklab_roundtrip_is_exact_and_primaries_anchored_via_xyz_d65() {
-    let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+    let p3 = PixelFormat::RGB8_SRGB
+        .with_primaries(Primaries::DisplayP3)
+        .unwrap();
     let to_ok = RowPlan::build(
         p3.clone(),
         PixelFormat::OKLAB_F32,
@@ -79,9 +83,11 @@ fn pq_flushes_rgb_nan_to_zero_while_leaving_alpha_untouched() {
     let pq_rgba = PixelFormat::new(
         SampleLayout::RGBAF32,
         ColorSpace::BT2100_PQ.with_alpha(AlphaMode::Straight),
-    );
+    )
+    .unwrap();
     let lin_rgba = PixelFormat::RGBAF32_LINEAR
         .with_primaries(Primaries::Bt2020)
+        .unwrap()
         .with_white(DiffuseWhite::BT2408);
 
     let plan = RowPlan::build(pq_rgba, lin_rgba, &ConvertPolicy::working_linear(), None).unwrap();
@@ -107,8 +113,8 @@ fn pq_flushes_rgb_nan_to_zero_while_leaving_alpha_untouched() {
 
 #[test]
 fn depth_policy_truncate_vs_round_and_bayer_ordered_dither() {
-    let src = PixelFormat::new(SampleLayout::GRAYF32, ColorSpace::GRAY_LINEAR);
-    let dst = PixelFormat::new(SampleLayout::GRAY8, ColorSpace::GRAY_LINEAR);
+    let src = PixelFormat::new(SampleLayout::GRAYF32, ColorSpace::GRAY_LINEAR).unwrap();
+    let dst = PixelFormat::new(SampleLayout::GRAY8, ColorSpace::GRAY_LINEAR).unwrap();
 
     // 100.75 / 255.0 -> Round gives 101, Truncate gives 100!
     let val = [100.75f32 / 255.0];
@@ -228,7 +234,9 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
 
     // RangePolicy::Forbid refuses Narrow <-> Full
     let err = RowPlan::build(
-        PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow),
+        PixelFormat::RGB8_SRGB
+            .with_range(SignalRange::Narrow)
+            .unwrap(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::lossless(),
         None,
@@ -238,7 +246,9 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
 
     // GamutPolicy::Forbid refuses P3 -> Bt709
     let err = RowPlan::build(
-        PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3),
+        PixelFormat::RGB8_SRGB
+            .with_primaries(Primaries::DisplayP3)
+            .unwrap(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::permissive().with_gamut(GamutPolicy::Forbid),
         None,
@@ -251,7 +261,9 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
     {
         let err = RowPlan::build(
             PixelFormat::RGB16_BT2100_PQ,
-            PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::Bt2020),
+            PixelFormat::RGBF32_LINEAR
+                .with_primaries(Primaries::Bt2020)
+                .unwrap(),
             &ConvertPolicy::permissive(),
             None,
         )
@@ -261,7 +273,9 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
         // HlgRenderingRequired: HLG Scene -> Linear without HlgRendering
         let err = RowPlan::build(
             PixelFormat::RGB16_BT2100_HLG_SCENE,
-            PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::Bt2020),
+            PixelFormat::RGBF32_LINEAR
+                .with_primaries(Primaries::Bt2020)
+                .unwrap(),
             &ConvertPolicy::working_linear(),
             None,
         )
@@ -271,7 +285,7 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
 
     // CmsRequired: CMYK -> sRGB without CmsBackend
     let err = RowPlan::build(
-        PixelFormat::cmyk8(None),
+        PixelFormat::cmyk8(None).unwrap(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::permissive(),
         None,
@@ -283,7 +297,9 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
 #[test]
 fn narrow_full_roundtrip_and_linear_matte_composite() {
     // Narrow U8 (16..=235) -> Full U8 (0..=255): 16 -> 0, 235 -> 255
-    let narrow = PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow);
+    let narrow = PixelFormat::RGB8_SRGB
+        .with_range(SignalRange::Narrow)
+        .unwrap();
     let full = PixelFormat::RGB8_SRGB;
     let plan = RowPlan::build(
         narrow,
@@ -338,6 +354,7 @@ fn pq_and_hlg_accuracy_bounds() {
     let pq = PixelFormat::RGB16_BT2100_PQ;
     let lin = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
+        .unwrap()
         .with_white(DiffuseWhite::BT2408);
     let to_lin = RowPlan::build(
         pq.clone(),
@@ -418,7 +435,8 @@ fn pq_and_hlg_accuracy_bounds() {
     let hlg_spec = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::BT2100_HLG_SCENE.with_transfer(Transfer::Hlg(HlgMode::Display(hlg_lift))),
-    );
+    )
+    .unwrap();
     let p_hlg = RowPlan::build(hlg_spec, lin, &ConvertPolicy::working_linear(), None).unwrap();
     let black = [0.0f32; 3];
     let mut out = [0.0f32; 3];
@@ -458,7 +476,8 @@ fn perceptual_spaces_roundtrip_accurately() {
                 space,
                 alpha: AlphaMode::None,
             },
-        );
+        )
+        .unwrap();
         let fwd = RowPlan::build(
             lin.clone(),
             p_spec.clone(),

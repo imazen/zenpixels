@@ -178,8 +178,8 @@ macro_rules! impl_typed_scalar {
                     layout: SampleLayout,
                     access: BitPackingAccess,
                 ) -> bool {
-                    layout.sample == <$ty as StorageSample>::SAMPLE_TYPE
-                        && (layout.packing.is_full() || access == BitPackingAccess::PassThrough)
+                    layout.sample() == <$ty as StorageSample>::SAMPLE_TYPE
+                        && (layout.packing().is_full() || access == BitPackingAccess::PassThrough)
                 }
             }
         )+
@@ -199,10 +199,10 @@ macro_rules! impl_typed_array {
                     access: BitPackingAccess,
                 ) -> bool {
                     let packing_ok = match access {
-                        BitPackingAccess::Fail => layout.packing.is_full(),
-                        BitPackingAccess::PassThrough => !layout.packing.is_packed_word(),
+                        BitPackingAccess::Fail => layout.packing().is_full(),
+                        BitPackingAccess::PassThrough => !layout.packing().is_packed_word(),
                     };
-                    layout.sample == S::SAMPLE_TYPE && packing_ok && layout.order.channels() == $n
+                    layout.sample() == S::SAMPLE_TYPE && packing_ok && layout.order().channels() == $n
                 }
             }
         )+
@@ -223,11 +223,11 @@ macro_rules! impl_typed_exact_layout {
                 ) -> bool {
                     let expected: SampleLayout = $layout;
                     let packing_ok = match access {
-                        BitPackingAccess::Fail => layout.packing.is_full(),
-                        BitPackingAccess::PassThrough => !layout.packing.is_packed_word(),
+                        BitPackingAccess::Fail => layout.packing().is_full(),
+                        BitPackingAccess::PassThrough => !layout.packing().is_packed_word(),
                     };
-                    layout.sample == expected.sample
-                        && layout.order == expected.order
+                    layout.sample() == expected.sample()
+                        && layout.order() == expected.order()
                         && packing_ok
                 }
             }
@@ -261,11 +261,11 @@ mod rgb_typed_impls {
                         access: BitPackingAccess,
                     ) -> bool {
                         let packing_ok = match access {
-                            BitPackingAccess::Fail => layout.packing.is_full(),
-                            BitPackingAccess::PassThrough => !layout.packing.is_packed_word(),
+                            BitPackingAccess::Fail => layout.packing().is_full(),
+                            BitPackingAccess::PassThrough => !layout.packing().is_packed_word(),
                         };
-                        layout.sample == S::SAMPLE_TYPE
-                            && layout.order == ChannelOrder::$order
+                        layout.sample() == S::SAMPLE_TYPE
+                            && layout.order() == ChannelOrder::$order
                             && packing_ok
                     }
                 }
@@ -327,10 +327,10 @@ fn check_storage_sample<S: StorageSample>(
     access: BitPackingAccess,
 ) -> Result<(), At<BufferError>> {
     let packing_ok = match access {
-        BitPackingAccess::Fail => layout.packing.is_full(),
+        BitPackingAccess::Fail => layout.packing().is_full(),
         BitPackingAccess::PassThrough => true,
     };
-    if layout.sample == S::SAMPLE_TYPE && packing_ok {
+    if layout.sample() == S::SAMPLE_TYPE && packing_ok {
         Ok(())
     } else {
         Err(err_at(BufferError::IncompatibleLayout).at_string(|| {
@@ -553,30 +553,41 @@ fn validate_geometry(
     stride: usize,
     spec: &PixelFormat,
 ) -> Result<(NonZeroU32, NonZeroU32, usize, usize), At<BufferError>> {
-    spec.validate()
-        .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
     validate_strided_geometry(
         data_len,
         data_ptr,
         width,
         rows,
         stride,
-        spec.layout.bytes_per_pixel(),
-        spec.layout.min_alignment(),
+        spec.layout().bytes_per_pixel(),
+        spec.layout().min_alignment(),
     )
 }
 
 /// Fill the alpha channel of every active pixel to its canonical maximum value
 /// when `spec.color.alpha() == AlphaMode::Opaque`.
 fn fill_opaque_alpha(bytes: &mut [u8], width: u32, height: u32, stride: usize, spec: &PixelFormat) {
-    if spec.color.alpha() != AlphaMode::Opaque || !spec.layout.order.has_alpha_slot() {
+    if spec.color().alpha() != AlphaMode::Opaque || !spec.layout().order().has_alpha_slot() {
         return;
     }
-    let bpp = spec.layout.bytes_per_pixel();
-    let channels = spec.layout.order.channels();
-    let alpha_idx = channels - 1;
-    let sample = spec.layout.sample;
-    let packing = spec.layout.packing;
+    fill_alpha_max_unconditional(bytes, width, height, stride, spec.layout());
+}
+
+/// Fill the alpha lane of every active pixel to its canonical maximum.
+fn fill_alpha_max_unconditional(
+    bytes: &mut [u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+    layout: SampleLayout,
+) {
+    if !layout.order().has_alpha_slot() {
+        return;
+    }
+    let bpp = layout.bytes_per_pixel();
+    let alpha_idx = layout.channels() - 1;
+    let sample = layout.sample();
+    let packing = layout.packing();
 
     if packing.is_packed_word() {
         let word_bytes = sample.byte_size();
@@ -648,28 +659,6 @@ fn fill_opaque_alpha(bytes: &mut [u8], width: u32, height: u32, stride: usize, s
     }
 }
 
-/// Fill the alpha channel of every active pixel to its canonical maximum value
-/// regardless of `spec.color.alpha()` (used by [`PixelBuf::into_opaque_filled`]).
-fn fill_alpha_max_unconditional(
-    bytes: &mut [u8],
-    width: u32,
-    height: u32,
-    stride: usize,
-    layout: SampleLayout,
-) {
-    if !layout.order.has_alpha_slot() {
-        return;
-    }
-    let tmp_spec = PixelFormat::new(
-        layout,
-        ColorSpace::Untagged {
-            total_channels: layout.channels() as u8,
-            alpha: AlphaMode::Opaque,
-        },
-    );
-    fill_opaque_alpha(bytes, width, height, stride, &tmp_spec);
-}
-
 /// Return `true` iff every active pixel's alpha channel equals its canonical maximum value.
 fn check_alpha_all_max(
     bytes: &[u8],
@@ -678,14 +667,14 @@ fn check_alpha_all_max(
     stride: usize,
     layout: SampleLayout,
 ) -> bool {
-    if !layout.order.has_alpha_slot() {
+    if !layout.order().has_alpha_slot() {
         return true;
     }
     let bpp = layout.bytes_per_pixel();
-    let channels = layout.order.channels();
+    let channels = layout.order().channels();
     let alpha_idx = channels - 1;
-    let sample = layout.sample;
-    let packing = layout.packing;
+    let sample = layout.sample();
+    let packing = layout.packing();
 
     if packing.is_packed_word() {
         let word_bytes = sample.byte_size();
@@ -751,13 +740,13 @@ fn check_alpha_all_max(
 
 /// Fill every active pixel with reference white (and channel-maximum alpha on any alpha slot).
 fn fill_white_pixels(bytes: &mut [u8], width: u32, height: u32, stride: usize, spec: &PixelFormat) {
-    let layout = spec.layout;
+    let layout = spec.layout();
     let bpp = layout.bytes_per_pixel();
-    let channels = layout.order.channels();
-    let sample = layout.sample;
-    let packing = layout.packing;
-    let has_alpha = layout.order.has_alpha_slot();
-    let has_padding = layout.order.has_padding_slot();
+    let channels = layout.order().channels();
+    let sample = layout.sample();
+    let packing = layout.packing();
+    let has_alpha = layout.order().has_alpha_slot();
+    let has_padding = layout.order().has_padding_slot();
     let color_ch = channels - usize::from(has_alpha || has_padding);
 
     if packing.is_packed_word() {
@@ -765,7 +754,7 @@ fn fill_white_pixels(bytes: &mut [u8], width: u32, height: u32, stride: usize, s
         let mut word = 0u32;
         for c in 0..channels {
             let max_c = packing.max_code(sample, c);
-            let code = if c < color_ch && spec.color.range() == Some(SignalRange::Narrow) {
+            let code = if c < color_ch && spec.color().range() == Some(SignalRange::Narrow) {
                 let bits = (32 - max_c.leading_zeros()).max(8);
                 (235u32 << (bits - 8)).min(max_c)
             } else {
@@ -785,7 +774,7 @@ fn fill_white_pixels(bytes: &mut [u8], width: u32, height: u32, stride: usize, s
 
     let sz = sample.byte_size();
     let mut white_px = [0u8; 128]; // max 16 channels × 8 B = 128 B
-    let is_narrow = spec.color.range() == Some(SignalRange::Narrow);
+    let is_narrow = spec.color().range() == Some(SignalRange::Narrow);
 
     let encode_sample = |dst: &mut [u8], ch_idx: usize, is_alpha: bool| {
         if !packing.is_full() {
@@ -829,7 +818,7 @@ fn fill_white_pixels(bytes: &mut [u8], width: u32, height: u32, stride: usize, s
         }
     };
 
-    match &spec.color {
+    match spec.color() {
         ColorSpace::Oklab { .. } => {
             // Oklab white: L = 1.0, a = 0.0, b = 0.0 (+ alpha = MAX).
             encode_sample(&mut white_px[0..sz], 0, false);
@@ -1128,7 +1117,7 @@ impl<'a> PixelView<'a> {
         format: &'a PixelFormat,
     ) -> Result<Self, At<BufferError>> {
         let stride_bytes = (width as usize)
-            .checked_mul(format.layout.bytes_per_pixel())
+            .checked_mul(format.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         Self::new(data, width, height, stride_bytes, format)
     }
@@ -1144,12 +1133,12 @@ impl<'a> PixelView<'a> {
         height: u32,
         format: &'a PixelFormat,
     ) -> Result<Self, At<BufferError>> {
-        if !P::matches_layout(format.layout) {
+        if !P::matches_layout(format.layout()) {
             return Err(err_at(BufferError::IncompatibleLayout).at_string(|| {
                 alloc::format!(
                     "element `{}` does not match {:?} layout (annotate integer literals e.g. `0u8`, or use `from_pod_bytes_unchecked`)",
                     core::any::type_name::<P>(),
-                    format.layout
+                    format.layout()
                 )
             }));
         }
@@ -1163,13 +1152,13 @@ impl<'a> PixelView<'a> {
         height: u32,
         format: &'a PixelFormat,
     ) -> Result<Self, At<BufferError>> {
-        if format.layout.sample != S::SAMPLE_TYPE {
+        if format.layout().sample() != S::SAMPLE_TYPE {
             return Err(err_at(BufferError::IncompatibleLayout).at_string(|| {
                 alloc::format!(
                     "sample `{}` ({:?}) does not match {:?} layout",
                     core::any::type_name::<S>(),
                     S::SAMPLE_TYPE,
-                    format.layout
+                    format.layout()
                 )
             }));
         }
@@ -1196,7 +1185,10 @@ impl<'a> PixelView<'a> {
             width,
             height,
             stride_bytes,
-            FormatCow::from_owned(PixelFormat::new(P::LAYOUT, color)),
+            FormatCow::from_owned(
+                PixelFormat::new(P::LAYOUT, color)
+                    .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
+            ),
         )
     }
 
@@ -1237,7 +1229,7 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub fn row_bytes(&self) -> usize {
-        (self.width.get() as usize) * self.meta.format().layout.bytes_per_pixel()
+        (self.width.get() as usize) * self.meta.format().layout().bytes_per_pixel()
     }
 
     /// Authoritative image specification (`layout` + `color`).
@@ -1376,7 +1368,7 @@ impl<'a> PixelView<'a> {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&'a [P], At<BufferError>> {
-        check_typed_element::<P>(self.meta.format().layout, packing)?;
+        check_typed_element::<P>(self.meta.format().layout(), packing)?;
         self.row_transmute(y)
     }
 
@@ -1396,7 +1388,7 @@ impl<'a> PixelView<'a> {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&'a [S], At<BufferError>> {
-        check_storage_sample::<S>(self.meta.format().layout, packing)?;
+        check_storage_sample::<S>(self.meta.format().layout(), packing)?;
         self.row_transmute(y)
     }
 
@@ -1431,8 +1423,8 @@ impl<'a> PixelView<'a> {
         Norm: FnMut(BitPacking, &mut [S]),
         F: FnMut(u32, &[S]) -> Result<(), At<BufferError>>,
     {
-        let layout = self.meta.format().layout;
-        let packing = layout.packing;
+        let layout = self.meta.format().layout();
+        let packing = layout.packing();
         let h = self.height.get();
         match mode {
             BitPackingRead::Fail => {
@@ -1519,7 +1511,7 @@ impl<'a> PixelView<'a> {
         &self,
         packing: BitPackingAccess,
     ) -> Result<&'a [P], At<BufferError>> {
-        check_typed_element::<P>(self.meta.format().layout, packing)?;
+        check_typed_element::<P>(self.meta.format().layout(), packing)?;
         self.as_contiguous_transmute()
     }
 
@@ -1536,7 +1528,7 @@ impl<'a> PixelView<'a> {
         &self,
         packing: BitPackingAccess,
     ) -> Result<&'a [S], At<BufferError>> {
-        check_storage_sample::<S>(self.meta.format().layout, packing)?;
+        check_storage_sample::<S>(self.meta.format().layout(), packing)?;
         self.as_contiguous_transmute()
     }
 
@@ -1585,7 +1577,7 @@ impl<'a> PixelView<'a> {
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        let bpp = self.meta.format().layout.bytes_per_pixel();
+        let bpp = self.meta.format().layout().bytes_per_pixel();
         let start = (rect.y as usize) * self.stride_bytes + (rect.x as usize) * bpp;
         let end = (rect.y as usize + rect.height as usize - 1) * self.stride_bytes
             + (rect.x as usize + rect.width as usize) * bpp;
@@ -1614,7 +1606,7 @@ impl<'a> PixelView<'a> {
             .checked_mul(h as usize)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let storage = PixelStorage::from_rows(
-            self.meta.format().layout.sample,
+            self.meta.format().layout().sample(),
             total,
             (0..h).map(|y| self.row(y)),
         )
@@ -1638,7 +1630,7 @@ impl<'a> PixelView<'a> {
     #[must_use]
     pub fn measure_float_facts(&self) -> FloatFacts {
         let h = self.height.get();
-        match self.meta.format().layout.sample {
+        match self.meta.format().layout().sample() {
             SampleType::F32 => {
                 let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
                 for y in 0..h {
@@ -1828,7 +1820,7 @@ impl<'a> PixelViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn row_bytes(&self) -> usize {
-        (self.width.get() as usize) * self.meta.format().layout.bytes_per_pixel()
+        (self.width.get() as usize) * self.meta.format().layout().bytes_per_pixel()
     }
 
     /// Authoritative image specification.
@@ -1866,7 +1858,7 @@ impl<'a> PixelViewMut<'a> {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&mut [P], At<BufferError>> {
-        check_typed_element::<P>(self.meta.format().layout, packing)?;
+        check_typed_element::<P>(self.meta.format().layout(), packing)?;
         self.row_transmute_mut(y)
     }
 
@@ -1888,7 +1880,7 @@ impl<'a> PixelViewMut<'a> {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&mut [S], At<BufferError>> {
-        check_storage_sample::<S>(self.meta.format().layout, packing)?;
+        check_storage_sample::<S>(self.meta.format().layout(), packing)?;
         self.row_transmute_mut(y)
     }
 
@@ -1924,8 +1916,8 @@ impl<'a> PixelViewMut<'a> {
         Post: FnMut(BitPacking, &mut [S]),
         F: FnMut(u32, &mut [S]) -> Result<(), At<BufferError>>,
     {
-        let layout = self.meta.format().layout;
-        let packing = layout.packing;
+        let layout = self.meta.format().layout();
+        let packing = layout.packing();
         let h = self.height.get();
         match mode {
             BitPackingTransform::Fail => {
@@ -2010,7 +2002,7 @@ impl<'a> PixelViewMut<'a> {
         &mut self,
         packing: BitPackingAccess,
     ) -> Result<&mut [P], At<BufferError>> {
-        check_typed_element::<P>(self.meta.format().layout, packing)?;
+        check_typed_element::<P>(self.meta.format().layout(), packing)?;
         self.as_contiguous_transmute_mut()
     }
 
@@ -2030,7 +2022,7 @@ impl<'a> PixelViewMut<'a> {
         &mut self,
         packing: BitPackingAccess,
     ) -> Result<&mut [S], At<BufferError>> {
-        check_storage_sample::<S>(self.meta.format().layout, packing)?;
+        check_storage_sample::<S>(self.meta.format().layout(), packing)?;
         self.as_contiguous_transmute_mut()
     }
 
@@ -2102,7 +2094,7 @@ impl<'a> PixelViewMut<'a> {
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        let bpp = self.meta.format().layout.bytes_per_pixel();
+        let bpp = self.meta.format().layout().bytes_per_pixel();
         let start = (rect.y as usize) * self.stride_bytes + (rect.x as usize) * bpp;
         let end = (rect.y as usize + rect.height as usize - 1) * self.stride_bytes
             + (rect.x as usize + rect.width as usize) * bpp;
@@ -2141,7 +2133,7 @@ impl<'a> PixelViewMut<'a> {
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        let bpp = self.meta.format().layout.bytes_per_pixel();
+        let bpp = self.meta.format().layout().bytes_per_pixel();
         let start = (rect.y as usize) * self.stride_bytes + (rect.x as usize) * bpp;
         let end = (rect.y as usize + rect.height as usize - 1) * self.stride_bytes
             + (rect.x as usize + rect.width as usize) * bpp;
@@ -2261,7 +2253,7 @@ impl Clone for PixelBuf {
     /// Panics on allocation failure when repacking misaligned backing storage; use
     /// [`PixelBuf::try_clone`] for fallible cloning.
     fn clone(&self) -> Self {
-        let align = self.spec.layout.min_alignment();
+        let align = self.spec.layout().min_alignment();
         let cloned_storage = self.storage.clone();
         // Guard against cloning an accidentally-aligned `Vec<u8>` backing on a wider sample layout:
         // if the cloned byte Vec lands misaligned, re-pack into natively aligned sample storage.
@@ -2274,7 +2266,7 @@ impl Clone for PixelBuf {
             let total = rb * (h as usize);
             let view = self.as_view();
             let native = PixelStorage::from_rows(
-                self.spec.layout.sample,
+                self.spec.layout().sample(),
                 total,
                 (0..h).map(|y| view.row(y)),
             )
@@ -2301,7 +2293,7 @@ impl Clone for PixelBuf {
 impl PixelBuf {
     /// Fallibly clone this buffer, preserving alignment, metadata, facts, origin, and orientation.
     pub fn try_clone(&self) -> Result<Self, At<BufferError>> {
-        let align = self.spec.layout.min_alignment();
+        let align = self.spec.layout().min_alignment();
         let cloned_storage = self.storage.try_clone().map_err(|e| err_at(e.into()))?;
         let (storage, offset, stride) = if align > 1
             && ((cloned_storage.as_bytes().as_ptr() as usize + self.offset) % align != 0
@@ -2314,7 +2306,7 @@ impl PixelBuf {
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             let view = self.as_view();
             let native = PixelStorage::from_rows(
-                self.spec.layout.sample,
+                self.spec.layout().sample(),
                 total,
                 (0..h).map(|y| view.row(y)),
             )
@@ -2392,18 +2384,16 @@ impl PixelBuf {
         fill: BufFill,
     ) -> Result<Self, At<BufferError>> {
         let spec = format.into();
-        spec.validate()
-            .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
         else {
             return Err(err_at(BufferError::InvalidDimensions));
         };
         let stride = spec
-            .layout
+            .layout()
             .aligned_stride(width, align)
             .map_err(|e| err_at(e.into()))?;
         let row_bytes = (width as usize)
-            .checked_mul(spec.layout.bytes_per_pixel())
+            .checked_mul(spec.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let total = match align {
             RowAlign::Cache64 | RowAlign::PixelCache64 => stride
@@ -2415,12 +2405,12 @@ impl PixelBuf {
             RowAlign::Cache64 | RowAlign::PixelCache64 => {
                 PixelStorage::zeroed_aligned64_bytes(total)
             }
-            _ => PixelStorage::zeroed_bytes(spec.layout.sample, total),
+            _ => PixelStorage::zeroed_bytes(spec.layout().sample(), total),
         }
         .map_err(|e| err_at(e.into()))?;
         let facts = match fill {
             BufFill::Black => {
-                if spec.color.alpha() == AlphaMode::Opaque {
+                if spec.color().alpha() == AlphaMode::Opaque {
                     fill_opaque_alpha(storage.as_bytes_mut(), width, height, stride, &spec);
                 }
                 SampleFacts::for_black_format(&spec)
@@ -2472,21 +2462,19 @@ impl PixelBuf {
         align: RowAlign,
     ) -> Result<Self, At<BufferError>> {
         let spec = format.into();
-        spec.validate()
-            .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
         else {
             return Err(err_at(BufferError::InvalidDimensions));
         };
-        if spec.color.alpha() == AlphaMode::Opaque && spec.layout.order.has_alpha_slot() {
+        if spec.color().alpha() == AlphaMode::Opaque && spec.layout().order().has_alpha_slot() {
             return Err(err_at(BufferError::UnverifiedOpaqueAlpha));
         }
         let stride = spec
-            .layout
+            .layout()
             .aligned_stride(width, align)
             .map_err(|e| err_at(e.into()))?;
         let row_bytes = (width as usize)
-            .checked_mul(spec.layout.bytes_per_pixel())
+            .checked_mul(spec.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let total = match align {
             RowAlign::Cache64 | RowAlign::PixelCache64 => stride
@@ -2498,7 +2486,7 @@ impl PixelBuf {
             RowAlign::Cache64 | RowAlign::PixelCache64 => {
                 PixelStorage::zeroed_aligned64_bytes(total)
             }
-            _ => PixelStorage::zeroed_bytes(spec.layout.sample, total),
+            _ => PixelStorage::zeroed_bytes(spec.layout().sample(), total),
         }
         .map_err(|e| err_at(e.into()))?;
         let facts = SampleFacts::for_black_format(&spec);
@@ -2557,14 +2545,11 @@ impl PixelBuf {
         format: impl Into<PixelFormat>,
     ) -> Result<Self, (At<BufferError>, Vec<u8>)> {
         let spec = format.into();
-        if let Err(e) = spec.validate() {
-            return Err((whereat::at!(BufferError::InvalidFormat(*e.error())), bytes));
-        }
         let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
         else {
             return Err((err_at(BufferError::InvalidDimensions), bytes));
         };
-        let bpp = spec.layout.bytes_per_pixel();
+        let bpp = spec.layout().bytes_per_pixel();
         let Some(row_bytes) = (width as usize).checked_mul(bpp) else {
             return Err((err_at(BufferError::InvalidDimensions), bytes));
         };
@@ -2575,13 +2560,16 @@ impl PixelBuf {
         if bytes.len() < req {
             return Err((err_at(BufferError::InsufficientData), bytes));
         }
-        let align = spec.layout.min_alignment();
+        let align = spec.layout().min_alignment();
         let storage = if (bytes.as_ptr() as usize) % align == 0 {
             PixelStorage::U8(bytes)
         } else {
             // Odd-allocator-safe fallible copy into natively aligned storage (first byte = first pixel).
-            match PixelStorage::from_rows(spec.layout.sample, req, core::iter::once(&bytes[..req]))
-            {
+            match PixelStorage::from_rows(
+                spec.layout().sample(),
+                req,
+                core::iter::once(&bytes[..req]),
+            ) {
                 Ok(s) => s,
                 Err(e) => return Err((err_at(e.into()), bytes)),
             }
@@ -2633,26 +2621,23 @@ impl PixelBuf {
         format: impl Into<PixelFormat>,
     ) -> Result<Self, (At<BufferError>, Vec<P>)> {
         let spec = format.into();
-        if !P::matches_layout(spec.layout) {
+        if !P::matches_layout(spec.layout()) {
             return Err((
                 err_at(BufferError::IncompatibleLayout).at_string(|| {
                     alloc::format!(
                         "element `{}` does not match {:?} layout (annotate integer literals e.g. `0u8`, or use `from_pod_bytes_unchecked`)",
                         core::any::type_name::<P>(),
-                        spec.layout
+                        spec.layout()
                     )
                 }),
                 pixels,
             ));
         }
-        if let Err(e) = spec.validate() {
-            return Err((whereat::at!(BufferError::InvalidFormat(*e.error())), pixels));
-        }
         let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
         else {
             return Err((err_at(BufferError::InvalidDimensions), pixels));
         };
-        let bpp = spec.layout.bytes_per_pixel();
+        let bpp = spec.layout().bytes_per_pixel();
         let Some(row_bytes) = (width as usize).checked_mul(bpp) else {
             return Err((err_at(BufferError::InvalidDimensions), pixels));
         };
@@ -2666,12 +2651,16 @@ impl PixelBuf {
         if total_bytes < req {
             return Err((err_at(BufferError::InsufficientData), pixels));
         }
-        let storage = match PixelStorage::adopt_vec(pixels, spec.layout.sample) {
+        let storage = match PixelStorage::adopt_vec(pixels, spec.layout().sample()) {
             Ok(s) => s,
             Err(pixels) => {
                 let copied = {
                     let raw = bytemuck::cast_slice::<P, u8>(&pixels);
-                    PixelStorage::from_rows(spec.layout.sample, req, core::iter::once(&raw[..req]))
+                    PixelStorage::from_rows(
+                        spec.layout().sample(),
+                        req,
+                        core::iter::once(&raw[..req]),
+                    )
                 };
                 match copied {
                     Ok(s) => s,
@@ -2701,13 +2690,13 @@ impl PixelBuf {
         format: impl Into<PixelFormat>,
     ) -> Result<Self, At<BufferError>> {
         let spec = format.into();
-        if spec.layout.sample != S::SAMPLE_TYPE {
+        if spec.layout().sample() != S::SAMPLE_TYPE {
             return Err(err_at(BufferError::IncompatibleLayout).at_string(|| {
                 alloc::format!(
                     "sample `{}` ({:?}) does not match {:?} layout",
                     core::any::type_name::<S>(),
                     S::SAMPLE_TYPE,
-                    spec.layout
+                    spec.layout()
                 )
             }));
         }
@@ -2723,7 +2712,13 @@ impl PixelBuf {
         height: u32,
         color: crate::ColorSpace,
     ) -> Result<Self, At<BufferError>> {
-        Self::from_pod_bytes_unchecked(pixels, width, height, PixelFormat::new(P::LAYOUT, color))
+        Self::from_pod_bytes_unchecked(
+            pixels,
+            width,
+            height,
+            PixelFormat::new(P::LAYOUT, color)
+                .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
+        )
     }
 
     /// Explicitly reinterpret any tightly packed `Vec<P: bytemuck::Pod>` in native endianness
@@ -2735,13 +2730,11 @@ impl PixelBuf {
         format: impl Into<PixelFormat>,
     ) -> Result<Self, At<BufferError>> {
         let spec = format.into();
-        spec.validate()
-            .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
         else {
             return Err(err_at(BufferError::InvalidDimensions));
         };
-        let bpp = spec.layout.bytes_per_pixel();
+        let bpp = spec.layout().bytes_per_pixel();
         let row_bytes = (width as usize)
             .checked_mul(bpp)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
@@ -2753,11 +2746,11 @@ impl PixelBuf {
         if total_bytes < req {
             return Err(err_at(BufferError::InsufficientData));
         }
-        let storage = match PixelStorage::adopt_vec(pixels, spec.layout.sample) {
+        let storage = match PixelStorage::adopt_vec(pixels, spec.layout().sample()) {
             Ok(s) => s,
             Err(pixels) => {
                 let raw = bytemuck::cast_slice::<P, u8>(&pixels);
-                PixelStorage::from_rows(spec.layout.sample, req, core::iter::once(&raw[..req]))
+                PixelStorage::from_rows(spec.layout().sample(), req, core::iter::once(&raw[..req]))
                     .map_err(|e| err_at(e.into()))?
             }
         };
@@ -3053,7 +3046,7 @@ impl PixelBuf {
         if !matches!(self.storage, PixelStorage::External(_)) {
             return Ok(());
         }
-        let align = self.spec.layout.min_alignment();
+        let align = self.spec.layout().min_alignment();
         let rb = self.row_bytes();
         let h = self.height.get();
         let req = required_bytes(h, self.stride, rb).map_err(err_at)?;
@@ -3069,8 +3062,12 @@ impl PixelBuf {
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             let native = {
                 let view = self.as_view();
-                PixelStorage::from_rows(self.spec.layout.sample, total, (0..h).map(|y| view.row(y)))
-                    .map_err(|e| err_at(e.into()))?
+                PixelStorage::from_rows(
+                    self.spec.layout().sample(),
+                    total,
+                    (0..h).map(|y| view.row(y)),
+                )
+                .map_err(|e| err_at(e.into()))?
             };
             self.storage = native;
             self.offset = 0;
@@ -3104,7 +3101,7 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub const fn row_bytes(&self) -> usize {
-        (self.width.get() as usize) * self.spec.layout.bytes_per_pixel()
+        (self.width.get() as usize) * self.spec.layout().bytes_per_pixel()
     }
 
     /// Leading byte offset inside backing storage.
@@ -3133,9 +3130,9 @@ impl PixelBuf {
         format: impl Into<PixelFormat>,
     ) -> Result<Self, At<BufferError>> {
         let spec = format.into();
-        if spec.layout.sample != self.spec.layout.sample
-            || spec.layout.packing != self.spec.layout.packing
-            || spec.layout.bytes_per_pixel() != self.spec.layout.bytes_per_pixel()
+        if spec.layout().sample() != self.spec.layout().sample()
+            || spec.layout().packing() != self.spec.layout().packing()
+            || spec.layout().bytes_per_pixel() != self.spec.layout().bytes_per_pixel()
         {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
@@ -3148,7 +3145,7 @@ impl PixelBuf {
             self.stride,
             &spec,
         )?;
-        let color_changed = spec.color != self.spec.color;
+        let color_changed = spec.color() != self.spec.color();
         self.spec = spec;
         self.facts = SampleFacts::NONE;
         if color_changed {
@@ -3164,15 +3161,13 @@ impl PixelBuf {
     /// [`ColorOrigin`] to [`ColorOrigin::assumed`] when `color` changes and clears cached
     /// [`SampleFacts`] when signal range, alpha mode, or color model changes.
     pub fn relabel_color(mut self, color: crate::ColorSpace) -> Result<Self, At<BufferError>> {
-        let new_spec = PixelFormat::new(self.spec.layout, color);
-        new_spec
-            .validate()
+        let new_spec = PixelFormat::new(self.spec.layout(), color)
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-        let color_changed = new_spec.color != self.spec.color;
-        let same_facts_domain = new_spec.color.range() == self.spec.color.range()
-            && new_spec.color.alpha() == self.spec.color.alpha()
-            && core::mem::discriminant(&new_spec.color)
-                == core::mem::discriminant(&self.spec.color);
+        let color_changed = new_spec.color() != self.spec.color();
+        let same_facts_domain = new_spec.color().range() == self.spec.color().range()
+            && new_spec.color().alpha() == self.spec.color().alpha()
+            && core::mem::discriminant(new_spec.color())
+                == core::mem::discriminant(self.spec.color());
         self.spec = new_spec;
         if !same_facts_domain {
             self.facts = SampleFacts::NONE;
@@ -3194,7 +3189,7 @@ impl PixelBuf {
         format: impl Into<PixelFormat>,
     ) -> Result<Self, At<BufferError>> {
         let spec = format.into();
-        if spec.layout.bytes_per_pixel() != self.spec.layout.bytes_per_pixel() {
+        if spec.layout().bytes_per_pixel() != self.spec.layout().bytes_per_pixel() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         let bytes = &self.storage.as_bytes()[self.offset..];
@@ -3222,12 +3217,13 @@ impl PixelBuf {
     #[doc(alias = "verify_opaque")]
     #[doc(alias = "mark_opaque")]
     pub fn into_opaque_verified(mut self) -> Result<Self, At<BufferError>> {
-        if !self.spec.layout.order.has_alpha_slot() {
+        if !self.spec.layout().order().has_alpha_slot() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
-        let new_spec = self.spec.clone().with_alpha(AlphaMode::Opaque);
-        new_spec
-            .validate()
+        let new_spec = self
+            .spec
+            .clone()
+            .with_alpha(AlphaMode::Opaque)
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         let bytes = &self.storage.as_bytes()[self.offset..];
         if !check_alpha_all_max(
@@ -3235,7 +3231,7 @@ impl PixelBuf {
             self.width.get(),
             self.height.get(),
             self.stride,
-            self.spec.layout,
+            self.spec.layout(),
         ) {
             return Err(err_at(BufferError::UnverifiedOpaqueAlpha));
         }
@@ -3249,15 +3245,16 @@ impl PixelBuf {
     /// as [`AlphaMode::Opaque`] with `facts.all_opaque = true` (in place, promoting immutable
     /// external storage via copy-on-write if needed).
     pub fn into_opaque_filled(mut self) -> Result<Self, At<BufferError>> {
-        if !self.spec.layout.order.has_alpha_slot() {
+        if !self.spec.layout().order().has_alpha_slot() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
-        let new_spec = self.spec.clone().with_alpha(AlphaMode::Opaque);
-        new_spec
-            .validate()
+        let new_spec = self
+            .spec
+            .clone()
+            .with_alpha(AlphaMode::Opaque)
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         self.make_mut()?;
-        let layout = self.spec.layout;
+        let layout = self.spec.layout();
         let off = self.offset;
         let w = self.width.get();
         let h = self.height.get();
@@ -3282,12 +3279,13 @@ impl PixelBuf {
     /// allocate zeroed with [`AlphaMode::Straight`], write every pixel including `A = max`,
     /// then call `assume_opaque()`.
     pub fn assume_opaque(mut self) -> Result<Self, At<BufferError>> {
-        if !self.spec.layout.order.has_alpha_slot() {
+        if !self.spec.layout().order().has_alpha_slot() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
-        let new_spec = self.spec.clone().with_alpha(AlphaMode::Opaque);
-        new_spec
-            .validate()
+        let new_spec = self
+            .spec
+            .clone()
+            .with_alpha(AlphaMode::Opaque)
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         self.spec = new_spec;
         self.facts.all_opaque = true;
@@ -3435,7 +3433,7 @@ impl PixelBuf {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&[P], At<BufferError>> {
-        check_typed_element::<P>(self.spec.layout, packing)?;
+        check_typed_element::<P>(self.spec.layout(), packing)?;
         self.row_transmute(y)
     }
 
@@ -3454,7 +3452,7 @@ impl PixelBuf {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&[S], At<BufferError>> {
-        check_storage_sample::<S>(self.spec.layout, packing)?;
+        check_storage_sample::<S>(self.spec.layout(), packing)?;
         self.row_transmute(y)
     }
 
@@ -3499,7 +3497,7 @@ impl PixelBuf {
         &self,
         packing: BitPackingAccess,
     ) -> Result<&[P], At<BufferError>> {
-        check_typed_element::<P>(self.spec.layout, packing)?;
+        check_typed_element::<P>(self.spec.layout(), packing)?;
         self.as_contiguous_transmute()
     }
 
@@ -3516,7 +3514,7 @@ impl PixelBuf {
         &self,
         packing: BitPackingAccess,
     ) -> Result<&[S], At<BufferError>> {
-        check_storage_sample::<S>(self.spec.layout, packing)?;
+        check_storage_sample::<S>(self.spec.layout(), packing)?;
         self.as_contiguous_transmute()
     }
 
@@ -3549,7 +3547,7 @@ impl PixelBuf {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&mut [P], At<BufferError>> {
-        check_typed_element::<P>(self.spec.layout, packing)?;
+        check_typed_element::<P>(self.spec.layout(), packing)?;
         self.try_cow_row_transmute_mut(y)
     }
 
@@ -3571,7 +3569,7 @@ impl PixelBuf {
         y: u32,
         packing: BitPackingAccess,
     ) -> Result<&mut [S], At<BufferError>> {
-        check_storage_sample::<S>(self.spec.layout, packing)?;
+        check_storage_sample::<S>(self.spec.layout(), packing)?;
         self.try_cow_row_transmute_mut(y)
     }
 
@@ -3622,7 +3620,7 @@ impl PixelBuf {
         &mut self,
         packing: BitPackingAccess,
     ) -> Result<&mut [P], At<BufferError>> {
-        check_typed_element::<P>(self.spec.layout, packing)?;
+        check_typed_element::<P>(self.spec.layout(), packing)?;
         self.try_cow_contiguous_transmute_mut()
     }
 
@@ -3643,7 +3641,7 @@ impl PixelBuf {
         &mut self,
         packing: BitPackingAccess,
     ) -> Result<&mut [S], At<BufferError>> {
-        check_storage_sample::<S>(self.spec.layout, packing)?;
+        check_storage_sample::<S>(self.spec.layout(), packing)?;
         self.try_cow_contiguous_transmute_mut()
     }
 
@@ -3699,7 +3697,7 @@ impl PixelBuf {
                 BitPackingAccess::PassThrough
             }
         };
-        check_storage_sample::<S>(self.spec.layout, access)?;
+        check_storage_sample::<S>(self.spec.layout(), access)?;
         let mut view = self.try_cow_view_mut()?;
         view.mutate_rows_with_packing(mode, f)
     }
@@ -3862,7 +3860,7 @@ impl PixelBuf {
         {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        let bpp = self.spec.layout.bytes_per_pixel();
+        let bpp = self.spec.layout().bytes_per_pixel();
         let delta = (rect.y as usize) * self.stride + (rect.x as usize) * bpp;
         self.offset += delta;
         self.width = w;
@@ -3973,7 +3971,7 @@ impl PixelBuf {
     pub fn into_tight_rows(mut self) -> Result<Self, At<BufferError>> {
         let rb = self.row_bytes();
         let h = self.height.get() as usize;
-        let align = self.spec.layout.min_alignment();
+        let align = self.spec.layout().min_alignment();
         let ptr_rem = (self.storage.as_bytes().as_ptr() as usize) % align;
         let target_offset = if ptr_rem == 0 { 0 } else { align - ptr_rem };
         if self.offset == target_offset && (h <= 1 || self.stride == rb) {
@@ -4010,14 +4008,14 @@ impl PixelBuf {
     /// Refuses channel-count changes, packed-word layouts, and unsupported channel orders with
     /// [`BufferError::IncompatibleLayout`].
     pub fn swizzle_in_place(&mut self, target_order: ChannelOrder) -> Result<(), At<BufferError>> {
-        let src_order = self.spec.layout.order;
+        let src_order = self.spec.layout().order();
         if src_order == target_order {
             return Ok(());
         }
-        if self.spec.layout.packing.is_packed_word() {
+        if self.spec.layout().packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
-        let sz = self.spec.layout.sample.byte_size();
+        let sz = self.spec.layout().sample().byte_size();
         match (src_order, target_order) {
             (ChannelOrder::Rgb, ChannelOrder::Bgr)
             | (ChannelOrder::Bgr, ChannelOrder::Rgb)
@@ -4025,13 +4023,12 @@ impl PixelBuf {
             | (ChannelOrder::Bgra, ChannelOrder::Rgba)
             | (ChannelOrder::Rgbx, ChannelOrder::Bgrx)
             | (ChannelOrder::Bgrx, ChannelOrder::Rgbx) => {
-                let new_layout = SampleLayout {
-                    order: target_order,
-                    ..self.spec.layout
-                };
-                let new_spec = PixelFormat::new(new_layout, self.spec.color.clone());
-                new_spec
-                    .validate()
+                let new_layout = SampleLayout::new(self.spec.layout().sample(), target_order)
+                    .try_with_packing(self.spec.layout().packing())
+                    .map_err(|e| {
+                        whereat::at!(BufferError::InvalidFormat(crate::ColorError::Layout(e)))
+                    })?;
+                let new_spec = PixelFormat::new(new_layout, self.spec.color().clone())
                     .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
                 self.make_mut()?;
                 let bpp = new_layout.bytes_per_pixel();
@@ -4075,28 +4072,27 @@ impl PixelBuf {
         &mut self,
         target_order: ChannelOrder,
     ) -> Result<(), At<BufferError>> {
-        let src_order = self.spec.layout.order;
-        if self.spec.layout.packing.is_packed_word() {
+        let src_order = self.spec.layout().order();
+        if self.spec.layout().packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
-        let sz = self.spec.layout.sample.byte_size();
+        let sz = self.spec.layout().sample().byte_size();
         match (src_order, target_order) {
             (
                 ChannelOrder::Rgbx | ChannelOrder::Bgrx | ChannelOrder::Rgba | ChannelOrder::Bgra,
                 ChannelOrder::Rgb | ChannelOrder::Bgr,
             ) => {
                 let is_alpha_src = matches!(src_order, ChannelOrder::Rgba | ChannelOrder::Bgra);
-                if is_alpha_src && self.spec.color.alpha() != AlphaMode::Opaque {
+                if is_alpha_src && self.spec.color().alpha() != AlphaMode::Opaque {
                     return Err(err_at(BufferError::IncompatibleLayout));
                 }
-                let new_color = self.spec.color.clone().with_alpha(AlphaMode::None);
-                let new_layout = SampleLayout {
-                    order: target_order,
-                    ..self.spec.layout
-                };
-                let new_spec = PixelFormat::new(new_layout, new_color);
-                new_spec
-                    .validate()
+                let new_color = self.spec.color().clone().with_alpha(AlphaMode::None);
+                let new_layout = SampleLayout::new(self.spec.layout().sample(), target_order)
+                    .try_with_packing(self.spec.layout().packing())
+                    .map_err(|e| {
+                        whereat::at!(BufferError::InvalidFormat(crate::ColorError::Layout(e)))
+                    })?;
+                let new_spec = PixelFormat::new(new_layout, new_color)
                     .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
                 self.make_mut()?;
                 let swap_rb = matches!(
@@ -4369,7 +4365,7 @@ impl BandChunk {
                 .checked_mul(h as usize)
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             let native = PixelStorage::from_rows(
-                layout.sample,
+                layout.sample(),
                 total,
                 (0..h).map(|y| self.row(y, row_bytes)),
             )
@@ -4409,7 +4405,7 @@ impl BandChunk {
             let offset = self.offset;
             let stride = self.stride;
             let native = PixelStorage::from_rows(
-                layout.sample,
+                layout.sample(),
                 total,
                 (0..h).map(|y| {
                     let s = offset + (y as usize) * stride;
@@ -4581,7 +4577,7 @@ impl BandedBuf {
     /// metadata, origin, and orientation even under odd-byte allocators.
     pub fn try_clone(&self) -> Result<Self, At<BufferError>> {
         let rb = self.row_bytes();
-        let layout = self.spec.layout;
+        let layout = self.spec.layout();
         let mut bands = Vec::new();
         bands
             .try_reserve_exact(self.bands.len())
@@ -4620,7 +4616,7 @@ impl BandedBuf {
 
     #[inline]
     fn row_bytes(&self) -> usize {
-        (self.width.get() as usize) * self.spec.layout.bytes_per_pixel()
+        (self.width.get() as usize) * self.spec.layout().bytes_per_pixel()
     }
 
     /// Fallibly allocate a black-filled banded image partitioned according to `sizing`
@@ -4646,18 +4642,16 @@ impl BandedBuf {
         align: RowAlign,
     ) -> Result<Self, At<BufferError>> {
         let spec = format.into();
-        spec.validate()
-            .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         let (Some(width_nz), Some(height_nz)) = (NonZeroU32::new(width), NonZeroU32::new(height))
         else {
             return Err(err_at(BufferError::InvalidDimensions));
         };
         let stride = spec
-            .layout
+            .layout()
             .aligned_stride(width, align)
             .map_err(|e| err_at(e.into()))?;
         let row_bytes = (width as usize)
-            .checked_mul(spec.layout.bytes_per_pixel())
+            .checked_mul(spec.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let rows_per_band = sizing.resolve_rows(stride, height)?;
         let band_rows_nz =
@@ -4682,10 +4676,10 @@ impl BandedBuf {
                 RowAlign::Cache64 | RowAlign::PixelCache64 => {
                     PixelStorage::zeroed_aligned64_bytes(total)
                 }
-                _ => PixelStorage::zeroed_bytes(spec.layout.sample, total),
+                _ => PixelStorage::zeroed_bytes(spec.layout().sample(), total),
             }
             .map_err(|e| err_at(e.into()))?;
-            if spec.color.alpha() == AlphaMode::Opaque {
+            if spec.color().alpha() == AlphaMode::Opaque {
                 fill_opaque_alpha(storage.as_bytes_mut(), width, h, stride, &spec);
             }
             bands.push(BandChunk {
@@ -4758,7 +4752,7 @@ impl BandedBuf {
         let band_rows_nz =
             NonZeroU32::new(rows_per_band).ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let band_count = height.div_ceil(rows_per_band) as usize;
-        let sample = view.format().layout.sample;
+        let sample = view.format().layout().sample();
         let facts = view.facts();
         let mut bands = Vec::new();
         bands
@@ -4820,14 +4814,17 @@ impl BandedBuf {
         let w = self.width.get();
         let h = self.height.get();
         let rb = (w as usize)
-            .checked_mul(self.spec.layout.bytes_per_pixel())
+            .checked_mul(self.spec.layout().bytes_per_pixel())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let total = rb
             .checked_mul(h as usize)
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        let storage =
-            PixelStorage::from_rows(self.spec.layout.sample, total, (0..h).map(|y| self.row(y)))
-                .map_err(|e| err_at(e.into()))?;
+        let storage = PixelStorage::from_rows(
+            self.spec.layout().sample(),
+            total,
+            (0..h).map(|y| self.row(y)),
+        )
+        .map_err(|e| err_at(e.into()))?;
         Ok(PixelBuf {
             storage,
             offset: 0,
@@ -4996,7 +4993,7 @@ impl BandedBuf {
         index: usize,
     ) -> Result<PixelViewMut<'_>, At<BufferError>> {
         let rb = self.row_bytes();
-        let layout = self.spec.layout;
+        let layout = self.spec.layout();
         let width = self.width;
         let orientation = self.orientation;
         let band = self
@@ -5031,7 +5028,7 @@ impl BandedBuf {
         F: FnOnce(PixelViewMut<'_>, SampleFacts) -> Result<SampleFacts, At<BufferError>>,
     {
         let rb = self.row_bytes();
-        let layout = self.spec.layout;
+        let layout = self.spec.layout();
         let width = self.width;
         let orientation = self.orientation;
         let band = self
@@ -5070,7 +5067,7 @@ impl BandedBuf {
         F: FnOnce(&mut [BandMut<'_>]) -> R,
     {
         let rb = self.row_bytes();
-        let layout = self.spec.layout;
+        let layout = self.spec.layout();
         for band in &mut self.bands {
             band.make_mut(layout, rb)?;
         }
@@ -5245,7 +5242,7 @@ impl BandedBuf {
         let h = self.height.get();
         assert!(y < h, "row {y} out of bounds ({h})");
         let rb = self.row_bytes();
-        let layout = self.spec.layout;
+        let layout = self.spec.layout();
         let br = self.band_rows.get();
         let b = (y / br) as usize;
         let ly = y % br;
@@ -5292,7 +5289,7 @@ impl Clone for PlaneBuf {
 impl PlaneBuf {
     /// Fallibly clone this plane, preserving sample alignment even under odd-byte allocators.
     pub fn try_clone(&self) -> Result<Self, At<BufferError>> {
-        let align = self.spec.sample.min_alignment();
+        let align = self.spec.sample().min_alignment();
         let cloned_storage = self.storage.try_clone().map_err(|e| err_at(e.into()))?;
         let (storage, offset, stride) = if align > 1
             && ((cloned_storage.as_bytes().as_ptr() as usize + self.offset) % align != 0
@@ -5305,7 +5302,7 @@ impl PlaneBuf {
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             let view = self.as_view();
             let native =
-                PixelStorage::from_rows(self.spec.sample, total, (0..h).map(|y| view.row(y)))
+                PixelStorage::from_rows(self.spec.sample(), total, (0..h).map(|y| view.row(y)))
                     .map_err(|e| err_at(e.into()))?;
             (native, 0, rb)
         } else {
@@ -5342,7 +5339,6 @@ impl PlaneBuf {
         stride_bytes: usize,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
         let slice = storage
             .as_bytes()
             .get(byte_offset..)
@@ -5354,7 +5350,7 @@ impl PlaneBuf {
             height,
             stride_bytes,
             format.bytes_per_element(),
-            format.sample.min_alignment(),
+            format.sample().min_alignment(),
         )?;
         Ok(Self {
             spec: format,
@@ -5391,7 +5387,6 @@ impl PlaneBuf {
         format: PlaneFormat,
     ) -> Result<Self, (At<BufferError>, S)> {
         let check = (|| -> Result<(NonZeroU32, NonZeroU32), At<BufferError>> {
-            format.validate().map_err(|e| err_at(e.into()))?;
             let slice = storage
                 .as_bytes()
                 .get(byte_offset..)
@@ -5403,7 +5398,7 @@ impl PlaneBuf {
                 height,
                 stride_bytes,
                 format.bytes_per_element(),
-                format.sample.min_alignment(),
+                format.sample().min_alignment(),
             )?;
             Ok((w, h))
         })();
@@ -5446,7 +5441,6 @@ impl PlaneBuf {
         format: PlaneFormat,
     ) -> Result<Self, (At<BufferError>, S)> {
         let check = (|| -> Result<(NonZeroU32, NonZeroU32), At<BufferError>> {
-            format.validate().map_err(|e| err_at(e.into()))?;
             let slice = storage
                 .as_bytes()
                 .get(byte_offset..)
@@ -5458,7 +5452,7 @@ impl PlaneBuf {
                 height,
                 stride_bytes,
                 format.bytes_per_element(),
-                format.sample.min_alignment(),
+                format.sample().min_alignment(),
             )?;
             Ok((w, h))
         })();
@@ -5525,7 +5519,7 @@ impl PlaneBuf {
         if !matches!(self.storage, PixelStorage::External(_)) {
             return Ok(());
         }
-        let align = self.spec.sample.min_alignment();
+        let align = self.spec.sample().min_alignment();
         let rb = self.row_bytes();
         let h = self.height.get();
         let req = required_bytes(h, self.stride, rb).map_err(err_at)?;
@@ -5541,7 +5535,7 @@ impl PlaneBuf {
                 .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             let native = {
                 let view = self.as_view();
-                PixelStorage::from_rows(self.spec.sample, total, (0..h).map(|y| view.row(y)))
+                PixelStorage::from_rows(self.spec.sample(), total, (0..h).map(|y| view.row(y)))
                     .map_err(|e| err_at(e.into()))?
             };
             self.storage = native;
@@ -5673,7 +5667,6 @@ impl PlaneBuf {
         height: u32,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
         let tight_samples = (width as usize)
             .checked_mul(usize::from(format.components()))
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
@@ -5690,15 +5683,14 @@ impl PlaneBuf {
         stride: SampleStride,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
-        if format.sample != S::SAMPLE_TYPE || format.packing.is_packed_word() {
+        if format.sample() != S::SAMPLE_TYPE || format.packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         let stride_bytes = stride
             .samples()
             .checked_mul(core::mem::size_of::<S>())
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        let storage = PixelStorage::adopt_vec(samples, format.sample)
+        let storage = PixelStorage::adopt_vec(samples, format.sample())
             .map_err(|_| err_at(BufferError::IncompatibleLayout))?;
         Self::from_storage(storage, width, height, stride_bytes, format)
     }
@@ -5735,7 +5727,7 @@ impl PlaneBuf {
         if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
+        if self.spec.sample() != S::SAMPLE_TYPE || self.spec.packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         bytemuck::try_cast_slice(self.row(y)).map_err(|e| match e {
@@ -5751,7 +5743,7 @@ impl PlaneBuf {
         if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
+        if self.spec.sample() != S::SAMPLE_TYPE || self.spec.packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         bytemuck::try_cast_slice_mut(self.row_mut(y)).map_err(|e| match e {
@@ -5981,7 +5973,7 @@ impl PlanarBuf {
         if plane_formats.is_empty() || plane_formats.len() > Self::MAX_PLANES {
             return Err(err_at(BufferError::InvalidDimensions));
         }
-        validate_plane_role_set(plane_formats.iter().map(|s| s.role))?;
+        validate_plane_role_set(plane_formats.iter().map(|s| s.role()))?;
         let mut planes = Vec::new();
         planes
             .try_reserve_exact(plane_formats.len())
@@ -6008,7 +6000,7 @@ impl PlanarBuf {
                 RowAlign::Cache64 | RowAlign::PixelCache64 => {
                     PixelStorage::zeroed_aligned64_bytes(total)
                 }
-                _ => PixelStorage::zeroed_bytes(ps.sample, total),
+                _ => PixelStorage::zeroed_bytes(ps.sample(), total),
             }
             .map_err(|e| err_at(e.into()))?;
             planes.push(PlaneBuf {
@@ -6052,9 +6044,9 @@ impl PlanarBuf {
         if planes.is_empty() || planes.len() > Self::MAX_PLANES {
             return Err(err_at(BufferError::InvalidDimensions));
         }
-        validate_plane_role_set(planes.iter().map(|p| p.spec.role))?;
+        validate_plane_role_set(planes.iter().map(|p| p.spec.role()))?;
         for p in &planes {
-            if !p.spec.role.is_auxiliary() {
+            if !p.spec.role().is_auxiliary() {
                 let (ew, eh) = p.spec.plane_dimensions_for_frame(width, height);
                 if p.width.get() != ew || p.height.get() != eh {
                     return Err(err_at(BufferError::InvalidDimensions));
@@ -6181,7 +6173,7 @@ impl PlanarBuf {
         let has_alpha = self
             .planes
             .iter()
-            .any(|p| matches!(p.spec.role, PlaneRole::Alpha | PlaneRole::Packed(_)));
+            .any(|p| matches!(p.spec.role(), PlaneRole::Alpha | PlaneRole::Packed(_)));
         resolve_planar_alpha(has_alpha, self.alpha, self.color.as_deref())
     }
 
@@ -6217,7 +6209,7 @@ impl PlanarBuf {
     #[inline]
     #[must_use]
     pub fn plane_by_role(&self, role: PlaneRole) -> Option<&PlaneBuf> {
-        self.planes.iter().find(|p| p.spec.role == role)
+        self.planes.iter().find(|p| p.spec.role() == role)
     }
 
     /// Borrow the first plane matching `role` as an immutable [`PlaneView`].
@@ -6232,7 +6224,7 @@ impl PlanarBuf {
     pub fn plane_view_mut_by_role(&mut self, role: PlaneRole) -> Option<PlaneViewMut<'_>> {
         self.planes
             .iter_mut()
-            .find(|p| p.spec.role == role)
+            .find(|p| p.spec.role() == role)
             .map(PlaneBuf::as_view_mut)
     }
 
@@ -6330,7 +6322,6 @@ impl<'a> PlaneView<'a> {
         stride_bytes: usize,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
         let (w, h, _rb, req) = validate_strided_geometry(
             data.len(),
             data.as_ptr(),
@@ -6338,7 +6329,7 @@ impl<'a> PlaneView<'a> {
             height,
             stride_bytes,
             format.bytes_per_element(),
-            format.sample.min_alignment(),
+            format.sample().min_alignment(),
         )?;
         Ok(Self {
             spec: format,
@@ -6361,7 +6352,6 @@ impl<'a> PlaneView<'a> {
         height: u32,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
         let tight_samples = (width as usize)
             .checked_mul(usize::from(format.components()))
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
@@ -6378,8 +6368,7 @@ impl<'a> PlaneView<'a> {
         stride: SampleStride,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
-        if format.sample != S::SAMPLE_TYPE || format.packing.is_packed_word() {
+        if format.sample() != S::SAMPLE_TYPE || format.packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         let stride_bytes = stride
@@ -6446,7 +6435,7 @@ impl<'a> PlaneView<'a> {
         if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
+        if self.spec.sample() != S::SAMPLE_TYPE || self.spec.packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         bytemuck::try_cast_slice(self.row(y)).map_err(|e| match e {
@@ -6472,16 +6461,16 @@ impl<'a> PlaneView<'a> {
         let row = self.row(y);
         let elem = self.spec.bytes_per_element();
         let base = (x as usize) * elem;
-        let word = if self.spec.packing.is_packed_word() {
-            read_sample_u32(self.spec.sample, &row[base..])
+        let word = if self.spec.packing().is_packed_word() {
+            read_sample_u32(self.spec.sample(), &row[base..])
         } else {
-            let sz = self.spec.sample.byte_size();
-            read_sample_u32(self.spec.sample, &row[base + component * sz..])
+            let sz = self.spec.sample().byte_size();
+            read_sample_u32(self.spec.sample(), &row[base + component * sz..])
         };
         Some(
             self.spec
-                .packing
-                .extract_code(self.spec.sample, component, word),
+                .packing()
+                .extract_code(self.spec.sample(), component, word),
         )
     }
 
@@ -6560,7 +6549,6 @@ impl<'a> PlaneViewMut<'a> {
         stride_bytes: usize,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
         let (w, h, _rb, req) = validate_strided_geometry(
             data.len(),
             data.as_ptr(),
@@ -6568,7 +6556,7 @@ impl<'a> PlaneViewMut<'a> {
             height,
             stride_bytes,
             format.bytes_per_element(),
-            format.sample.min_alignment(),
+            format.sample().min_alignment(),
         )?;
         Ok(Self {
             spec: format,
@@ -6591,7 +6579,6 @@ impl<'a> PlaneViewMut<'a> {
         height: u32,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
         let tight_samples = (width as usize)
             .checked_mul(usize::from(format.components()))
             .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
@@ -6608,8 +6595,7 @@ impl<'a> PlaneViewMut<'a> {
         stride: SampleStride,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        format.validate().map_err(|e| err_at(e.into()))?;
-        if format.sample != S::SAMPLE_TYPE || format.packing.is_packed_word() {
+        if format.sample() != S::SAMPLE_TYPE || format.packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         let stride_bytes = stride
@@ -6699,7 +6685,7 @@ impl<'a> PlaneViewMut<'a> {
         if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
+        if self.spec.sample() != S::SAMPLE_TYPE || self.spec.packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         bytemuck::try_cast_slice(self.row(y)).map_err(|e| match e {
@@ -6715,7 +6701,7 @@ impl<'a> PlaneViewMut<'a> {
         if y >= self.height.get() {
             return Err(err_at(BufferError::OutOfBounds));
         }
-        if self.spec.sample != S::SAMPLE_TYPE || self.spec.packing.is_packed_word() {
+        if self.spec.sample() != S::SAMPLE_TYPE || self.spec.packing().is_packed_word() {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
         bytemuck::try_cast_slice_mut(self.row_mut(y)).map_err(|e| match e {
@@ -6886,7 +6872,7 @@ fn plane_crop_rect_checked(
     crop_w: u32,
     crop_h: u32,
 ) -> Result<PixelRect, At<BufferError>> {
-    if spec.role.is_auxiliary() {
+    if spec.role().is_auxiliary() {
         if new_origin == old_origin && crop_w == frame_w && crop_h == frame_h {
             return Ok(PixelRect::new(0, 0, plane_w, plane_h));
         }
@@ -7142,9 +7128,9 @@ impl<'a> PlanarView<'a> {
         if planes.is_empty() || planes.len() > PlanarBuf::MAX_PLANES {
             return Err(err_at(BufferError::InvalidDimensions));
         }
-        validate_plane_role_set(planes.iter().map(|p| p.spec.role))?;
+        validate_plane_role_set(planes.iter().map(|p| p.spec.role()))?;
         for &p in planes {
-            if !p.spec.role.is_auxiliary() {
+            if !p.spec.role().is_auxiliary() {
                 let Some((ew, eh)) = p.spec.cropped_plane_dimensions(PixelRect::new(
                     crop_origin.0,
                     crop_origin.1,
@@ -7287,7 +7273,7 @@ impl<'a> PlanarView<'a> {
         let has_alpha = self
             .planes()
             .iter()
-            .any(|p| matches!(p.spec.role, PlaneRole::Alpha | PlaneRole::Packed(_)));
+            .any(|p| matches!(p.spec.role(), PlaneRole::Alpha | PlaneRole::Packed(_)));
         resolve_planar_alpha(has_alpha, self.meta.flags().alpha, self.meta.color())
     }
 
@@ -7391,7 +7377,10 @@ impl<'a> PlanarView<'a> {
     #[inline]
     #[must_use]
     pub fn plane_by_role(&self, role: PlaneRole) -> Option<PlaneView<'a>> {
-        self.planes().iter().copied().find(|p| p.spec.role == role)
+        self.planes()
+            .iter()
+            .copied()
+            .find(|p| p.spec.role() == role)
     }
 
     /// Zero-copy rectangular crop of all planes preserving exact parent-frame chroma phase
@@ -7528,9 +7517,9 @@ impl<'a> PlanarViewMut<'a> {
         if planes.is_empty() || planes.len() > PlanarBuf::MAX_PLANES {
             return Err(err_at(BufferError::InvalidDimensions));
         }
-        validate_plane_role_set(planes.iter().map(|p| p.spec.role))?;
+        validate_plane_role_set(planes.iter().map(|p| p.spec.role()))?;
         for p in planes {
-            if !p.spec.role.is_auxiliary() {
+            if !p.spec.role().is_auxiliary() {
                 let Some((ew, eh)) = p.spec.cropped_plane_dimensions(PixelRect::new(
                     crop_origin.0,
                     crop_origin.1,
@@ -7769,7 +7758,7 @@ impl<'a> PlanarViewMut<'a> {
         let has_alpha = self
             .planes()
             .iter()
-            .any(|p| matches!(p.spec.role, PlaneRole::Alpha | PlaneRole::Packed(_)));
+            .any(|p| matches!(p.spec.role(), PlaneRole::Alpha | PlaneRole::Packed(_)));
         resolve_planar_alpha(has_alpha, self.meta.flags().alpha, self.meta.color())
     }
 
@@ -7875,7 +7864,10 @@ impl<'a> PlanarViewMut<'a> {
     #[inline]
     #[must_use]
     pub fn plane_by_role(&self, role: PlaneRole) -> Option<&PlaneViewMut<'a>> {
-        self.storage.as_slice().iter().find(|p| p.spec.role == role)
+        self.storage
+            .as_slice()
+            .iter()
+            .find(|p| p.spec.role() == role)
     }
 
     /// Look up the first plane matching `role` mutably.
@@ -7884,7 +7876,7 @@ impl<'a> PlanarViewMut<'a> {
         self.storage
             .as_mut_slice()
             .iter_mut()
-            .find(|p| p.spec.role == role)
+            .find(|p| p.spec.role() == role)
     }
 
     /// Borrow all planes immutably as a [`PlanarView`].
@@ -8321,7 +8313,7 @@ fn validate_dual_layer_specs(
     alternate_color_space: Option<&crate::ColorSpace>,
 ) -> Result<(), At<BufferError>> {
     // Base may be RGB (standard or custom primaries), Gray, or a 1/3-channel ICC-described image.
-    let base_ok = match &base_spec.color {
+    let base_ok = match base_spec.color() {
         crate::ColorSpace::Rgb { .. }
         | crate::ColorSpace::RgbCustom { .. }
         | crate::ColorSpace::Gray { .. } => true,
@@ -8333,22 +8325,22 @@ fn validate_dual_layer_specs(
     }
 
     // Gain map MUST be numeric (Untagged, 1 or 3 channels, no alpha) with Full/Lsb/Msb U8/U16/F32.
-    let gm_layout = gain_map_spec.layout;
+    let gm_layout = gain_map_spec.layout();
     let gm_color_ok = matches!(
-        gain_map_spec.color,
+        gain_map_spec.color(),
         crate::ColorSpace::Untagged {
             total_channels: 1 | 3,
             alpha: crate::AlphaMode::None,
         }
     );
     let gm_layout_ok = matches!(
-        gm_layout.packing,
+        gm_layout.packing(),
         BitPacking::Full | BitPacking::Lsb { .. } | BitPacking::Msb { .. }
     ) && matches!(
-        gm_layout.sample,
+        gm_layout.sample(),
         SampleType::U8 | SampleType::U16 | SampleType::F32
     ) && matches!(
-        gm_layout.order,
+        gm_layout.order(),
         crate::ChannelOrder::Gray
             | crate::ChannelOrder::Rgb
             | crate::ChannelOrder::Generic(1)

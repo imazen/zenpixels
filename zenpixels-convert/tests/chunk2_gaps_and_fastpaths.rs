@@ -91,7 +91,8 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
                 alpha,
                 white: None,
             },
-        );
+        )
+        .unwrap();
         for coeff in coeffs {
             let p_sc = RowPlan::build(
                 source_format.clone(),
@@ -137,7 +138,8 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let unk_gray = PixelFormat::new(
         SampleLayout::GRAY8,
         ColorSpace::Gray {
@@ -146,7 +148,8 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     assert!(
         RowPlan::build(
             unk_rgb.clone(),
@@ -200,7 +203,9 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
 
 #[test]
 fn g03_output_plan_canonicalizes_unverified_opaque_alpha_and_stays_zero_copy_when_proven() {
-    let spec = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque);
+    let spec = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Opaque)
+        .unwrap();
 
     // Unverified poisoned Opaque alpha [9, 13, 17, 0] -> MUST canonicalize to [9, 13, 17, 255]!
     let mut poisoned = PixelBuf::from_typed(vec![9u8, 13, 17, 0], 1, 1, spec.clone()).unwrap();
@@ -318,7 +323,8 @@ fn g04_output_plan_rejects_metadata_only_icc_for_structured_dst() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     assert!(
         OutputPlan::build(
             icc_gray.clone(),
@@ -403,7 +409,8 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let src_perc = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::Icc {
@@ -412,7 +419,8 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     let dst_srgb = PixelFormat::RGB8_SRGB;
     assert!(!MoxCms.supports_formats(&src_rel, &dst_srgb));
     assert_eq!(
@@ -435,7 +443,8 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::Perceptual,
         },
-    );
+    )
+    .unwrap();
     assert!(!MoxCms.supports_formats(&dst_srgb, &dst_perc));
     assert_eq!(
         *MoxCms
@@ -458,7 +467,8 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     assert!(!MoxCms.supports_formats(&src_unequal, &dst_srgb));
     assert_eq!(
         *MoxCms
@@ -484,7 +494,8 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
             alpha: AlphaMode::None,
             intent: RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let dst_f32 = PixelFormat::RGBF32_LINEAR;
     let tx = MoxCms.build_transform(&src_f32, &dst_f32).unwrap();
     let input = [1.5f32, 1.5, 1.5];
@@ -521,7 +532,7 @@ fn t2_3_banded_orientation_matches_contiguous_bit_exact_all_8_orientations() {
     ];
     let (w, h) = (37u32, 29u32);
     for spec in specs {
-        let bpp = spec.layout.bytes_per_pixel();
+        let bpp = spec.layout().bytes_per_pixel();
         let mut contig = PixelBuf::new(w, h, spec.clone()).unwrap();
         let rb = contig.row_bytes();
         let mut view_mut = contig.as_view_mut();
@@ -557,7 +568,7 @@ fn t2_3_banded_orientation_matches_contiguous_bit_exact_all_8_orientations() {
                 got_contig.as_view().as_contiguous_bytes().unwrap(),
                 expected.as_view().as_contiguous_bytes().unwrap(),
                 "apply_orientation_banded mismatch for spec={:?} orient={:?}",
-                spec.layout,
+                spec.layout(),
                 orient
             );
 
@@ -579,7 +590,7 @@ fn t2_3_banded_orientation_matches_contiguous_bit_exact_all_8_orientations() {
                     .unwrap(),
                 expected.as_view().as_contiguous_bytes().unwrap(),
                 "apply_orientation_banded_into mismatch for {:?}/{:?}",
-                spec.layout,
+                spec.layout(),
                 orient
             );
         }
@@ -665,7 +676,7 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
         OutputSignaling::Auto,
     )
     .unwrap();
-    assert_eq!(neg.format, PixelFormat::RGBA8_SRGB);
+    assert_eq!(neg.format(), &PixelFormat::RGBA8_SRGB);
     assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));
 
     // 2. to_rgb8_if_opaque / to_rgba8 / to_gray8_if_opaque / to_bgra8 convenience wrappers.
@@ -768,7 +779,9 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
 fn t2_11_exhaustive_rgba8_premul_and_lin_f32_to_srgb_u8_parity() {
     // Exhaustive 65,536 (c, a) pairs for rgba8_straight_to_premul (both round=true and round=false).
     let source_format = PixelFormat::RGBA8_SRGB;
-    let destination_format = PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Premultiplied);
+    let destination_format = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Premultiplied)
+        .unwrap();
     let mut pairs = Vec::with_capacity(65536 * 4);
     for a in 0u8..=255 {
         for c in 0u8..=255 {

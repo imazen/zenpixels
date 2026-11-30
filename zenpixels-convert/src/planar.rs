@@ -114,11 +114,11 @@ fn validate_plane(
     allow_f32: bool,
 ) -> Result<(), At<ConvertError>> {
     let spec = plane.format();
-    spec.validate().map_err(|e| err_at(e.into()))?;
-    let sample_ok = matches!(
-        spec.sample,
-        SampleType::U8 | SampleType::U16 | SampleType::U32
-    ) || (allow_f32 && spec.sample == SampleType::F32 && spec.packing.is_full());
+    let sample_ok =
+        matches!(
+            spec.sample(),
+            SampleType::U8 | SampleType::U16 | SampleType::U32
+        ) || (allow_f32 && spec.sample() == SampleType::F32 && spec.packing().is_full());
     if !sample_ok {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
@@ -141,10 +141,10 @@ fn luma_scale_params(
     spec: PlaneFormat,
     range: SignalRange,
 ) -> Result<(f32, f32), At<ConvertError>> {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         return Ok((0.0, 1.0));
     }
-    let max_u32 = spec.packing.max_code(spec.sample, 0).max(1);
+    let max_u32 = spec.packing().max_code(spec.sample(), 0).max(1);
     let max_f = max_u32 as f32;
     let bits = (32 - max_u32.leading_zeros()) as i32;
     match range {
@@ -164,7 +164,7 @@ fn chroma_scale_params(
     comp: usize,
     range: SignalRange,
 ) -> Result<(f32, f32), At<ConvertError>> {
-    let max_u32 = spec.packing.max_code(spec.sample, comp).max(1);
+    let max_u32 = spec.packing().max_code(spec.sample(), comp).max(1);
     let max_f = max_u32 as f32;
     let bits = (32 - max_u32.leading_zeros()) as i32;
     match range {
@@ -241,7 +241,7 @@ fn parse_planar<'a>(src: &'a PlanarView<'a>) -> Result<ParsedPlanar<'a>, At<Conv
     let mut alpha_plane: Option<&PlaneView<'_>> = None;
 
     for p in planes {
-        match p.format().role {
+        match p.format().role() {
             PlaneRole::Y => {
                 if y_plane.replace(p).is_some() {
                     return Err(err_at(ConvertError::UnsupportedRoute));
@@ -322,7 +322,7 @@ fn parse_planar<'a>(src: &'a PlanarView<'a>) -> Result<ParsedPlanar<'a>, At<Conv
         Ok(ParsedPlanar::YcbcrSemi {
             y,
             uv,
-            swapped: uv.format().role == PlaneRole::CrCb,
+            swapped: uv.format().role() == PlaneRole::CrCb,
             alpha: alpha_plane,
         })
     } else if cb_plane.is_none() && cr_plane.is_none() {
@@ -357,26 +357,26 @@ fn resolve_planar_source(
     dst_layout: SampleLayout,
 ) -> Result<ResolvedPlanarSource, At<ConvertError>> {
     let has_alpha = parsed.alpha_plane().is_some();
-    if !dst_layout.packing.is_full()
+    if !dst_layout.packing().is_full()
         || !matches!(
-            dst_layout.sample,
+            dst_layout.sample(),
             SampleType::U8 | SampleType::U16 | SampleType::F32
         )
     {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
 
-    let is_gray_dst = dst_layout.order.is_gray_family();
+    let is_gray_dst = dst_layout.order().is_gray_family();
     if is_gray_dst && !parsed.is_monochrome() {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
-    if has_alpha && !dst_layout.order.has_alpha_slot() {
+    if has_alpha && !dst_layout.order().has_alpha_slot() {
         return Err(err_at(ConvertError::AlphaLossForbidden));
     }
 
-    let dst_alpha = if dst_layout.order.has_padding_slot() {
+    let dst_alpha = if dst_layout.order().has_padding_slot() {
         AlphaMode::Undefined
-    } else if dst_layout.order.has_alpha_slot() {
+    } else if dst_layout.order().has_alpha_slot() {
         if has_alpha {
             match src.effective_alpha() {
                 Some(AlphaMode::Premultiplied) => AlphaMode::Premultiplied,
@@ -448,9 +448,9 @@ fn resolve_planar_source(
             let planar_f32 = matches!(
                 parsed,
                 ParsedPlanar::PlanarRgb { r, g, b, .. }
-                    if r.format().sample == SampleType::F32
-                        && g.format().sample == SampleType::F32
-                        && b.format().sample == SampleType::F32
+                    if r.format().sample() == SampleType::F32
+                        && g.format().sample() == SampleType::F32
+                        && b.format().sample() == SampleType::F32
             );
             (color, planar_f32)
         }
@@ -482,9 +482,9 @@ fn resolve_planar_source(
             let planar_f32 = matches!(
                 parsed,
                 ParsedPlanar::PlanarRgb { r, g, b, .. }
-                    if r.format().sample == SampleType::F32
-                        && g.format().sample == SampleType::F32
-                        && b.format().sample == SampleType::F32
+                    if r.format().sample() == SampleType::F32
+                        && g.format().sample() == SampleType::F32
+                        && b.format().sample() == SampleType::F32
             );
             (color, planar_f32)
         }
@@ -519,7 +519,7 @@ fn alpha_compatible(
     has_alpha: bool,
     dst_layout: SampleLayout,
 ) -> bool {
-    if !has_alpha && dst_layout.order.has_alpha_slot() {
+    if !has_alpha && dst_layout.order().has_alpha_slot() {
         // Constant 1.0 alpha written into RGBA/BGRA/GrayAlpha is valid under Opaque,
         // Straight, or Premultiplied tags (e.g., callers writing into `PixelFormat::RGBA8_SRGB`).
         matches!(
@@ -695,7 +695,8 @@ impl PlanarConvertExt for PlanarView<'_> {
     ) -> Result<PixelBuf, At<ConvertError>> {
         let parsed = parse_planar(self)?;
         let resolved = resolve_planar_source(self, &parsed, dst_layout)?;
-        let destination_format = PixelFormat::new(dst_layout, resolved.dst_color.clone());
+        let destination_format = PixelFormat::new(dst_layout, resolved.dst_color.clone())
+            .map_err(|e| err_at((*e.error()).into()))?;
         let mut out = PixelBuf::new(self.width(), self.height(), destination_format)
             .map_err(|e| err_at((*e.error()).into()))?;
         reconstruct_parsed_into(self, &parsed, &resolved, options, &mut out.as_view_mut())?;
@@ -710,14 +711,14 @@ impl PlanarConvertExt for PlanarView<'_> {
         let parsed = parse_planar(self)?;
         let w = self.width();
         let h = self.height();
-        let dst_layout = dst.format().layout;
+        let dst_layout = dst.format().layout();
         if dst.width() != w || dst.height() != h {
             return Err(err_at(ConvertError::DimensionMismatch));
         }
         let resolved = resolve_planar_source(self, &parsed, dst_layout)?;
         validate_dst_color_compatible(
             &resolved.dst_color,
-            &dst.format().color,
+            dst.format().color(),
             resolved.has_alpha,
             dst_layout,
         )?;
@@ -764,14 +765,14 @@ fn reconstruct_parsed_into(
     let w = src.width();
     let h = src.height();
     let (ox, oy) = src.crop_origin();
-    let dst_layout = dst.format().layout;
+    let dst_layout = dst.format().layout();
     let writer = DstWriter::from_layout(dst_layout, resolved.has_alpha, parsed.is_monochrome())?;
     let alpha_max = parsed.alpha_plane().map(|ap| {
         let s = ap.format();
-        if s.sample == SampleType::F32 {
+        if s.sample() == SampleType::F32 {
             1.0_f32
         } else {
-            s.packing.max_code(s.sample, 0).max(1) as f32
+            s.packing().max_code(s.sample(), 0).max(1) as f32
         }
     });
 
@@ -819,7 +820,7 @@ fn reconstruct_parsed_into(
             cr: cr_plane,
             alpha,
         } => {
-            let primaries = extract_primaries(src.color(), &dst.format().color);
+            let primaries = extract_primaries(src.color(), dst.format().color());
             reconstruct_ycbcr_planes(
                 y_plane,
                 cb_plane,
@@ -847,7 +848,7 @@ fn reconstruct_parsed_into(
             swapped,
             alpha,
         } => {
-            let primaries = extract_primaries(src.color(), &dst.format().color);
+            let primaries = extract_primaries(src.color(), dst.format().color());
             reconstruct_ycbcr_planes(
                 y_plane,
                 uv,
@@ -1197,7 +1198,7 @@ impl DstWriter {
         src_is_mono: bool,
     ) -> Result<Self, At<ConvertError>> {
         let supported_order = matches!(
-            layout.order,
+            layout.order(),
             ChannelOrder::Rgb
                 | ChannelOrder::Rgba
                 | ChannelOrder::Bgr
@@ -1210,15 +1211,15 @@ impl DstWriter {
         if !supported_order {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        if layout.order.is_gray_family() && !src_is_mono {
+        if layout.order().is_gray_family() && !src_is_mono {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        if src_has_alpha && !layout.order.has_alpha_slot() {
+        if src_has_alpha && !layout.order().has_alpha_slot() {
             return Err(err_at(ConvertError::AlphaLossForbidden));
         }
         Ok(Self {
-            sample: layout.sample,
-            order: layout.order,
+            sample: layout.sample(),
+            order: layout.order(),
         })
     }
 
@@ -1362,7 +1363,7 @@ fn read_alpha(alpha_row: Option<(PlaneFormat, &[u8])>, alpha_max: Option<f32>, x
 
 #[inline(always)]
 fn read_plane_f32(spec: PlaneFormat, row: &[u8], x: usize, comp: usize) -> f32 {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         let elem = spec.bytes_per_element();
         let off = x * elem + comp * 4;
         f32::from_ne_bytes([row[off], row[off + 1], row[off + 2], row[off + 3]])
@@ -1373,20 +1374,20 @@ fn read_plane_f32(spec: PlaneFormat, row: &[u8], x: usize, comp: usize) -> f32 {
 
 #[inline(always)]
 fn read_plane_code(spec: PlaneFormat, row: &[u8], x: usize, comp: usize) -> u32 {
-    let sz = spec.sample.byte_size();
+    let sz = spec.sample().byte_size();
     let elem = spec.bytes_per_element();
     // Packed bitfield words store all components inside one word at `x * elem`;
     // unpacked multi-component planes store component `comp` at `x * elem + comp * sz`.
-    let off = if spec.packing.is_packed_word() {
+    let off = if spec.packing().is_packed_word() {
         x * elem
     } else {
         x * elem + comp * sz
     };
-    let w = match spec.sample {
+    let w = match spec.sample() {
         SampleType::U8 => u32::from(row[off]),
         SampleType::U16 => u32::from(u16::from_ne_bytes([row[off], row[off + 1]])),
         SampleType::U32 => u32::from_ne_bytes([row[off], row[off + 1], row[off + 2], row[off + 3]]),
         _ => 0,
     };
-    spec.packing.extract_code(spec.sample, comp, w)
+    spec.packing().extract_code(spec.sample(), comp, w)
 }

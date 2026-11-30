@@ -432,8 +432,6 @@ impl PlanarCapturePlan {
         options: PlanarCaptureOptions,
         resolved_source_peak: Option<Nits>,
     ) -> Result<Self, At<ConvertError>> {
-        src.validate().map_err(|e| err_at((*e.error()).into()))?;
-
         // 1. Validate coded_extent & visible_rect containment.
         let (cw, ch) = dst.coded_extent;
         let vis = dst.visible_rect;
@@ -467,11 +465,11 @@ impl PlanarCapturePlan {
         };
         // Floating-point planar RGB carries normalized full-range values; refuse narrow F32.
         if dst_range == SignalRange::Narrow
-            && dst.planes.iter().any(|p| p.sample == SampleType::F32)
+            && dst.planes.iter().any(|p| p.sample() == SampleType::F32)
         {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        let src_range = src.color.range().unwrap_or(SignalRange::Full);
+        let src_range = src.color().range().unwrap_or(SignalRange::Full);
         if src_range != dst_range && policy.range == RangePolicy::Forbid {
             return Err(err_at(ConvertError::RangeConversionForbidden));
         }
@@ -564,10 +562,10 @@ impl PlanarCapturePlan {
 
         // 4. Enforce final-plane depth & gamut policies that Stage 1 (targeting F32) wouldn't see.
         let targets_bounded_int =
-            !allow_f32_planes || dst.planes.iter().any(|p| p.sample != SampleType::F32);
+            !allow_f32_planes || dst.planes.iter().any(|p| p.sample() != SampleType::F32);
         if targets_bounded_int {
             let src_bits = src_effective_bits(src);
-            let depth_reduces = src.layout.sample.is_float() || min_int_bits < src_bits;
+            let depth_reduces = src.layout().sample().is_float() || min_int_bits < src_bits;
             if depth_reduces && policy.depth == DepthPolicy::Forbid {
                 return Err(err_at(ConvertError::DepthReductionForbidden));
             }
@@ -615,22 +613,24 @@ impl PlanarCapturePlan {
             };
             (layout_inter, inter_cs, tagged_cs)
         };
-        let inter_fmt = PixelFormat::new(inter_layout, inter_color);
+        let inter_fmt =
+            PixelFormat::new(inter_layout, inter_color).map_err(|e| err_at((*e.error()).into()))?;
 
         if targets_bounded_int {
-            let src_p = color_primaries(&src.color);
-            let dst_p = color_primaries(&inter_fmt.color);
-            let cross_profile_cms =
-                matches!(src.color, ColorSpace::Icc { .. } | ColorSpace::Cmyk { .. })
-                    && try_substitute_icc(src, policy).is_none();
+            let src_p = color_primaries(src.color());
+            let dst_p = color_primaries(inter_fmt.color());
+            let cross_profile_cms = matches!(
+                src.color(),
+                ColorSpace::Icc { .. } | ColorSpace::Cmyk { .. }
+            ) && try_substitute_icc(src, policy).is_none();
             let gamut_narrows = is_gamut_narrowing(src_p, dst_p) || cross_profile_cms;
-            let src_tf = color_transfer(&src.color);
-            let dst_tf = color_transfer(&inter_fmt.color);
+            let src_tf = color_transfer(src.color());
+            let dst_tf = color_transfer(inter_fmt.color());
             let is_hdr_to_sdr = (src_tf.is_hdr() && !dst_tf.is_hdr())
                 || (is_scene_linear_hdr_candidate(src, &inter_fmt)
                     && !policy.source_facts.float.is_unit_interval());
             let unproven_float_to_int =
-                src.layout.sample.is_float() && !policy.source_facts.float.is_unit_interval();
+                src.layout().sample().is_float() && !policy.source_facts.float.is_unit_interval();
             if (policy.gamut == GamutPolicy::Forbid
                 && (gamut_narrows || is_hdr_to_sdr || unproven_float_to_int))
                 || (policy.gamut == GamutPolicy::PreserveExtended
@@ -2097,7 +2097,6 @@ fn parse_target_planes(
     let mut alpha_idx = None;
 
     for (i, &pf) in planes.iter().enumerate() {
-        pf.validate().map_err(|e| err_at(e.into()))?;
         let (pw, ph) = pf
             .cropped_plane_dimensions(vis)
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
@@ -2108,7 +2107,7 @@ fn parse_target_planes(
         if hx > 4 || vy > 4 {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        match pf.role {
+        match pf.role() {
             PlaneRole::Y => {
                 if y_idx.replace(i).is_some() {
                     return Err(err_at(ConvertError::UnsupportedRoute));
@@ -2158,20 +2157,21 @@ fn parse_target_planes(
                        full_res: bool,
                        allow_f32: bool|
      -> Result<u8, At<ConvertError>> {
-        let sample_ok = matches!(
-            pf.sample,
-            SampleType::U8 | SampleType::U16 | SampleType::U32
-        ) || (allow_f32 && pf.sample == SampleType::F32 && pf.packing.is_full());
+        let sample_ok =
+            matches!(
+                pf.sample(),
+                SampleType::U8 | SampleType::U16 | SampleType::U32
+            ) || (allow_f32 && pf.sample() == SampleType::F32 && pf.packing().is_full());
         if !sample_ok || pf.components() != expected_comp {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         if full_res && pf.subsampling_divisors() != (1, 1) {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        if pf.sample == SampleType::F32 {
+        if pf.sample() == SampleType::F32 {
             Ok(32)
         } else {
-            let max_code = pf.packing.max_code(pf.sample, 0);
+            let max_code = pf.packing().max_code(pf.sample(), 0);
             if max_code == 0 {
                 return Err(err_at(ConvertError::UnsupportedRoute));
             }
@@ -2226,7 +2226,7 @@ fn parse_target_planes(
             TargetLayout::YcbcrSemi {
                 y_idx: yi,
                 uv_idx: si,
-                swapped: pf.role == PlaneRole::CrCb,
+                swapped: pf.role() == PlaneRole::CrCb,
                 alpha_idx,
             },
             alpha_idx.is_some(),
@@ -2276,11 +2276,11 @@ fn parse_target_planes(
 }
 
 fn src_effective_bits(src: &PixelFormat) -> u8 {
-    if !src.layout.packing.is_full() {
-        let mc = src.layout.packing.max_code(src.layout.sample, 0);
+    if !src.layout().packing().is_full() {
+        let mc = src.layout().packing().max_code(src.layout().sample(), 0);
         return (32 - mc.leading_zeros()) as u8;
     }
-    src.layout.sample.bits()
+    src.layout().sample().bits()
 }
 
 /// Returns `(offset, span, min_code, max_code)` in exact `f64` for luma / planar-RGB / Identity-GBR.
@@ -2288,13 +2288,13 @@ fn luma_encode_params(
     spec: PlaneFormat,
     range: SignalRange,
 ) -> Result<(f64, f64, u32, u32), At<ConvertError>> {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         if range != SignalRange::Full {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         return Ok((0.0, 1.0, 0, 1));
     }
-    let max_u32 = spec.packing.max_code(spec.sample, 0).max(1);
+    let max_u32 = spec.packing().max_code(spec.sample(), 0).max(1);
     let bits = (32 - max_u32.leading_zeros()) as i32;
     match range {
         SignalRange::Full => Ok((0.0, f64::from(max_u32), 0, max_u32)),
@@ -2318,7 +2318,7 @@ fn chroma_encode_params(
     comp: usize,
     range: SignalRange,
 ) -> Result<(f64, f64, u32, u32), At<ConvertError>> {
-    let max_u32 = spec.packing.max_code(spec.sample, comp).max(1);
+    let max_u32 = spec.packing().max_code(spec.sample(), comp).max(1);
     let bits = (32 - max_u32.leading_zeros()) as i32;
     match range {
         SignalRange::Full => {
@@ -2341,10 +2341,10 @@ fn chroma_encode_params(
 }
 
 fn alpha_encode_params(spec: PlaneFormat) -> (PlaneFormat, u32) {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         (spec, 1)
     } else {
-        (spec, spec.packing.max_code(spec.sample, 0).max(1))
+        (spec, spec.packing().max_code(spec.sample(), 0).max(1))
     }
 }
 
@@ -2381,7 +2381,7 @@ fn write_rgb_plane_sample(
     gx: usize,
     gy: usize,
 ) {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         let off = x * 4;
         row[off..off + 4].copy_from_slice(&v.to_ne_bytes());
     } else {
@@ -2403,10 +2403,10 @@ fn detect_direct_int_rgb(
     inter_fmt: &PixelFormat,
     has_alpha: bool,
 ) -> Option<DirectIntRgb> {
-    if !src.layout.packing.is_full() {
+    if !src.layout().packing().is_full() {
         return None;
     }
-    let is_u16 = match src.layout.sample {
+    let is_u16 = match src.layout().sample() {
         SampleType::U8 => false,
         SampleType::U16 => true,
         _ => return None,
@@ -2440,11 +2440,11 @@ fn detect_direct_int_rgb(
             white: dw,
             ..
         },
-    ) = (&src.color, &inter_fmt.color)
+    ) = (&src.color(), &inter_fmt.color())
     else {
         return None;
     };
-    if !src.color.same_rgb_chromaticity(&inter_fmt.color) || st != dt || sw != dw {
+    if !src.color().same_rgb_chromaticity(inter_fmt.color()) || st != dt || sw != dw {
         return None;
     }
     if has_alpha {
@@ -2457,7 +2457,7 @@ fn detect_direct_int_rgb(
     ) {
         return None;
     }
-    let (channels, r_idx, g_idx, b_idx, a_idx) = match src.layout.order {
+    let (channels, r_idx, g_idx, b_idx, a_idx) = match src.layout().order() {
         zenpixels::ChannelOrder::Rgb => (3, 0, 1, 2, None),
         zenpixels::ChannelOrder::Bgr => (3, 2, 1, 0, None),
         zenpixels::ChannelOrder::Rgba => (4, 0, 1, 2, Some(3)),
@@ -2507,13 +2507,13 @@ fn luma_encode_params_int(
     spec: PlaneFormat,
     range: SignalRange,
 ) -> Result<(i128, i128, u32, u32), At<ConvertError>> {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         if range != SignalRange::Full {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         return Ok((0, 1, 0, 1));
     }
-    let max_u32 = spec.packing.max_code(spec.sample, 0).max(1);
+    let max_u32 = spec.packing().max_code(spec.sample(), 0).max(1);
     let bits = (32 - max_u32.leading_zeros()) as i32;
     match range {
         SignalRange::Full => Ok((0, i128::from(max_u32), 0, max_u32)),
@@ -2537,7 +2537,7 @@ fn chroma_encode_params_int(
     comp: usize,
     range: SignalRange,
 ) -> Result<(i128, i128, u32, u32), At<ConvertError>> {
-    let max_u32 = spec.packing.max_code(spec.sample, comp).max(1);
+    let max_u32 = spec.packing().max_code(spec.sample(), comp).max(1);
     let bits = (32 - max_u32.leading_zeros()) as i32;
     match range {
         SignalRange::Full => {
@@ -2821,7 +2821,7 @@ fn write_rgb_plane_sample_int(
     gx: usize,
     gy: usize,
 ) {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         let off = x * 4;
         let f = ((v as f64) / (max_in as f64)) as f32;
         row[off..off + 4].copy_from_slice(&f.to_ne_bytes());
@@ -2853,7 +2853,7 @@ fn write_alpha_sample_int(
     gx: usize,
     gy: usize,
 ) {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         let off = x * 4;
         let f = ((a as f64) / (max_in as f64)) as f32;
         row[off..off + 4].copy_from_slice(&f.to_ne_bytes());
@@ -2883,7 +2883,7 @@ fn write_alpha_sample_f64(
     gx: usize,
     gy: usize,
 ) {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         let off = x * 4;
         row[off..off + 4].copy_from_slice(&(a as f32).to_ne_bytes());
     } else {
@@ -2911,7 +2911,7 @@ fn write_alpha_sample(
     gx: usize,
     gy: usize,
 ) {
-    if spec.sample == SampleType::F32 {
+    if spec.sample() == SampleType::F32 {
         let off = x * 4;
         row[off..off + 4].copy_from_slice(&a.to_ne_bytes());
     } else {
@@ -2929,15 +2929,15 @@ fn write_alpha_sample(
 
 #[inline(always)]
 fn write_plane_code(spec: PlaneFormat, row: &mut [u8], x: usize, comp: usize, code: u32) {
-    let sz = spec.sample.byte_size();
+    let sz = spec.sample().byte_size();
     let elem = spec.bytes_per_element();
-    let off = if spec.packing.is_packed_word() {
+    let off = if spec.packing().is_packed_word() {
         x * elem
     } else {
         x * elem + comp * sz
     };
-    let word = spec.packing.pack_code(spec.sample, comp, code);
-    match spec.sample {
+    let word = spec.packing().pack_code(spec.sample(), comp, code);
+    match spec.sample() {
         SampleType::U8 => row[off] = word as u8,
         SampleType::U16 => row[off..off + 2].copy_from_slice(&(word as u16).to_ne_bytes()),
         SampleType::U32 => row[off..off + 4].copy_from_slice(&word.to_ne_bytes()),
@@ -2948,11 +2948,11 @@ fn write_plane_code(spec: PlaneFormat, row: &mut [u8], x: usize, comp: usize, co
 #[inline(always)]
 fn write_semi_plane_pair(spec: PlaneFormat, row: &mut [u8], x: usize, c0: u32, c1: u32) {
     let elem = spec.bytes_per_element();
-    if spec.packing.is_packed_word() {
+    if spec.packing().is_packed_word() {
         let off = x * elem;
-        let word =
-            spec.packing.pack_code(spec.sample, 0, c0) | spec.packing.pack_code(spec.sample, 1, c1);
-        match spec.sample {
+        let word = spec.packing().pack_code(spec.sample(), 0, c0)
+            | spec.packing().pack_code(spec.sample(), 1, c1);
+        match spec.sample() {
             SampleType::U8 => row[off] = word as u8,
             SampleType::U16 => row[off..off + 2].copy_from_slice(&(word as u16).to_ne_bytes()),
             SampleType::U32 => row[off..off + 4].copy_from_slice(&word.to_ne_bytes()),

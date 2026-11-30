@@ -45,15 +45,15 @@ impl FrameScratch {
         source_format: &PixelFormat,
         destination_format: &PixelFormat,
     ) -> (&[u8], &mut [u8]) {
-        let sb = PIXELS * source_format.layout.bytes_per_pixel();
-        let db = PIXELS * destination_format.layout.bytes_per_pixel();
+        let sb = PIXELS * source_format.layout().bytes_per_pixel();
+        let db = PIXELS * destination_format.layout().bytes_per_pixel();
         if self.src.len() < sb {
             self.src.resize(sb, 0);
         }
         if self.dst.len() < db {
             self.dst.resize(db, 0);
         }
-        match source_format.layout.sample {
+        match source_format.layout().sample() {
             SampleType::U8 => {
                 for (i, b) in self.src[..sb].iter_mut().enumerate() {
                     *b = ((i.wrapping_mul(37).wrapping_add(11)) % 251) as u8;
@@ -108,6 +108,7 @@ fn rgb(
             white: None,
         },
     )
+    .unwrap()
 }
 
 fn cases() -> Vec<Case> {
@@ -172,7 +173,8 @@ fn cases() -> Vec<Case> {
             alpha: AlphaMode::None,
             white: Some(DiffuseWhite::BT2408),
         },
-    );
+    )
+    .unwrap();
     let rgbf32_bt2020_lin = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::Rgb {
@@ -182,7 +184,8 @@ fn cases() -> Vec<Case> {
             alpha: AlphaMode::None,
             white: Some(DiffuseWhite::BT2408),
         },
-    );
+    )
+    .unwrap();
     let rgba8_premul = rgb(
         SampleLayout::RGBA8,
         Primaries::Bt709,
@@ -196,7 +199,8 @@ fn cases() -> Vec<Case> {
             space: PerceptualSpace::Jzazbz,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let rgb8_narrow = PixelFormat::new(
         SampleLayout::RGB8,
         ColorSpace::Rgb {
@@ -206,9 +210,12 @@ fn cases() -> Vec<Case> {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let rgb_p010 = PixelFormat::new(
-        SampleLayout::RGB16.with_packing(BitPacking::P010),
+        SampleLayout::RGB16
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         ColorSpace::Rgb {
             primaries: Primaries::Bt709,
             transfer: Transfer::Srgb,
@@ -216,7 +223,8 @@ fn cases() -> Vec<Case> {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
     let rgb565 = PixelFormat::new(
         SampleLayout::RGB565,
         ColorSpace::Rgb {
@@ -226,7 +234,8 @@ fn cases() -> Vec<Case> {
             alpha: AlphaMode::None,
             white: None,
         },
-    );
+    )
+    .unwrap();
 
     vec![
         // Layout U8 & Wide
@@ -524,8 +533,8 @@ fn main() {
 
     zenbench::run(|suite| {
         for case in cases() {
-            let src_stride = (W as usize) * case.src.layout.bytes_per_pixel();
-            let dst_stride = (W as usize) * case.dst.layout.bytes_per_pixel();
+            let src_stride = (W as usize) * case.src.layout().bytes_per_pixel();
+            let dst_stride = (W as usize) * case.dst.layout().bytes_per_pixel();
             let total_bytes = ((src_stride + dst_stride) * (H as usize)) as u64;
 
             let plan_all = RowPlan::build(
@@ -595,7 +604,7 @@ fn main() {
                 PixelFormat::RGBF32_LINEAR,
             ),
         ] {
-            let bytes = (PIXELS * spec.layout.bytes_per_pixel() * 2) as u64;
+            let bytes = (PIXELS * spec.layout().bytes_per_pixel() * 2) as u64;
             suite.group(name, move |g| {
                 g.throughput(Throughput::Bytes(bytes));
                 g.config()
@@ -644,7 +653,8 @@ fn main() {
                     total_channels: 1,
                     alpha: AlphaMode::None,
                 },
-            );
+            )
+            .unwrap();
             let mut base_rgb8 = PixelBuf::new(W, H, PixelFormat::RGB8_SRGB).unwrap();
             let mut base_rgba8 = PixelBuf::new(W, H, PixelFormat::RGBA8_SRGB).unwrap();
             for y in 0..H {
@@ -715,9 +725,10 @@ fn main() {
                 };
                 let dst_bpp = destination_format
                     .as_ref()
-                    .map(|s| s.layout.bytes_per_pixel())
+                    .map(|s| s.layout().bytes_per_pixel())
                     .unwrap_or(if use_rgba { 16 } else { 12 });
-                let total_bytes = (PIXELS * (base_ref.format().layout.bytes_per_pixel() + dst_bpp)
+                let total_bytes = (PIXELS
+                    * (base_ref.format().layout().bytes_per_pixel() + dst_bpp)
                     + (gm_ref.width() as usize) * (gm_ref.height() as usize))
                     as u64;
 

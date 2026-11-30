@@ -38,23 +38,27 @@ fn b16_hlg_white_anchor_no_double_scale_and_relative_white_epsilon() {
     .unwrap();
     let src_lin = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
+        .unwrap()
         .with_white(DiffuseWhite::new(100.0).unwrap());
     let dst_hlg_100 = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::BT2100_HLG_SCENE
             .with_transfer(Transfer::Hlg(HlgMode::Display(hlg_1000)))
             .with_white(DiffuseWhite::new(100.0).unwrap()),
-    );
+    )
+    .unwrap();
     let dst_hlg_200 = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::BT2100_HLG_SCENE
             .with_transfer(Transfer::Hlg(HlgMode::Display(hlg_1000)))
             .with_white(DiffuseWhite::new(200.0).unwrap()),
-    );
+    )
+    .unwrap();
     let dst_hlg_200_bgr = PixelFormat::new(
         SampleLayout::new(SampleType::F32, ChannelOrder::Bgr),
-        dst_hlg_200.color.clone(),
-    );
+        dst_hlg_200.color().clone(),
+    )
+    .unwrap();
 
     let one = [1.0f32, 1.0, 1.0];
     let mut o100 = [0f32; 3];
@@ -263,6 +267,7 @@ fn b18_b41_native_primaries_cll_ceiling_and_histogram_ranks() {
         1,
         PixelFormat::RGBF32_LINEAR
             .with_primaries(Primaries::DisplayP3)
+            .unwrap()
             .with_white(DiffuseWhite::BT2408),
     )
     .unwrap();
@@ -489,7 +494,8 @@ fn b24_b39_ycbcr_odd_crop_phase_nv12_nv21_i420_gbr_monochrome_and_exact_white() 
                 alpha: AlphaMode::None,
                 white: None,
             },
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     reconstruct_planar_into(
@@ -655,7 +661,8 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
 
     // B28: Independent analytic oracle: base=1.0, min=0, max=2, gamma=1, offsets=0, U8 code 128
     // => exact gain = 2^(2 * 128 / 255)!

@@ -920,7 +920,7 @@ mod moxcms_impl {
 
     impl CmsBackend for MoxCms {
         fn supports_formats(&self, src: &PixelFormat, dst: &PixelFormat) -> bool {
-            let eff_intent = match (&src.color, &dst.color) {
+            let eff_intent = match (&src.color(), &dst.color()) {
                 (ColorSpace::Icc { intent, .. }, _) => *intent,
                 (_, ColorSpace::Icc { intent, .. }) => *intent,
                 _ => RenderingIntent::RelativeColorimetric,
@@ -928,29 +928,29 @@ mod moxcms_impl {
             if eff_intent == RenderingIntent::AbsoluteColorimetric {
                 return false;
             }
-            if src.layout.sample != dst.layout.sample
+            if src.layout().sample() != dst.layout().sample()
                 || !matches!(
-                    src.layout.sample,
+                    src.layout().sample(),
                     SampleType::U8 | SampleType::U16 | SampleType::F32
                 )
-                || !src.layout.packing.is_full()
-                || !dst.layout.packing.is_full()
-                || src.color.alpha() == AlphaMode::Premultiplied
-                || dst.color.alpha() == AlphaMode::Premultiplied
+                || !src.layout().packing().is_full()
+                || !dst.layout().packing().is_full()
+                || src.color().alpha() == AlphaMode::Premultiplied
+                || dst.color().alpha() == AlphaMode::Premultiplied
             {
                 return false;
             }
-            if to_mox_layout(src.layout.order).is_none()
-                || to_mox_layout(dst.layout.order).is_none()
+            if to_mox_layout(src.layout().order()).is_none()
+                || to_mox_layout(dst.layout().order()).is_none()
             {
                 return false;
             }
-            if let Some(sb) = icc_bytes_of(&src.color)
+            if let Some(sb) = icc_bytes_of(src.color())
                 && has_float_pipeline(sb, eff_intent, true)
             {
                 return false;
             }
-            if let Some(db) = icc_bytes_of(&dst.color)
+            if let Some(db) = icc_bytes_of(dst.color())
                 && has_float_pipeline(db, eff_intent, false)
             {
                 return false;
@@ -1001,7 +1001,7 @@ mod moxcms_impl {
                 }
                 _ => false,
             };
-            color_ok(&src.color) && color_ok(&dst.color)
+            color_ok(src.color()) && color_ok(dst.color())
         }
 
         fn build_transform(
@@ -1009,37 +1009,37 @@ mod moxcms_impl {
             src: &PixelFormat,
             dst: &PixelFormat,
         ) -> Result<Arc<dyn CmsTransform>, At<ConvertError>> {
-            if src.layout.sample != dst.layout.sample
-                || !src.layout.packing.is_full()
-                || !dst.layout.packing.is_full()
-                || src.color.alpha() == AlphaMode::Premultiplied
-                || dst.color.alpha() == AlphaMode::Premultiplied
+            if src.layout().sample() != dst.layout().sample()
+                || !src.layout().packing().is_full()
+                || !dst.layout().packing().is_full()
+                || src.color().alpha() == AlphaMode::Premultiplied
+                || dst.color().alpha() == AlphaMode::Premultiplied
             {
                 return Err(err_at(ConvertError::UnsupportedRoute));
             }
-            let (src_p, src_intent) = profile_from_color_space(&src.color)?;
-            let (dst_p, dst_intent) = profile_from_color_space(&dst.color)?;
+            let (src_p, src_intent) = profile_from_color_space(src.color())?;
+            let (dst_p, dst_intent) = profile_from_color_space(dst.color())?;
             let eff_intent = src_intent
                 .or(dst_intent)
                 .unwrap_or(RenderingIntent::RelativeColorimetric);
             if eff_intent == RenderingIntent::AbsoluteColorimetric {
                 return Err(err_at(ConvertError::UnsupportedRoute));
             }
-            if let Some(sb) = icc_bytes_of(&src.color)
+            if let Some(sb) = icc_bytes_of(src.color())
                 && has_float_pipeline(sb, eff_intent, true)
             {
                 return Err(err_at(ConvertError::UnsupportedRoute));
             }
-            if let Some(db) = icc_bytes_of(&dst.color)
+            if let Some(db) = icc_bytes_of(dst.color())
                 && has_float_pipeline(db, eff_intent, false)
             {
                 return Err(err_at(ConvertError::UnsupportedRoute));
             }
-            let src_l = to_mox_layout(src.layout.order)
+            let src_l = to_mox_layout(src.layout().order())
                 .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-            let dst_l = to_mox_layout(dst.layout.order)
+            let dst_l = to_mox_layout(dst.layout().order())
                 .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-            let is_f32 = src.layout.sample == SampleType::F32;
+            let is_f32 = src.layout().sample() == SampleType::F32;
             let mut mox_intent = to_mox_intent(eff_intent);
             // ICC.1 §8.10.2 Table 25: fall back to A2B0/B2A0 when colorimetric LUTs & TRCs are absent.
             if eff_intent == RenderingIntent::RelativeColorimetric
@@ -1067,16 +1067,16 @@ mod moxcms_impl {
                     moxcms::BarycentricWeightScale::Low
                 },
                 // Fixed-point Q2.13 is fine for 8-bit but loses up to 7 8-bit codes on U16 wide-gamut transforms.
-                prefer_fixed_point: src.layout.sample == SampleType::U8,
+                prefer_fixed_point: src.layout().sample() == SampleType::U8,
                 allow_extended_range_rgb_xyz: is_f32
                     && shared_curve(&src_p)
                     && shared_curve(&dst_p),
                 ..Default::default()
             };
             let cmyk_to_srgb_f32 = is_f32
-                && matches!(src.color, ColorSpace::Cmyk { .. })
+                && matches!(src.color(), ColorSpace::Cmyk { .. })
                 && matches!(
-                    dst.color,
+                    dst.color(),
                     ColorSpace::Rgb {
                         primaries: Primaries::Bt709,
                         transfer: Transfer::Srgb,
@@ -1084,7 +1084,7 @@ mod moxcms_impl {
                     }
                 )
                 && matches!(dst_l, moxcms::Layout::Rgb | moxcms::Layout::Rgba);
-            let exec = match src.layout.sample {
+            let exec = match src.layout().sample() {
                 SampleType::U8 => MoxExec::U8(
                     src_p
                         .create_transform_8bit(src_l, &dst_p, dst_l, opts)
@@ -1118,7 +1118,7 @@ mod moxcms_impl {
                     MoxExec::F32(Arc::new(MoxCmykToSrgbF32 {
                         inner,
                         black_point_y,
-                        dst_ch: dst.layout.channels(),
+                        dst_ch: dst.layout().channels(),
                     }))
                 }
                 SampleType::F32 => MoxExec::F32(
@@ -1128,21 +1128,21 @@ mod moxcms_impl {
                 ),
                 _ => return Err(err_at(ConvertError::UnsupportedRoute)),
             };
-            let fill_opaque_alpha = dst.layout.order.has_alpha_slot()
-                && (dst.color.alpha() == AlphaMode::Opaque
-                    || !src.layout.order.has_alpha_slot()
-                    || src.color.alpha() == AlphaMode::Opaque);
+            let fill_opaque_alpha = dst.layout().order().has_alpha_slot()
+                && (dst.color().alpha() == AlphaMode::Opaque
+                    || !src.layout().order().has_alpha_slot()
+                    || src.color().alpha() == AlphaMode::Opaque);
             Ok(Arc::new(MoxRowTransform {
                 exec,
-                src_bpp: src.layout.bytes_per_pixel(),
-                dst_bpp: dst.layout.bytes_per_pixel(),
-                src_ch: src.layout.channels(),
-                dst_ch: dst.layout.channels(),
-                dst_sample: dst.layout.sample,
-                src_cmyk_inverted: matches!(src.color, ColorSpace::Cmyk { inverted: true, .. })
-                    || src.layout.order == ChannelOrder::CmykInverted,
-                dst_cmyk_inverted: matches!(dst.color, ColorSpace::Cmyk { inverted: true, .. })
-                    || dst.layout.order == ChannelOrder::CmykInverted,
+                src_bpp: src.layout().bytes_per_pixel(),
+                dst_bpp: dst.layout().bytes_per_pixel(),
+                src_ch: src.layout().channels(),
+                dst_ch: dst.layout().channels(),
+                dst_sample: dst.layout().sample(),
+                src_cmyk_inverted: matches!(src.color(), ColorSpace::Cmyk { inverted: true, .. })
+                    || src.layout().order() == ChannelOrder::CmykInverted,
+                dst_cmyk_inverted: matches!(dst.color(), ColorSpace::Cmyk { inverted: true, .. })
+                    || dst.layout().order() == ChannelOrder::CmykInverted,
                 fill_opaque_alpha,
             }))
         }
@@ -1266,10 +1266,10 @@ mod lcms_impl {
     }
 
     fn describe_layout(layout: SampleLayout, color: &ColorSpace) -> Option<LcmsFormatInfo> {
-        if !layout.packing.is_full() {
+        if !layout.packing().is_full() {
             return None;
         }
-        let sample = layout.sample;
+        let sample = layout.sample();
         if !matches!(
             sample,
             SampleType::U8 | SampleType::U16 | SampleType::F16 | SampleType::F32
@@ -1277,9 +1277,9 @@ mod lcms_impl {
             return None;
         }
         let inverted_cmyk = matches!(color, ColorSpace::Cmyk { inverted: true, .. })
-            || layout.order == ChannelOrder::CmykInverted;
+            || layout.order() == ChannelOrder::CmykInverted;
 
-        let (space, colors, extra, swap, first, ink) = match layout.order {
+        let (space, colors, extra, swap, first, ink) = match layout.order() {
             ChannelOrder::Gray => (PT_GRAY, 1u32, 0u32, false, false, InkMode::None),
             ChannelOrder::GrayAlpha => {
                 if sample == SampleType::F16 {
@@ -1327,7 +1327,7 @@ mod lcms_impl {
             format: Format::from_u32(code),
             bpp: layout.bytes_per_pixel(),
             sample,
-            has_alpha: layout.order.has_alpha_slot(),
+            has_alpha: layout.order().has_alpha_slot(),
             ink,
         })
     }
@@ -1527,24 +1527,24 @@ mod lcms_impl {
         dst: &PixelFormat,
         no_optimize: bool,
     ) -> Result<Arc<dyn CmsTransform>, At<ConvertError>> {
-        if src.color.alpha() == AlphaMode::Premultiplied
-            || dst.color.alpha() == AlphaMode::Premultiplied
+        if src.color().alpha() == AlphaMode::Premultiplied
+            || dst.color().alpha() == AlphaMode::Premultiplied
         {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        let from = describe_layout(src.layout, &src.color)
+        let from = describe_layout(src.layout(), src.color())
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-        let to = describe_layout(dst.layout, &dst.color)
+        let to = describe_layout(dst.layout(), dst.color())
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
 
-        let (src_profile, src_intent) = profile_from_color_space(&src.color)?;
-        let (dst_profile, dst_intent) = profile_from_color_space(&dst.color)?;
+        let (src_profile, src_intent) = profile_from_color_space(src.color())?;
+        let (dst_profile, dst_intent) = profile_from_color_space(dst.color())?;
         let eff_intent = src_intent
             .or(dst_intent)
             .unwrap_or(RenderingIntent::RelativeColorimetric);
 
         let lcms_intent = to_lcms_intent(eff_intent);
-        let bpc = matches!(src.color, ColorSpace::Cmyk { .. })
+        let bpc = matches!(src.color(), ColorSpace::Cmyk { .. })
             && eff_intent == RenderingIntent::RelativeColorimetric;
         let adaptation = if eff_intent == RenderingIntent::AbsoluteColorimetric {
             0.0
@@ -1553,9 +1553,9 @@ mod lcms_impl {
         };
 
         let fill_opaque_alpha = to.has_alpha
-            && (dst.color.alpha() == AlphaMode::Opaque
+            && (dst.color().alpha() == AlphaMode::Opaque
                 || !from.has_alpha
-                || src.color.alpha() == AlphaMode::Opaque);
+                || src.color().alpha() == AlphaMode::Opaque);
 
         // `NO_CACHE` enables lcms's fused AVX2/SIMD loops (Prelin8, Clut8, MatShaper)
         // for 8-bit transforms while keeping per-row execution cache-independent.
@@ -1712,13 +1712,13 @@ mod lcms_impl {
     }
 
     fn lcms_supports_specs(src: &PixelFormat, dst: &PixelFormat) -> bool {
-        if src.color.alpha() == AlphaMode::Premultiplied
-            || dst.color.alpha() == AlphaMode::Premultiplied
+        if src.color().alpha() == AlphaMode::Premultiplied
+            || dst.color().alpha() == AlphaMode::Premultiplied
         {
             return false;
         }
-        if describe_layout(src.layout, &src.color).is_none()
-            || describe_layout(dst.layout, &dst.color).is_none()
+        if describe_layout(src.layout(), src.color()).is_none()
+            || describe_layout(dst.layout(), dst.color()).is_none()
         {
             return false;
         }
@@ -1809,7 +1809,7 @@ mod lcms_impl {
             }
             _ => false,
         };
-        color_ok(&src.color) && color_ok(&dst.color)
+        color_ok(src.color()) && color_ok(dst.color())
     }
 
     impl CmsBackend for Lcms {

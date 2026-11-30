@@ -38,17 +38,38 @@ use crate::scan::{self, FusedRequest};
 pub struct CompactionReport {
     /// `Some(true)` if any alpha sample is below channel-max; `Some(false)` if
     /// all-max, `Opaque`, `Undefined` padding, or no alpha channel.
-    pub requires_alpha: Option<bool>,
+    requires_alpha: Option<bool>,
     /// `Some(true)` if any pixel has `R != G` or `G != B`; `Some(false)` if all
     /// neutral or already grayscale.
-    pub requires_chroma: Option<bool>,
+    requires_chroma: Option<bool>,
     /// `Some(true)` if any active full-range `U16` sample is not byte-replicated
     /// (`(v >> 8) != (v & 0xFF)`); `Some(false)` if bit-replicated (`v * 257`) or
     /// already `U8`. Narrow-range `U16` reports `None` and stays 16-bit.
-    pub requires_u16_precision: Option<bool>,
+    requires_u16_precision: Option<bool>,
 }
 
 impl CompactionReport {
+    /// Whether the measured image requires its alpha channel.
+    #[inline]
+    #[must_use]
+    pub const fn requires_alpha(&self) -> Option<bool> {
+        self.requires_alpha
+    }
+
+    /// Whether the measured image requires chroma.
+    #[inline]
+    #[must_use]
+    pub const fn requires_chroma(&self) -> Option<bool> {
+        self.requires_chroma
+    }
+
+    /// Whether the measured image requires 16-bit precision.
+    #[inline]
+    #[must_use]
+    pub const fn requires_u16_precision(&self) -> Option<bool> {
+        self.requires_u16_precision
+    }
+
     /// Whether at least one predicate ran or answered structurally.
     #[inline]
     #[must_use]
@@ -59,7 +80,8 @@ impl CompactionReport {
     }
 
     /// Compute the narrowest candidate [`PixelFormat`] justified by this report (metadata only;
-    /// does not inspect or transform pixels).
+    /// does not inspect or transform pixels). Pass the format of the image used to produce
+    /// this report. The candidate describes that image only.
     ///
     /// Order of reduction:
     /// 1. Full-range `U16 -> U8` when `requires_u16_precision == Some(false)`.
@@ -70,12 +92,12 @@ impl CompactionReport {
     ///    `ColorSpace::Icc` chroma collapse is gated separately by ICC class swapping).
     #[must_use]
     pub fn candidate_format(&self, src: &PixelFormat) -> PixelFormat {
-        if !src.layout.packing.is_full() {
+        if !src.layout().packing().is_full() {
             return src.clone();
         }
-        let mut sample = src.layout.sample;
-        let mut order = src.layout.order;
-        let mut color = src.color.clone();
+        let mut sample = src.layout().sample();
+        let mut order = src.layout().order();
+        let mut color = src.color().clone();
 
         // 1. Full-range U16 -> U8 narrowing.
         if matches!(self.requires_u16_precision, Some(false))
@@ -144,12 +166,7 @@ impl CompactionReport {
             }
         }
 
-        let candidate = PixelFormat::new(SampleLayout::new(sample, order), color);
-        if candidate.validate().is_ok() {
-            candidate
-        } else {
-            src.clone()
-        }
+        PixelFormat::new(SampleLayout::new(sample, order), color).unwrap_or_else(|_| src.clone())
     }
 }
 
@@ -212,7 +229,7 @@ fn plan_chroma_collapse_for_icc(icc: &[u8]) -> GraySignalPlan {
 }
 
 fn plan_chroma_collapse(spec: &PixelFormat) -> GraySignalPlan {
-    match &spec.color {
+    match &spec.color() {
         ColorSpace::Icc {
             profile,
             color_channels: 3,
@@ -251,26 +268,26 @@ fn apply_icc_chroma_collapse(
         alpha,
         intent,
         ..
-    } = base.color
+    } = base.color()
     else {
         return base;
     };
     let GraySignalPlan::Swap { gray_icc, .. } = plan else {
         return base;
     };
-    let (next_order, next_alpha) = match base.layout.order {
+    let (next_order, next_alpha) = match base.layout().order() {
         ChannelOrder::Rgb | ChannelOrder::Bgr | ChannelOrder::Rgbx | ChannelOrder::Bgrx => {
             (ChannelOrder::Gray, AlphaMode::None)
         }
-        ChannelOrder::Rgba | ChannelOrder::Bgra => (ChannelOrder::GrayAlpha, alpha),
-        other => (other, alpha),
+        ChannelOrder::Rgba | ChannelOrder::Bgra => (ChannelOrder::GrayAlpha, *alpha),
+        other => (other, *alpha),
     };
     let next_color = match gray_icc {
         Some(bytes) => ColorSpace::Icc {
             profile: Arc::clone(bytes),
             color_channels: 1,
             alpha: next_alpha,
-            intent,
+            intent: *intent,
         },
         None => ColorSpace::Gray {
             transfer: Transfer::Srgb,
@@ -279,15 +296,11 @@ fn apply_icc_chroma_collapse(
             white: None,
         },
     };
-    let candidate = PixelFormat::new(
-        SampleLayout::new(base.layout.sample, next_order),
+    PixelFormat::new(
+        SampleLayout::new(base.layout().sample(), next_order),
         next_color,
-    );
-    if candidate.validate().is_ok() {
-        candidate
-    } else {
-        base
-    }
+    )
+    .unwrap_or(base)
 }
 
 impl CompactionReport {
@@ -295,16 +308,16 @@ impl CompactionReport {
     #[must_use]
     pub fn measure(view: &PixelView<'_>) -> Self {
         let spec = view.format();
-        if !spec.layout.packing.is_full() {
+        if !spec.layout().packing().is_full() {
             return Self::default();
         }
-        let order = spec.layout.order;
-        let sample = spec.layout.sample;
+        let order = spec.layout().order();
+        let sample = spec.layout().sample();
 
         let alpha_structural: Option<Option<bool>> = if order.has_padding_slot() {
             Some(Some(false))
         } else if order.has_alpha_slot() {
-            match spec.color.alpha() {
+            match spec.color().alpha() {
                 AlphaMode::Undefined | AlphaMode::Opaque => Some(Some(false)),
                 _ => None,
             }
@@ -330,7 +343,7 @@ impl CompactionReport {
             let has_alpha = order.has_alpha_slot();
             let has_chroma = order.is_rgb_family();
             let padding = order.has_padding_slot();
-            let is_narrow = spec.color.range() == Some(SignalRange::Narrow);
+            let is_narrow = spec.color().range() == Some(SignalRange::Narrow);
             let ch = order.channels();
             let mut flags = [false, false, is_narrow];
             for y in 0..view.height() {
@@ -543,7 +556,7 @@ pub fn compact_in_place(
         let in_stride = input.stride_bytes;
         let src = input.format;
         let orig = input.origin;
-        if width == 0 || rows == 0 || !src.layout.packing.is_full() {
+        if width == 0 || rows == 0 || !src.layout().packing().is_full() {
             return InPlaceTransformDecision::Unchanged;
         }
         let mut report = {
@@ -558,7 +571,7 @@ pub fn compact_in_place(
         }
 
         let alpha_droppable =
-            matches!(report.requires_alpha, Some(false)) && src.layout.order.has_alpha_slot();
+            matches!(report.requires_alpha, Some(false)) && src.layout().order().has_alpha_slot();
         if !drop_alpha_lanes {
             report.requires_alpha = None;
         }
@@ -566,10 +579,16 @@ pub fn compact_in_place(
         let mut target = apply_icc_chroma_collapse(src, &report, &plan);
         if !drop_alpha_lanes
             && alpha_droppable
-            && target.layout.order.has_alpha_slot()
-            && !matches!(src.color.alpha(), AlphaMode::Undefined | AlphaMode::Opaque)
+            && target.layout().order().has_alpha_slot()
+            && !matches!(
+                src.color().alpha(),
+                AlphaMode::Undefined | AlphaMode::Opaque
+            )
         {
-            target = target.with_alpha(AlphaMode::Opaque);
+            let Ok(opaque) = target.with_alpha(AlphaMode::Opaque) else {
+                return InPlaceTransformDecision::Unchanged;
+            };
+            target = opaque;
         }
 
         if &target == src {
@@ -577,12 +596,14 @@ pub fn compact_in_place(
         }
 
         // Equal-bpp target: metadata-only alpha retag (0 data movement).
-        let in_bpp = src.layout.bytes_per_pixel();
-        let out_bpp = target.layout.bytes_per_pixel();
+        let in_bpp = src.layout().bytes_per_pixel();
+        let out_bpp = target.layout().bytes_per_pixel();
         if out_bpp == in_bpp {
-            let retagged = src.clone().with_alpha(target.color.alpha());
+            let Ok(retagged) = src.clone().with_alpha(target.color().alpha()) else {
+                return InPlaceTransformDecision::Unchanged;
+            };
             let mut facts = SampleFacts::NONE;
-            if matches!(retagged.color.alpha(), AlphaMode::Opaque) {
+            if matches!(retagged.color().alpha(), AlphaMode::Opaque) {
                 facts.all_opaque = true;
                 facts.binary_alpha = true;
             }
@@ -599,8 +620,8 @@ pub fn compact_in_place(
         }
 
         let narrow16 =
-            src.layout.sample == SampleType::U16 && target.layout.sample == SampleType::U8;
-        let Some(map) = selection_map(src.layout.order, target.layout.order) else {
+            src.layout().sample() == SampleType::U16 && target.layout().sample() == SampleType::U8;
+        let Some(map) = selection_map(src.layout().order(), target.layout().order()) else {
             return InPlaceTransformDecision::Unchanged;
         };
         let out_stride = (width as usize) * out_bpp;
@@ -612,8 +633,8 @@ pub fn compact_in_place(
             in_stride,
             in_bpp,
             out_bpp,
-            src.layout.order,
-            target.layout.order,
+            src.layout().order(),
+            target.layout().order(),
             map,
             narrow16,
         );
@@ -728,12 +749,13 @@ fn transform_into(
     dst: &PixelFormat,
     out: &mut PixelBuf,
 ) -> Option<()> {
-    let narrow16 = src.layout.sample == SampleType::U16 && dst.layout.sample == SampleType::U8;
-    if !narrow16 && src.layout.sample != dst.layout.sample {
+    let narrow16 =
+        src.layout().sample() == SampleType::U16 && dst.layout().sample() == SampleType::U8;
+    if !narrow16 && src.layout().sample() != dst.layout().sample() {
         return None;
     }
-    let in_ch = src.layout.channels();
-    let map = selection_map(src.layout.order, dst.layout.order)?;
+    let in_ch = src.layout().channels();
+    let map = selection_map(src.layout().order(), dst.layout().order())?;
     let mut out_view = out.as_view_mut();
     for y in 0..view.height() {
         let row_in = view.row(y);
@@ -742,9 +764,9 @@ fn transform_into(
             select_row_u16_to_u8(row_in, row_out, in_ch, map);
         } else {
             match (
-                dst.layout.sample.byte_size(),
-                src.layout.order,
-                dst.layout.order,
+                dst.layout().sample().byte_size(),
+                src.layout().order(),
+                dst.layout().order(),
             ) {
                 (1, ChannelOrder::Rgba | ChannelOrder::Rgbx, ChannelOrder::Rgb) => {
                     garb::bytes::rgba_to_rgb(row_in, row_out).ok()?;

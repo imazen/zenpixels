@@ -546,14 +546,35 @@ impl ChannelOrder {
 #[non_exhaustive]
 pub struct SampleLayout {
     /// Underlying numeric sample storage type.
-    pub sample: SampleType,
+    sample: SampleType,
     /// Interleaved channel arrangement.
-    pub order: ChannelOrder,
+    order: ChannelOrder,
     /// Bit-level packing inside each storage word.
-    pub packing: BitPacking,
+    packing: BitPacking,
 }
 
 impl SampleLayout {
+    /// The sample of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn sample(self) -> SampleType {
+        self.sample
+    }
+
+    /// The order of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn order(self) -> ChannelOrder {
+        self.order
+    }
+
+    /// The packing of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn packing(self) -> BitPacking {
+        self.packing
+    }
+
     /// Packed 8-bit RGB (`3 B/px`).
     pub const RGB8: Self = Self::new(SampleType::U8, ChannelOrder::Rgb);
     /// Packed 8-bit RGBA (`4 B/px`).
@@ -636,22 +657,40 @@ impl SampleLayout {
     };
 
     /// Construct a full-width interleaved sample layout.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the order declares zero or more than 16 channels. Use
+    /// [`try_new`](Self::try_new) for a dynamically supplied channel order.
     #[inline]
     #[must_use]
     pub const fn new(sample: SampleType, order: ChannelOrder) -> Self {
-        Self {
-            sample,
-            order,
-            packing: BitPacking::Full,
+        match Self::try_new(sample, order) {
+            Ok(layout) => layout,
+            Err(_) => panic!("invalid channel count"),
         }
     }
 
-    /// Attach a bit-packing description (e.g. [`BitPacking::P010`], [`BitPacking::RGB565`]).
-    #[inline]
-    #[must_use]
-    pub const fn with_packing(mut self, packing: BitPacking) -> Self {
+    /// Construct a full-width layout, checking the declared channel count.
+    pub const fn try_new(sample: SampleType, order: ChannelOrder) -> Result<Self, LayoutError> {
+        let layout = Self {
+            sample,
+            order,
+            packing: BitPacking::Full,
+        };
+        match layout.validate() {
+            Ok(()) => Ok(layout),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Attach bit packing compatible with the sample type and channel count.
+    pub const fn try_with_packing(mut self, packing: BitPacking) -> Result<Self, LayoutError> {
         self.packing = packing;
-        self
+        match self.validate() {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
     }
 
     /// Number of channels per pixel.
@@ -942,16 +981,37 @@ impl PixelRect {
 #[doc(alias = "PlaneSpec")]
 pub struct PlaneFormat {
     /// Semantic role of this plane (carries component arity by construction).
-    pub role: PlaneRole,
+    role: PlaneRole,
     /// Sample numeric storage type.
-    pub sample: SampleType,
+    sample: SampleType,
     /// Bit packing within each sample word.
-    pub packing: BitPacking,
+    packing: BitPacking,
     /// Non-zero horizontal and vertical subsampling divisors `(hx, vy)` relative to frame dimensions.
-    pub subsampling: (NonZeroU8, NonZeroU8),
+    subsampling: (NonZeroU8, NonZeroU8),
 }
 
 impl PlaneFormat {
+    /// The role of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn role(self) -> PlaneRole {
+        self.role
+    }
+
+    /// The sample of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn sample(self) -> SampleType {
+        self.sample
+    }
+
+    /// The packing of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn packing(self) -> BitPacking {
+        self.packing
+    }
+
     /// Full-resolution `(1, 1)` subsampling divisors (4:4:4).
     pub const SUBSAMPLING_444: (NonZeroU8, NonZeroU8) = (NZ1, NZ1);
     /// Horizontal-half `(2, 1)` subsampling divisors (4:2:2).
@@ -982,6 +1042,13 @@ impl PlaneFormat {
         self.role.components()
     }
 
+    /// Nonzero horizontal and vertical subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn subsampling(self) -> (NonZeroU8, NonZeroU8) {
+        self.subsampling
+    }
+
     /// Subsampling divisors `(hx, vy)` as plain `u8` values (both guaranteed `>= 1`).
     #[inline]
     #[must_use]
@@ -989,12 +1056,13 @@ impl PlaneFormat {
         (self.subsampling.0.get(), self.subsampling.1.get())
     }
 
-    /// Set bit packing (e.g. [`BitPacking::P010`]).
-    #[inline]
-    #[must_use]
-    pub const fn with_packing(mut self, packing: BitPacking) -> Self {
+    /// Set bit packing compatible with the sample type and plane role.
+    pub const fn try_with_packing(mut self, packing: BitPacking) -> Result<Self, LayoutError> {
         self.packing = packing;
-        self
+        match self.validate() {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
     }
 
     /// Set non-zero subsampling divisors `(horizontal_divisor, vertical_divisor)` infallibly.

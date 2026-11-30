@@ -122,6 +122,15 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ## [Unreleased]
 
+### QUEUED BREAKING CHANGES
+
+- Validate layout and color at `PixelFormat::new`. Add checked const
+  constructors for `SampleLayout` and `ParametricFormat` and checked packing
+  for sample and plane layouts. Format changes that can violate compatibility
+  return `Result`. Read descriptor fields and `ColorOrigin` through accessors.
+  Raw color declarations remain available through `ColorOrigin`.
+
+
 ### Added
 
 - Gate opt-in perceptual/cylindrical descriptor variants (`Oklch`, `OklchAlpha`,
@@ -288,6 +297,12 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
   `icc-db`, `cms-moxcms`, `cms-lcms`, `fast`, `fast-transpose`).
 
 ## [Unreleased]
+
+### QUEUED BREAKING CHANGES
+
+- Read `NegotiatedFormat` and `CompactionReport` through accessors. The
+  compaction report describes the pixels it was measured from.
+
 
 ### Added
 

@@ -254,21 +254,19 @@ use zenpixels::{
     formats,
 };
 
-// 1. Owned const preset + builder tweaks (unchecked until validate() or buffer/plan creation):
+// 1. Owned const preset and checked builder methods:
 let p3_premul = PixelFormat::RGBA8_SRGB
-    .with_primaries(Primaries::DisplayP3)
+    .with_primaries(Primaries::DisplayP3)?
     .with_alpha(AlphaMode::Premultiplied);
-p3_premul.validate()?;
 
 // 2. Checked builder (returns Option<PixelFormat>; None if variant doesn't carry primaries):
 assert!(PixelFormat::GRAY8_SRGB.try_with_primaries(Primaries::DisplayP3).is_none());
 
 // 3. Explicit custom layout + ColorSpace (e.g. 10-bit narrow-range BT.2020 PQ):
 let pq10_narrow = PixelFormat::new(
-    SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).with_packing(BitPacking::U10_LSB),
+    SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).try_with_packing(BitPacking::U10_LSB)?,
     ColorSpace::BT2100_PQ.with_range(SignalRange::Narrow).with_white(DiffuseWhite::BT2408),
-);
-pq10_narrow.validate()?;
+)?;
 
 // 4. Static capability table (Copy + const) <-> PixelFormat:
 const ENCODER_FORMATS: &[ParametricFormat] = &[
@@ -284,7 +282,7 @@ let static_ref: &'static PixelFormat = &formats::RGB8_SRGB;
 assert_eq!(&owned, static_ref);
 
 // 6. ICC-tagged RGB8:
-# let icc_bytes = vec![0u8; 128];
+# let icc_bytes = zenpixels_convert::icc_profiles::DISPLAY_P3_V4;
 let icc_fmt = PixelFormat::new(
     SampleLayout::RGB8,
     ColorSpace::Icc {
@@ -293,7 +291,7 @@ let icc_fmt = PixelFormat::new(
         alpha: AlphaMode::None,
         intent: RenderingIntent::RelativeColorimetric,
     },
-);
+)?;
 assert!(icc_fmt.as_parametric().is_none()); // ICC cannot project to Copy ParametricFormat
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -374,7 +372,7 @@ PixelView<'a>                               PixelViewMut<'a>
 | Custom row alignment (e.g. 64-byte SIMD) | `PixelBuf::new_aligned(w, h, format, RowAlign::Cache64)` or `new_raw_zeroed_aligned` / `new_with_fill` | `RowAlign::{Tight, Cache64, PixelCache64, Samples(u16)}` |
 | Tight `Vec<u8>` raw bytes | `PixelBuf::from_bytes(bytes, w, h, format)` | Use `from_bytes_recover` to get `Vec<u8>` back on error |
 | Tight `Vec<P>` (`u8`, `u16`, `f32`, `[u8; 3]`, `Rgbx`, `rgb::Rgb<u8>`) | `PixelBuf::from_typed(vec, w, h, format)` | Checks `P: TypedElement` against `format.layout`; use `from_typed_recover` to recover |
-| Tight scalar `Vec<S>` (`u8`/`u16`/`f32`/`F16Sample`) | `PixelBuf::from_samples(vec, w, h, format)` | Checks `S::SAMPLE_TYPE == format.layout.sample` |
+| Tight scalar `Vec<S>` (`u8`/`u16`/`f32`/`F16Sample`) | `PixelBuf::from_samples(vec, w, h, format)` | Checks `S::SAMPLE_TYPE == format.layout().sample()` |
 | Tight `rgb::Rgb<T>` / `Rgba<T>` (`rgb` feature) | `PixelBuf::from_pixels_with_color(vec, w, h, ColorSpace::SRGB)` | Layout inferred from `P::LAYOUT`, so takes `ColorSpace` (not `PixelFormat`) |
 | Arbitrary `Vec<P: Pod>` (unchecked cast) | `PixelBuf::from_pod_bytes_unchecked(vec, w, h, format)` | Reinterprets native-endian bytes without checking `P`'s channel structure |
 | External `Arc<[u8]>`, `Box<[T]>`, or FFI buffer | `PixelBuf::from_external(owner, w, h, stride_bytes, format)` / `from_external_mut` | Zero-copy; returns `Err((err, owner))` on failure; `_with_byte_offset` takes a leading byte offset |
@@ -475,12 +473,12 @@ use zenpixels_convert::{
     SampleStride, SampleType, SignalRange, reconstruct_planar_into, reconstruct_planar_to_buf,
 };
 
-let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB);
+let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?;
 let cb_fmt = PlaneFormat::new(PlaneRole::Cb, SampleType::U16)
-    .with_packing(BitPacking::U10_LSB)
+    .try_with_packing(BitPacking::U10_LSB)?
     .with_subsampling(2, 2);
 let cr_fmt = PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
-    .with_packing(BitPacking::U10_LSB)
+    .try_with_packing(BitPacking::U10_LSB)?
     .with_subsampling(2, 2);
 
 // Tight typed samples (or `from_samples_strided(..., SampleStride(padded_samples), fmt)`):
@@ -568,7 +566,7 @@ use zenpixels_convert::{
 };
 
 # let y_u16 = vec![512u16; 16];
-# let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB);
+# let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?;
 # let py = PlaneView::from_samples(&y_u16, 4, 4, y_fmt)?;
 // Borrow component 0 directly from a PlaneView:
 let code_plane = py.as_code_plane(0)?;
@@ -860,7 +858,7 @@ let (negotiated, ready) = adapt_for_encode_parametric(
 // `negotiated.format` is the chosen PixelFormat (`negotiated.index`, `negotiated.loss`, `negotiated.cost`)
 // `ready.pixels()` is `PixelCow::Borrowed` if already compatible (zero copy!), or `PixelCow::Owned`
 // `ready.cicp()` and `ready.icc()` match `ready.pixels()` atomically
-# assert_eq!(negotiated.index, 0);
+# assert_eq!(negotiated.index(), 0);
 # assert_eq!(ready.pixels().as_view().width(), 2);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```

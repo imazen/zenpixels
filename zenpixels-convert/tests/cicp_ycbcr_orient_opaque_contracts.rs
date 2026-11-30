@@ -45,7 +45,7 @@ fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
         } else {
             Primaries::Bt709
         };
-        let lin_for_tc = linear_spec.clone().with_primaries(prim);
+        let lin_for_tc = linear_spec.clone().with_primaries(prim).unwrap();
         let enc_spec = PixelFormat::new(
             SampleLayout::RGBF32,
             ColorSpace::Rgb {
@@ -55,7 +55,8 @@ fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
                 alpha: AlphaMode::None,
                 white: Some(DiffuseWhite::BT2408),
             },
-        );
+        )
+        .unwrap();
         let src_buf = PixelBuf::from_typed(ramp.clone(), 65, 1, enc_spec.clone()).unwrap();
 
         let mut pol_scalar = ConvertPolicy::permissive()
@@ -115,7 +116,7 @@ fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
 
     // Extended negative values on Iec61966_2_4 (xvYCC, TC=11) and Bt1361 (TC=12) preserve sign!
     for tf in [Transfer::Iec61966_2_4, Transfer::Bt1361] {
-        let enc = PixelFormat::RGBF32_LINEAR.with_transfer(tf);
+        let enc = PixelFormat::RGBF32_LINEAR.with_transfer(tf).unwrap();
         let neg = PixelBuf::from_typed(vec![-0.25_f32, -0.05, 0.5], 1, 1, enc.clone()).unwrap();
         let pol = ConvertPolicy::permissive().with_gamut(GamutPolicy::PreserveExtended);
         let lin = ImagePlan::build(
@@ -196,9 +197,11 @@ fn output_plan_refuses_hlg_display_on_cicp_and_auto() {
         .is_ok()
     );
     // Also verify HlgMode::Display variant explicitly.
-    let custom_disp = PixelFormat::RGB16_BT2100_HLG_SCENE.with_transfer(Transfer::Hlg(
-        HlgMode::Display(HlgRendering::REFERENCE_1000_NIT),
-    ));
+    let custom_disp = PixelFormat::RGB16_BT2100_HLG_SCENE
+        .with_transfer(Transfer::Hlg(HlgMode::Display(
+            HlgRendering::REFERENCE_1000_NIT,
+        )))
+        .unwrap();
     assert_eq!(
         *OutputPlan::build(
             &custom_disp,
@@ -219,7 +222,8 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
     let spec = PixelFormat::new(
         SampleLayout::RGB10A2,
         ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
-    );
+    )
+    .unwrap();
     let r = 511u32;
     let g = 256u32;
     let b = 1023u32;
@@ -274,7 +278,7 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
     .unwrap()
     .with_orientation(Orientation::Rotate270);
     let reduced = compact_to_buf(&rgba_gray.as_view()).unwrap().unwrap();
-    assert_eq!(reduced.format().layout, SampleLayout::GRAY8);
+    assert_eq!(reduced.format().layout(), SampleLayout::GRAY8);
     assert_eq!(reduced.orientation(), Orientation::Rotate270);
     assert!(
         compact_in_place(
@@ -366,7 +370,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
         .with_color(ColorSpace::DISPLAY_P3)
         .with_matrix_coefficients(zenpixels_convert::MatrixCoefficients::CHROMA_DERIVED_NCL);
     let cd_f32 = reconstruct_planar_f32(&cd_view, &PlanarReconstructionOptions::nearest()).unwrap();
-    assert_eq!(cd_f32.format().layout, SampleLayout::RGBF32);
+    assert_eq!(cd_f32.format().layout(), SampleLayout::RGBF32);
 
     // 3b. MatrixCoefficients <-> YcbcrMatrix lossless interop.
     assert_eq!(
@@ -513,7 +517,9 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
     let mut wrong_p3_dst = PixelBuf::new(
         4,
         4,
-        PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3),
+        PixelFormat::RGB8_SRGB
+            .with_primaries(Primaries::DisplayP3)
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -544,7 +550,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
         &PlanarReconstructionOptions::bilinear(),
     )
     .unwrap();
-    assert_eq!(rgb16_buf.format().layout, SampleLayout::RGB16);
+    assert_eq!(rgb16_buf.format().layout(), SampleLayout::RGB16);
 
     // Monochrome Y -> GRAY8 zero-alloc!
     let mono_view = zenpixels_convert::PlanarView::new(4, 4, &[y_p])
@@ -713,7 +719,8 @@ fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let base_buf = PixelBuf::new_white(4, 2, ParametricFormat::RGB8_SRGB).unwrap();
     let gm_buf = PixelBuf::new(4, 2, gm_spec).unwrap();
     let dual = zenpixels_convert::DualLayerHdrBuf::new(base_buf, gm_buf, shared_meta)
@@ -866,12 +873,13 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
             alpha: AlphaMode::None,
             intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let d65_gray_buf = PixelBuf::from_typed(vec![128u8; 4 * 3], 2, 2, d65_spec).unwrap();
     let reduced_d65 = compact_to_buf(&d65_gray_buf.as_view())
         .unwrap()
         .expect("custom D65 neutral ICC should collapse to Gray");
-    assert_eq!(reduced_d65.format().layout.order, ChannelOrder::Gray);
+    assert_eq!(reduced_d65.format().layout().order(), ChannelOrder::Gray);
 
     let acescg_spec_u8 = PixelFormat::new(
         SampleLayout::RGB8,
@@ -881,7 +889,8 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
             alpha: AlphaMode::None,
             intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let acescg_gray_buf = PixelBuf::from_typed(vec![128u8; 4 * 3], 2, 2, acescg_spec_u8).unwrap();
     assert!(
         compact_to_buf(&acescg_gray_buf.as_view())
@@ -901,7 +910,8 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
             AlphaMode::None,
             None,
         ),
-    );
+    )
+    .unwrap();
     let icc_acescg_spec = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::Icc {
@@ -910,7 +920,8 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
             alpha: AlphaMode::None,
             intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
         },
-    );
+    )
+    .unwrap();
     let sample_pixels: Vec<f32> = vec![
         1.0, 1.0, 1.0, // D60 white -> must adapt to D65 white (1, 1, 1)
         0.5, 0.25, 0.1, // warm chromatic
@@ -1067,7 +1078,9 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
     );
     assert_eq!(
         *RowPlan::build(
-            PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3),
+            PixelFormat::RGB8_SRGB
+                .with_primaries(Primaries::DisplayP3)
+                .unwrap(),
             &zenpixels_convert::formats::RGB8_SRGB,
             &def,
             None,
@@ -1078,7 +1091,9 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
     );
     assert!(
         RowPlan::build(
-            PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::DisplayP3),
+            PixelFormat::RGBF32_LINEAR
+                .with_primaries(Primaries::DisplayP3)
+                .unwrap(),
             &zenpixels_convert::formats::RGBF32_LINEAR,
             &def,
             None,
@@ -1088,7 +1103,9 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
     );
     assert_eq!(
         *RowPlan::build(
-            PixelFormat::RGB8_SRGB.with_range(SignalRange::Narrow),
+            PixelFormat::RGB8_SRGB
+                .with_range(SignalRange::Narrow)
+                .unwrap(),
             &zenpixels_convert::formats::RGB8_SRGB,
             &def,
             None,
@@ -1165,8 +1182,8 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
         compact_in_place(&mut b_retag, AlphaCompaction::RetagOpaque).unwrap(),
         zenpixels_convert::CompactOutcome::Unchanged
     );
-    assert_eq!(b_retag.format().layout, SampleLayout::RGBA8);
-    assert_eq!(b_retag.format().color.alpha(), AlphaMode::Opaque);
+    assert_eq!(b_retag.format().layout(), SampleLayout::RGBA8);
+    assert_eq!(b_retag.format().color().alpha(), AlphaMode::Opaque);
     assert_eq!(b_retag.as_view().row(0).as_ptr() as usize, ptr_retag);
 
     let mut b_drop = PixelBuf::from_typed(

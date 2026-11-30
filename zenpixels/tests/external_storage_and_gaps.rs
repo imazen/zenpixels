@@ -128,7 +128,7 @@ fn external_immutable_validation_failure_returns_owner_untouched() {
         2,
         2,
         12,
-        PixelFormat::new(SampleLayout::RGB16, ColorSpace::SRGB),
+        PixelFormat::new(SampleLayout::RGB16, ColorSpace::SRGB).unwrap(),
     )
     .unwrap_err();
     assert_eq!(*err.error(), BufferError::AlignmentViolation);
@@ -192,7 +192,7 @@ fn external_mutable_zero_copy_in_place_write_and_recovery() {
         2,
         2,
         24,
-        PixelFormat::new(SampleLayout::RGBF32, ColorSpace::LINEAR_SRGB),
+        PixelFormat::new(SampleLayout::RGBF32, ColorSpace::LINEAR_SRGB).unwrap(),
     )
     .unwrap();
     assert_eq!(f32_buf.as_view().as_strided_bytes().as_ptr(), f32_ptr);
@@ -251,14 +251,15 @@ fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
         PixelFormat::new(
             SampleLayout::RGBA8,
             ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     let ptr = buf.as_view().as_strided_bytes().as_ptr();
     buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
 
     buf.swizzle_in_place(ChannelOrder::Bgra).unwrap();
-    assert_eq!(buf.format().layout.order, ChannelOrder::Bgra);
+    assert_eq!(buf.format().layout().order(), ChannelOrder::Bgra);
     assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
     assert_eq!(buf.as_view().row(0), &[30, 20, 10, 255, 60, 50, 40, 255]);
     assert!(buf.facts().all_opaque);
@@ -271,8 +272,8 @@ fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
 
     // Opaque BGRA -> RGB compacts in place without reallocating via `drop_unused_lane_in_place`!
     buf.drop_unused_lane_in_place(ChannelOrder::Rgb).unwrap();
-    assert_eq!(buf.format().layout.order, ChannelOrder::Rgb);
-    assert_eq!(buf.format().color.alpha(), AlphaMode::None);
+    assert_eq!(buf.format().layout().order(), ChannelOrder::Rgb);
+    assert_eq!(buf.format().color().alpha(), AlphaMode::None);
     assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
     assert_eq!(buf.as_view().row(0), &[10, 20, 30, 40, 50, 60]);
 
@@ -291,7 +292,7 @@ fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
         vec![1000u16, 2000, 3000, 4000, 5000, 6000],
         2,
         1,
-        PixelFormat::new(SampleLayout::RGB16, ColorSpace::SRGB),
+        PixelFormat::new(SampleLayout::RGB16, ColorSpace::SRGB).unwrap(),
     )
     .unwrap();
     let ptr16 = u16_buf.as_view().as_strided_bytes().as_ptr();
@@ -504,7 +505,7 @@ fn image_crate_symmetric_10_formats_borrowed_and_metadata() {
         .unwrap();
     {
         let v = PixelView::from_image_buffer(&rgb16).unwrap();
-        assert_eq!(v.format().color, ColorSpace::DISPLAY_P3);
+        assert_eq!(v.format().color(), &ColorSpace::DISPLAY_P3);
         assert_eq!(v.row_as::<u16>(0).unwrap()[0..3], [1000, 2000, 3000]);
     }
     {
@@ -515,7 +516,7 @@ fn image_crate_symmetric_10_formats_borrowed_and_metadata() {
 
     let dyn_img = image::DynamicImage::ImageRgb16(rgb16);
     let zp = PixelBuf::try_from(dyn_img).unwrap();
-    assert_eq!(zp.format().color, ColorSpace::DISPLAY_P3);
+    assert_eq!(zp.format().color(), &ColorSpace::DISPLAY_P3);
     let dyn_back = zp.into_dynamic_image().unwrap();
     assert!(matches!(dyn_back, image::DynamicImage::ImageRgb16(_)));
 
@@ -525,7 +526,7 @@ fn image_crate_symmetric_10_formats_borrowed_and_metadata() {
         image::Luma([4321u16]),
     ));
     let zp_l = PixelBuf::from_dynamic_image(luma16).unwrap();
-    assert_eq!(zp_l.format().layout, SampleLayout::GRAY16);
+    assert_eq!(zp_l.format().layout(), SampleLayout::GRAY16);
 
     let rgb32f = image::DynamicImage::ImageRgb32F(image::ImageBuffer::from_pixel(
         2,
@@ -533,7 +534,7 @@ fn image_crate_symmetric_10_formats_borrowed_and_metadata() {
         image::Rgb([0.25f32, 0.5, 0.75]),
     ));
     let zp_f = PixelBuf::from_dynamic_image(rgb32f).unwrap();
-    assert_eq!(zp_f.format().layout, SampleLayout::RGBF32);
+    assert_eq!(zp_f.format().layout(), SampleLayout::RGBF32);
 }
 
 #[cfg(feature = "hash")]
@@ -590,7 +591,8 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
         PixelFormat::new(
             SampleLayout::RGBX8,
             ColorSpace::SRGB.with_alpha(AlphaMode::Undefined),
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     let b = PixelBuf::from_bytes(
@@ -600,7 +602,8 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
         PixelFormat::new(
             SampleLayout::RGBX8,
             ColorSpace::SRGB.with_alpha(AlphaMode::Undefined),
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -615,7 +618,8 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
         PixelFormat::new(
             SampleLayout::RGBA8,
             ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     let op_b = PixelBuf::from_bytes(
@@ -625,7 +629,8 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
         PixelFormat::new(
             SampleLayout::RGBA8,
             ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -635,9 +640,12 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
 
     // BitPacking::U10_LSB ignores high 6 padding bits!
     let lsb_spec = PixelFormat::new(
-        SampleLayout::new(SampleType::U16, ChannelOrder::Gray).with_packing(BitPacking::U10_LSB),
+        SampleLayout::new(SampleType::U16, ChannelOrder::Gray)
+            .try_with_packing(BitPacking::U10_LSB)
+            .unwrap(),
         ColorSpace::GRAY_SRGB,
-    );
+    )
+    .unwrap();
     let p1 = PixelBuf::from_samples(vec![512u16], 1, 1, lsb_spec.clone()).unwrap();
     let p2 = PixelBuf::from_samples(vec![512u16 | 0xFC00], 1, 1, lsb_spec).unwrap();
     assert_eq!(

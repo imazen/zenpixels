@@ -511,17 +511,17 @@ const TYPES = [
     badges: ['Clone + Eq + Hash', 'May hold Arc<[u8]> ICC', 'const presets'],
     summary: 'The complete shipping label for a packed image: pairs physical memory shape (SampleLayout) with algebraic color interpretation (ColorSpace). Use owned PixelFormat::RGB8_SRGB for buffers, or &formats::RGB8_SRGB (&\'static) for zero-allocation views and plans.',
     anatomy: [
-      ['layout: SampleLayout', 'Physical SampleType, ChannelOrder, and BitPacking (U8/U16/F16/F32, RGB/RGBA/BGR/Gray/CMYK, Full/U10_LSB/RGB565)'],
-      ['color: ColorSpace', 'Algebraic color space (Rgb, RgbCustom { Arc<CustomPrimaries> }, Gray, Oklab, Xyz, Perceptual, Cmyk, Icc { Arc<[u8]> }, Untagged)'],
+      ['layout() → SampleLayout', 'Physical SampleType, ChannelOrder, and BitPacking (U8/U16/F16/F32, RGB/RGBA/BGR/Gray/CMYK, Full/U10_LSB/RGB565)'],
+      ['color() → &ColorSpace', 'Algebraic color space (Rgb, RgbCustom { Arc<CustomPrimaries> }, Gray, Oklab, Xyz, Perceptual, Cmyk, Icc { Arc<[u8]> }, Untagged)'],
       ['as_parametric() -> Option<ParametricFormat>', 'Projects to Copy + const ParametricFormat when no heap ICC profile is attached'],
       ['formats::*', '&\'static PixelFormat statics (&formats::RGB8_SRGB, &formats::RGBF32_LINEAR) so PixelView never allocates'],
     ],
     contracts: [
-      'Every carrier and planner validates PixelFormat (alpha/padding slot match, channel count match, ICC header sanity) before accepting pixels.',
+      'PixelFormat construction checks alpha slots, channel layout, sample type, and active ICC structure. Carriers check buffer geometry and plans check conversion feasibility.',
       'Standard presets exist both as owned const PixelFormat::* and borrowed &\'static formats::* (0 heap alloc).',
     ],
     gotchas: [
-      'PixelFormat::new(layout, color) is an unchecked const constructor — call .validate() explicitly if you are not passing it to a carrier or plan constructor.',
+      'PixelFormat::new checks layout, color, and active ICC structure. ParametricFormat::try_new supports checked construction in constants.',
       'Because ColorSpace::Icc owns Arc<[u8]>, PixelFormat is not Copy; use ParametricFormat for const codec capability tables.',
       'Relabeling a PixelBuf\'s format (relabel_color / relabel_format) never converts pixel bytes.',
     ],
@@ -531,9 +531,8 @@ const TYPES = [
     code: `use zenpixels::{AlphaMode, PixelFormat, Primaries, formats};
 
 let p3_premul = PixelFormat::RGBA8_SRGB
-    .with_primaries(Primaries::DisplayP3)
+    .with_primaries(Primaries::DisplayP3)?
     .with_alpha(AlphaMode::Premultiplied);
-p3_premul.validate()?;
 assert_eq!(formats::RGB8_SRGB, PixelFormat::RGB8_SRGB);`,
   },
   {
@@ -542,9 +541,9 @@ assert_eq!(formats::RGB8_SRGB, PixelFormat::RGB8_SRGB);`,
     badges: ['Copy + const', '0 heap alloc', 'Physical bytes only'],
     summary: 'Describes only how bytes and bits sit in memory: scalar element type (SampleType), channel sequence (ChannelOrder), and bit placement inside words (BitPacking).',
     anatomy: [
-      ['sample: SampleType', 'U8, U16, U32, U64, I8..I64, F16, F32, F64 (native CPU endianness)'],
-      ['order: ChannelOrder', 'Rgb, Rgba, Bgr, Bgra, Rgbx, Bgrx, Gray, GrayAlpha, Cmyk*, Oklab*, Xyz*, Perceptual*, Generic(u8)'],
-      ['packing: BitPacking', 'Full, Lsb { bits }, Msb { bits }, Shifted { bits, shift }, Bitfields (U10_LSB, P010, RGB565, RGB10A2)'],
+      ['sample() → SampleType', 'U8, U16, U32, U64, I8..I64, F16, F32, F64 (native CPU endianness)'],
+      ['order() → ChannelOrder', 'Rgb, Rgba, Bgr, Bgra, Rgbx, Bgrx, Gray, GrayAlpha, Cmyk*, Oklab*, Xyz*, Perceptual*, Generic(u8)'],
+      ['packing() → BitPacking', 'Full, Lsb { bits }, Msb { bits }, Shifted { bits, shift }, Bitfields (U10_LSB, P010, RGB565, RGB10A2)'],
       ['min_alignment() / bytes_per_pixel()', 'Required sample alignment (1/2/4/8 B) and pixel byte width'],
     ],
     contracts: [
@@ -560,7 +559,7 @@ assert_eq!(formats::RGB8_SRGB, PixelFormat::RGB8_SRGB);`,
     code: `use zenpixels::{BitPacking, ChannelOrder, SampleLayout, SampleType};
 
 let pq10 = SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
-    .with_packing(BitPacking::U10_LSB);
+    .try_with_packing(BitPacking::U10_LSB)?;
 assert_eq!(pq10.bytes_per_pixel(), 6);
 assert_eq!(pq10.min_alignment(), 2);`,
   },
@@ -602,7 +601,7 @@ assert!(ColorSpace::GRAY_SRGB.try_with_primaries(Primaries::DisplayP3).is_none()
     badges: ['Copy + const', 'No Drop glue', 'Codec tables'],
     summary: 'Drop-free, Copy + const counterpart to PixelFormat that pairs SampleLayout with ParametricColor (excluding heap-owned Arc<[u8]> ICC profiles). Built for static codec capability tables (&[ParametricFormat]) passed to Negotiate and adapt_for_encode_parametric.',
     anatomy: [
-      ['layout: SampleLayout', 'Exact physical SampleType, ChannelOrder, and BitPacking'],
+      ['layout() → SampleLayout', 'Exact physical SampleType, ChannelOrder, and BitPacking'],
       ['color: ParametricColor', 'Copy + const mirror of ColorSpace without Arc<[u8]> ICC profiles'],
       ['to_pixel_format() -> PixelFormat', 'Lossless const-friendly lift into PixelFormat'],
       ['from_pixel_format(&PixelFormat) -> Option<Self>', 'Projects back from PixelFormat (returns None if ColorSpace::Icc or CMYK ICC is attached)'],
@@ -707,7 +706,7 @@ assert_eq!(ParametricColor::from_color_space(&cs), Some(P3_LINEAR));`,
     code: `use zenpixels::{BitPacking, ChannelOrder, SampleLayout, SampleType};
 
 let rgb565 = SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
-    .with_packing(BitPacking::RGB565);
+    .try_with_packing(BitPacking::RGB565)?;
 assert_eq!(rgb565.bytes_per_pixel(), 2);
 assert_eq!(SampleType::F32.byte_size(), 4);`,
   },
@@ -769,7 +768,7 @@ assert_ne!(scene, disp);`,
       ['SignalRange', 'Full (0..=255 / 0..=65535) | Narrow (studio 16..=235 / 4096..=60160)'],
     ],
     contracts: [
-      'PixelFormat::validate() enforces exact agreement between AlphaMode and ChannelOrder (alpha slot vs padding slot vs color-only).',
+      'PixelFormat construction enforces exact agreement between AlphaMode and ChannelOrder (alpha slot vs padding slot vs color-only).',
       'ConvertPolicy::lossless() refuses silent Full ↔ Narrow rescaling (RangeConversionForbidden).',
     ],
     gotchas: [
@@ -1047,9 +1046,9 @@ assert_eq!(buf.stride_bytes() % 3, 0);`,
 let y = [512u16; 16];
 let cb = [512u16; 4];
 let cr = [512u16; 4];
-let py = PlaneView::from_samples(&y, 4, 4, PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB))?;
-let pcb = PlaneView::from_samples(&cb, 2, 2, PlaneFormat::new(PlaneRole::Cb, SampleType::U16).with_packing(BitPacking::U10_LSB).with_subsampling(2, 2))?;
-let pcr = PlaneView::from_samples(&cr, 2, 2, PlaneFormat::new(PlaneRole::Cr, SampleType::U16).with_packing(BitPacking::U10_LSB).with_subsampling(2, 2))?;
+let py = PlaneView::from_samples(&y, 4, 4, PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?)?;
+let pcb = PlaneView::from_samples(&cb, 2, 2, PlaneFormat::new(PlaneRole::Cb, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?.with_subsampling(2, 2))?;
+let pcr = PlaneView::from_samples(&cr, 2, 2, PlaneFormat::new(PlaneRole::Cr, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?.with_subsampling(2, 2))?;
 let frame = PlanarView::new(4, 4, &[py, pcb, pcr])?
     .with_color(ColorSpace::SRGB)
     .with_matrix_coefficients(MatrixCoefficients::BT709)
@@ -1065,7 +1064,7 @@ assert_eq!(frame.planes().len(), 3);`,
     anatomy: [
       ['role: PlaneRole', 'Y, Cb, Cr, CbCr, CrCb, R, G, B, Alpha, Cyan..Key, Depth, GainMap, Matte, Thermal, Packed(PlaneComponents), Extra { id, components }'],
       ['sample: SampleType (components() from role)', '1 component for Y/Cb/Cr/R/G/B; 2 components for semi-planar CbCr/CrCb; 1..=4 for Packed/Extra'],
-      ['packing: BitPacking', 'Full, U10_LSB, U12_LSB, P010, etc. (NonZeroU8 active bits)'],
+      ['packing() → BitPacking', 'Full, U10_LSB, U12_LSB, P010, etc. (NonZeroU8 active bits)'],
       ['subsampling: (NonZeroU8, NonZeroU8)', '(1, 1) = 4:4:4, (2, 1) = 4:2:2, (2, 2) = 4:2:0 — zero divisors unrepresentable'],
     ],
     contracts: [
@@ -1080,7 +1079,7 @@ assert_eq!(frame.planes().len(), 3);`,
     code: `use zenpixels::{BitPacking, PlaneFormat, PlaneRole, SampleType};
 
 let p010_uv = PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
-    .with_packing(BitPacking::P010)
+    .try_with_packing(BitPacking::P010)?
     .with_subsampling(2, 2);
 assert_eq!(p010_uv.components(), 2);
 assert_eq!(p010_uv.subsampling_divisors(), (2, 2));`,
@@ -1110,7 +1109,7 @@ assert_eq!(p010_uv.subsampling_divisors(), (2, 2));`,
 };
 
 let y = [512u16; 4];
-let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::U10_LSB);
+let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?;
 let plane = PlaneView::from_samples(&y, 2, 2, fmt)?;
 let cp = plane.as_code_plane(0)?;
 assert_eq!(cp.code(0, 0), Some(512));
@@ -1595,7 +1594,7 @@ let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     buf.as_view(), buf.origin(), SUPPORTED,
     &ConvertPolicy::permissive(), PeakSource::Measured, OutputSignaling::Auto,
 )?;
-assert_eq!(chosen.index, 0);
+assert_eq!(chosen.index(), 0);
 assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));`,
   },
   {
@@ -1695,9 +1694,9 @@ assert!(policy.tone_map_hdr_to_sdr);`,
 
 let neutral = PixelBuf::new_white(2, 2, PixelFormat::RGBA16_SRGB)?;
 let report = CompactionReport::measure(&neutral.as_view());
-assert_eq!(report.requires_chroma, Some(false));
+assert_eq!(report.requires_chroma(), Some(false));
 let small = compact_to_buf(&neutral.as_view())?.unwrap();
-assert_eq!(small.format().layout, SampleLayout::GRAY8);`,
+assert_eq!(small.format().layout(), SampleLayout::GRAY8);`,
   },
   {
     id: 'ConvertError', name: 'ConvertError / BufferError (At<E>)', kind: 'enum', crate: 'zenpixels-convert', layer: 5, hub: 'ConvertPolicy',

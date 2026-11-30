@@ -204,6 +204,36 @@ pub struct InterleavedCodeLayout {
     pub component_index: usize,
 }
 
+impl InterleavedCodeLayout {
+    fn checked_component(self, len: usize) -> Result<(usize, usize), CodePlaneError> {
+        let Self {
+            width_words,
+            height,
+            stride_words,
+            component_count: components,
+            component_index: index,
+        } = self;
+        if components == 0 || index >= components || width_words % components != 0 {
+            return Err(CodePlaneError::Components);
+        }
+        if stride_words < width_words {
+            return Err(CodePlaneError::Geometry);
+        }
+        let width = width_words / components;
+        if width > 0 && height > 0 {
+            let req = (height - 1)
+                .checked_mul(stride_words)
+                .and_then(|v| v.checked_add(width_words))
+                .ok_or(CodePlaneError::Geometry)?;
+            if len < req {
+                return Err(CodePlaneError::Geometry);
+            }
+        }
+        let skip = if width == 0 || height == 0 { 0 } else { index };
+        Ok((width, skip))
+    }
+}
+
 impl<'a> CodePlane<'a> {
     /// Borrow a single-component `u8` plane (`stride_words >= width_pixels`).
     pub fn from_u8(
@@ -232,39 +262,16 @@ impl<'a> CodePlane<'a> {
         layout: InterleavedCodeLayout,
         encoding: SampleEncoding,
     ) -> Result<Self, CodePlaneError> {
-        let InterleavedCodeLayout {
-            width_words,
-            height,
-            stride_words,
-            component_count: components,
-            component_index: index,
-        } = layout;
         if encoding.storage() != SampleType::U8 {
             return Err(CodePlaneError::StorageMismatch);
         }
-        if components == 0 || index >= components || width_words % components != 0 {
-            return Err(CodePlaneError::Components);
-        }
-        if stride_words < width_words {
-            return Err(CodePlaneError::Geometry);
-        }
-        let width = width_words / components;
-        if width > 0 && height > 0 {
-            let req = (height - 1)
-                .checked_mul(stride_words)
-                .and_then(|v| v.checked_add(width_words))
-                .ok_or(CodePlaneError::Geometry)?;
-            if data.len() < req {
-                return Err(CodePlaneError::Geometry);
-            }
-        }
-        let skip = if width == 0 || height == 0 { 0 } else { index };
+        let (width, skip) = layout.checked_component(data.len())?;
         Ok(Self {
             words: Words::U8(&data[skip..]),
             width,
-            height,
-            stride_words,
-            step_words: components,
+            height: layout.height,
+            stride_words: layout.stride_words,
+            step_words: layout.component_count,
             encoding,
         })
     }
@@ -296,39 +303,16 @@ impl<'a> CodePlane<'a> {
         layout: InterleavedCodeLayout,
         encoding: SampleEncoding,
     ) -> Result<Self, CodePlaneError> {
-        let InterleavedCodeLayout {
-            width_words,
-            height,
-            stride_words,
-            component_count: components,
-            component_index: index,
-        } = layout;
         if encoding.storage() != SampleType::U16 {
             return Err(CodePlaneError::StorageMismatch);
         }
-        if components == 0 || index >= components || width_words % components != 0 {
-            return Err(CodePlaneError::Components);
-        }
-        if stride_words < width_words {
-            return Err(CodePlaneError::Geometry);
-        }
-        let width = width_words / components;
-        if width > 0 && height > 0 {
-            let req = (height - 1)
-                .checked_mul(stride_words)
-                .and_then(|v| v.checked_add(width_words))
-                .ok_or(CodePlaneError::Geometry)?;
-            if data.len() < req {
-                return Err(CodePlaneError::Geometry);
-            }
-        }
-        let skip = if width == 0 || height == 0 { 0 } else { index };
+        let (width, skip) = layout.checked_component(data.len())?;
         Ok(Self {
             words: Words::U16(&data[skip..]),
             width,
-            height,
-            stride_words,
-            step_words: components,
+            height: layout.height,
+            stride_words: layout.stride_words,
+            step_words: layout.component_count,
             encoding,
         })
     }
@@ -341,21 +325,21 @@ impl<'a> CodePlane<'a> {
     ) -> Result<Self, CodePlaneError> {
         let index = component_index;
         let spec = plane.format();
-        if spec.packing.is_packed_word() {
+        if spec.packing().is_packed_word() {
             return Err(CodePlaneError::StorageMismatch);
         }
         let components = spec.components() as usize;
         if components == 0 || index >= components {
             return Err(CodePlaneError::Components);
         }
-        if spec.sample != encoding.storage() {
+        if spec.sample() != encoding.storage() {
             return Err(CodePlaneError::StorageMismatch);
         }
         let width_words = (plane.width() as usize)
             .checked_mul(components)
             .ok_or(CodePlaneError::Geometry)?;
         let height = plane.height() as usize;
-        match spec.sample {
+        match spec.sample() {
             SampleType::U8 => Self::component_from_u8(
                 plane.data(),
                 InterleavedCodeLayout {
@@ -526,39 +510,16 @@ impl<'a> CodePlaneMut<'a> {
         layout: InterleavedCodeLayout,
         encoding: SampleEncoding,
     ) -> Result<Self, CodePlaneError> {
-        let InterleavedCodeLayout {
-            width_words,
-            height,
-            stride_words,
-            component_count: components,
-            component_index: index,
-        } = layout;
         if encoding.storage() != SampleType::U8 {
             return Err(CodePlaneError::StorageMismatch);
         }
-        if components == 0 || index >= components || width_words % components != 0 {
-            return Err(CodePlaneError::Components);
-        }
-        if stride_words < width_words {
-            return Err(CodePlaneError::Geometry);
-        }
-        let width = width_words / components;
-        if width > 0 && height > 0 {
-            let req = (height - 1)
-                .checked_mul(stride_words)
-                .and_then(|v| v.checked_add(width_words))
-                .ok_or(CodePlaneError::Geometry)?;
-            if data.len() < req {
-                return Err(CodePlaneError::Geometry);
-            }
-        }
-        let skip = if width == 0 || height == 0 { 0 } else { index };
+        let (width, skip) = layout.checked_component(data.len())?;
         Ok(Self {
             words: WordsMut::U8(&mut data[skip..]),
             width,
-            height,
-            stride_words,
-            step_words: components,
+            height: layout.height,
+            stride_words: layout.stride_words,
+            step_words: layout.component_count,
             encoding,
             preserve_bits: false,
         })
@@ -591,39 +552,16 @@ impl<'a> CodePlaneMut<'a> {
         layout: InterleavedCodeLayout,
         encoding: SampleEncoding,
     ) -> Result<Self, CodePlaneError> {
-        let InterleavedCodeLayout {
-            width_words,
-            height,
-            stride_words,
-            component_count: components,
-            component_index: index,
-        } = layout;
         if encoding.storage() != SampleType::U16 {
             return Err(CodePlaneError::StorageMismatch);
         }
-        if components == 0 || index >= components || width_words % components != 0 {
-            return Err(CodePlaneError::Components);
-        }
-        if stride_words < width_words {
-            return Err(CodePlaneError::Geometry);
-        }
-        let width = width_words / components;
-        if width > 0 && height > 0 {
-            let req = (height - 1)
-                .checked_mul(stride_words)
-                .and_then(|v| v.checked_add(width_words))
-                .ok_or(CodePlaneError::Geometry)?;
-            if data.len() < req {
-                return Err(CodePlaneError::Geometry);
-            }
-        }
-        let skip = if width == 0 || height == 0 { 0 } else { index };
+        let (width, skip) = layout.checked_component(data.len())?;
         Ok(Self {
             words: WordsMut::U16(&mut data[skip..]),
             width,
-            height,
-            stride_words,
-            step_words: components,
+            height: layout.height,
+            stride_words: layout.stride_words,
+            step_words: layout.component_count,
             encoding,
             preserve_bits: false,
         })
@@ -637,14 +575,14 @@ impl<'a> CodePlaneMut<'a> {
     ) -> Result<Self, CodePlaneError> {
         let index = component_index;
         let spec = plane.format();
-        if spec.packing.is_packed_word() {
+        if spec.packing().is_packed_word() {
             return Err(CodePlaneError::StorageMismatch);
         }
         let components = spec.components() as usize;
         if components == 0 || index >= components {
             return Err(CodePlaneError::Components);
         }
-        if spec.sample != encoding.storage() {
+        if spec.sample() != encoding.storage() {
             return Err(CodePlaneError::StorageMismatch);
         }
         let width_words = (plane.width() as usize)
@@ -653,7 +591,7 @@ impl<'a> CodePlaneMut<'a> {
         let height = plane.height() as usize;
         let stride = plane.stride_bytes();
         let data = plane.into_data_mut();
-        match spec.sample {
+        match spec.sample() {
             SampleType::U8 => Self::component_from_u8_mut(
                 data,
                 InterleavedCodeLayout {

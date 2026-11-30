@@ -279,16 +279,16 @@ impl SampleFacts {
     #[must_use]
     pub const fn for_black_format(format: &PixelFormat) -> Self {
         let spec = format;
-        let layout = spec.layout;
-        let sample = layout.sample;
-        let alpha_mode = spec.color.alpha();
+        let layout = spec.layout();
+        let sample = layout.sample();
+        let alpha_mode = spec.color().alpha();
         let all_opaque = matches!(
             alpha_mode,
             AlphaMode::None | AlphaMode::Opaque | AlphaMode::Undefined
         );
         // Freshly allocated Straight/Premul buffers have alpha=0 everywhere, which is binary {0, max}.
         let binary_alpha = true;
-        let all_grayscale = layout.order.is_rgb_family() || layout.order.is_gray_family();
+        let all_grayscale = layout.order().is_rgb_family() || layout.order().is_gray_family();
 
         if sample.is_float() {
             return Self {
@@ -300,14 +300,14 @@ impl SampleFacts {
             };
         }
 
-        let depth = if layout.packing.is_full()
+        let depth = if layout.packing().is_full()
             && matches!(sample, SampleType::U8 | SampleType::U16)
             && all_grayscale
         {
-            let range = match spec.color {
+            let range = match spec.color() {
                 ColorSpace::Rgb { range, .. }
                 | ColorSpace::RgbCustom { range, .. }
-                | ColorSpace::Gray { range, .. } => range,
+                | ColorSpace::Gray { range, .. } => *range,
                 ColorSpace::Icc { .. } => SignalRange::Full,
                 _ => {
                     return Self {
@@ -346,15 +346,15 @@ impl SampleFacts {
     #[must_use]
     pub const fn for_white_format(format: &PixelFormat) -> Self {
         let spec = format;
-        let layout = spec.layout;
-        let sample = layout.sample;
+        let layout = spec.layout();
+        let sample = layout.sample();
         let all_opaque = true;
         let binary_alpha = true;
-        let all_grayscale = layout.order.is_rgb_family() || layout.order.is_gray_family();
+        let all_grayscale = layout.order().is_rgb_family() || layout.order().is_gray_family();
 
         if sample.is_float() {
             let float = if matches!(
-                spec.color,
+                spec.color(),
                 ColorSpace::Rgb { .. }
                     | ColorSpace::RgbCustom { .. }
                     | ColorSpace::Gray { .. }
@@ -373,14 +373,14 @@ impl SampleFacts {
             };
         }
 
-        let depth = if layout.packing.is_full()
+        let depth = if layout.packing().is_full()
             && matches!(sample, SampleType::U8 | SampleType::U16)
             && all_grayscale
         {
-            let range = match spec.color {
+            let range = match spec.color() {
                 ColorSpace::Rgb { range, .. }
                 | ColorSpace::RgbCustom { range, .. }
-                | ColorSpace::Gray { range, .. } => range,
+                | ColorSpace::Gray { range, .. } => *range,
                 ColorSpace::Icc { .. } => SignalRange::Full,
                 _ => {
                     return Self {

@@ -24,34 +24,34 @@ fn algebraic_color_space_and_spec_validation() {
     // Alpha / layout slot mismatch rejected.
     let bad_alpha = PixelFormat::new(SampleLayout::RGB8, ColorSpace::SRGB_ALPHA);
     assert_eq!(
-        *bad_alpha.validate().unwrap_err().error(),
+        *bad_alpha.unwrap_err().error(),
         ColorError::AlphaLayoutMismatch
     );
 
     let bad_padding = PixelFormat::new(SampleLayout::RGBX8, ColorSpace::SRGB_ALPHA);
     assert_eq!(
-        *bad_padding.validate().unwrap_err().error(),
+        *bad_padding.unwrap_err().error(),
         ColorError::AlphaLayoutMismatch
     );
 
     // Narrow range requires integer samples.
     let bad_narrow = PixelFormat::RGBF32_LINEAR.with_range(SignalRange::Narrow);
     assert_eq!(
-        *bad_narrow.validate().unwrap_err().error(),
+        *bad_narrow.unwrap_err().error(),
         ColorError::NarrowRangeRequiresInteger
     );
 
     // HLG Display requires full-range BT.2020.
     let bad_hlg = PixelFormat::RGB16_BT2100_HLG_1000.with_primaries(Primaries::Bt709);
     assert_eq!(
-        *bad_hlg.validate().unwrap_err().error(),
+        *bad_hlg.unwrap_err().error(),
         ColorError::HlgDisplayRequiresBt2020Full
     );
 
     // Oklab requires F32 + Oklab channel order.
     let bad_oklab = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::OKLAB);
     assert_eq!(
-        *bad_oklab.validate().unwrap_err().error(),
+        *bad_oklab.unwrap_err().error(),
         ColorError::ColorLayoutMismatch
     );
 }
@@ -235,9 +235,12 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
 
     // PlanarBuf P010 (Y 10-bit MSB + semi-planar CbCr 4:2:0 10-bit MSB)
     let p010 = [
-        PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::P010),
+        PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
-            .with_packing(BitPacking::P010)
+            .try_with_packing(BitPacking::P010)
+            .unwrap()
             .with_subsampling(2, 2),
     ];
     let mut planar = PlanarBuf::new(16, 12, &p010).unwrap();
@@ -261,7 +264,8 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
                 total_channels: 1,
                 alpha: AlphaMode::None,
             },
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
     let meta = GainMapMetadata::sdr_to_hdr_stops(2.3).unwrap();
@@ -276,6 +280,7 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
     assert!(PixelFormat::GRAYF32_LINEAR.supports_interop(InteropTarget::ImageBuffer));
     assert!(
         !PixelFormat::new(SampleLayout::RGB565, ColorSpace::SRGB)
+            .unwrap()
             .supports_interop(InteropTarget::Imgref)
     );
 
@@ -291,4 +296,47 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
     assert!(cs.is_hdr());
     assert_eq!(cs.to_cicp_lossy().unwrap().transfer_characteristics, 18);
     assert_eq!(ChannelOrder::Rgb.channels(), 3);
+}
+
+#[test]
+fn descriptors_check_local_invariants_in_const_context() {
+    use zenpixels::{ColorOrigin, LayoutError, OriginKind, ParametricColor, ParametricFormat};
+
+    const ZERO_CHANNELS: Result<SampleLayout, LayoutError> =
+        SampleLayout::try_new(SampleType::U8, ChannelOrder::Generic(0));
+    const BAD_PACKING: Result<SampleLayout, LayoutError> =
+        SampleLayout::RGB8.try_with_packing(BitPacking::P010);
+    const BAD_ALPHA: Result<ParametricFormat, ColorError> =
+        ParametricFormat::try_new(SampleLayout::RGBX8, ParametricColor::SRGB_ALPHA);
+    const RGB_U10: SampleLayout = match SampleLayout::RGB16.try_with_packing(BitPacking::U10_LSB) {
+        Ok(layout) => layout,
+        Err(_) => panic!("U16 accepts 10-bit packing"),
+    };
+    const VALID: Result<ParametricFormat, ColorError> =
+        ParametricFormat::try_new(RGB_U10, ParametricColor::SRGB);
+
+    assert_eq!(ZERO_CHANNELS, Err(LayoutError::InvalidChannelCount));
+    assert!(BAD_PACKING.is_err());
+    assert!(
+        PlaneFormat::new(PlaneRole::CbCr, SampleType::U8)
+            .try_with_packing(BitPacking::P010)
+            .is_err()
+    );
+    assert_eq!(BAD_ALPHA, Err(ColorError::AlphaLayoutMismatch));
+    assert_eq!(VALID.unwrap().to_pixel_format().layout(), RGB_U10);
+    assert_eq!(
+        *PixelFormat::RGB8_SRGB
+            .with_alpha(AlphaMode::Straight)
+            .unwrap_err()
+            .error(),
+        ColorError::AlphaLayoutMismatch
+    );
+
+    let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"incomplete ICC"[..]);
+    let cicp = Cicp::new(255, 255, 255, false);
+    let origin = ColorOrigin::from_icc_and_cicp(bytes.clone(), cicp);
+    assert_eq!(origin.kind(), OriginKind::IccAndCicp);
+    assert!(std::sync::Arc::ptr_eq(origin.icc().unwrap(), &bytes));
+    assert_eq!(origin.cicp(), Some(cicp));
+    assert_eq!(ColorOrigin::gama_chrm().kind(), OriginKind::GamaChrm);
 }
