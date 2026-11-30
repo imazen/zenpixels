@@ -58,3 +58,50 @@ cargo bench --locked -p zenpixels-convert --bench bench_sample_validation -- --g
 Completed run evidence IDs are `18ece16d7c3311ae-9f516-ac1380a5fbac9095`
 for the baseline and `18ece17ffac846e2-9fb84-b97b7162e090b38f` for the
 targeted grayscale check.
+
+## SIMD full facts scan
+
+A profile of the opaque grayscale fixture found the exact-depth candidate
+loop at the top of the CPU samples. Exact-depth measurement now finds the
+smallest candidate grids for a short prefix and checks those grids across
+the image with vectorizable integer reductions. A rejected candidate
+triggers an exhaustive search of the remaining grids. Full-range grids
+that divide the carrier width use repeated-bit comparisons. Other rounded
+grids use integer residue tests. Float facts use a mask reduction over
+IEEE 754 bit patterns.
+
+The following means use the same 1080p fixtures and Ryzen 9 7900X as above.
+The new U16 fixture cycles through all 1024 codes rounded onto the full
+U16 scale, with shifted and reversed color ramps and maximum alpha.
+The U16 baseline uses the same benchmark built from `c4508b30`.
+Disassembly of the default x86-64 release build showed packed SSE2
+shifts and masks for repeated codes and `pmuludq` for the rounded U16 grid.
+
+| Full `measure_facts()` fixture | Before | SIMD scan |
+|---|---:|---:|
+| Grayscale RGBA8 with opaque samples | 81.8 ms | 391.6 µs |
+| Full-range RGB8 | 13.7 ms | 204.0 µs |
+| Opaque RGBA8 | 54.8 ms | 373.2 µs |
+| Rounded 10-bit RGBA16 | 91.2 ms | 3.6 ms |
+| Linear RGBF32 | 6.9 ms | 3.3 ms |
+
+The nominal diagnostic searches for a pixel only after the bounds check
+has found a failing row. On valid images, the successful diagnostic call
+and the row-only check timed similarly.
+
+| Passing 1080p fixture | `validate_samples(Nominal)` | `check_pixels_nominal()` |
+|---|---:|---:|
+| Full-range RGB8 | 8.50 ns | 8.77 ns |
+| Opaque RGBA8 | 107.0 µs | 105.6 µs |
+| Linear RGBF32 | 425.1 µs | 426.1 µs |
+
+These are exploratory means from six rounds per case with unverified CPU
+frequency. Run evidence IDs are `18ece21d94b28ed5-a4b24-9fb9554fd5767219`
+for the U16 baseline, `18ece2857add3fde-a9534-991b0681f176d0ee` for the
+optimized facts scan, and `18ece269092b2788-a7826-ae1774f63e31c921` for the
+nominal checks.
+
+```sh
+cargo bench --locked -p zenpixels-convert --bench bench_sample_validation -- --group=measure_facts
+cargo bench --locked -p zenpixels-convert --bench bench_sample_validation -- --group=nominal
+```

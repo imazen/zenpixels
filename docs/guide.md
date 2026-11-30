@@ -70,6 +70,7 @@ given layout. Use `PixelFactsExt` when you also need to check the sample values.
 |---|---|
 | What evidence is already attached to this image? | `facts()` copies the inline metadata in constant time. |
 | Do the current values satisfy the requested bounds? | `validate_samples(bounds)` checks the active samples using the format. |
+| Which pixel violated a nominal bound? | `check_pixels_nominal()` reports the violated bound and the pixel coordinates. |
 | Is a particular claim true of these pixels? | `verify_facts(expected)` checks the requested predicates against the active samples. |
 | What can I prove about these pixels for downstream conversion? | `measure_facts()` scans for supported opacity, grayscale, depth, and float properties and returns a fresh `SampleFacts`. |
 
@@ -135,6 +136,27 @@ the nominal color-code limits for narrow-range integers and `[0, 1]` for RGB,
 gray, and CMYK floats. Both policies check numerical values. Row padding,
 RGBX/BGRX padding, and unused packed bits are outside their scope. File-format
 conformance and color-profile behavior are separate from these checks.
+
+Use `view.check_pixels_nominal()?` when a diagnostic should include the exact
+pixel. A successful check uses the ordinary nominal scan. After an error,
+the checker searches within the failing row. Coordinates are zero-based
+and relative to the checked view, including when it is a crop.
+
+```rust
+use zenpixels_convert::{PixelBuf, PixelFactsExt, PixelFormat, PixelRect};
+
+let image = PixelBuf::from_typed(
+    vec![[0.25f32, 0.5, 0.75], [0.25, 1.25, 0.75]],
+    2, 1, PixelFormat::RGBF32_LINEAR,
+)?;
+let view = image.as_view();
+let error = view.check_pixels_nominal().unwrap_err();
+assert_eq!(error.to_string(), "color outside nominal range at pixel (1, 0)");
+let pixel = view.crop(error.pixel())?;
+assert_eq!(error.pixel(), PixelRect::new(1, 0, 1, 1));
+assert_eq!(pixel.row_samples::<f32>(0)?, &[0.25, 1.25, 0.75]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
 
 ### White fill and luminance
 

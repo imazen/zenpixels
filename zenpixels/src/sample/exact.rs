@@ -209,25 +209,69 @@ impl ExactDepth {
         let mut color = GridScan::new(roles.storage_bits, roles.narrow);
         let mut alpha = GridScan::new(roles.storage_bits, false);
         let has_alpha = roles.alpha.is_some();
-        roles.for_each(view, |is_alpha, v| {
-            if is_alpha {
-                alpha.push(v);
-            } else {
-                color.push(v);
-            }
-            !(color.settled() && (!has_alpha || alpha.settled()))
-        });
-        let alpha_bits = if has_alpha {
-            alpha.bits()
-        } else {
-            roles.storage_bits
-        };
         let range = if roles.narrow {
             SignalRange::Narrow
         } else {
             SignalRange::Full
         };
-        Self::new(spec.layout().sample(), range, color.bits(), alpha_bits)
+        let mut remaining = 64 * roles.channels;
+        let complete = roles.for_each(view, |is_alpha, v| {
+            let grid = if is_alpha { &mut alpha } else { &mut color };
+            grid.push(v);
+            remaining -= 1;
+            remaining != 0 && !(color.settled() && (!has_alpha || alpha.settled()))
+        });
+        let depth = |color: &GridScan, alpha: &GridScan| {
+            Self::new(
+                spec.layout().sample(),
+                range,
+                color.bits(),
+                if has_alpha {
+                    alpha.bits()
+                } else {
+                    roles.storage_bits
+                },
+            )
+        };
+        let candidate = depth(&color, &alpha)?;
+        // The prefix rules out every smaller grid. Proving this candidate
+        // across the whole view is sufficient, even for non-nested grids.
+        if complete || candidate.matches_samples(view, &roles) {
+            return Ok(candidate);
+        }
+
+        // Commonly only color disproves the prefix while opaque alpha still
+        // holds. Keep either independent proof before scanning more grids.
+        let color_verified = color.settled()
+            || (has_alpha
+                && !alpha.settled()
+                && Self {
+                    alpha_bits: roles.storage_bits,
+                    ..candidate
+                }
+                .matches_samples(view, &roles));
+        let alpha_verified = !has_alpha
+            || alpha.settled()
+            || (!color.settled()
+                && Self {
+                    color_bits: roles.storage_bits,
+                    ..candidate
+                }
+                .matches_samples(view, &roles));
+
+        // Larger full-range grids can intersect without nesting. Retain all
+        // prefix candidates, and check them against every sample if needed.
+        roles.for_each(view, |is_alpha, v| {
+            if is_alpha {
+                if !alpha_verified {
+                    alpha.push(v);
+                }
+            } else if !color_verified {
+                color.push(v);
+            }
+            !((color_verified || color.settled()) && (alpha_verified || alpha.settled()))
+        });
+        depth(&color, &alpha)
     }
 
     /// Whether every active sample of `view` lies on this statement's color & alpha grids.
@@ -235,16 +279,30 @@ impl ExactDepth {
         let spec = view.format();
         self.validate_format(spec)?;
         let roles = Roles::of(spec)?;
-        let storage_bits = roles.storage_bits;
-        Ok(roles.for_each(view, |is_alpha, v| {
-            if is_alpha {
-                on_full_grid(v, storage_bits, self.alpha_bits)
-            } else if roles.narrow {
-                on_narrow_grid(v, storage_bits, self.color_bits)
-            } else {
-                on_full_grid(v, storage_bits, self.color_bits)
-            }
-        }))
+        Ok(self.matches_samples(view, &roles))
+    }
+
+    fn matches_samples(self, view: &PixelView<'_>, roles: &Roles) -> bool {
+        if let Some(grid) = WordGrid::new(self, roles) {
+            return grid.matches(view);
+        }
+        let color = CodeGrid::new(roles.storage_bits, self.color_bits, roles.narrow);
+        let last = if roles.alpha.is_some() {
+            CodeGrid::new(roles.storage_bits, self.alpha_bits, false)
+        } else if roles.padding.is_some() {
+            CodeGrid::UNRESTRICTED
+        } else {
+            return match self.storage {
+                SampleType::U8 => check_codes::<u8, 8, 1>(view, color, color),
+                _ => check_codes::<u16, 16, 1>(view, color, color),
+            };
+        };
+        match (self.storage, roles.channels) {
+            (SampleType::U8, 2) => check_codes::<u8, 8, 2>(view, color, last),
+            (SampleType::U8, _) => check_codes::<u8, 8, 4>(view, color, last),
+            (_, 2) => check_codes::<u16, 16, 2>(view, color, last),
+            _ => check_codes::<u16, 16, 4>(view, color, last),
+        }
     }
 
     /// Intersect two `ExactDepth` claims that both describe the **same** sample set,
@@ -405,15 +463,88 @@ const fn on_full_grid(v: u32, storage_bits: u8, bits: u8) -> bool {
     if bits >= storage_bits {
         return true;
     }
-    let storage_max = (1u32 << storage_bits) - 1;
     let max = (1u32 << bits) - 1;
-    let q = (v * max + storage_max / 2) / storage_max;
-    (q * storage_max + max / 2) / max == v
+    matches_scaled_grid(v, storage_bits, max, max)
 }
 
-/// Whether `v` lies on the narrow-range `bits`-deep grid of `storage_bits` storage.
-const fn on_narrow_grid(v: u32, storage_bits: u8, bits: u8) -> bool {
-    bits >= storage_bits || v & ((1u32 << (storage_bits - bits)) - 1) == 0
+#[inline]
+const fn matches_scaled_grid(v: u32, storage_bits: u8, scale: u32, limit: u32) -> bool {
+    let storage_max = (1u32 << storage_bits) - 1;
+    // Rounding q * storage_max / max produces v exactly when
+    // |v * max - q * storage_max| <= floor(max / 2). Bias the interval to
+    // [0, max) and fold modulo storage_max (a Mersenne number).
+    let scaled = v * scale + scale / 2;
+    let folded = (scaled & storage_max) + (scaled >> storage_bits);
+    (folded < limit) | (folded.wrapping_sub(storage_max) < limit)
+}
+
+#[derive(Clone, Copy)]
+struct CodeGrid {
+    scale: u32,
+    limit: u32,
+    zero_bits: u32,
+}
+
+impl CodeGrid {
+    const UNRESTRICTED: Self = Self {
+        scale: 0,
+        limit: 1,
+        zero_bits: 0,
+    };
+
+    fn new(storage_bits: u8, bits: u8, narrow: bool) -> Self {
+        if narrow {
+            Self {
+                zero_bits: (1 << (storage_bits - bits)) - 1,
+                ..Self::UNRESTRICTED
+            }
+        } else if bits == storage_bits {
+            Self::UNRESTRICTED
+        } else {
+            let max = (1 << bits) - 1;
+            Self {
+                scale: max,
+                limit: max,
+                zero_bits: 0,
+            }
+        }
+    }
+
+    #[inline]
+    fn matches<const BITS: u8>(self, value: u32) -> bool {
+        matches_scaled_grid(value, BITS, self.scale, self.limit) & (value & self.zero_bits == 0)
+    }
+}
+
+fn check_codes<T: bytemuck::Pod + Into<u32>, const BITS: u8, const CHANNELS: usize>(
+    view: &PixelView<'_>,
+    color: CodeGrid,
+    last: CodeGrid,
+) -> bool {
+    if let Some(bytes) = view.as_contiguous_bytes() {
+        check_code_rows::<T, BITS, CHANNELS>(bytes, color, last)
+    } else {
+        (0..view.height()).all(|y| check_code_rows::<T, BITS, CHANNELS>(view.row(y), color, last))
+    }
+}
+
+// Share each vector loop between tight images and strided rows.
+#[inline(never)]
+fn check_code_rows<T: bytemuck::Pod + Into<u32>, const BITS: u8, const CHANNELS: usize>(
+    rows: &[u8],
+    color: CodeGrid,
+    last: CodeGrid,
+) -> bool {
+    let codes: &[T] = bytemuck::cast_slice(rows);
+    codes.chunks(128 * CHANNELS).all(|block| {
+        block.chunks_exact(CHANNELS).fold(true, |ok, pixel| {
+            let mut ok = ok & last.matches::<BITS>(pixel[CHANNELS - 1].into());
+            for &value in &pixel[..CHANNELS - 1] {
+                ok &= color.matches::<BITS>(value.into());
+            }
+            ok
+        })
+    })
 }
 
 struct Roles {
@@ -422,6 +553,98 @@ struct Roles {
     channels: usize,
     alpha: Option<usize>,
     padding: Option<usize>,
+}
+
+/// A whole-word test for periodically replicated full-range codes and
+/// bit-aligned narrow-range codes. The masks ignore padding and the bits
+/// shifted across lane boundaries.
+struct WordGrid {
+    color_shift: u8,
+    alpha_shift: u8,
+    color_mask: u64,
+    alpha_mask: u64,
+    narrow_mask: u64,
+}
+
+impl WordGrid {
+    fn new(depth: ExactDepth, roles: &Roles) -> Option<Self> {
+        let bits = roles.storage_bits;
+        if (!roles.narrow && bits % depth.color_bits != 0)
+            || (roles.alpha.is_some() && bits % depth.alpha_bits != 0)
+        {
+            return None;
+        }
+        let mut grid = Self {
+            color_shift: depth.color_bits,
+            alpha_shift: depth.alpha_bits,
+            color_mask: 0,
+            alpha_mask: 0,
+            narrow_mask: 0,
+        };
+        let lanes = 64 / bits;
+        // A three-channel layout uses the same rule for all its lanes.
+        let channels = if roles.alpha.is_some() || roles.padding.is_some() {
+            roles.channels
+        } else {
+            1
+        };
+        let color_mask = (1u64 << (bits - depth.color_bits)) - 1;
+        let alpha_mask = (1u64 << (bits - depth.alpha_bits)) - 1;
+        for lane in 0..lanes {
+            let index = if cfg!(target_endian = "little") {
+                lane
+            } else {
+                lanes - 1 - lane
+            } as usize;
+            let channel = Some(index % channels);
+            let shift = lane * bits;
+            if channel == roles.alpha {
+                grid.alpha_mask |= alpha_mask << shift;
+            } else if channel != roles.padding {
+                if roles.narrow {
+                    grid.narrow_mask |= color_mask << shift;
+                } else {
+                    grid.color_mask |= color_mask << shift;
+                }
+            }
+        }
+        Some(grid)
+    }
+
+    #[inline]
+    fn mismatch(&self, word: u64) -> u64 {
+        ((word ^ (word >> self.color_shift)) & self.color_mask)
+            | ((word ^ (word >> self.alpha_shift)) & self.alpha_mask)
+            | (word & self.narrow_mask)
+    }
+
+    fn matches(&self, view: &PixelView<'_>) -> bool {
+        if (self.color_mask | self.alpha_mask | self.narrow_mask) == 0 {
+            return true;
+        }
+        let matches_rows = |rows: &[u8]| {
+            // Reduce whole words in bounded blocks so LLVM can vectorize the
+            // inner loop and a failed claim still exits early.
+            rows.chunks(512).all(|block| {
+                let mut words = block.chunks_exact(8);
+                let mismatch = words.by_ref().fold(0, |bad, bytes| {
+                    bad | self.mismatch(u64::from_ne_bytes(bytes.try_into().unwrap()))
+                });
+                let tail = words.remainder();
+                if mismatch != 0 || tail.is_empty() {
+                    return mismatch == 0;
+                }
+                let mut last = [0; 8];
+                last[..tail.len()].copy_from_slice(tail);
+                self.mismatch(u64::from_ne_bytes(last)) == 0
+            })
+        };
+        if let Some(bytes) = view.as_contiguous_bytes() {
+            matches_rows(bytes)
+        } else {
+            (0..view.height()).all(|y| matches_rows(view.row(y)))
+        }
+    }
 }
 
 impl Roles {
@@ -513,6 +736,10 @@ impl GridScan {
             self.or |= v;
             return;
         }
+        // Both endpoints belong to every full-range grid.
+        if v == 0 || v == (1 << self.storage_bits) - 1 {
+            return;
+        }
         let mut remaining = self.candidates;
         while remaining != 0 {
             let d = remaining.trailing_zeros() as u8 + 1;
@@ -545,6 +772,44 @@ impl GridScan {
             self.storage_bits
         } else {
             self.candidates.trailing_zeros() as u8 + 1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExactDepth, Roles, SampleType, SignalRange, WordGrid, on_full_grid};
+
+    #[test]
+    fn full_grid_membership_matches_the_integer_round_trip() {
+        for storage_bits in [8, 16] {
+            let max = (1u32 << storage_bits) - 1;
+            for bits in 1..=storage_bits {
+                let grid = (1u32 << bits) - 1;
+                let storage = if storage_bits == 8 {
+                    SampleType::U8
+                } else {
+                    SampleType::U16
+                };
+                let roles = Roles {
+                    storage_bits,
+                    narrow: false,
+                    channels: 1,
+                    alpha: None,
+                    padding: None,
+                };
+                let depth = ExactDepth::new_opaque(storage, SignalRange::Full, bits).unwrap();
+                let word_grid = WordGrid::new(depth, &roles);
+                for value in 0..=max {
+                    let narrowed = (value * grid + max / 2) / max;
+                    let widened = (narrowed * max + grid / 2) / grid;
+                    assert_eq!(on_full_grid(value, storage_bits, bits), widened == value);
+                    if let Some(ref word_grid) = word_grid {
+                        let repeated = u64::from(value) * (u64::MAX / u64::from(max));
+                        assert_eq!(word_grid.mismatch(repeated) == 0, widened == value);
+                    }
+                }
+            }
         }
     }
 }

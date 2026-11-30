@@ -10,7 +10,7 @@ use archmage::prelude::*;
 use zenpixels::{ChannelOrder, ExactDepth, PixelBuf, PixelView, SampleFacts, SampleType};
 
 mod validation;
-pub use validation::{SampleBounds, SampleValidationError};
+pub use validation::{PixelCheckError, SampleBounds, SampleValidationError};
 
 // ── Repeating-pattern masks ────────────────────────────────────────────
 
@@ -704,6 +704,13 @@ pub trait PixelFactsExt: sealed::Sealed {
     /// establish a bound by itself. Attached facts play no role in this check.
     fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError>;
 
+    /// Check nominal sample bounds and report the bad pixel on failure.
+    ///
+    /// A successful check uses the same scan as
+    /// `validate_samples(SampleBounds::Nominal)`. The pixel is located
+    /// by checking subregions of the failing row only after an error.
+    fn check_pixels_nominal(&self) -> Result<(), PixelCheckError>;
+
     /// Check caller-supplied facts directly against stored samples.
     ///
     /// Use this to check only the properties a conversion needs. For example,
@@ -724,6 +731,11 @@ impl PixelFactsExt for PixelView<'_> {
         validation::validate_samples(self, bounds)
     }
 
+    fn check_pixels_nominal(&self) -> Result<(), PixelCheckError> {
+        self.validate_samples(SampleBounds::Nominal)
+            .map_err(|reason| validation::locate_error(self, reason))
+    }
+
     fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError> {
         validation::verify_facts(self, expected)
     }
@@ -737,6 +749,10 @@ impl PixelFactsExt for PixelBuf {
 
     fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError> {
         self.as_view().validate_samples(bounds)
+    }
+
+    fn check_pixels_nominal(&self) -> Result<(), PixelCheckError> {
+        self.as_view().check_pixels_nominal()
     }
 
     fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError> {

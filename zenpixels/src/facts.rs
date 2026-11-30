@@ -95,56 +95,25 @@ impl FloatFacts {
     /// Measure exact [`FloatFacts`] across a slice of `f32` samples.
     #[must_use]
     pub fn measure_f32_slice(samples: &[f32]) -> Self {
-        let mut no_nan = true;
-        let mut no_inf = true;
-        let mut no_sub = true;
-        let mut non_neg = true;
-        let mut positive = true;
-        let mut at_most_one = true;
-        for &v in samples {
-            if v.is_nan() {
-                no_nan = false;
-                non_neg = false;
-                positive = false;
-                at_most_one = false;
-                continue;
-            }
-            if v.is_infinite() {
-                no_inf = false;
-            }
-            if v.is_subnormal() {
-                no_sub = false;
-            }
-            if v < 0.0 {
-                non_neg = false;
-                positive = false;
-            } else if v == 0.0 {
-                positive = false;
-            }
-            if v > 1.0 {
-                at_most_one = false;
-            }
+        let rejected = samples.iter().fold(0u32, |rejected, &value| {
+            let signed = value.to_bits() as i32;
+            let magnitude = signed as u32 & 0x7fff_ffff;
+            let infinity = f32::INFINITY.to_bits();
+            let subnormal = (magnitude != 0) & (magnitude < f32::MIN_POSITIVE.to_bits());
+            rejected
+                | (u32::from(magnitude > infinity) * u32::from(Self::NO_NAN.0))
+                | (u32::from(magnitude == infinity) * u32::from(Self::NO_INFINITE.0))
+                | (u32::from(subnormal) * u32::from(Self::NO_SUBNORMALS.0))
+                | (u32::from((signed < 0) & (magnitude != 0)) * u32::from(Self::NON_NEGATIVE.0))
+                | (u32::from(signed <= 0) * u32::from(Self::POSITIVE.0))
+                | (u32::from(signed > 1.0f32.to_bits() as i32) * u32::from(Self::AT_MOST_ONE.0))
+        }) as u8;
+        let mut facts = Self::NORMAL_UNIT_INTERVAL.0 | Self::POSITIVE.0;
+        facts &= !rejected;
+        if rejected & Self::NO_NAN.0 != 0 {
+            facts &= !(Self::NON_NEGATIVE.0 | Self::POSITIVE.0 | Self::AT_MOST_ONE.0);
         }
-        let mut bits = 0u8;
-        if no_nan {
-            bits |= Self::NO_NAN.0;
-        }
-        if no_inf {
-            bits |= Self::NO_INFINITE.0;
-        }
-        if no_sub {
-            bits |= Self::NO_SUBNORMALS.0;
-        }
-        if non_neg {
-            bits |= Self::NON_NEGATIVE.0;
-        }
-        if positive {
-            bits |= Self::POSITIVE.0;
-        }
-        if at_most_one {
-            bits |= Self::AT_MOST_ONE.0;
-        }
-        Self(bits)
+        Self(facts)
     }
 
     pub(crate) fn measure_f64_slice(samples: &[f64]) -> Self {

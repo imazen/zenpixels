@@ -50,6 +50,31 @@ fn main() {
     .unwrap();
 
     zenbench::run(|suite| {
+        let expand_10 = |code: u32| ((code * 65535 + 511) / 1023) as u16;
+        let ramp16 = PixelBuf::from_typed(
+            (0..PIXELS)
+                .map(|i| {
+                    let code = (i % 1024) as u32;
+                    [
+                        expand_10(code),
+                        expand_10(1023 - code),
+                        expand_10((code + 512) % 1024),
+                        u16::MAX,
+                    ]
+                })
+                .collect::<Vec<_>>(),
+            WIDTH,
+            HEIGHT,
+            PixelFormat::RGBA16_SRGB,
+        )
+        .unwrap();
+        assert_eq!(ramp16.measure_facts().depth.unwrap().color_bits(), 10);
+        bench(
+            suite,
+            "1080p_10bit_rgba16/measure_facts".into(),
+            move || black_box(&ramp16).measure_facts(),
+        );
+
         let gray = Arc::new(
             PixelBuf::from_typed(
                 vec![[85u8, 85, 85, 255]; PIXELS],
@@ -98,6 +123,9 @@ fn main() {
                     black_box(black_box(pixels.as_ref()).validate_samples(bounds)).unwrap()
                 });
             }
+            bench(suite, format!("{name}/check_pixels_nominal"), move || {
+                black_box(black_box(pixels.as_ref()).check_pixels_nominal()).unwrap()
+            });
         }
     });
 }

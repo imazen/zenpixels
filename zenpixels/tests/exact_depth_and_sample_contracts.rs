@@ -27,6 +27,34 @@ use zenpixels::{
 };
 
 #[test]
+fn exact_depth_late_samples_reject_the_prefix_grid() {
+    const WIDTH: u32 = 67;
+    const ROW_WORDS: usize = WIDTH as usize * 4;
+    const STRIDE: usize = ROW_WORDS + 4;
+    let mut samples = vec![u16::MAX; STRIDE + ROW_WORDS];
+    samples[ROW_WORDS..STRIDE].fill(0x1234);
+    let last = samples.len() - 4;
+    // Color 64 is on the rounded 10-bit and 12-bit grids. Alpha 0x1212
+    // belongs to the full-range 8-bit grid. Both refute the prefix's 1 bit.
+    samples[last..].copy_from_slice(&[0, 65535, 64, 0x1212]);
+    let view = PixelView::new(
+        bytemuck::cast_slice(&samples),
+        WIDTH,
+        2,
+        STRIDE * 2,
+        &zenpixels::formats::RGBA16_SRGB,
+    )
+    .unwrap();
+    let depth = ExactDepth::measure(&view).unwrap();
+    assert_eq!((depth.color_bits(), depth.alpha_bits()), (10, 8));
+    assert!(depth.holds_for(&view).unwrap());
+    let depth_12 = ExactDepth::new(SampleType::U16, SignalRange::Full, 12, 8).unwrap();
+    assert!(depth_12.holds_for(&view).unwrap());
+    let depth_8 = ExactDepth::new(SampleType::U16, SignalRange::Full, 8, 8).unwrap();
+    assert!(!depth_8.holds_for(&view).unwrap());
+}
+
+#[test]
 fn exact_depth_grid_nesting_and_independent_color_alpha_measurement() {
     // B02 / D03: Full-range grid inclusion holds iff (2^dst - 1) is divisible by (2^src - 1).
     assert!(full_range_grid_nests(1, 8));

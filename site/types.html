@@ -1267,7 +1267,7 @@ assert!(hdr.content_light_level.is_some());`,
     ],
     contracts: [
       'Stored inline with buffer or view metadata. Fill constructors seed known facts, and measure_facts() returns fresh evidence from the active samples.',
-      'verify_facts(expected) checks requested properties against the samples. validate_samples(bounds) checks numeric bounds, including declared opaque alpha.',
+      'verify_facts(expected) checks requested properties against the samples. check_pixels_nominal() reports the pixel coordinates of a nominal bounds failure.',
       'Automatically reset to SampleFacts::NONE on mutable pixel borrows so stale proofs can never silently miscompile downstream SIMD or lossless checks.',
     ],
     gotchas: [

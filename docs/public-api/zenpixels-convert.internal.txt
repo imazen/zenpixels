@@ -10,11 +10,11 @@
 ## summary
 #
 #   free functions                             22
-#   inherent methods                           35
-#   trait roster entries (type × trait)        38
+#   inherent methods                           36
+#   trait roster entries (type × trait)        39
 #
 # per-module pub lines:
-#   (root)                           13
+#   (root)                           14
 #   cms                               1
 #   codes                             4
 #   compact                           4
@@ -32,8 +32,9 @@
 #   tonemap                           2
 #   ycbcr                             1
 
-## items (46 lines)
+## items (47 lines)
 
+pub fn PixelCheckError::assert_fields_are_eq(&self)
 pub fn SampleBounds::assert_fields_are_eq(&self)
 pub fn SampleValidationError::assert_fields_are_eq(&self)
 pub fn adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>> [also: output]
@@ -81,11 +82,12 @@ pub fn tonemap::bt2446a::Bt2446APipelineManaged::assert_fields_are_eq(&self)
 pub fn tonemap::tone_mapper::Requirements::assert_fields_are_eq(&self)
 pub fn ycbcr::YcbcrMatrix::assert_fields_are_eq(&self)
 
-## trait impls (38 types)
+## trait impls (39 types)
 
 Lcms: TrivialClone
 LcmsUnoptimized: TrivialClone
 MoxCms: TrivialClone
+PixelCheckError: TrivialClone
 SampleBounds: TrivialClone
 SampleValidationError: TrivialClone
 accelerators::Accelerators: TrivialClone

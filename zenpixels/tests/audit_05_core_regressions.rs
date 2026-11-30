@@ -686,6 +686,53 @@ fn image_crate_interop_propagates_p3_cicp_and_rejects_mismatches() {
 }
 
 #[test]
+fn f32_fact_reduction_matches_scalar_classification() {
+    let witnesses = [
+        -0.0,
+        0.0,
+        -1.0,
+        1.0,
+        1.25,
+        f32::MIN_POSITIVE,
+        f32::from_bits(1),
+        f32::from_bits(0x8000_0001),
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::from_bits(0x7f80_0001),
+        f32::from_bits(0xffc0_0001),
+    ];
+    for witness in witnesses {
+        let mut row = [0.5; 129];
+        row[97] = witness;
+        let facts = FloatFacts::measure_f32_slice(&row);
+        assert_eq!(
+            facts.contains(FloatFacts::NO_NAN),
+            row.iter().all(|x| !x.is_nan())
+        );
+        assert_eq!(
+            facts.contains(FloatFacts::NO_INFINITE),
+            row.iter().all(|x| !x.is_infinite())
+        );
+        assert_eq!(
+            facts.contains(FloatFacts::NO_SUBNORMALS),
+            row.iter().all(|x| !x.is_subnormal())
+        );
+        assert_eq!(
+            facts.contains(FloatFacts::NON_NEGATIVE),
+            row.iter().all(|&x| x >= 0.0)
+        );
+        assert_eq!(
+            facts.contains(FloatFacts::POSITIVE),
+            row.iter().all(|&x| x > 0.0)
+        );
+        assert_eq!(
+            facts.contains(FloatFacts::AT_MOST_ONE),
+            row.iter().all(|&x| x <= 1.0)
+        );
+    }
+}
+
+#[test]
 fn stage_c_float_facts_f16_and_exact_depth_helpers() {
     // Subnormal f32 in [0, 1] satisfies UNIT_INTERVAL, NOT NORMAL_UNIT_INTERVAL.
     let subnormal_f32 = f32::from_bits(1);

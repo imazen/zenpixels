@@ -145,7 +145,7 @@ pub use policy::{
 };
 #[allow(deprecated)]
 pub use scan::scan_facts;
-pub use scan::{PixelFactsExt, SampleBounds, SampleValidationError};
+pub use scan::{PixelCheckError, PixelFactsExt, SampleBounds, SampleValidationError};
 #[cfg(feature = "oklab")]
 pub use tonemap::SoftCompress;
 #[cfg(feature = "bt2446a")]

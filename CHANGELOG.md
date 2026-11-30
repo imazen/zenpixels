@@ -14,6 +14,8 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 - `PixelFactsExt` measures fresh `SampleFacts` on `PixelBuf` and `PixelView`,
   verifies specific claims against storage, and validates format or nominal
   sample bounds. It ignores row and unused-channel padding.
+- `check_pixels_nominal()` reports the pixel coordinates of a bounds failure
+  and locates the pixel only after the ordinary nominal scan finds a failure.
 - Use `diffuse_white` and `with_diffuse_white` for the luminance anchor.
   For RGB and gray, `PixelBuf::new_white` fills the format's top signal code.
 - Duplicate free wrappers for conversions, encoder adaptation, compaction

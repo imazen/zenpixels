@@ -4,7 +4,7 @@ use super::{
 };
 use core::fmt;
 use zenpixels::{
-    AlphaMode, ChannelOrder, ColorSpace, F16Sample, FloatFacts, PixelView, SampleFacts,
+    AlphaMode, ChannelOrder, ColorSpace, F16Sample, FloatFacts, PixelRect, PixelView, SampleFacts,
     SampleLayout, SampleType, SignalRange,
 };
 
@@ -40,21 +40,103 @@ pub enum SampleValidationError {
     UnprovenFacts,
 }
 
-impl fmt::Display for SampleValidationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::NonFiniteColor(row) => write!(f, "non-finite color in row {row}"),
-            Self::ColorOutOfRange(row) => write!(f, "color outside nominal range in row {row}"),
-            Self::AlphaOutOfRange(row) => write!(f, "alpha outside its range in row {row}"),
-            Self::NonOpaqueAlpha(row) => {
-                write!(f, "stored alpha differs from maximum in row {row}")
-            }
-            Self::UnprovenFacts => f.write_str("could not verify the requested sample facts"),
+impl SampleValidationError {
+    fn description(self) -> &'static str {
+        match self {
+            Self::NonFiniteColor(_) => "non-finite color",
+            Self::ColorOutOfRange(_) => "color outside nominal range",
+            Self::AlphaOutOfRange(_) => "alpha outside its range",
+            Self::NonOpaqueAlpha(_) => "stored alpha differs from maximum",
+            Self::UnprovenFacts => "could not verify the requested sample facts",
+        }
+    }
+
+    fn row(self) -> Option<u32> {
+        match self {
+            Self::NonFiniteColor(row)
+            | Self::ColorOutOfRange(row)
+            | Self::AlphaOutOfRange(row)
+            | Self::NonOpaqueAlpha(row) => Some(row),
+            Self::UnprovenFacts => None,
         }
     }
 }
 
+impl fmt::Display for SampleValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.description())?;
+        if let Some(row) = self.row() {
+            write!(f, " in row {row}")?;
+        }
+        Ok(())
+    }
+}
+
 impl core::error::Error for SampleValidationError {}
+
+/// A nominal sample check failed at a specific pixel in the checked view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelCheckError {
+    reason: SampleValidationError,
+    pixel: PixelRect,
+}
+
+impl PixelCheckError {
+    /// The violated numeric bound.
+    #[must_use]
+    pub const fn reason(self) -> SampleValidationError {
+        self.reason
+    }
+
+    /// A one-pixel rectangle with zero-based coordinates relative to the checked view.
+    #[must_use]
+    pub const fn pixel(self) -> PixelRect {
+        self.pixel
+    }
+}
+
+impl fmt::Display for PixelCheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} at pixel ({}, {})",
+            self.reason.description(),
+            self.pixel.x,
+            self.pixel.y
+        )
+    }
+}
+
+impl core::error::Error for PixelCheckError {}
+
+#[cold]
+pub(super) fn locate_error(view: &PixelView<'_>, reason: SampleValidationError) -> PixelCheckError {
+    let y = reason.row().expect("numeric sample error must name a row");
+    let kind = core::mem::discriminant(&reason);
+    let mut x = 0;
+    let mut width = view.width();
+    while width > 1 {
+        let half = width / 2;
+        let left = view
+            .crop(PixelRect::new(x, y, half, 1))
+            .expect("subregion stays inside the failing row");
+        // In integer layouts, opaque alpha is checked before nominal color.
+        // Keep the reported failure class even if another pixel fails for a
+        // different reason.
+        let same_failure = validate_samples(&left, SampleBounds::Nominal)
+            .is_err_and(|error| core::mem::discriminant(&error) == kind);
+        if same_failure {
+            width = half;
+        } else {
+            x += half;
+            width -= half;
+        }
+    }
+    PixelCheckError {
+        reason,
+        pixel: PixelRect::new(x, y, 1, 1),
+    }
+}
 
 pub(super) fn validate_samples(
     view: &PixelView<'_>,

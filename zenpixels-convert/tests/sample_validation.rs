@@ -1,6 +1,6 @@
 use zenpixels_convert::{
     AlphaMode, BitPacking, ChannelOrder, ColorSpace, ExactDepth, F16Sample, FloatFacts, PixelBuf,
-    PixelFactsExt as _, PixelFormat, PixelView, SampleBounds, SampleFacts, SampleLayout,
+    PixelFactsExt as _, PixelFormat, PixelRect, PixelView, SampleBounds, SampleFacts, SampleLayout,
     SampleType, SampleValidationError, SignalRange,
 };
 
@@ -32,6 +32,42 @@ fn format_accepts_extended_float_and_nominal_checks_active_strided_samples() {
     assert_eq!(
         view.validate_samples(SampleBounds::Format),
         Err(SampleValidationError::AlphaOutOfRange(1))
+    );
+}
+
+#[test]
+fn nominal_check_locates_bad_pixel_in_strided_crop() {
+    const WIDTH: u32 = 19;
+    const STRIDE: usize = 21;
+    let mut samples = [[0.5f32; 4]; STRIDE * 2];
+    samples[WIDTH as usize][0] = f32::NAN; // Row padding.
+    samples[STRIDE + 17][2] = 1.25;
+    let view = PixelView::new(
+        bytemuck::cast_slice(&samples),
+        WIDTH,
+        2,
+        STRIDE * 16,
+        &zenpixels_convert::formats::RGBAF32_LINEAR,
+    )
+    .unwrap();
+    let error = view.check_pixels_nominal().unwrap_err();
+    assert_eq!(error.reason(), SampleValidationError::ColorOutOfRange(1));
+    assert_eq!(error.pixel(), PixelRect::new(17, 1, 1, 1));
+    assert_eq!(
+        error.to_string(),
+        "color outside nominal range at pixel (17, 1)"
+    );
+
+    let crop = view.crop(PixelRect::new(12, 1, 7, 1)).unwrap();
+    assert_eq!(
+        crop.check_pixels_nominal().unwrap_err().pixel(),
+        PixelRect::new(5, 0, 1, 1)
+    );
+    assert!(
+        view.crop(PixelRect::new(0, 0, 17, 2))
+            .unwrap()
+            .check_pixels_nominal()
+            .is_ok()
     );
 }
 
@@ -100,6 +136,12 @@ fn packed_narrow_codes_keep_headroom_and_check_opaque_alpha() {
         view.validate_samples(SampleBounds::Format),
         Err(SampleValidationError::NonOpaqueAlpha(0))
     );
+
+    let both_failures = [headroom, poisoned];
+    let view = PixelView::from_samples(both_failures.as_flattened(), 2, 1, &spec).unwrap();
+    let error = view.check_pixels_nominal().unwrap_err();
+    assert_eq!(error.reason(), SampleValidationError::NonOpaqueAlpha(0));
+    assert_eq!(error.pixel(), PixelRect::new(1, 0, 1, 1));
 }
 
 #[test]

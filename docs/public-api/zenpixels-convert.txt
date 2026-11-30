@@ -9,19 +9,19 @@
 ## summary
 #
 #   pub modules                                23
-#   pub types (struct/enum/trait/alias)       126
-#   pub consts/statics                        213
+#   pub types (struct/enum/trait/alias)       128
+#   pub consts/statics                        217
 #   free functions                             52
-#   inherent methods                          307
+#   inherent methods                          309
 #   struct fields                             168
 #   enum variants                             220
 #   re-exports                                  4
-#   trait roster entries (type × trait)       289
-#   auto-trait-complete types                  46
+#   trait roster entries (type × trait)       296
+#   auto-trait-complete types                  47
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          459
+#   (root)                          465
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -39,11 +39,11 @@
 #   planar                           13
 #   planar_capture                   47
 #   policy                           86
-#   scan                             13
+#   scan                             15
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (955 lines)
+## items (960 lines)
 
 pub mod zenpixels_convert
 pub use <<zenpixels::*>>
@@ -553,6 +553,9 @@ pub scan::SampleValidationError::ColorOutOfRange(u32)
 pub scan::SampleValidationError::NonFiniteColor(u32)
 pub scan::SampleValidationError::NonOpaqueAlpha(u32)
 pub scan::SampleValidationError::UnprovenFacts
+pub const fn PixelCheckError::pixel(self) -> zenpixels::layout::PixelRect [also: (root)]
+pub const fn PixelCheckError::reason(self) -> SampleValidationError [also: (root)]
+pub fn scan::PixelFactsExt::check_pixels_nominal(&self) -> core::result::Result<(), PixelCheckError>
 pub fn scan::PixelFactsExt::measure_facts(&self) -> zenpixels::facts::SampleFacts
 pub fn scan::PixelFactsExt::validate_samples(&self, SampleBounds) -> core::result::Result<(), SampleValidationError>
 pub fn scan::PixelFactsExt::verify_facts(&self, zenpixels::facts::SampleFacts) -> core::result::Result<(), SampleValidationError>
@@ -900,6 +903,7 @@ pub fn output::OutputPlan::execute_buf(&self, zenpixels::buffer::PixelBuf) -> co
 pub fn output::OutputPlan::execute_view<'a>(&self, zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::resolve_signaling(&self, &zenpixels::color::ColorOrigin) -> core::result::Result<output::ResolvedSignaling, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::source_format(&self) -> &zenpixels::color::PixelFormat
+pub struct PixelCheckError [also: scan]
 #[non_exhaustive] pub struct PlanarCaptureOptions [also: planar_capture]
 pub PlanarCaptureOptions::downsample: planar_capture::ChromaDownsample
 pub PlanarCaptureOptions::unknown_siting_fallback: core::option::Option<zenpixels::sample::plane::ChromaSiting>
@@ -967,6 +971,7 @@ pub fn PixelConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpix
 pub fn PixelConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn PixelConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
 pub trait PixelFactsExt: scan::sealed::Sealed [also: scan]
+pub fn PixelFactsExt::check_pixels_nominal(&self) -> core::result::Result<(), PixelCheckError>
 pub fn PixelFactsExt::measure_facts(&self) -> zenpixels::facts::SampleFacts
 pub fn PixelFactsExt::validate_samples(&self, SampleBounds) -> core::result::Result<(), SampleValidationError>
 pub fn PixelFactsExt::verify_facts(&self, zenpixels::facts::SampleFacts) -> core::result::Result<(), SampleValidationError>
@@ -1001,8 +1006,9 @@ pub fn reconstruct_planar_into(&zenpixels::buffer::PlanarView<'_>, &mut zenpixel
 pub fn reconstruct_planar_to_buf(&zenpixels::buffer::PlanarView<'_>, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
 pub fn unpack_code_planes_into(&[zenpixels::sample::plane::CodePlane<'_>], zenpixels::color::SignalRange, (usize, usize), &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<zenpixels::sample::exact::ExactDepth, whereat::at::At<codes::CodesError>> [also: codes]
 
-## trait impls (64 types)
+## trait impls (65 types)
 
+PixelCheckError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 S: plan::PixelConvertExt
 SampleBounds: Clone, Copy, Debug, Default, Eq, PartialEq
 SampleValidationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
