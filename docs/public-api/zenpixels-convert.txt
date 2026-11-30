@@ -10,10 +10,10 @@
 #
 #   pub modules                                23
 #   pub types (struct/enum/trait/alias)       120
-#   pub consts/statics                        191
+#   pub consts/statics                        199
 #   free functions                             76
-#   inherent methods                          297
-#   struct fields                             194
+#   inherent methods                          305
+#   struct fields                             182
 #   enum variants                             206
 #   re-exports                                  4
 #   trait roster entries (type × trait)       274
@@ -21,7 +21,7 @@
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          449
+#   (root)                          451
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -34,7 +34,7 @@
 #   negotiate                        21
 #   oklab                             9
 #   orient                            8
-#   output                           36
+#   output                           38
 #   plan                             53
 #   planar                           13
 #   planar_capture                   47
@@ -245,7 +245,7 @@ pub fn gainmap::GainMapApplier::new(gainmap::GainMapLayer, gainmap::GainMapLayer
 pub const fn gainmap::GainMapApplier::pending_orientation(&self) -> zenpixels::orientation::Orientation
 pub fn gainmap::GainMapApplier::reset_cache(&mut self)
 pub const fn gainmap::GainMapApplier::signed_weight(&self) -> f32
-pub struct gainmap::GainMapApplyConfig
+#[non_exhaustive] pub struct gainmap::GainMapApplyConfig
 pub gainmap::GainMapApplyConfig::destination_format: core::option::Option<zenpixels::color::PixelFormat>
 pub gainmap::GainMapApplyConfig::orientation: gainmap::GainMapOrientation
 pub gainmap::GainMapApplyConfig::policy: policy::ConvertPolicy
@@ -260,7 +260,7 @@ pub fn gainmap::GainMapApplyConfig::with_orientation(self, gainmap::GainMapOrien
 pub fn gainmap::GainMapApplyConfig::with_policy(self, policy::ConvertPolicy) -> Self
 pub fn gainmap::GainMapApplyConfig::with_resample(self, gainmap::GainMapResample) -> Self
 pub fn gainmap::GainMapApplyConfig::with_target(self, gainmap::GainMapTarget) -> Self
-pub struct gainmap::GainMapExtractConfig
+#[non_exhaustive] pub struct gainmap::GainMapExtractConfig
 pub gainmap::GainMapExtractConfig::alternate_hdr_headroom_stops: f32
 pub gainmap::GainMapExtractConfig::alternate_offset: f32
 pub gainmap::GainMapExtractConfig::application_space: zenpixels::color::GainMapColorSpace
@@ -393,10 +393,11 @@ pub output::OutputSignaling::CustomIcc(alloc::sync::Arc<[u8]>)
 pub output::OutputSignaling::EmbedIcc
 pub output::OutputSignaling::SameAsOrigin
 pub output::OutputSignaling::Strip
-pub output::EncodeReady::cicp: core::option::Option<zenpixels::cicp::Cicp>
-pub output::EncodeReady::hdr: zenpixels::color::HdrMetadata
-pub output::EncodeReady::icc: core::option::Option<alloc::borrow::Cow<'static, [u8]>>
-pub output::EncodeReady::pixels: zenpixels::buffer::PixelCow<'a>
+pub const fn output::EncodeReady<'a>::cicp(&self) -> core::option::Option<zenpixels::cicp::Cicp> [also: (root)]
+pub const fn output::EncodeReady<'a>::hdr(&self) -> zenpixels::color::HdrMetadata [also: (root)]
+pub fn output::EncodeReady<'a>::icc(&self) -> core::option::Option<&[u8]>
+pub fn output::EncodeReady<'a>::into_parts(self) -> (zenpixels::buffer::PixelCow<'a>, output::ResolvedSignaling, zenpixels::color::HdrMetadata)
+pub const fn output::EncodeReady<'a>::pixels(&self) -> &zenpixels::buffer::PixelCow<'a> [also: (root)]
 pub fn output::OutputPlan::adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::adapt_for_encode_parametric<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
@@ -407,8 +408,9 @@ pub fn output::OutputPlan::execute_view<'a>(&self, zenpixels::buffer::PixelView<
 pub const fn output::OutputPlan::is_identity(&self) -> bool [also: (root)]
 pub fn output::OutputPlan::resolve_signaling(&self, &zenpixels::color::ColorOrigin) -> core::result::Result<output::ResolvedSignaling, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::source_format(&self) -> &zenpixels::color::PixelFormat
-pub output::ResolvedSignaling::cicp: core::option::Option<zenpixels::cicp::Cicp>
-pub output::ResolvedSignaling::icc: core::option::Option<alloc::borrow::Cow<'static, [u8]>>
+pub const fn output::ResolvedSignaling::cicp(&self) -> core::option::Option<zenpixels::cicp::Cicp> [also: (root)]
+pub fn output::ResolvedSignaling::icc(&self) -> core::option::Option<&[u8]>
+pub fn output::ResolvedSignaling::into_parts(self) -> (core::option::Option<zenpixels::cicp::Cicp>, core::option::Option<alloc::borrow::Cow<'static, [u8]>>)
 pub mod plan
 pub fn plan::ImagePlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::ImagePlan::convert<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
@@ -834,11 +836,9 @@ pub fn policy::ConvertPolicy::with_source_facts(self, zenpixels::facts::SampleFa
 pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapping(self, bool) -> Self
 pub fn policy::ConvertPolicy::working_linear() -> Self
-#[non_exhaustive] pub struct EncodeReady<'a> [also: output]
-pub EncodeReady::cicp: core::option::Option<zenpixels::cicp::Cicp>
-pub EncodeReady::hdr: zenpixels::color::HdrMetadata
-pub EncodeReady::icc: core::option::Option<alloc::borrow::Cow<'static, [u8]>>
-pub EncodeReady::pixels: zenpixels::buffer::PixelCow<'a>
+pub struct EncodeReady<'a> [also: output]
+pub fn output::EncodeReady<'a>::icc(&self) -> core::option::Option<&[u8]>
+pub fn output::EncodeReady<'a>::into_parts(self) -> (zenpixels::buffer::PixelCow<'a>, output::ResolvedSignaling, zenpixels::color::HdrMetadata)
 pub struct FormatCost [also: negotiate]
 pub FormatCost::bytes_per_pixel: u8
 pub FormatCost::effort: u8
@@ -925,8 +925,8 @@ pub Requirements::source_peak_nits: bool
 pub const tonemap::tone_mapper::Requirements::NONE: Self
 pub const tonemap::tone_mapper::Requirements::SOURCE_PEAK_ONLY: Self
 pub struct ResolvedSignaling [also: output]
-pub ResolvedSignaling::cicp: core::option::Option<zenpixels::cicp::Cicp>
-pub ResolvedSignaling::icc: core::option::Option<alloc::borrow::Cow<'static, [u8]>>
+pub fn output::ResolvedSignaling::icc(&self) -> core::option::Option<&[u8]>
+pub fn output::ResolvedSignaling::into_parts(self) -> (core::option::Option<zenpixels::cicp::Cicp>, core::option::Option<alloc::borrow::Cow<'static, [u8]>>)
 pub struct RowPlan [also: plan]
 pub fn plan::RowPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::convert_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>

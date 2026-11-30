@@ -169,15 +169,15 @@ fn b17_scene_linear_hdr_triggers_tone_mapper_and_identity_retains_hdr_metadata()
 
     let calls = Arc::new(AtomicUsize::new(0));
     let src_hdr_lin = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::BT2408);
-    let hdr_meta = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(812, 400)),
-        mastering: Some(MasteringDisplay::new(
+    let hdr_meta = HdrMetadata::new(
+        Some(ContentLightLevel::new(812, 400)),
+        Some(MasteringDisplay::new(
             [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]],
             [0.3127, 0.3290],
             0.005,
             1000.0,
         )),
-    };
+    );
     let src_buf = PixelBuf::from_typed(vec![4.0f32, 1.0, 0.0], 1, 1, src_hdr_lin.clone())
         .unwrap()
         .with_hdr(hdr_meta);
@@ -563,10 +563,7 @@ fn b25_d06_independent_8_orientation_coordinate_oracle_with_canaries_and_origin(
         };
 
     let origin = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1000, 300)),
-        mastering: None,
-    };
+    let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1000, 300)), None);
 
     for (w, h) in [(1u32, 17u32), (17, 1), (31, 33), (64, 65), (65, 64)] {
         let mut src = PixelBuf::new(w, h, PixelFormat::RGBA8_SRGB)
@@ -666,13 +663,16 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         PixelBuf::from_typed(vec![1.0f32, 1.0, 1.0], 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
     let gm128 = PixelBuf::from_typed(vec![128u8], 1, 1, gm_spec.clone()).unwrap();
     let meta2 = GainMapMetadata::new(
-        GainMapChannels::Shared(GainMapComponent {
-            min_gain_stops: SignedFraction::ZERO,
-            max_gain_stops: SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-            gamma: UnsignedFraction::ONE,
-            base_offset: SignedFraction::ZERO,
-            alternate_offset: SignedFraction::ZERO,
-        }),
+        GainMapChannels::Shared(
+            GainMapComponent::new(
+                SignedFraction::ZERO,
+                SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
+                UnsignedFraction::ONE,
+                SignedFraction::ZERO,
+                SignedFraction::ZERO,
+            )
+            .unwrap(),
+        ),
         UnsignedFraction::ZERO,
         UnsignedFraction::new(2, NonZeroU32::new(1).unwrap()),
         GainMapColorSpace::Base,
@@ -704,13 +704,16 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     // B29: Exact 31-stop reconstruction (NOT silently clamped to 30 stops!):
     // (1 + 1/64) * 2^31 - 1/64 ~= 2.181038e9 (whereas 30 stops would be ~1.0905e9!).
     let meta31 = GainMapMetadata::new(
-        GainMapChannels::Shared(GainMapComponent {
-            min_gain_stops: SignedFraction::ZERO,
-            max_gain_stops: SignedFraction::new(31, NonZeroU32::new(1).unwrap()),
-            gamma: UnsignedFraction::ONE,
-            base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-            alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-        }),
+        GainMapChannels::Shared(
+            GainMapComponent::new(
+                SignedFraction::ZERO,
+                SignedFraction::new(31, NonZeroU32::new(1).unwrap()),
+                UnsignedFraction::ONE,
+                SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+            )
+            .unwrap(),
+        ),
         UnsignedFraction::ZERO,
         UnsignedFraction::new(31, NonZeroU32::new(1).unwrap()),
         GainMapColorSpace::Base,
@@ -800,13 +803,16 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     // Non-unit gamma (1.5) bilinear SIMD (`Accelerators::ALL`) vs `Accelerators::SCALAR`:
     // 0-bit identical across a 67-pixel ramp (covers SIMD lanes + scalar tail)!
     let meta_g15 = GainMapMetadata::new(
-        GainMapChannels::Shared(GainMapComponent {
-            min_gain_stops: SignedFraction::ZERO,
-            max_gain_stops: SignedFraction::new(3, NonZeroU32::new(1).unwrap()),
-            gamma: UnsignedFraction::new(3, NonZeroU32::new(2).unwrap()),
-            base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-            alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-        }),
+        GainMapChannels::Shared(
+            GainMapComponent::new(
+                SignedFraction::ZERO,
+                SignedFraction::new(3, NonZeroU32::new(1).unwrap()),
+                UnsignedFraction::new(3, NonZeroU32::new(2).unwrap()),
+                SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+            )
+            .unwrap(),
+        ),
         UnsignedFraction::ZERO,
         UnsignedFraction::new(3, NonZeroU32::new(1).unwrap()),
         GainMapColorSpace::Base,

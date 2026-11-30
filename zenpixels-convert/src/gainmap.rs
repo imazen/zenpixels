@@ -73,7 +73,7 @@ pub enum GainMapTarget {
     /// Target display HDR headroom in log₂ stops (`0.0` = SDR, `2.0` = 4× HDR, `2.32` ≈ 5×).
     HeadroomStops(f32),
     /// Exact full alternate rendition (`signed_weight = +1.0` for Forward, `-1.0` for Reverse),
-    /// immune to floating-point rounding of `metadata.alternate_hdr_headroom`.
+    /// immune to floating-point rounding of `metadata.alternate_hdr_headroom()`.
     AlternateRendition,
     /// Exact base rendition (`signed_weight = 0.0` identity bypass, skipping gain-map sampling
     /// and additive offsets completely).
@@ -134,7 +134,7 @@ pub fn display_boost_to_headroom_stops(display_boost: f32) -> f32 {
     }
 }
 
-/// Full-reconstruction display headroom in log₂ stops (`metadata.alternate_hdr_headroom`).
+/// Full-reconstruction display headroom in log₂ stops (`metadata.alternate_hdr_headroom()`).
 ///
 /// Note: for guaranteed exact full alternate reconstruction (`|weight| == 1.0`) even when
 /// `alternate_hdr_headroom` is not exactly representable in `f32`, prefer
@@ -142,7 +142,7 @@ pub fn display_boost_to_headroom_stops(display_boost: f32) -> f32 {
 #[inline]
 #[must_use]
 pub fn full_reconstruction_headroom_stops(metadata: &GainMapMetadata) -> f32 {
-    metadata.alternate_hdr_headroom.to_f32()
+    metadata.alternate_hdr_headroom().to_f32()
 }
 
 /// Compute the ISO 21496-1 signed application weight for `display_headroom_stops` using
@@ -161,10 +161,12 @@ pub fn signed_weight(metadata: &GainMapMetadata, display_headroom_stops: f32) ->
         return None;
     }
     let direction = metadata.direction()?;
-    let hb_n = i128::from(metadata.base_hdr_headroom.numerator);
-    let hb_d = i128::from(metadata.base_hdr_headroom.denominator.get());
-    let ha_n = i128::from(metadata.alternate_hdr_headroom.numerator);
-    let ha_d = i128::from(metadata.alternate_hdr_headroom.denominator.get());
+    let base = metadata.base_hdr_headroom();
+    let alternate = metadata.alternate_hdr_headroom();
+    let hb_n = i128::from(base.numerator);
+    let hb_d = i128::from(base.denominator.get());
+    let ha_n = i128::from(alternate.numerator);
+    let ha_d = i128::from(alternate.denominator.get());
 
     // Exact non-zero numerator of (H_alt - H_base) * (hb_d * ha_d):
     //   (H - hb_n/hb_d) / (ha_n/ha_d - hb_n/hb_d)
@@ -578,6 +580,7 @@ impl AxisWeights {
 /// Configuration for ISO 21496-1 gain-map reconstruction via [`GainMapApplier`],
 /// [`apply_gain_map_oriented`], or [`apply_gain_map_with`].
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct GainMapApplyConfig {
     /// Target display HDR headroom in log₂ stops or explicit rendition endpoint.
     pub target: GainMapTarget,
@@ -1023,7 +1026,7 @@ impl GainMapApplier {
                 .map(|(p, _)| p)
                 .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?
         } else {
-            match metadata.application_space {
+            match metadata.application_space() {
                 GainMapColorSpace::Base => resolve_linear_rgb_primaries(&base_spec.color)
                     .map(|(p, _)| p)
                     .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?,
@@ -1044,13 +1047,13 @@ impl GainMapApplier {
         let mut k_alt = [0.0f32; 3];
         for c in 0..3 {
             let comp = metadata.channel(c);
-            let min_g = comp.min_gain_stops.to_f32();
-            let span_g = comp.max_gain_stops.to_f32() - min_g;
+            let min_g = comp.min_gain_stops().to_f32();
+            let span_g = comp.max_gain_stops().to_f32() - min_g;
             base_w_g[c] = min_g * sw;
             slope_w_g[c] = span_g * sw;
-            inv_gamma[c] = 1.0 / comp.gamma.to_f32();
-            k_base[c] = comp.base_offset.to_f32();
-            k_alt[c] = comp.alternate_offset.to_f32();
+            inv_gamma[c] = 1.0 / comp.gamma().to_f32();
+            k_base[c] = comp.base_offset().to_f32();
+            k_alt[c] = comp.alternate_offset().to_f32();
             if !base_w_g[c].is_finite()
                 || !slope_w_g[c].is_finite()
                 || !inv_gamma[c].is_finite()
@@ -1088,7 +1091,7 @@ impl GainMapApplier {
             gm_layout.packing.max_code(gm_layout.sample, 1).max(1) as f32,
             gm_layout.packing.max_code(gm_layout.sample, 2).max(1) as f32,
         ];
-        let shared_meta = matches!(metadata.channels, GainMapChannels::Shared(_));
+        let shared_meta = matches!(metadata.channels(), GainMapChannels::Shared(_));
         let same_size = base_w == gm_w && base_h == gm_h;
         let is_zero_weight = sw == 0.0;
         let use_u8_lut = !is_zero_weight
@@ -1992,6 +1995,7 @@ pub enum GainMapDownsample {
 /// Configuration for ISO 21496-1 gain-map extraction ([`extract_gain_map_only`],
 /// [`GainMapRowExtractor`]).
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct GainMapExtractConfig {
     /// Subsampling divisor for the output gain map (`1` = full resolution, `4` = ¼-res
     /// UltraHDR standard; output dimensions are `div_ceil(scale_factor)`).
@@ -2190,13 +2194,14 @@ impl GainMapExtractConfig {
         {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        let comp = GainMapComponent {
-            min_gain_stops: signed_fraction_from_f32(self.min_gain_stops),
-            max_gain_stops: signed_fraction_from_f32(self.max_gain_stops),
-            gamma: unsigned_fraction_from_f32(self.gamma),
-            base_offset: signed_fraction_from_f32(self.base_offset),
-            alternate_offset: signed_fraction_from_f32(self.alternate_offset),
-        };
+        let comp = GainMapComponent::new(
+            signed_fraction_from_f32(self.min_gain_stops),
+            signed_fraction_from_f32(self.max_gain_stops),
+            unsigned_fraction_from_f32(self.gamma),
+            signed_fraction_from_f32(self.base_offset),
+            signed_fraction_from_f32(self.alternate_offset),
+        )
+        .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         let channels = if self.multi_channel {
             GainMapChannels::PerChannel([comp; 3])
         } else {
@@ -2301,14 +2306,14 @@ impl GainMapRowExtractor {
         let mut k_alt = [0.0f32; 3];
         for c in 0..3 {
             let comp = metadata.channel(c);
-            min_g[c] = comp.min_gain_stops.to_f32();
-            span_g[c] = comp.max_gain_stops.to_f32() - min_g[c];
-            gamma[c] = comp.gamma.to_f32();
-            k_base[c] = comp.base_offset.to_f32();
-            k_alt[c] = comp.alternate_offset.to_f32();
+            min_g[c] = comp.min_gain_stops().to_f32();
+            span_g[c] = comp.max_gain_stops().to_f32() - min_g[c];
+            gamma[c] = comp.gamma().to_f32();
+            k_base[c] = comp.base_offset().to_f32();
+            k_alt[c] = comp.alternate_offset().to_f32();
         }
         Ok(Self {
-            multichannel: metadata.channels.is_multichannel(),
+            multichannel: metadata.channels().is_multichannel(),
             metadata,
             sign,
             luma,
@@ -2475,21 +2480,16 @@ impl GainMapRowExtractor {
         let mut out = self.metadata;
         if self.sign > 0.0
             && self.observed_max_stops.is_finite()
-            && self.observed_max_stops > out.alternate_hdr_headroom.to_f32()
+            && self.observed_max_stops > out.alternate_hdr_headroom().to_f32()
         {
             let grid_lo = self.min_g[0].min(self.min_g[1]).min(self.min_g[2]);
             let grid_hi = (self.min_g[0] + self.span_g[0])
                 .max(self.min_g[1] + self.span_g[1])
                 .max(self.min_g[2] + self.span_g[2]);
             let clamped = self.observed_max_stops.clamp(grid_lo, grid_hi);
-            if clamped > out.alternate_hdr_headroom.to_f32() {
+            if clamped > out.alternate_hdr_headroom().to_f32() {
                 let candidate = unsigned_fraction_from_f32(clamped);
-                if let Some(updated) = GainMapMetadata::new(
-                    out.channels,
-                    out.base_hdr_headroom,
-                    candidate,
-                    out.application_space,
-                ) {
+                if let Some(updated) = out.with_headrooms(out.base_hdr_headroom(), candidate) {
                     out = updated;
                 }
             }
@@ -2665,7 +2665,7 @@ pub fn extract_gain_map(
     alternate_src: &PixelView<'_>,
     metadata: GainMapMetadata,
 ) -> Result<DualLayerHdrBuf, At<ConvertError>> {
-    let gm_spec = if metadata.channels.is_multichannel() {
+    let gm_spec = if metadata.channels().is_multichannel() {
         PixelFormat::new(
             SampleLayout::RGB8,
             ColorSpace::Untagged {
@@ -2698,7 +2698,7 @@ pub fn extract_gain_map(
         .to_tight_buf()
         .map_err(|e| err_at((*e.error()).into()))?;
     gain_buf.set_orientation(base_src.orientation());
-    let alt_color = if metadata.application_space == GainMapColorSpace::Alternate
+    let alt_color = if metadata.application_space() == GainMapColorSpace::Alternate
         || alternate_src.format().color != base_src.format().color
     {
         Some(alternate_src.format().color.clone())
@@ -2749,7 +2749,7 @@ fn extract_gain_map_internal(
         .or(base_policy.sdr_white)
         .unwrap_or(DiffuseWhite::BT2408);
 
-    let app_primaries = match metadata.application_space {
+    let app_primaries = match metadata.application_space() {
         GainMapColorSpace::Base => base_primaries,
         GainMapColorSpace::Alternate => resolve_linear_rgb_primaries(&alternate_src.format().color)
             .map(|(p, _)| p)
@@ -3043,9 +3043,9 @@ fn resolve_linear_rgb_primaries(
         ColorSpace::Gray { white, .. } => Some((RgbPrimaries::BT709, *white)),
         ColorSpace::Icc { profile, .. } => {
             if let Some(id) = zenpixels::icc::IccIdentification::from_icc(profile)
-                && id.primaries != Primaries::Unknown
+                && id.primaries() != Primaries::Unknown
             {
-                return Some((RgbPrimaries::Standard(id.primaries), None));
+                return Some((RgbPrimaries::Standard(id.primaries()), None));
             }
             let tag = zenpixels::CicpTag::from_icc(profile)?;
             if let Some(cp) = tag.custom_primaries() {

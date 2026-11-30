@@ -182,12 +182,12 @@ fn is_d65_white(wp: (f32, f32)) -> bool {
 
 fn plan_chroma_collapse_for_icc(icc: &[u8]) -> GraySignalPlan {
     let (cicp, wp) = if let Some(id) = zenpixels::icc::IccIdentification::from_icc(icc)
-        .filter(|id| id.valid_use == zenpixels::icc::IdentificationUse::MatrixTrcSubstitution)
+        .filter(|id| id.valid_use() == zenpixels::icc::IdentificationUse::MatrixTrcSubstitution)
     {
         let Some(c) = id.to_cicp() else {
             return GraySignalPlan::Suppress;
         };
-        (c, id.primaries.white_point())
+        (c, id.primaries().white_point())
     } else if let Some(tag) = zenpixels::CicpTag::from_icc(icc)
         .filter(|t| t.cicp().matrix_coefficients == 0 && t.cicp().full_range)
     {

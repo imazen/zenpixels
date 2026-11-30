@@ -869,24 +869,25 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
         buf
     };
 
-    let comp_g1 = GainMapComponent {
-        min_gain_stops: SignedFraction::new(-1, NonZeroU32::new(2).unwrap()),
-        max_gain_stops: SignedFraction::new(7, NonZeroU32::new(2).unwrap()),
-        gamma: UnsignedFraction::ONE,
-        base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-        alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-    };
-    let comp_g22 = GainMapComponent {
-        gamma: UnsignedFraction::new(11, NonZeroU32::new(5).unwrap()),
-        ..comp_g1
-    };
-    let comp_b = GainMapComponent {
-        min_gain_stops: SignedFraction::new(0, NonZeroU32::new(1).unwrap()),
-        max_gain_stops: SignedFraction::new(3, NonZeroU32::new(1).unwrap()),
-        gamma: UnsignedFraction::new(3, NonZeroU32::new(2).unwrap()),
-        base_offset: SignedFraction::new(1, NonZeroU32::new(32).unwrap()),
-        alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-    };
+    let comp_g1 = GainMapComponent::new(
+        SignedFraction::new(-1, NonZeroU32::new(2).unwrap()),
+        SignedFraction::new(7, NonZeroU32::new(2).unwrap()),
+        UnsignedFraction::ONE,
+        SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+        SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+    )
+    .unwrap();
+    let comp_g22 = comp_g1
+        .with_gamma(UnsignedFraction::new(11, NonZeroU32::new(5).unwrap()))
+        .unwrap();
+    let comp_b = GainMapComponent::new(
+        SignedFraction::new(0, NonZeroU32::new(1).unwrap()),
+        SignedFraction::new(3, NonZeroU32::new(1).unwrap()),
+        UnsignedFraction::new(3, NonZeroU32::new(2).unwrap()),
+        SignedFraction::new(1, NonZeroU32::new(32).unwrap()),
+        SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+    )
+    .unwrap();
 
     let meta_fwd_shared_g1 = GainMapMetadata::new(
         GainMapChannels::Shared(comp_g1),

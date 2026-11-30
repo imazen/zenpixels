@@ -501,47 +501,38 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     let unreduced = SignedFraction::new(2, NonZeroU32::new(4).unwrap());
     assert_eq!(unreduced.numerator, 2);
     assert_eq!(unreduced.denominator.get(), 4);
-    let zero_gamma = GainMapComponent {
-        min_gain_stops: SignedFraction::ZERO,
-        max_gain_stops: SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-        gamma: UnsignedFraction::ZERO,
-        base_offset: SignedFraction::ZERO,
-        alternate_offset: SignedFraction::ZERO,
-    };
     assert!(
-        GainMapMetadata::new(
-            GainMapChannels::Shared(zero_gamma),
+        GainMapComponent::new(
+            SignedFraction::ZERO,
+            SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
             UnsignedFraction::ZERO,
-            UnsignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-            GainMapColorSpace::Base,
+            SignedFraction::ZERO,
+            SignedFraction::ZERO,
         )
         .is_none()
     );
-    let inverted_range = GainMapComponent {
-        min_gain_stops: SignedFraction::new(3, NonZeroU32::new(1).unwrap()),
-        max_gain_stops: SignedFraction::new(1, NonZeroU32::new(1).unwrap()),
-        gamma: UnsignedFraction::ONE,
-        base_offset: SignedFraction::ZERO,
-        alternate_offset: SignedFraction::ZERO,
-    };
     assert!(
-        GainMapMetadata::new(
-            GainMapChannels::Shared(inverted_range),
-            UnsignedFraction::ZERO,
-            UnsignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-            GainMapColorSpace::Base,
+        GainMapComponent::new(
+            SignedFraction::new(3, NonZeroU32::new(1).unwrap()),
+            SignedFraction::new(1, NonZeroU32::new(1).unwrap()),
+            UnsignedFraction::ONE,
+            SignedFraction::ZERO,
+            SignedFraction::ZERO,
         )
         .is_none()
     );
     // Reverse direction (HDR base -> SDR alternate) accepted!
     let rev = GainMapMetadata::new(
-        GainMapChannels::Shared(GainMapComponent {
-            min_gain_stops: SignedFraction::new(-2, NonZeroU32::new(1).unwrap()),
-            max_gain_stops: SignedFraction::ZERO,
-            gamma: UnsignedFraction::ONE,
-            base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-            alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-        }),
+        GainMapChannels::Shared(
+            GainMapComponent::new(
+                SignedFraction::new(-2, NonZeroU32::new(1).unwrap()),
+                SignedFraction::ZERO,
+                UnsignedFraction::ONE,
+                SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+            )
+            .unwrap(),
+        ),
         UnsignedFraction::new(2, NonZeroU32::new(1).unwrap()),
         UnsignedFraction::ZERO,
         GainMapColorSpace::Base,
@@ -1283,10 +1274,10 @@ fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
         PixelView, PixelViewMut, PlanarBuf, PlaneFormat, PlaneRole, PlaneView,
     };
 
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1000, 400)),
-        mastering: Some(MasteringDisplay::HDR10_REFERENCE),
-    };
+    let hdr = HdrMetadata::new(
+        Some(ContentLightLevel::new(1000, 400)),
+        Some(MasteringDisplay::HDR10_REFERENCE),
+    );
     let origin = ColorOrigin::from_cicp(Cicp::BT2100_PQ_RGB);
 
     // 1. PixelBuf -> PixelView / crop / PixelViewMut / PixelCow borrow exact same pointers (0 Arc bumps)

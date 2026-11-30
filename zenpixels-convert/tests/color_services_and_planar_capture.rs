@@ -1093,10 +1093,7 @@ fn monochrome_planar_rgb_f32_hdr_pq_hlg_and_hdr_metadata_clearing() {
             ChromaSiting::TopLeft,
             Cicp::BT2100_PQ_YCBCR_LIMITED,
         );
-        let hdr_meta = HdrMetadata {
-            content_light_level: Some(zenpixels::ContentLightLevel::new(1000, 400)),
-            mastering: None,
-        };
+        let hdr_meta = HdrMetadata::new(Some(zenpixels::ContentLightLevel::new(1000, 400)), None);
         let lin_white = PixelBuf::from_typed(
             vec![1.0f32; 2 * 2 * 3],
             2,

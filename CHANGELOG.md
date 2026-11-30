@@ -104,6 +104,13 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ### Breaking Changes (vs 0.2 / 0.4)
 
+- Read recognized ICC information through `IccIdentification` getters. Read
+  encoder pixels and signaling through `EncodeReady` and `ResolvedSignaling`
+  accessors, or use `into_parts` to take ownership.
+- Construct exact gain-map components with `GainMapComponent::new`. Checked
+  updates to gain-map gamma, headrooms, and explicit direction return `Option`.
+- Construct HDR metadata with `HdrMetadata::new` and gain-map configs with
+  their builders. Matches on `StorageError` and `BandSizing` need a fallback.
 - Replaces `PixelDescriptor` / layout-only `PixelFormat` / `ColorContext` with `PixelFormat` /
   `ParametricFormat` / `SampleLayout` / `ColorSpace` / `ColorOrigin`.
 - Replaces `PixelBuffer<P, S>` / `PixelSlice` / `PixelSliceMut` with type-erased

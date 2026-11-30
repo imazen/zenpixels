@@ -421,10 +421,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
     );
 
     // With Center siting: x=0 -> c[0]=0, x=1 -> 0.75*0 + 0.25*255, x=2 -> 0.25*0 + 0.75*255, x=3 -> c[1]=255!
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(500, 100)),
-        mastering: None,
-    };
+    let hdr = HdrMetadata::new(Some(ContentLightLevel::new(500, 100)), None);
     let origin = ColorOrigin::from_cicp(Cicp::SRGB);
     let center_420 = unk_420
         .clone()
@@ -652,13 +649,14 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
 #[cfg(feature = "gainmap")]
 #[test]
 fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
-    let comp = GainMapComponent {
-        min_gain_stops: SignedFraction::try_new(0, 1).unwrap(),
-        max_gain_stops: SignedFraction::try_new(2, 1).unwrap(),
-        gamma: UnsignedFraction::try_new(1, 1).unwrap(),
-        base_offset: SignedFraction::try_new(1, 64).unwrap(),
-        alternate_offset: SignedFraction::try_new(1, 64).unwrap(),
-    };
+    let comp = GainMapComponent::new(
+        SignedFraction::try_new(0, 1).unwrap(),
+        SignedFraction::try_new(2, 1).unwrap(),
+        UnsignedFraction::try_new(1, 1).unwrap(),
+        SignedFraction::try_new(1, 64).unwrap(),
+        SignedFraction::try_new(1, 64).unwrap(),
+    )
+    .unwrap();
     let shared_meta = GainMapMetadata::new(
         GainMapChannels::Shared(comp),
         UnsignedFraction::try_new(0, 1).unwrap(),

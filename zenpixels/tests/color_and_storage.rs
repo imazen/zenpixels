@@ -268,7 +268,7 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
     let dual = DualLayerHdrBuf::new(base, gain, meta).unwrap();
     assert_eq!(dual.base().width(), 16);
     assert_eq!(dual.gain_map().width(), 8);
-    assert!((dual.metadata().alternate_hdr_headroom.to_f64() - 2.3).abs() < 1e-4);
+    assert!((dual.metadata().alternate_hdr_headroom().to_f64() - 2.3).abs() < 1e-4);
 
     // InteropTarget checks
     assert!(PixelFormat::RGB8_SRGB.supports_interop(InteropTarget::DynamicImage));

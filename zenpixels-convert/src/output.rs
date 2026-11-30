@@ -53,24 +53,68 @@ pub enum OutputSignaling {
 /// and [`OutputSignaling`] mode.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedSignaling {
-    /// Authoritative CICP tuple matching the output pixels, if applicable.
-    pub cicp: Option<Cicp>,
-    /// Authoritative ICC profile bytes matching the output pixels, if applicable.
-    pub icc: Option<Cow<'static, [u8]>>,
+    cicp: Option<Cicp>,
+    icc: Option<Cow<'static, [u8]>>,
 }
 
-/// Atomic output handed to an image encoder: pixels + guaranteed-matching CICP/ICC/HDR metadata.
+impl ResolvedSignaling {
+    /// CICP signaling for the output pixels, if present.
+    #[must_use]
+    pub const fn cicp(&self) -> Option<Cicp> {
+        self.cicp
+    }
+
+    /// ICC signaling for the output pixels, if present.
+    #[must_use]
+    pub fn icc(&self) -> Option<&[u8]> {
+        self.icc.as_deref()
+    }
+
+    /// Take the CICP and ICC values without copying the profile bytes.
+    #[must_use]
+    pub fn into_parts(self) -> (Option<Cicp>, Option<Cow<'static, [u8]>>) {
+        (self.cicp, self.icc)
+    }
+}
+
+/// Encoder-ready pixels and their matching CICP, ICC, and HDR metadata.
 #[derive(Clone, Debug)]
-#[non_exhaustive]
 pub struct EncodeReady<'a> {
-    /// Pixels ready for encoding (zero-copy borrowed or moved when identity!).
-    pub pixels: PixelCow<'a>,
-    /// Authoritative CICP tuple matching `pixels`, if applicable.
-    pub cicp: Option<Cicp>,
-    /// Authoritative ICC profile bytes matching `pixels`, if applicable.
-    pub icc: Option<Cow<'static, [u8]>>,
-    /// HDR container metadata matching `pixels` (cleared automatically if converted to SDR).
-    pub hdr: HdrMetadata,
+    pixels: PixelCow<'a>,
+    signaling: ResolvedSignaling,
+    hdr: HdrMetadata,
+}
+
+impl<'a> EncodeReady<'a> {
+    /// Pixels ready for encoding. Identity plans can borrow them or reuse owned storage.
+    #[must_use]
+    pub const fn pixels(&self) -> &PixelCow<'a> {
+        &self.pixels
+    }
+
+    /// CICP signaling for these pixels, if present.
+    #[must_use]
+    pub const fn cicp(&self) -> Option<Cicp> {
+        self.signaling.cicp()
+    }
+
+    /// ICC signaling for these pixels, if present.
+    #[must_use]
+    pub fn icc(&self) -> Option<&[u8]> {
+        self.signaling.icc()
+    }
+
+    /// Container HDR metadata for these pixels. SDR output clears it.
+    #[must_use]
+    pub const fn hdr(&self) -> HdrMetadata {
+        self.hdr
+    }
+
+    /// Take the pixels and their matching signaling and HDR metadata without copying.
+    #[must_use]
+    pub fn into_parts(self) -> (PixelCow<'a>, ResolvedSignaling, HdrMetadata) {
+        (self.pixels, self.signaling, self.hdr)
+    }
 }
 
 /// Atomic encoder preparation plan combining [`ImagePlan`] with [`OutputSignaling`].
@@ -173,7 +217,7 @@ impl OutputPlan {
         if view.format() != &self.src {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        let ResolvedSignaling { cicp, icc } =
+        let signaling =
             resolve_output_signaling(&self.src.color, &self.dst.color, &self.signaling, origin)?;
         let hdr =
             if self.dst.can_represent_hdr() && same_photometry(&self.src.color, &self.dst.color) {
@@ -185,16 +229,14 @@ impl OutputPlan {
         if self.same_spec && (!self.src_opaque_slot || runtime_opaque) {
             return Ok(EncodeReady {
                 pixels: PixelCow::Borrowed(view),
-                cicp,
-                icc,
+                signaling,
                 hdr,
             });
         }
         let converted = self.image_plan.execute(&view)?;
         Ok(EncodeReady {
             pixels: PixelCow::Owned(converted),
-            cicp,
-            icc,
+            signaling,
             hdr,
         })
     }
@@ -204,7 +246,7 @@ impl OutputPlan {
         if buf.format() != &self.src {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        let ResolvedSignaling { cicp, icc } = resolve_output_signaling(
+        let signaling = resolve_output_signaling(
             &self.src.color,
             &self.dst.color,
             &self.signaling,
@@ -220,16 +262,14 @@ impl OutputPlan {
         if self.same_spec && (!self.src_opaque_slot || runtime_opaque) {
             return Ok(EncodeReady {
                 pixels: PixelCow::Owned(buf),
-                cicp,
-                icc,
+                signaling,
                 hdr,
             });
         }
         let converted = self.image_plan.execute(&buf)?;
         Ok(EncodeReady {
             pixels: PixelCow::Owned(converted),
-            cicp,
-            icc,
+            signaling,
             hdr,
         })
     }
@@ -421,9 +461,9 @@ fn validate_custom_icc_for_dst(
             let Some(id) = zenpixels::icc::IccIdentification::from_icc(bytes) else {
                 return Err(err_at(ConvertError::OutputSignalingMismatch));
             };
-            if id.valid_use != zenpixels::icc::IdentificationUse::MatrixTrcSubstitution
-                || !id.primaries.same_chromaticity(*primaries)
-                || !id.transfer.same_curve(*transfer)
+            if id.valid_use() != zenpixels::icc::IdentificationUse::MatrixTrcSubstitution
+                || !id.primaries().same_chromaticity(*primaries)
+                || !id.transfer().same_curve(*transfer)
             {
                 return Err(err_at(ConvertError::OutputSignalingMismatch));
             }
@@ -443,12 +483,12 @@ fn validate_custom_icc_for_dst(
                 return Ok(());
             }
             if let Some(id) = zenpixels::icc::IccIdentification::from_icc(bytes)
-                && id.valid_use == zenpixels::icc::IdentificationUse::MatrixTrcSubstitution
+                && id.valid_use() == zenpixels::icc::IdentificationUse::MatrixTrcSubstitution
                 && id
-                    .primaries
+                    .primaries()
                     .to_custom()
                     .is_some_and(|c| c.same_chromaticity(**primaries))
-                && id.transfer.same_curve(*transfer)
+                && id.transfer().same_curve(*transfer)
             {
                 return Ok(());
             }
@@ -458,8 +498,8 @@ fn validate_custom_icc_for_dst(
             let Some(id) = zenpixels::icc::IccIdentification::from_icc(bytes) else {
                 return Err(err_at(ConvertError::OutputSignalingMismatch));
             };
-            if id.valid_use != zenpixels::icc::IdentificationUse::MatrixTrcSubstitution
-                || !id.transfer.same_curve(*transfer)
+            if id.valid_use() != zenpixels::icc::IdentificationUse::MatrixTrcSubstitution
+                || !id.transfer().same_curve(*transfer)
             {
                 return Err(err_at(ConvertError::OutputSignalingMismatch));
             }

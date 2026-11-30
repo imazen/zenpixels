@@ -28,10 +28,10 @@
 //!
 //! # let icc_bytes: &[u8] = &[];
 //! if let Some(id) = IccIdentification::from_icc(icc_bytes) {
-//!     if id.valid_use == IdentificationUse::MatrixTrcSubstitution {
+//!     if id.valid_use() == IdentificationUse::MatrixTrcSubstitution {
 //!         // Eligible for matrix+TRC under the caller's approximation policy.
 //!     }
-//!     // id.primaries and id.transfer are always available for metadata
+//!     // id.primaries() and id.transfer() are always available for metadata
 //! }
 //! ```
 
@@ -300,11 +300,11 @@ pub(crate) fn inspect_profile(data: &[u8]) -> Option<ProfileFeatures> {
 #[non_exhaustive]
 pub struct IccIdentification {
     /// Recognized color primaries.
-    pub primaries: Primaries,
+    primaries: Primaries,
     /// Recognized transfer function.
-    pub transfer: Transfer,
+    transfer: Transfer,
     /// What this identification can be used for.
-    pub valid_use: IdentificationUse,
+    valid_use: IdentificationUse,
 }
 
 /// TRC matching tolerance tier for [`IccIdentification::from_icc_for_intent`].
@@ -436,6 +436,27 @@ pub enum IdentificationUse {
 }
 
 impl IccIdentification {
+    /// Recognized color primaries.
+    #[inline]
+    #[must_use]
+    pub const fn primaries(self) -> Primaries {
+        self.primaries
+    }
+
+    /// Recognized transfer function.
+    #[inline]
+    #[must_use]
+    pub const fn transfer(self) -> Transfer {
+        self.transfer
+    }
+
+    /// Operations supported by this identification.
+    #[inline]
+    #[must_use]
+    pub const fn valid_use(self) -> IdentificationUse {
+        self.valid_use
+    }
+
     /// Recognize `icc_bytes` as a well-known profile from its normalized hash.
     ///
     /// `None` means not in the table, which says nothing about the profile. A

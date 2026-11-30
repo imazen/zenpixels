@@ -496,8 +496,8 @@ let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     OutputSignaling::Auto,
 )?;
 assert_eq!(chosen.format.layout.channels(), 3);
-assert_eq!(ready.cicp, Some(Cicp::DISPLAY_P3));
-// Encoder now writes ready.pixels.as_view() alongside ready.cicp / ready.icc / ready.hdr!`,
+assert_eq!(ready.cicp(), Some(Cicp::DISPLAY_P3));
+// Encoder now writes ready.pixels().as_view() alongside ready.cicp() / ready.icc() / ready.hdr()!`,
   },
   {
     id: 'hdr-pq-to-sdr',
@@ -519,10 +519,7 @@ let hdr = PixelBuf::from_typed(
     1,
     PixelFormat::RGB16_BT2100_PQ,
 )?
-.with_hdr(HdrMetadata {
-    content_light_level: Some(ContentLightLevel::new(1000, 400)),
-    ..HdrMetadata::default()
-});
+.with_hdr(HdrMetadata::new(Some(ContentLightLevel::new(1000, 400)), None));
 
 let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(203.0).unwrap())
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()));

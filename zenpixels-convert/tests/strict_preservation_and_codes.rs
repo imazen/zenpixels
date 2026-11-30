@@ -490,10 +490,10 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
             Ok(plan) => {
                 let sig = plan.resolve_signaling(&ColorOrigin::assumed()).unwrap();
                 assert!(
-                    sig.cicp.is_some() || sig.icc.is_some(),
+                    sig.cicp().is_some() || sig.icc().is_some(),
                     "Auto must never silently return (None, None) for known Gray {tf:?}"
                 );
-                if let Some(bytes) = sig.icc {
+                if let Some(bytes) = sig.icc() {
                     assert_eq!(&bytes[16..20], b"GRAY");
                 }
             }
@@ -516,7 +516,7 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
     let sig_untagged = srgb_same
         .resolve_signaling(&ColorOrigin::assumed())
         .unwrap();
-    assert_eq!((sig_untagged.cicp, sig_untagged.icc), (None, None));
+    assert_eq!((sig_untagged.cicp(), sig_untagged.icc()), (None, None));
 
     let p3_icc: Arc<[u8]> = Arc::from(zenpixels_convert::icc_profiles::DISPLAY_P3_V4);
     let p3_icc_spec = PixelFormat::new(
@@ -538,8 +538,8 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
     .unwrap();
     let dual_origin = ColorOrigin::from_icc_and_cicp(p3_icc.clone(), Cicp::DISPLAY_P3);
     let dual_sig = p3_same.resolve_signaling(&dual_origin).unwrap();
-    assert_eq!(dual_sig.cicp, Some(Cicp::DISPLAY_P3));
-    assert_eq!(dual_sig.icc.as_deref(), Some(p3_icc.as_ref()));
+    assert_eq!(dual_sig.cicp(), Some(Cicp::DISPLAY_P3));
+    assert_eq!(dual_sig.icc().as_deref(), Some(p3_icc.as_ref()));
     let conflict_origin = ColorOrigin::from_icc_and_cicp(p3_icc, Cicp::BT2100_PQ_YCBCR_FULL);
     assert!(p3_same.resolve_signaling(&conflict_origin).is_err());
 
@@ -570,15 +570,15 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
         .unwrap();
     let r_owned = out_plan.execute_buf(src_buf.clone()).unwrap();
     assert_eq!(
-        r_view.pixels.as_view().row(0),
-        r_owned.pixels.as_view().row(0)
+        r_view.pixels().as_view().row(0),
+        r_owned.pixels().as_view().row(0)
     );
     assert_ne!(
-        r_view.pixels.as_view().row(0),
+        r_view.pixels().as_view().row(0),
         src_buf.as_view().row(0),
         "P3 -> sRGB OutputPlan must actually transform pixels, not pass through!"
     );
-    let got = r_view.pixels.as_view().row(0);
+    let got = r_view.pixels().as_view().row(0);
     assert!(got[0] > 215 && got[1] < 55, "P3->sRGB pixel={got:?}");
 
     let wrong = PixelBuf::new(2, 1, PixelFormat::RGB8_SRGB).unwrap();
@@ -814,15 +814,15 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
             intent: RenderingIntent::Perceptual,
         },
     );
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1000, 400)),
-        mastering: Some(MasteringDisplay::new(
+    let hdr = HdrMetadata::new(
+        Some(ContentLightLevel::new(1000, 400)),
+        Some(MasteringDisplay::new(
             [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]],
             [0.3127, 0.3290],
             0.005,
             1000.0,
         )),
-    };
+    );
     let raw_nclx = Cicp::new(1, 1, 1, false);
     let orig = ColorOrigin::from_icc_and_cicp(Arc::clone(&p3_icc), raw_nclx);
     let src_buf = PixelBuf::from_typed(vec![1000u16, 2000, 3000], 1, 1, icc_spec.clone())
@@ -903,7 +903,7 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
     let sig_out = plan.resolve_signaling(&alias_origin).expect(
         "SameAsOrigin must accept semantically equivalent CICP transfer alias TC 14 for Bt709",
     );
-    assert_eq!(sig_out.cicp, Some(alias_cicp));
+    assert_eq!(sig_out.cicp(), Some(alias_cicp));
 }
 
 #[test]

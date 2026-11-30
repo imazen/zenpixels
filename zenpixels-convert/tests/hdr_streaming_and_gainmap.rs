@@ -121,10 +121,10 @@ fn hdr_to_sdr_measured_peak_streams_without_full_image_allocation_and_matches_ba
     let err = plan_decl.execute(&hdr_buf).unwrap_err();
     assert_eq!(*err.error(), ConvertError::MissingDeclaredPeak);
 
-    let with_cll = hdr_buf.clone().with_hdr(HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1000, 250)),
-        mastering: Some(MasteringDisplay::HDR10_REFERENCE),
-    });
+    let with_cll = hdr_buf.clone().with_hdr(HdrMetadata::new(
+        Some(ContentLightLevel::new(1000, 250)),
+        Some(MasteringDisplay::HDR10_REFERENCE),
+    ));
     assert!(plan_decl.execute(&with_cll).is_ok());
 
     // CLL measurement agrees with ~1000-nit peak!
@@ -532,13 +532,14 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
     }
 
     // 3. Adversarial ±40-stop metadata must be clamped to ±30 stops (finite output, no Inf/NaN).
-    let adv_comp = GainMapComponent {
-        min_gain_stops: SignedFraction::new(-40, NonZeroU32::new(1).unwrap()),
-        max_gain_stops: SignedFraction::new(40, NonZeroU32::new(1).unwrap()),
-        gamma: UnsignedFraction::ONE,
-        base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-        alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-    };
+    let adv_comp = GainMapComponent::new(
+        SignedFraction::new(-40, NonZeroU32::new(1).unwrap()),
+        SignedFraction::new(40, NonZeroU32::new(1).unwrap()),
+        UnsignedFraction::ONE,
+        SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+        SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+    )
+    .unwrap();
     let adv_meta = GainMapMetadata::new(
         GainMapChannels::Shared(adv_comp),
         UnsignedFraction::ZERO,
@@ -607,17 +608,17 @@ fn gainmap_row_extractor_streaming_and_contract_33() {
     assert!(obs_min.abs() < 1e-4 && (obs_max - 3.0).abs() < 1e-4);
 
     let exact_meta = ext.metadata();
-    assert!((exact_meta.alternate_hdr_headroom.to_f32() - 2.0).abs() < 1e-5);
-    assert!((exact_meta.channel(0).max_gain_stops.to_f32() - 4.0).abs() < 1e-5);
+    assert!((exact_meta.alternate_hdr_headroom().to_f32() - 2.0).abs() < 1e-5);
+    assert!((exact_meta.channel(0).max_gain_stops().to_f32() - 4.0).abs() < 1e-5);
 
     let widened = ext.build_metadata_widening_headroom();
     assert!(
-        (widened.alternate_hdr_headroom.to_f32() - 3.0).abs() < 1e-3,
+        (widened.alternate_hdr_headroom().to_f32() - 3.0).abs() < 1e-3,
         "contract #33 should widen alternate headroom to ~3.0, got {}",
-        widened.alternate_hdr_headroom.to_f32()
+        widened.alternate_hdr_headroom().to_f32()
     );
     // Grid bounds MUST remain exact (4.0) so quantized bytes stay faithful!
-    assert!((widened.channel(0).max_gain_stops.to_f32() - 4.0).abs() < 1e-5);
+    assert!((widened.channel(0).max_gain_stops().to_f32() - 4.0).abs() < 1e-5);
 
     // 3-channel Reverse mode (HDR base -> SDR alternate): log2(sdr/hdr) negated -> positive stops
     let rev_cfg = GainMapExtractConfig::default()
@@ -718,7 +719,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         .unwrap();
         let rec = apply_gain_map_with(
             &dual,
-            &GainMapApplyConfig::from_headroom_stops(meta.alternate_hdr_headroom.to_f32())
+            &GainMapApplyConfig::from_headroom_stops(meta.alternate_hdr_headroom().to_f32())
                 .with_resample(GainMapResample::Bilinear),
             &Unstoppable,
         )
@@ -742,14 +743,14 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     let (_gm_fit, meta_fit) =
         extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg_fit, &Unstoppable).unwrap();
     assert!(
-        (meta_fit.channel(0).min_gain_stops.to_f32() - 0.0).abs() < 1e-3,
+        (meta_fit.channel(0).min_gain_stops().to_f32() - 0.0).abs() < 1e-3,
         "min={}",
-        meta_fit.channel(0).min_gain_stops.to_f32()
+        meta_fit.channel(0).min_gain_stops().to_f32()
     );
     assert!(
-        (meta_fit.channel(0).max_gain_stops.to_f32() - 2.0).abs() < 1e-2,
+        (meta_fit.channel(0).max_gain_stops().to_f32() - 2.0).abs() < 1e-2,
         "content_fit should narrow 5.0 grid to ~2.0 stops, got {}",
-        meta_fit.channel(0).max_gain_stops.to_f32()
+        meta_fit.channel(0).max_gain_stops().to_f32()
     );
 
     // Uniform image with content_fit enforces CONTENT_FIT_MIN_SPAN_STOPS!
@@ -775,8 +776,8 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         &Unstoppable,
     )
     .unwrap();
-    let span =
-        meta_flat.channel(0).max_gain_stops.to_f32() - meta_flat.channel(0).min_gain_stops.to_f32();
+    let span = meta_flat.channel(0).max_gain_stops().to_f32()
+        - meta_flat.channel(0).min_gain_stops().to_f32();
     assert!(
         span >= CONTENT_FIT_MIN_SPAN_STOPS - 1e-5,
         "uniform content_fit span {span} must be >= {CONTENT_FIT_MIN_SPAN_STOPS}"
@@ -1149,13 +1150,16 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
     // P1 #1: Close distinct valid rationals (identical in f64) MUST NOT produce 0/0 = NaN,
     // and ALL.with_gainmap() == SCALAR must stay 0-bit identical!
     let close_meta = GainMapMetadata::new(
-        GainMapChannels::Shared(GainMapComponent {
-            min_gain_stops: SignedFraction::ZERO,
-            max_gain_stops: SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-            gamma: UnsignedFraction::ONE,
-            base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-            alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-        }),
+        GainMapChannels::Shared(
+            GainMapComponent::new(
+                SignedFraction::ZERO,
+                SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
+                UnsignedFraction::ONE,
+                SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+            )
+            .unwrap(),
+        ),
         UnsignedFraction::new(4_278_189_824, NonZeroU32::new(4_278_190_079).unwrap()),
         UnsignedFraction::new(4_278_189_826, NonZeroU32::new(4_278_190_081).unwrap()),
         GainMapColorSpace::Base,
@@ -1165,7 +1169,8 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
     assert!(w_at_1.is_finite() && w_at_1 == 1.0, "got {w_at_1}");
     let w_at_0 = signed_weight(&close_meta, 0.0).unwrap();
     assert!(w_at_0.is_finite() && w_at_0 == 0.0, "got {w_at_0}");
-    let w_at_base_f32 = signed_weight(&close_meta, close_meta.base_hdr_headroom.to_f32()).unwrap();
+    let w_at_base_f32 =
+        signed_weight(&close_meta, close_meta.base_hdr_headroom().to_f32()).unwrap();
     assert!(w_at_base_f32.is_finite(), "got {w_at_base_f32}");
     assert_eq!(
         signed_weight_for_target(&close_meta, GainMapTarget::AlternateRendition),
@@ -1435,8 +1440,8 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         .to_metadata()
         .unwrap();
     assert!(
-        (big_meta.channel(0).max_gain_stops.to_f32() - 3000.1).abs() < 1e-2,
+        (big_meta.channel(0).max_gain_stops().to_f32() - 3000.1).abs() < 1e-2,
         "expected ~3000.1, got {}",
-        big_meta.channel(0).max_gain_stops.to_f32()
+        big_meta.channel(0).max_gain_stops().to_f32()
     );
 }

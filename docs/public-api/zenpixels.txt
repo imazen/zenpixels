@@ -10,10 +10,10 @@
 #
 #   pub modules                                15
 #   pub types (struct/enum/trait/alias)       237
-#   pub consts/statics                       1285
+#   pub consts/statics                       1316
 #   free functions                             28
 #   inherent methods                          948
-#   struct fields                             327
+#   struct fields                             304
 #   enum variants                             552
 #   re-exports                                  1
 #   trait roster entries (type × trait)       687
@@ -21,21 +21,21 @@
 #   auto-trait exceptions                      19
 #
 # per-module pub lines:
-#   (root)                         1508
+#   (root)                         1529
 #   buffer                          762
 #   cicp                            102
-#   color                           519
+#   color                           509
 #   facts                            36
 #   formats                          21
 #   hdr                              31
-#   icc                              29
+#   icc                              26
 #   layout                          188
 #   orientation                      11
 #   pixel_types                      49
 #   sample                           41
 #   storage                          96
 
-## items (2805 lines)
+## items (2799 lines)
 
 pub mod zenpixels
 pub use At
@@ -947,23 +947,26 @@ pub const fn color::CustomPrimaries::to_s15fixed16(self) -> [i32; 8] [also: (roo
 pub const fn color::CustomPrimaries::try_luma_weights(self) -> core::option::Option<[f32; 3]> [also: (root)]
 pub const fn color::CustomPrimaries::white_point(self) -> color::Chromaticity [also: (root)]
 pub const fn color::CustomPrimaries::xyz_to_rgb_f32(self, color::WhitePoint) -> core::option::Option<[[f32; 3]; 3]> [also: (root)]
-pub color::GainMapComponent::alternate_offset: color::SignedFraction
-pub color::GainMapComponent::base_offset: color::SignedFraction
-pub color::GainMapComponent::gamma: color::UnsignedFraction
-pub color::GainMapComponent::max_gain_stops: color::SignedFraction
-pub color::GainMapComponent::min_gain_stops: color::SignedFraction
+pub const fn color::GainMapComponent::alternate_offset(self) -> color::SignedFraction [also: (root)]
+pub const fn color::GainMapComponent::base_offset(self) -> color::SignedFraction [also: (root)]
+pub const fn color::GainMapComponent::gamma(self) -> color::UnsignedFraction [also: (root)]
 pub const fn color::GainMapComponent::is_valid(self) -> bool [also: (root)]
-pub color::GainMapMetadata::alternate_hdr_headroom: color::UnsignedFraction
-pub color::GainMapMetadata::application_space: color::GainMapColorSpace
-pub color::GainMapMetadata::backward_direction: core::option::Option<bool>
-pub color::GainMapMetadata::base_hdr_headroom: color::UnsignedFraction
-pub color::GainMapMetadata::channels: color::GainMapChannels
+pub const fn color::GainMapComponent::max_gain_stops(self) -> color::SignedFraction [also: (root)]
+pub const fn color::GainMapComponent::min_gain_stops(self) -> color::SignedFraction [also: (root)]
+pub const fn color::GainMapComponent::new(color::SignedFraction, color::SignedFraction, color::UnsignedFraction, color::SignedFraction, color::SignedFraction) -> core::option::Option<Self> [also: (root)]
+pub const fn color::GainMapComponent::with_gamma(self, color::UnsignedFraction) -> core::option::Option<Self> [also: (root)]
+pub const fn color::GainMapMetadata::alternate_hdr_headroom(self) -> color::UnsignedFraction [also: (root)]
+pub const fn color::GainMapMetadata::application_space(self) -> color::GainMapColorSpace [also: (root)]
+pub const fn color::GainMapMetadata::backward_direction(self) -> core::option::Option<bool> [also: (root)]
+pub const fn color::GainMapMetadata::base_hdr_headroom(self) -> color::UnsignedFraction [also: (root)]
 pub const fn color::GainMapMetadata::channel(self, usize) -> color::GainMapComponent [also: (root)]
+pub const fn color::GainMapMetadata::channels(self) -> color::GainMapChannels [also: (root)]
 pub const fn color::GainMapMetadata::direction(self) -> core::option::Option<color::GainMapDirection> [also: (root)]
 pub const fn color::GainMapMetadata::is_valid(self) -> bool [also: (root)]
 pub const fn color::GainMapMetadata::new(color::GainMapChannels, color::UnsignedFraction, color::UnsignedFraction, color::GainMapColorSpace) -> core::option::Option<Self> [also: (root)]
 pub fn color::GainMapMetadata::sdr_to_hdr_stops(f32) -> core::option::Option<Self>
-pub const fn color::GainMapMetadata::with_backward_direction(self, bool) -> Self [also: (root)]
+pub const fn color::GainMapMetadata::with_backward_direction(self, bool) -> core::option::Option<Self> [also: (root)]
+pub const fn color::GainMapMetadata::with_headrooms(self, color::UnsignedFraction, color::UnsignedFraction) -> core::option::Option<Self> [also: (root)]
 pub const color::Gamma::ADOBE_RGB: Self
 pub const color::Gamma::DCI_2_6: Self
 pub const color::Gamma::GAMMA_1_8: Self
@@ -975,6 +978,7 @@ pub const fn color::Gamma::new(f32) -> core::option::Option<Self> [also: (root)]
 pub color::HdrMetadata::content_light_level: core::option::Option<hdr::ContentLightLevel>
 pub color::HdrMetadata::mastering: core::option::Option<hdr::MasteringDisplay>
 pub const fn color::HdrMetadata::is_empty(&self) -> bool [also: (root)]
+pub const fn color::HdrMetadata::new(core::option::Option<hdr::ContentLightLevel>, core::option::Option<hdr::MasteringDisplay>) -> Self [also: (root)]
 pub color::ParametricFormat::color: color::ParametricColor
 pub color::ParametricFormat::layout: layout::SampleLayout
 pub const color::ParametricFormat::BGR8_SRGB: Self
@@ -1218,15 +1222,15 @@ pub const fn icc::IccFingerprint::from_icc(&[u8]) -> Self [also: (root)]
 pub const fn icc::IccFingerprint::new(u64, u32) -> Self [also: (root)]
 pub const fn icc::IccFingerprint::to_pair(self) -> (u64, u32) [also: (root)]
 #[non_exhaustive] pub struct icc::IccIdentification
-pub icc::IccIdentification::primaries: color::Primaries
-pub icc::IccIdentification::transfer: color::Transfer
-pub icc::IccIdentification::valid_use: icc::IdentificationUse
 pub fn icc::IccIdentification::from_icc(&[u8]) -> core::option::Option<Self>
 pub fn icc::IccIdentification::from_icc_for_intent(&[u8], color::RenderingIntent, icc::IccMatchTolerance) -> core::option::Option<Self>
 pub fn icc::IccIdentification::from_icc_substitutable(&[u8]) -> core::option::Option<Self>
 pub fn icc::IccIdentification::is_common_srgb(&[u8]) -> bool
 pub fn icc::IccIdentification::is_srgb(&self) -> bool
+pub const fn icc::IccIdentification::primaries(self) -> color::Primaries
 pub fn icc::IccIdentification::to_cicp(&self) -> core::option::Option<cicp::Cicp>
+pub const fn icc::IccIdentification::transfer(self) -> color::Transfer
+pub const fn icc::IccIdentification::valid_use(self) -> icc::IdentificationUse
 pub const fn icc::normalized_eq(&[u8], &[u8]) -> bool
 pub const fn icc::normalized_hash(&[u8]) -> icc::IccFingerprint
 pub fn icc::profile_color_space(&[u8]) -> core::option::Option<color::IccColorSpace>
@@ -1633,7 +1637,7 @@ pub AlphaMode::Opaque
 pub AlphaMode::Premultiplied
 pub AlphaMode::Straight
 pub AlphaMode::Undefined
-pub enum BandSizing [also: buffer]
+#[non_exhaustive] pub enum BandSizing [also: buffer]
 pub BandSizing::MaxBandBytes(usize)
 pub BandSizing::RowsPerBand(u32)
 pub const buffer::BandSizing::DEFAULT: Self
@@ -2058,7 +2062,7 @@ pub SampleType::U8
 #[non_exhaustive] pub enum SignalRange [also: color]
 pub SignalRange::Full
 pub SignalRange::Narrow
-pub enum StorageError [also: storage]
+#[non_exhaustive] pub enum StorageError [also: storage]
 pub StorageError::AllocationFailed
 #[non_exhaustive] pub enum Transfer [also: color]
 pub Transfer::AdobeRgb
@@ -2282,17 +2286,7 @@ pub const facts::FloatFacts::UNIT_INTERVAL: Self
 pub fn facts::FloatFacts::measure_f16_slice(&[pixel_types::F16Sample]) -> Self
 pub fn facts::FloatFacts::measure_f32_slice(&[f32]) -> Self
 pub struct GainMapComponent [also: color]
-pub GainMapComponent::alternate_offset: color::SignedFraction
-pub GainMapComponent::base_offset: color::SignedFraction
-pub GainMapComponent::gamma: color::UnsignedFraction
-pub GainMapComponent::max_gain_stops: color::SignedFraction
-pub GainMapComponent::min_gain_stops: color::SignedFraction
 #[non_exhaustive] pub struct GainMapMetadata [also: color]
-pub GainMapMetadata::alternate_hdr_headroom: color::UnsignedFraction
-pub GainMapMetadata::application_space: color::GainMapColorSpace
-pub GainMapMetadata::backward_direction: core::option::Option<bool>
-pub GainMapMetadata::base_hdr_headroom: color::UnsignedFraction
-pub GainMapMetadata::channels: color::GainMapChannels
 pub fn color::GainMapMetadata::sdr_to_hdr_stops(f32) -> core::option::Option<Self>
 pub struct Gamma(_) [also: color]
 pub const color::Gamma::ADOBE_RGB: Self
@@ -2312,7 +2306,7 @@ pub GrayAlphaF16::v: pixel_types::F16Sample
 #[repr(C)] pub struct GrayAlphaF32 [also: pixel_types]
 pub GrayAlphaF32::a: f32
 pub GrayAlphaF32::v: f32
-pub struct HdrMetadata [also: color]
+#[non_exhaustive] pub struct HdrMetadata [also: color]
 pub HdrMetadata::content_light_level: core::option::Option<hdr::ContentLightLevel>
 pub HdrMetadata::mastering: core::option::Option<hdr::MasteringDisplay>
 pub struct HlgRendering [also: hdr]

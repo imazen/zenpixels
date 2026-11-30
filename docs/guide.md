@@ -235,7 +235,7 @@ assert_eq!(back.as_ptr(), ptr);
 | One-shot conversion into an existing sink | `src.convert_into(&mut dst, &policy)` | Works with `PixelBuf`, `PixelViewMut`, `BandedBuf`; use `convert_into_with_peak` for explicit `PeakSource` |
 | Reusable whole-image converter | `ImagePlan::build(src, dst, &policy, peak)` | `.execute(&src)` or `.execute_into(&src, &mut dst)` |
 | Streaming row-by-row converter (zero heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` | Takes `Option<Nits>` (cannot measure a whole image from one row); `plan.convert_row(src_row, dst_row, width_pixels)` (or `convert_row_at(row_index, ...)` for ordered dithering) |
-| Negotiate + convert + resolve CICP/ICC for an encoder | `OutputPlan::adapt_for_encode_parametric` / `OutputPlan::adapt_for_encode` / `OutputPlan` | Returns `EncodeReady { pixels: PixelCow, cicp, icc, hdr }` under `OutputSignaling` |
+| Negotiate + convert + resolve CICP/ICC for an encoder | `OutputPlan::adapt_for_encode_parametric` / `OutputPlan::adapt_for_encode` / `OutputPlan` | Returns `EncodeReady` with pixel and signaling accessors under `OutputSignaling` |
 
 ### `ConvertPolicy` Presets (Safe by Default)
 
@@ -349,7 +349,7 @@ let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     PeakSource::Measured,
     OutputSignaling::Auto,
 )?;
-assert!(matches!(ready.pixels, PixelCow::Borrowed(_)));
+assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));
 # assert_eq!(chosen.index, 0);
 
 // Reusable OutputPlan (borrows specs & policy; checks DESTINATION signaling eagerly):

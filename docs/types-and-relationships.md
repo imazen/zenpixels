@@ -858,10 +858,10 @@ let (negotiated, ready) = adapt_for_encode_parametric(
     OutputSignaling::Auto,
 )?;
 // `negotiated.format` is the chosen PixelFormat (`negotiated.index`, `negotiated.loss`, `negotiated.cost`)
-// `ready.pixels` is `PixelCow::Borrowed` if already compatible (zero copy!), or `PixelCow::Owned`
-// `ready.cicp` and `ready.icc` match `ready.pixels` atomically
+// `ready.pixels()` is `PixelCow::Borrowed` if already compatible (zero copy!), or `PixelCow::Owned`
+// `ready.cicp()` and `ready.icc()` match `ready.pixels()` atomically
 # assert_eq!(negotiated.index, 0);
-# assert_eq!(ready.pixels.as_view().width(), 2);
+# assert_eq!(ready.pixels().as_view().width(), 2);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

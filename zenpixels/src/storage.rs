@@ -120,6 +120,7 @@ impl fmt::Debug for AlignedSamples {
 
 /// Low-level storage allocation error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StorageError {
     /// Allocator refused or byte length exceeded `isize::MAX`.
     AllocationFailed,

@@ -26,13 +26,14 @@ fn minimal_valid_icc(class: &[u8; 4]) -> Vec<u8> {
 }
 
 fn sample_gm_meta() -> GainMapMetadata {
-    let comp = GainMapComponent {
-        min_gain_stops: SignedFraction::try_new(0, 1).unwrap(),
-        max_gain_stops: SignedFraction::try_new(2, 1).unwrap(),
-        gamma: UnsignedFraction::try_new(1, 1).unwrap(),
-        base_offset: SignedFraction::try_new(1, 64).unwrap(),
-        alternate_offset: SignedFraction::try_new(1, 64).unwrap(),
-    };
+    let comp = GainMapComponent::new(
+        SignedFraction::try_new(0, 1).unwrap(),
+        SignedFraction::try_new(2, 1).unwrap(),
+        UnsignedFraction::try_new(1, 1).unwrap(),
+        SignedFraction::try_new(1, 64).unwrap(),
+        SignedFraction::try_new(1, 64).unwrap(),
+    )
+    .unwrap();
     GainMapMetadata::new(
         GainMapChannels::Shared(comp),
         UnsignedFraction::try_new(0, 1).unwrap(),
@@ -531,19 +532,10 @@ fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
         BufferError::IncompatibleLayout
     );
 
-    // Invalid gain-map metadata returns dedicated `BufferError::InvalidGainMapMetadata`.
-    let mut bad_meta = meta;
-    bad_meta.alternate_hdr_headroom = bad_meta.base_hdr_headroom; // H_base == H_alt invalid!
-    assert_eq!(
-        *DualLayerHdrBuf::new(
-            PixelBuf::new(4, 2, ParametricFormat::RGB8_SRGB).unwrap(),
-            gm_id,
-            bad_meta,
-        )
-        .unwrap_err()
-        .error(),
-        BufferError::InvalidGainMapMetadata
-    );
+    // Equal headrooms are rejected before invalid metadata can enter a carrier.
+    let base = meta.base_hdr_headroom();
+    assert!(meta.with_headrooms(base, base).is_none());
+    assert!(GainMapMetadata::new(meta.channels(), base, base, meta.application_space()).is_none());
 }
 
 #[test]
@@ -583,10 +575,7 @@ fn planar_zero_copy_codec_apis_and_strict_role_validation() {
         PlaneFormat::new(PlaneRole::Matte, SampleType::U8),
         PlaneFormat::new(PlaneRole::Thermal, SampleType::F32),
     ];
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1000, 400)),
-        mastering: None,
-    };
+    let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1000, 400)), None);
     let origin = ColorOrigin::from_cicp(Cicp::SRGB);
     let pbuf = PlanarBuf::new_aligned(8, 6, &specs, RowAlign::Cache64)
         .unwrap()
@@ -1221,10 +1210,7 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
     assert_eq!(pb_strided.row_as::<u16>(0).unwrap(), &[1, 2, 3, 44]);
 
     // 3. Crop symmetry on `PixelBuf`: `sub_rows`, `crop_view_mut`, O(1) zero-copy `into_crop`.
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1000, 300)),
-        mastering: None,
-    };
+    let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1000, 300)), None);
     let origin = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
     let u16_pixels: Vec<u16> = (0u16..(4 * 4 * 3)).collect();
     let base_ptr = u16_pixels.as_ptr() as usize;

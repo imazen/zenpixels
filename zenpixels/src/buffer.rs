@@ -4296,6 +4296,7 @@ pub const DEFAULT_MAX_BAND_BYTES: usize = 16 * 1024 * 1024;
 /// Replaces bare `usize` parameters so byte budgets (`MaxBandBytes`) and row counts
 /// (`RowsPerBand`) can never be confused at the call site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum BandSizing {
     /// Target per-band memory cap in bytes (deriving `rows_per_band = (bytes / stride).max(1).min(height)`).
     /// Rejects `0` with [`BufferError::InvalidDimensions`].
@@ -8361,7 +8362,7 @@ fn validate_dual_layer_specs(
         return Err(err_at(BufferError::InvalidGainMapMetadata));
     }
 
-    if metadata.application_space == crate::GainMapColorSpace::Alternate
+    if metadata.application_space() == crate::GainMapColorSpace::Alternate
         && alternate_color_space.is_none()
     {
         return Err(err_at(BufferError::IncompatibleLayout));
@@ -8545,7 +8546,7 @@ impl DualLayerHdrBuf {
     /// and exact rational ISO 21496-1 metadata (`gamma > 0`, `min <= max`, `H_base != H_alt`).
     /// Inherits pending [`Orientation`] from `base` (requiring `base.orientation() == gain_map.orientation()`).
     ///
-    /// Rejects `metadata.application_space == GainMapColorSpace::Alternate` because no
+    /// Rejects `metadata.application_space() == GainMapColorSpace::Alternate` because no
     /// alternate color space is supplied — use
     /// [`new_with_alternate_color`](Self::new_with_alternate_color) when
     /// `application_space == Alternate`.
@@ -8559,7 +8560,7 @@ impl DualLayerHdrBuf {
     }
 
     /// Construct a validated dual-layer HDR carrier with an explicit alternate [`ColorSpace`]
-    /// (required when `metadata.application_space == GainMapColorSpace::Alternate`).
+    /// (required when `metadata.application_space() == GainMapColorSpace::Alternate`).
     ///
     /// Inherits pending [`Orientation`] from `base` (rejecting misregistered
     /// `base.orientation() != gain_map.orientation()`). To attach or replace orientation metadata

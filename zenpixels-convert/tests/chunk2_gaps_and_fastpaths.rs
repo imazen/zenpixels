@@ -222,11 +222,11 @@ fn g03_output_plan_canonicalizes_unverified_opaque_alpha_and_stays_zero_copy_whe
     let ready_v = plan
         .execute_view(poisoned.as_view(), &ColorOrigin::assumed())
         .unwrap();
-    assert!(matches!(ready_v.pixels, PixelCow::Owned(_)));
-    assert_eq!(ready_v.pixels.as_view().row(0), &[9, 13, 17, 255]);
+    assert!(matches!(ready_v.pixels(), PixelCow::Owned(_)));
+    assert_eq!(ready_v.pixels().as_view().row(0), &[9, 13, 17, 255]);
 
     let ready_b = plan.execute_buf(poisoned.clone()).unwrap();
-    assert_eq!(ready_b.pixels.as_view().row(0), &[9, 13, 17, 255]);
+    assert_eq!(ready_b.pixels().as_view().row(0), &[9, 13, 17, 255]);
 
     // Proven all_opaque on runtime view -> zero-copy Borrowed even from the same plan!
     let mut proven = PixelBuf::from_typed(vec![9u8, 13, 17, 255], 1, 1, spec.clone()).unwrap();
@@ -235,7 +235,7 @@ fn g03_output_plan_canonicalizes_unverified_opaque_alpha_and_stays_zero_copy_whe
         .execute_view(proven.as_view(), &ColorOrigin::assumed())
         .unwrap();
     assert!(
-        matches!(ready_zc.pixels, PixelCow::Borrowed(_)),
+        matches!(ready_zc.pixels(), PixelCow::Borrowed(_)),
         "proven all_opaque view must stay strictly zero-copy"
     );
 
@@ -279,7 +279,7 @@ fn g04_output_plan_rejects_metadata_only_icc_for_structured_dst() {
         .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect();
     let id = IccIdentification::from_icc(&c_white_icc).expect("recognized hash");
-    assert_eq!(id.valid_use, IdentificationUse::MetadataOnly);
+    assert_eq!(id.valid_use(), IdentificationUse::MetadataOnly);
 
     // Must be rejected as CustomIcc for structured D65 Gray sRGB!
     let gray = PixelFormat::GRAY8_SRGB;
@@ -666,7 +666,7 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
     )
     .unwrap();
     assert_eq!(neg.format, PixelFormat::RGBA8_SRGB);
-    assert!(matches!(ready.pixels, PixelCow::Borrowed(_)));
+    assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));
 
     // 2. to_rgb8_if_opaque / to_rgba8 / to_gray8_if_opaque / to_bgra8 convenience wrappers.
     // Unproven straight-alpha RGBA8 is refused by alpha-dropping helpers (DiscardIfOpaque):

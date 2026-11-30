@@ -323,10 +323,10 @@ fn color_metadata_provenance_custom_primaries_cicp_hdr_and_orientation() {
     assert!(o_icc.icc.is_some());
     assert_eq!(o_both.cicp, Some(cicp));
 
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1000, 400)),
-        mastering: Some(zenpixels_convert::MasteringDisplay::HDR10_REFERENCE),
-    };
+    let hdr = HdrMetadata::new(
+        Some(ContentLightLevel::new(1000, 400)),
+        Some(zenpixels_convert::MasteringDisplay::HDR10_REFERENCE),
+    );
     let data = [1u8, 2, 3];
     let view = PixelView::from_bytes(&data, 1, 1, &formats::RGB8_SRGB)
         .unwrap()
@@ -783,7 +783,7 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
     )
     .unwrap();
     let signaling = output.resolve_signaling(&origin).unwrap();
-    assert_eq!(signaling.cicp, Some(Cicp::SRGB));
+    assert_eq!(signaling.cicp(), Some(Cicp::SRGB));
     let streaming_rows = output.build_row_plan(None).unwrap();
     let mut one_row = vec![0u8; 6];
     streaming_rows
@@ -791,7 +791,7 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
         .unwrap();
     assert_eq!(one_row, src.row(0));
     let ready = output.execute_view(src.as_view(), &origin).unwrap();
-    assert!(matches!(ready.pixels, PixelCow::Borrowed(_)));
+    assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));
     let supported = [PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
     let (_choice, adapted) = OutputPlan::adapt_for_encode(
         src.as_view(),
@@ -802,7 +802,7 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
         OutputSignaling::Auto,
     )
     .unwrap();
-    assert_eq!(adapted.cicp, Some(Cicp::SRGB));
+    assert_eq!(adapted.cicp(), Some(Cicp::SRGB));
 
     let rgb8 = src.to_rgb8_if_opaque().unwrap();
     assert_eq!(rgb8.row(0), src.row(0));

@@ -2215,15 +2215,15 @@ pub(crate) fn try_substitute_icc(
             )?;
             let color = if *color_channels == 1 {
                 ColorSpace::Gray {
-                    transfer: id.transfer,
+                    transfer: id.transfer(),
                     range: SignalRange::Full,
                     alpha: *alpha,
                     white: None,
                 }
             } else if *color_channels == 3 {
                 ColorSpace::Rgb {
-                    primaries: id.primaries,
-                    transfer: id.transfer,
+                    primaries: id.primaries(),
+                    transfer: id.transfer(),
                     range: SignalRange::Full,
                     alpha: *alpha,
                     white: None,

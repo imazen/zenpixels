@@ -233,15 +233,15 @@ fn with_spec_with_color_reinterpret_and_origin_preservation_contracts() {
     assert_eq!(re.as_view().row_as::<i8>(0).unwrap(), &[-1i8, -128, 127]);
 
     // B21: Owned -> View -> Crop -> SubRows -> TightCopy MUST preserve `origin` and `hdr`!
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1000, 400)),
-        mastering: Some(MasteringDisplay::new(
+    let hdr = HdrMetadata::new(
+        Some(ContentLightLevel::new(1000, 400)),
+        Some(MasteringDisplay::new(
             [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]],
             [0.3127, 0.3290],
             0.005,
             1000.0,
         )),
-    };
+    );
     let mut owned = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB)
         .unwrap()
         .with_origin(p3_origin.clone())
@@ -349,18 +349,21 @@ fn dual_layer_hdr_strict_alternate_into_parts_and_try_symmetric() {
     assert!(GainMapMetadata::sdr_to_hdr_stops(f32::NEG_INFINITY).is_none());
     let pos_meta = GainMapMetadata::sdr_to_hdr_stops(2.5).unwrap();
     assert!(pos_meta.is_valid());
-    assert!((pos_meta.alternate_hdr_headroom.to_f32() - 2.5).abs() < 1e-4);
+    assert!((pos_meta.alternate_hdr_headroom().to_f32() - 2.5).abs() < 1e-4);
 
     // B26 + B27: `DualLayerHdrBuf::new` refuses `Alternate` without alternate_color_space;
     // `new_with_alternate` succeeds and `into_parts()` round-trips every single field!
     let alt_meta = GainMapMetadata::new(
-        GainMapChannels::Shared(GainMapComponent {
-            min_gain_stops: SignedFraction::ZERO,
-            max_gain_stops: SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-            gamma: UnsignedFraction::ONE,
-            base_offset: SignedFraction::ZERO,
-            alternate_offset: SignedFraction::ZERO,
-        }),
+        GainMapChannels::Shared(
+            GainMapComponent::new(
+                SignedFraction::ZERO,
+                SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
+                UnsignedFraction::ONE,
+                SignedFraction::ZERO,
+                SignedFraction::ZERO,
+            )
+            .unwrap(),
+        ),
         UnsignedFraction::ZERO,
         UnsignedFraction::new(2, NonZeroU32::new(1).unwrap()),
         GainMapColorSpace::Alternate,
@@ -578,17 +581,20 @@ fn exact_depth_union_disjoint_strips_and_icc_can_represent_hdr() {
 
 #[test]
 fn opus_review_p1_5_p2_4_p2_12_gainmap_direction_shifted_and_banded_propagation() {
-    // P1-5: Contradictory `backward_direction` flag MUST fail `is_valid()` and return `direction() == None`!
+    // P1-5: Contradictory `backward_direction` flags are rejected by the setter.
     let base_hdr = UnsignedFraction::new(3, NonZeroU32::new(1).unwrap());
     let alt_sdr = UnsignedFraction::ZERO;
     let rev_meta = GainMapMetadata::new(
-        GainMapChannels::Shared(GainMapComponent {
-            min_gain_stops: SignedFraction::new(-3, NonZeroU32::new(1).unwrap()),
-            max_gain_stops: SignedFraction::ZERO,
-            gamma: UnsignedFraction::ONE,
-            base_offset: SignedFraction::ONE_64TH,
-            alternate_offset: SignedFraction::ONE_64TH,
-        }),
+        GainMapChannels::Shared(
+            GainMapComponent::new(
+                SignedFraction::new(-3, NonZeroU32::new(1).unwrap()),
+                SignedFraction::ZERO,
+                UnsignedFraction::ONE,
+                SignedFraction::ONE_64TH,
+                SignedFraction::ONE_64TH,
+            )
+            .unwrap(),
+        ),
         base_hdr,
         alt_sdr,
         GainMapColorSpace::Base,
@@ -599,21 +605,25 @@ fn opus_review_p1_5_p2_4_p2_12_gainmap_direction_shifted_and_banded_propagation(
         rev_meta.direction(),
         Some(zenpixels::GainMapDirection::Reverse)
     );
-    let ok_flag = rev_meta.with_backward_direction(true);
+    let ok_flag = rev_meta.with_backward_direction(true).unwrap();
+    assert_eq!(ok_flag.backward_direction(), Some(true));
     assert!(ok_flag.is_valid());
     assert_eq!(
         ok_flag.direction(),
         Some(zenpixels::GainMapDirection::Reverse)
     );
-    let bad_flag = rev_meta.with_backward_direction(false);
-    assert!(!bad_flag.is_valid());
-    assert_eq!(bad_flag.direction(), None);
+    assert!(rev_meta.with_backward_direction(false).is_none());
+    assert!(ok_flag.with_headrooms(alt_sdr, base_hdr).is_none());
 
-    let fwd_bad_flag = GainMapMetadata::sdr_to_hdr_stops(2.0)
-        .unwrap()
-        .with_backward_direction(true);
-    assert!(!fwd_bad_flag.is_valid());
-    assert_eq!(fwd_bad_flag.direction(), None);
+    let forward = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
+    assert!(forward.with_backward_direction(true).is_none());
+    assert_eq!(
+        forward
+            .with_backward_direction(false)
+            .unwrap()
+            .backward_direction(),
+        Some(false)
+    );
 
     // P2-4: DualLayerHdrBuf rejects BitPacking::Shifted gain map (consistent with gainmap applier).
     let base = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
@@ -636,10 +646,7 @@ fn opus_review_p1_5_p2_4_p2_12_gainmap_direction_shifted_and_banded_propagation(
     );
 
     // P2-12: BandedBuf::with_hdr and with_origin propagate to child bands.
-    let hdr = HdrMetadata {
-        content_light_level: Some(ContentLightLevel::new(1200, 350)),
-        mastering: None,
-    };
+    let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1200, 350)), None);
     let orig = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
     let banded = zenpixels::BandedBuf::new(
         4,

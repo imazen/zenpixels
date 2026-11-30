@@ -24,18 +24,21 @@ fn output_plan_zero_copy_identity_and_atomic_signaling() {
     .unwrap();
     assert!(id_plan.is_identity());
     let ready = id_plan.execute_buf(buf).unwrap();
-    assert_eq!(ready.cicp, Some(Cicp::SRGB));
-    assert!(ready.icc.is_none());
-    assert_eq!(ready.pixels.as_view().row(0).as_ptr(), in_ptr);
+    assert_eq!(ready.cicp(), Some(Cicp::SRGB));
+    assert!(ready.icc().is_none());
+    assert_eq!(ready.pixels().as_view().row(0).as_ptr(), in_ptr);
 
     // Identity on borrowed PixelView returns PixelCow::Borrowed zero-copy!
-    let owned = ready.pixels.into_owned().unwrap();
+    let (pixels, signaling, hdr) = ready.into_parts();
+    assert_eq!(signaling.into_parts(), (Some(Cicp::SRGB), None));
+    assert!(hdr.is_empty());
+    let owned = pixels.into_owned().unwrap();
     let ready_view = id_plan
         .execute_view(owned.as_view(), &ColorOrigin::assumed())
         .unwrap();
-    assert!(matches!(ready_view.pixels, PixelCow::Borrowed(_)));
+    assert!(matches!(ready_view.pixels(), PixelCow::Borrowed(_)));
     assert_eq!(
-        ready_view.pixels.as_view().row(0).as_ptr(),
+        ready_view.pixels().as_view().row(0).as_ptr(),
         owned.as_view().row(0).as_ptr()
     );
 
@@ -50,8 +53,8 @@ fn output_plan_zero_copy_identity_and_atomic_signaling() {
     )
     .unwrap();
     let p3_ready = p3_plan.execute_buf(owned).unwrap();
-    assert_eq!(p3_ready.cicp, Some(Cicp::DISPLAY_P3));
-    assert!(p3_ready.icc.is_some());
+    assert_eq!(p3_ready.cicp(), Some(Cicp::DISPLAY_P3));
+    assert!(p3_ready.icc().is_some());
 }
 
 #[test]

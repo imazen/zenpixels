@@ -366,10 +366,10 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
     let ready: zenpixels_convert::EncodeReady<'static> =
         narrow_plan.execute_buf(narrow_buf).unwrap();
     assert!(
-        ready.icc.is_none(),
+        ready.icc().is_none(),
         "narrow range Auto must not attach full-range ICC"
     );
-    assert_eq!(ready.cicp.map(|c| c.full_range), Some(false));
+    assert_eq!(ready.cicp().map(|c| c.full_range), Some(false));
 
     // 5. CustomIcc with GRAY header rejected on RGB8 target.
     let mut gray_icc = vec![0u8; 128];
@@ -391,10 +391,10 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
         let hdr_spec = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::BT2100_PQ);
         let hdr_buf = PixelBuf::new(1, 1, hdr_spec.clone())
             .unwrap()
-            .with_hdr(HdrMetadata {
-                content_light_level: Some(zenpixels_convert::ContentLightLevel::new(1000, 400)),
-                mastering: None,
-            });
+            .with_hdr(HdrMetadata::new(
+                Some(zenpixels_convert::ContentLightLevel::new(1000, 400)),
+                None,
+            ));
         let pol =
             ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap());
         let plan = OutputPlan::build(
@@ -407,11 +407,11 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
         .unwrap();
         let ready = plan.execute_buf(hdr_buf).unwrap();
         assert_eq!(
-            ready.hdr,
+            ready.hdr(),
             HdrMetadata::default(),
             "HDR->SDR OutputPlan must strip stale HdrMetadata"
         );
-        assert_eq!(ready.cicp, Some(Cicp::SRGB));
+        assert_eq!(ready.cicp(), Some(Cicp::SRGB));
     }
 }
 
@@ -1096,27 +1096,30 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         let hdr_buf = PixelBuf::from_bytes(hdr_raw, 2, 1, PixelFormat::RGBF32_LINEAR).unwrap();
         let per_ch_meta = GainMapMetadata::new(
             GainMapChannels::PerChannel([
-                GainMapComponent {
-                    min_gain_stops: SignedFraction::ZERO,
-                    max_gain_stops: SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-                    gamma: UnsignedFraction::ONE,
-                    base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-                    alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-                },
-                GainMapComponent {
-                    min_gain_stops: SignedFraction::new(-1, NonZeroU32::new(1).unwrap()),
-                    max_gain_stops: SignedFraction::new(3, NonZeroU32::new(1).unwrap()),
-                    gamma: UnsignedFraction::ONE,
-                    base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-                    alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-                },
-                GainMapComponent {
-                    min_gain_stops: SignedFraction::new(1, NonZeroU32::new(2).unwrap()),
-                    max_gain_stops: SignedFraction::new(4, NonZeroU32::new(1).unwrap()),
-                    gamma: UnsignedFraction::ONE,
-                    base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-                    alternate_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-                },
+                GainMapComponent::new(
+                    SignedFraction::ZERO,
+                    SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
+                    UnsignedFraction::ONE,
+                    SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                    SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                )
+                .unwrap(),
+                GainMapComponent::new(
+                    SignedFraction::new(-1, NonZeroU32::new(1).unwrap()),
+                    SignedFraction::new(3, NonZeroU32::new(1).unwrap()),
+                    UnsignedFraction::ONE,
+                    SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                    SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                )
+                .unwrap(),
+                GainMapComponent::new(
+                    SignedFraction::new(1, NonZeroU32::new(2).unwrap()),
+                    SignedFraction::new(4, NonZeroU32::new(1).unwrap()),
+                    UnsignedFraction::ONE,
+                    SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                    SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                )
+                .unwrap(),
             ]),
             UnsignedFraction::ZERO,
             UnsignedFraction::new(2, NonZeroU32::new(1).unwrap()),
@@ -1161,13 +1164,16 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         )
         .unwrap();
         let rev_meta = GainMapMetadata::new(
-            GainMapChannels::Shared(GainMapComponent {
-                min_gain_stops: SignedFraction::ZERO,
-                max_gain_stops: SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-                gamma: UnsignedFraction::ONE,
-                base_offset: SignedFraction::ZERO,
-                alternate_offset: SignedFraction::ZERO,
-            }),
+            GainMapChannels::Shared(
+                GainMapComponent::new(
+                    SignedFraction::ZERO,
+                    SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
+                    UnsignedFraction::ONE,
+                    SignedFraction::ZERO,
+                    SignedFraction::ZERO,
+                )
+                .unwrap(),
+            ),
             UnsignedFraction::new(2, NonZeroU32::new(1).unwrap()),
             UnsignedFraction::ZERO,
             GainMapColorSpace::Base,
@@ -1218,13 +1224,16 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         )
         .unwrap();
         let unequal_off_meta = GainMapMetadata::new(
-            GainMapChannels::Shared(GainMapComponent {
-                min_gain_stops: SignedFraction::ZERO,
-                max_gain_stops: SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
-                gamma: UnsignedFraction::ONE,
-                base_offset: SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
-                alternate_offset: SignedFraction::new(-1, NonZeroU32::new(32).unwrap()),
-            }),
+            GainMapChannels::Shared(
+                GainMapComponent::new(
+                    SignedFraction::ZERO,
+                    SignedFraction::new(2, NonZeroU32::new(1).unwrap()),
+                    UnsignedFraction::ONE,
+                    SignedFraction::new(1, NonZeroU32::new(64).unwrap()),
+                    SignedFraction::new(-1, NonZeroU32::new(32).unwrap()),
+                )
+                .unwrap(),
+            ),
             UnsignedFraction::ZERO,
             UnsignedFraction::new(2, NonZeroU32::new(1).unwrap()),
             GainMapColorSpace::Base,
@@ -1246,13 +1255,16 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         // Witness C (P0): GainMapColorSpace::Alternate converts to alternate primaries BEFORE gain,
         // and rejects missing alternate_color_space!
         let alt_meta = GainMapMetadata::new(
-            GainMapChannels::Shared(GainMapComponent {
-                min_gain_stops: SignedFraction::ZERO,
-                max_gain_stops: SignedFraction::new(1, NonZeroU32::new(1).unwrap()),
-                gamma: UnsignedFraction::ONE,
-                base_offset: SignedFraction::ZERO,
-                alternate_offset: SignedFraction::ZERO,
-            }),
+            GainMapChannels::Shared(
+                GainMapComponent::new(
+                    SignedFraction::ZERO,
+                    SignedFraction::new(1, NonZeroU32::new(1).unwrap()),
+                    UnsignedFraction::ONE,
+                    SignedFraction::ZERO,
+                    SignedFraction::ZERO,
+                )
+                .unwrap(),
+            ),
             UnsignedFraction::ZERO,
             UnsignedFraction::new(1, NonZeroU32::new(1).unwrap()),
             GainMapColorSpace::Alternate,
@@ -1370,8 +1382,8 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     );
     let ok_srgb_origin = ColorOrigin::from_cicp(Cicp::SRGB);
     let sig = same_plan.resolve_signaling(&ok_srgb_origin).unwrap();
-    assert_eq!(sig.cicp, Some(Cicp::SRGB));
-    assert!(sig.icc.is_none());
+    assert_eq!(sig.cicp(), Some(Cicp::SRGB));
+    assert!(sig.icc().is_none());
     let _stream_row = same_plan.build_row_plan(None).unwrap();
 
     // 2. CustomIcc rejects arbitrary unrecognized RGB ICC on structured RGB destination!
@@ -1404,7 +1416,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
         .unwrap();
         let sig = plan.resolve_signaling(&ColorOrigin::assumed()).unwrap();
         assert!(
-            sig.icc.is_some(),
+            sig.icc().is_some(),
             "EmbedIcc must synthesize Gray ICC for {tf:?}"
         );
     }

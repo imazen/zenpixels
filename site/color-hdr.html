@@ -688,8 +688,8 @@ let plan = OutputPlan::build(
 let ready = plan.execute_buf(src)?;
 
 // Pixels and metadata are guaranteed to match atomically:
-assert_eq!(ready.pixels.as_view().format(), &formats::RGB16_SRGB);
-assert_eq!(ready.cicp, Some(Cicp::SRGB));`,
+assert_eq!(ready.pixels().as_view().format(), &formats::RGB16_SRGB);
+assert_eq!(ready.cicp(), Some(Cicp::SRGB));`,
 };
 
 function updateHdrCode() { $('hdr-rust-code').textContent = HDR_SCENARIOS[$('hdr-scenario').value]; }

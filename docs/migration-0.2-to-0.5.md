@@ -223,6 +223,12 @@ let policy = ConvertPolicy::permissive().with_luma_domain(LumaDomain::LinearLigh
 
 ### Encoder Output Adaptation (`OutputPlan`)
 
+Read adapted pixels and color signaling through `ready.pixels()`, `ready.cicp()`,
+`ready.icc()`, and `ready.hdr()`. For ownership, `ready.into_parts()` returns
+the pixel carrier, resolved signaling, and HDR metadata. Call
+`signaling.into_parts()` to take the ICC bytes without copying.
+
+
 ```rust
 use zenpixels::{ParametricFormat, formats};
 use zenpixels_convert::{

@@ -3698,6 +3698,7 @@ impl PixelFormat {
 ///
 /// Purely informational — never silently selects a display or tone-mapping peak.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct HdrMetadata {
     /// Content light level (`MaxCLL` / `MaxFALL`).
     pub content_light_level: Option<ContentLightLevel>,
@@ -3706,6 +3707,18 @@ pub struct HdrMetadata {
 }
 
 impl HdrMetadata {
+    /// Bundle optional content light level and mastering display metadata.
+    #[must_use]
+    pub const fn new(
+        content_light_level: Option<ContentLightLevel>,
+        mastering: Option<MasteringDisplay>,
+    ) -> Self {
+        Self {
+            content_light_level,
+            mastering,
+        }
+    }
+
     /// Whether neither content light level nor mastering display metadata is present.
     #[inline]
     #[must_use]
@@ -4032,18 +4045,88 @@ impl UnsignedFraction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GainMapComponent {
     /// Minimum log₂ gain (often `0/1` or negative).
-    pub min_gain_stops: SignedFraction,
+    min_gain_stops: SignedFraction,
     /// Maximum log₂ gain (e.g. `2.3` stops for ~5× / 1000-nit headroom).
-    pub max_gain_stops: SignedFraction,
+    max_gain_stops: SignedFraction,
     /// Gain-map encoding gamma (strictly positive; default `1/1`).
-    pub gamma: UnsignedFraction,
+    gamma: UnsignedFraction,
     /// Linear offset added to base rendition before applying gain (may be negative per ISO 21496-1; typical `1/64`).
-    pub base_offset: SignedFraction,
+    base_offset: SignedFraction,
     /// Linear offset subtracted from alternate rendition (may be negative per ISO 21496-1; typical `1/64`).
-    pub alternate_offset: SignedFraction,
+    alternate_offset: SignedFraction,
 }
 
 impl GainMapComponent {
+    /// Construct an exact per-channel record. Rejects zero gamma and inverted gain bounds.
+    #[must_use]
+    pub const fn new(
+        min_gain_stops: SignedFraction,
+        max_gain_stops: SignedFraction,
+        gamma: UnsignedFraction,
+        base_offset: SignedFraction,
+        alternate_offset: SignedFraction,
+    ) -> Option<Self> {
+        let component = Self {
+            min_gain_stops,
+            max_gain_stops,
+            gamma,
+            base_offset,
+            alternate_offset,
+        };
+        if component.is_valid() {
+            Some(component)
+        } else {
+            None
+        }
+    }
+
+    /// Replace gamma while retaining the exact gain bounds and offsets. Rejects zero gamma.
+    #[must_use]
+    pub const fn with_gamma(self, gamma: UnsignedFraction) -> Option<Self> {
+        Self::new(
+            self.min_gain_stops,
+            self.max_gain_stops,
+            gamma,
+            self.base_offset,
+            self.alternate_offset,
+        )
+    }
+
+    /// Minimum log₂ gain.
+    #[inline]
+    #[must_use]
+    pub const fn min_gain_stops(self) -> SignedFraction {
+        self.min_gain_stops
+    }
+
+    /// Maximum log₂ gain.
+    #[inline]
+    #[must_use]
+    pub const fn max_gain_stops(self) -> SignedFraction {
+        self.max_gain_stops
+    }
+
+    /// Positive gain-map encoding gamma.
+    #[inline]
+    #[must_use]
+    pub const fn gamma(self) -> UnsignedFraction {
+        self.gamma
+    }
+
+    /// Linear offset added to the base rendition before gain.
+    #[inline]
+    #[must_use]
+    pub const fn base_offset(self) -> SignedFraction {
+        self.base_offset
+    }
+
+    /// Linear offset subtracted from the alternate rendition after gain.
+    #[inline]
+    #[must_use]
+    pub const fn alternate_offset(self) -> SignedFraction {
+        self.alternate_offset
+    }
+
     /// Validate `gamma > 0` and `min_gain_stops <= max_gain_stops` using exact rational math.
     #[inline]
     #[must_use]
@@ -4121,16 +4204,16 @@ pub enum GainMapDirection {
 #[non_exhaustive]
 pub struct GainMapMetadata {
     /// Shared (1-record) or per-channel (3-record) gain curve parameters.
-    pub channels: GainMapChannels,
+    channels: GainMapChannels,
     /// Minimum display HDR headroom (log₂ stops) where the base rendition is shown unchanged.
-    pub base_hdr_headroom: UnsignedFraction,
+    base_hdr_headroom: UnsignedFraction,
     /// Display HDR headroom (log₂ stops) at which full alternate rendition is reached.
-    pub alternate_hdr_headroom: UnsignedFraction,
+    alternate_hdr_headroom: UnsignedFraction,
     /// Whether channelwise gain runs in base or alternate linear RGB primaries.
-    pub application_space: GainMapColorSpace,
+    application_space: GainMapColorSpace,
     /// Optional explicit ISO 21496-1 `backward_direction` flag override (`None` derives
     /// direction from comparing `base_hdr_headroom` vs `alternate_hdr_headroom`).
-    pub backward_direction: Option<bool>,
+    backward_direction: Option<bool>,
 }
 
 impl GainMapMetadata {
@@ -4155,12 +4238,60 @@ impl GainMapMetadata {
         if m.is_valid() { Some(m) } else { None }
     }
 
-    /// Set an explicit ISO 21496-1 `backward_direction` flag (`true` = reverse, `false` = forward).
+    /// Set the explicit ISO 21496-1 direction flag when it agrees with the headroom ordering.
+    ///
+    /// `true` declares the reverse direction. `false` declares the forward direction.
+    #[must_use]
+    pub const fn with_backward_direction(mut self, backward: bool) -> Option<Self> {
+        self.backward_direction = Some(backward);
+        if self.is_valid() { Some(self) } else { None }
+    }
+
+    /// Replace both exact headrooms. Rejects equal values or a conflict with the explicit direction.
+    #[must_use]
+    pub const fn with_headrooms(
+        mut self,
+        base: UnsignedFraction,
+        alternate: UnsignedFraction,
+    ) -> Option<Self> {
+        self.base_hdr_headroom = base;
+        self.alternate_hdr_headroom = alternate;
+        if self.is_valid() { Some(self) } else { None }
+    }
+
+    /// Shared or per-channel gain parameters.
     #[inline]
     #[must_use]
-    pub const fn with_backward_direction(mut self, backward: bool) -> Self {
-        self.backward_direction = Some(backward);
-        self
+    pub const fn channels(self) -> GainMapChannels {
+        self.channels
+    }
+
+    /// Exact base rendition headroom in log₂ stops.
+    #[inline]
+    #[must_use]
+    pub const fn base_hdr_headroom(self) -> UnsignedFraction {
+        self.base_hdr_headroom
+    }
+
+    /// Exact alternate rendition headroom in log₂ stops.
+    #[inline]
+    #[must_use]
+    pub const fn alternate_hdr_headroom(self) -> UnsignedFraction {
+        self.alternate_hdr_headroom
+    }
+
+    /// RGB primaries in which gain is applied.
+    #[inline]
+    #[must_use]
+    pub const fn application_space(self) -> GainMapColorSpace {
+        self.application_space
+    }
+
+    /// Explicit ISO 21496-1 direction flag, if present.
+    #[inline]
+    #[must_use]
+    pub const fn backward_direction(self) -> Option<bool> {
+        self.backward_direction
     }
 
     /// Fallibly construct a forward SDR-base (`0` stops) → HDR-alternate (`+max_boost_stops`)
@@ -4200,15 +4331,7 @@ impl GainMapMetadata {
     #[inline]
     #[must_use]
     pub const fn is_valid(self) -> bool {
-        let ordering_ok = !matches!(
-            (
-                self.base_hdr_headroom
-                    .cmp_rational(self.alternate_hdr_headroom),
-                self.backward_direction,
-            ),
-            (Ordering::Equal, _) | (Ordering::Less, Some(true)) | (Ordering::Greater, Some(false))
-        );
-        self.channels.is_valid() && ordering_ok
+        self.channels.is_valid() && self.direction().is_some()
     }
 
     /// Exact gain-map direction (`Forward` if `H_alt > H_base`, `Reverse` if `H_base > H_alt`),
@@ -4339,3 +4462,30 @@ impl fmt::Display for ColorError {
 }
 
 impl core::error::Error for ColorError {}
+
+#[cfg(test)]
+mod gain_map_invariant_tests {
+    use super::*;
+
+    #[test]
+    fn dual_layer_still_rejects_invalid_internal_metadata() {
+        let mut metadata = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
+        metadata.alternate_hdr_headroom = metadata.base_hdr_headroom;
+        let base = crate::PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB).unwrap();
+        let map_format = PixelFormat::new(
+            SampleLayout::GRAY8,
+            ColorSpace::Untagged {
+                total_channels: 1,
+                alpha: AlphaMode::None,
+            },
+        );
+        let map = crate::PixelBuf::new(4, 2, map_format).unwrap();
+
+        assert_eq!(
+            *crate::DualLayerHdrBuf::new(base, map, metadata)
+                .unwrap_err()
+                .error(),
+            crate::BufferError::InvalidGainMapMetadata,
+        );
+    }
+}

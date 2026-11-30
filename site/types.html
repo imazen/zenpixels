@@ -931,7 +931,7 @@ assert!(!big.facts().all_grayscale);`,
       'Zero heap allocation on the Borrowed path (identity encoder routes).',
     ],
     gotchas: [
-      'Call ready.pixels.as_view() (not ready.pixels.width()) to inspect dimensions and rows uniformly across Borrowed and Owned.',
+      'Call ready.pixels().as_view() to inspect dimensions and rows uniformly across Borrowed and Owned.',
     ],
     rustdoc: 'rustdoc/zenpixels/enum.PixelCow.html',
     drilldown: 'types-and-relationships.html#ownership-and-borrowing-relationships',
@@ -1309,10 +1309,7 @@ assert!(origin.cicp.is_some() && cs.project_cicp().is_ok());`,
     keywords: 'hdr nits diffuse white bt2408 cll maxcll mastering display hlg ootf pq',
     code: `use zenpixels::{ContentLightLevel, DiffuseWhite, HdrMetadata, HlgRendering, MasteringDisplay, Nits};
 
-let hdr = HdrMetadata {
-    content_light_level: Some(ContentLightLevel::new(1000, 400)),
-    mastering: Some(MasteringDisplay::HDR10_REFERENCE),
-};
+let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1000, 400)), Some(MasteringDisplay::HDR10_REFERENCE));
 let peak = Nits::new_positive(1000.0).unwrap();
 assert_eq!(DiffuseWhite::BT2408.nits(), 203.0);
 assert_eq!(HlgRendering::REFERENCE_1000_NIT.peak(), peak);
@@ -1387,12 +1384,12 @@ assert_eq!((out.width(), out.height()), (2, 4));`,
     summary: 'Orientation represents the 8 EXIF transforms (1..=8) with O(1) metadata composition and SIMD transpose baking; GainMapMetadata stores ISO 21496-1 gain-map math in exact SignedFraction / UnsignedFraction rationals.',
     anatomy: [
       ['Orientation', 'Identity (1), FlipH (2), Rotate180 (3), FlipV (4), Transpose (5), Rotate90 (6), Transverse (7), Rotate270 (8)'],
-      ['GainMapMetadata', 'channels (Shared | PerChannel([GainMapComponent; 3])), base_hdr_headroom, alternate_hdr_headroom, application_space'],
+      ['GainMapMetadata', 'channels (Shared | PerChannel([GainMapComponent; 3])), base_hdr_headroom(), alternate_hdr_headroom(), application_space()'],
       ['bake_orientation_owned / apply_orientation', 'Physical pixel transforms in zenpixels-convert (zero-copy when Identity)'],
     ],
     contracts: [
       'Orientation::then(delta) and Orientation::inverse() satisfy full D4 group laws (o.then(o.inverse()) == Identity).',
-      'GainMapMetadata uses NonZeroU32 denominators so invalid zero-denominator fractions cannot be constructed.',
+      'GainMapComponent::new checks gamma and gain bounds. GainMapMetadata checks exact headroom ordering and any explicit direction flag.',
     ],
     gotchas: [
       'buf.with_orientation(o) replaces pending orientation; buf.compose_orientation(delta) composes old.then(delta). Neither moves pixels — call bake_orientation_owned(buf) to bake physically.',
@@ -1571,11 +1568,11 @@ for y in 0..src.height() {
     id: 'OutputPlan', name: 'OutputPlan / EncodeReady', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
     node: { x: 662, y: 512, w: 196, h: 52, sub: 'Negotiate + CICP/ICC' },
     badges: ['Atomic metadata', '0-copy identity', 'OutputSignaling'],
-    summary: 'Encoder-side bridge combining format negotiation (Negotiate), pixel conversion, and container signaling (OutputSignaling). Returns EncodeReady { pixels: PixelCow, cicp, icc, hdr } so emitted CICP/ICC chunks match encoded pixels atomically.',
+    summary: 'Encoder-side bridge combining format negotiation (Negotiate), pixel conversion, and container signaling (OutputSignaling). Returns EncodeReady so emitted CICP/ICC chunks match the encoded pixels.',
     anatomy: [
       ['OutputPlan::build(src, dst, &policy, peak, signaling)', 'Validates destination signaling capability eagerly at plan time'],
       ['OutputPlan::adapt_for_encode_parametric(...)', 'One-shot Negotiate + OutputPlan over &[ParametricFormat]'],
-      ['EncodeReady<\'a>', 'pixels: PixelCow<\'a> (Borrowed on identity!), cicp: Option<Cicp>, icc: Option<Arc<[u8]>>, hdr'],
+      ['EncodeReady<\'a>', 'pixels(), cicp(), icc(), hdr(), and into_parts() for ownership'],
     ],
     contracts: [
       'Identity routes return PixelCow::Borrowed (or zero-copy move in execute_buf) with 0 pixel copies.',
@@ -1599,7 +1596,7 @@ let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
     &ConvertPolicy::permissive(), PeakSource::Measured, OutputSignaling::Auto,
 )?;
 assert_eq!(chosen.index, 0);
-assert!(matches!(ready.pixels, PixelCow::Borrowed(_)));`,
+assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));`,
   },
   {
     id: 'Negotiate', name: 'Negotiate / OutputSignaling', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'OutputPlan',
@@ -1892,7 +1889,7 @@ const ROLES = [
       { n: 'Step 1', t: 'ParametricFormat', d: 'List encoder capabilities in a Copy + const slice using ParametricColor.' },
       { n: 'Step 2', t: 'PixelView', d: 'Accept caller pixels as a strided PixelView + ColorOrigin.' },
       { n: 'Step 3', t: 'OutputPlan', d: 'Negotiate format & resolve OutputSignaling (Auto / CicpOnly / EmbedIcc).' },
-      { n: 'Step 4', t: 'PixelCow', d: 'Encode ready.pixels (zero-copy Borrowed on identity!) + ready.cicp/icc.' },
+      { n: 'Step 4', t: 'PixelCow', d: 'Encode ready.pixels() (zero-copy Borrowed on identity!) + ready.cicp() and ready.icc().' },
     ],
   },
   {
