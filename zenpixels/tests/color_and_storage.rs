@@ -193,16 +193,16 @@ fn bit_packing_p010_u10_lsb_rgb565_and_rgb10a2() {
 fn view_chained_lifetimes_and_sample_facts_invalidation() {
     let mut buf = PixelBuf::new(8, 6, PixelFormat::RGBF32_LINEAR).unwrap();
     // Newly zeroed F32 buffer automatically carries UNIT_INTERVAL + FINITE + NON_NEGATIVE facts!
-    assert!(buf.facts().float.is_finite());
-    assert!(buf.facts().float.is_unit_interval());
-    assert!(buf.facts().all_grayscale);
+    assert!(buf.attached_facts().float.is_finite());
+    assert!(buf.attached_facts().float.is_unit_interval());
+    assert!(buf.attached_facts().all_grayscale);
 
     // Taking mutable view MUST invalidate cached SampleFacts.
     {
         let mut mv = buf.as_view_mut();
         mv.row_as_mut::<f32>(3).unwrap()[6] = 1.75; // pixel (2, 3) R channel
     }
-    assert_eq!(buf.facts(), SampleFacts::NONE);
+    assert_eq!(buf.attached_facts(), SampleFacts::NONE);
 
     // Chained crop/sub_rows return slices tied to `'a` (not temporary view!).
     let row_slice: &[u8] = buf

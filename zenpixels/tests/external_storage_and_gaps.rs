@@ -100,11 +100,11 @@ fn external_immutable_zero_copy_cow_and_recovery() {
     let mut row_buf = PixelBuf::from_external(Arc::clone(&raw), 4, 3, 12, spec).unwrap();
     assert_eq!(row_buf.row(1)[2], 14);
     row_buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
-    assert!(row_buf.facts().all_opaque);
+    assert!(row_buf.attached_facts().all_opaque);
     row_buf.row_mut(1)[2] = 99;
     assert!(!row_buf.is_external());
     assert!(row_buf.is_mutable_in_place());
-    assert!(!row_buf.facts().all_opaque);
+    assert!(!row_buf.attached_facts().all_opaque);
     assert_eq!(row_buf.row(1)[2], 99);
     assert_eq!(raw[14], 14);
 }
@@ -170,12 +170,12 @@ fn external_mutable_zero_copy_in_place_write_and_recovery() {
 
     // `external_mut` clears cached facts.
     buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
-    assert!(buf.facts().all_opaque);
+    assert!(buf.attached_facts().all_opaque);
     assert_eq!(
         buf.external_mut::<MutablePoolLease>().unwrap().lease_id,
         777
     );
-    assert!(!buf.facts().all_opaque);
+    assert!(!buf.attached_facts().all_opaque);
 
     // Recover exact original lease zero-copy and verify in-place mutations persisted!
     let lease_out = buf.into_external_mut::<MutablePoolLease>().unwrap();
@@ -262,7 +262,7 @@ fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
     assert_eq!(buf.format().layout().order(), ChannelOrder::Bgra);
     assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
     assert_eq!(buf.as_view().row(0), &[30, 20, 10, 255, 60, 50, 40, 255]);
-    assert!(buf.facts().all_opaque);
+    assert!(buf.attached_facts().all_opaque);
 
     // `swizzle_in_place` only handles equal-width channel swaps (refuses 4->3).
     assert_eq!(

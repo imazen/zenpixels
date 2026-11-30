@@ -27,7 +27,7 @@ const TILE: u32 = 32;
 
 /// Apply `orientation` to `src`, returning a freshly allocated tightly packed [`PixelBuf`].
 ///
-/// Preserves `src.hdr()`, `src.facts()`, and `src.origin()`. The returned buffer has
+/// Preserves `src.hdr()`, `src.attached_facts()`, and `src.origin()`. The returned buffer has
 /// [`Orientation::Identity`] because `orientation` has been physically applied to the pixels.
 #[doc(alias = "rotate")]
 #[doc(alias = "transpose")]
@@ -43,7 +43,7 @@ pub fn apply_orientation(
     if let Some(origin) = src.origin() {
         out = out.with_origin(origin.clone());
     }
-    let facts = src.facts();
+    let facts = src.attached_facts();
     apply_orientation_into(src, orientation, &mut out.as_view_mut())?;
     out.assume_facts(facts);
     Ok(out)
@@ -99,7 +99,7 @@ pub fn bake_orientation_banded(
 /// partitioned according to `sizing` with [`Orientation::Identity`] metadata and
 /// **zero full-frame contiguous allocation**.
 ///
-/// Preserves `src.hdr()`, `src.facts()`, and `src.origin()`.
+/// Preserves `src.hdr()`, `src.attached_facts()`, and `src.origin()`.
 pub fn apply_orientation_banded(
     src: &BandedBuf,
     orientation: Orientation,
@@ -110,7 +110,7 @@ pub fn apply_orientation_banded(
         .map_err(|e| err_at((*e.error()).into()))?
         .with_origin(src.origin().clone());
     apply_orientation_banded_into(src, orientation, &mut out)?;
-    out.sink_finish(src.facts(), src.hdr());
+    out.sink_finish(src.attached_facts(), src.hdr());
     Ok(out)
 }
 

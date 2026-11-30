@@ -68,11 +68,11 @@ given layout. Use `PixelFactsExt` when you also need to check the sample values.
 
 | What do you need to know? | API |
 |---|---|
-| What evidence is already attached to this image? | `facts()` copies the inline metadata in constant time. |
-| Do the current values satisfy the requested bounds? | `validate_samples(bounds)` checks the active samples using the format. |
-| Which pixel violated a nominal bound? | `check_pixels_nominal()` reports the violated bound and the pixel coordinates. |
-| Is a particular claim true of these pixels? | `verify_facts(expected)` checks the requested predicates against the active samples. |
-| What can I prove about these pixels for downstream conversion? | `measure_facts()` scans for supported opacity, grayscale, depth, and float properties and returns a fresh `SampleFacts`. |
+| What claims are already attached to this image? | `attached_facts()` reads the inline metadata in constant time. |
+| Is a particular claim true of these pixels? | `verify_facts(required)` checks the requested properties and names the first one it cannot establish. |
+| What can I prove about these pixels now? | `measure_facts()` returns fresh opacity, grayscale, depth, and float evidence. |
+| How do I refresh the facts before conversion? | `measure_and_attach_facts()` replaces the attached claims with fresh measurements and returns them. |
+| Which pixel violated the requested bounds? | `validate_samples(bounds)` reports the violated bound and view-relative pixel. Use `check_pixels_nominal()` for nominal bounds. |
 
 Facts travel with the buffer or view as a small value beside its format, even
 when the sample bytes are borrowed or externally owned. Each positive flag
@@ -82,21 +82,22 @@ or a caller assertion. Mutable pixel access clears them.
 
 #### Verify a claim for conversion
 
-For a straight RGBA8 image, dropping alpha requires proof that every stored
-alpha is `255`. Check that property on the source pixels, then attach it for
-the conversion to use.
+When you own a straight RGBA8 buffer, use `into_opaque_verified()` to check
+that every stored alpha is `255` and retag the buffer without copying pixels.
 
 ```rust
-use zenpixels_convert::{PixelBuf, PixelConvertExt, PixelFactsExt, PixelFormat, SampleFacts};
+use zenpixels_convert::{PixelBuf, PixelConvertExt, PixelFormat};
 
-let mut image = PixelBuf::from_typed(vec![17u8, 85, 153, 255], 1, 1, PixelFormat::RGBA8_SRGB)?;
-let opaque = SampleFacts::NONE.with_all_opaque(true);
-image.verify_facts(opaque)?;
-image.assume_facts(opaque);
-let rgb = image.to_rgb8_if_opaque()?;
+let image = PixelBuf::from_typed(vec![17u8, 85, 153, 255], 1, 1, PixelFormat::RGBA8_SRGB)?;
+let rgb = image.into_opaque_verified()?.to_rgb8_if_opaque()?;
 assert_eq!(rgb.row(0), &[17, 85, 153]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+The conversion uses the alpha mode and attached facts to decide whether it
+can discard alpha. To verify only opacity while retaining the original
+format, use `verify_facts` with `SampleFacts::NONE.with_all_opaque(true)`.
+Attach that verified claim if a conversion needs to use it.
 
 When a decoder guarantees the stored alpha it wrote, it can attach that claim
 directly with `assume_facts` for a constant-time handoff. This method replaces
@@ -105,9 +106,10 @@ combine them with `SampleFacts::intersect_same_buffer`.
 
 #### Diagnose sample values and attached claims
 
-Check the bounds and the attached claims independently, then measure the
-current facts. This example shows a valid straight-alpha pixel with an
-incorrect opacity claim attached by its caller.
+Check the bounds and the attached claims independently. If you want to take
+new measurements for further processing, use `measure_and_attach_facts()`
+to replace the claims with the measured properties. This example shows a
+valid straight-alpha pixel with an incorrect opacity claim.
 
 ```rust
 use zenpixels_convert::{PixelBuf, PixelFactsExt, PixelFormat, SampleBounds, SampleFacts};
@@ -116,12 +118,13 @@ let mut image = PixelBuf::from_typed(vec![17u8, 85, 153, 128], 1, 1, PixelFormat
 image.assume_facts(SampleFacts::NONE.with_all_opaque(true));
 
 let bounds = image.validate_samples(SampleBounds::Nominal);
-let recorded = image.verify_facts(image.facts());
-let observed = image.measure_facts();
+let recorded = image.verify_facts(image.attached_facts());
+let observed = image.measure_and_attach_facts();
 eprintln!("bounds={bounds:?}, attached claims={recorded:?}, observed={observed:?}");
 assert!(bounds.is_ok());
 assert!(recorded.is_err());
 assert!(!observed.all_opaque);
+assert_eq!(image.attached_facts(), observed);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -137,10 +140,11 @@ gray, and CMYK floats. Both policies check numerical values. Row padding,
 RGBX/BGRX padding, and unused packed bits are outside their scope. File-format
 conformance and color-profile behavior are separate from these checks.
 
-Use `view.check_pixels_nominal()?` when a diagnostic should include the exact
-pixel. A successful check uses the ordinary nominal scan. After an error,
-the checker searches within the failing row. Coordinates are zero-based
-and relative to the checked view, including when it is a crop.
+Both bounds policies report the exact pixel on failure. The checker searches
+within the failing row only after an error. Coordinates are zero-based and
+relative to the checked view, including when it is a crop.
+`view.check_pixels_nominal()?` is equivalent to
+`view.validate_samples(SampleBounds::Nominal)?`.
 
 ```rust
 use zenpixels_convert::{PixelBuf, PixelFactsExt, PixelFormat, PixelRect};
@@ -262,7 +266,7 @@ for y in 0..buf.height() {
 }
 // `into_opaque_verified` scans all active pixels itself (no prior `assume_facts` needed):
 let opaque = buf.into_opaque_verified()?;
-assert!(opaque.facts().all_opaque);
+assert!(opaque.attached_facts().all_opaque);
 assert_eq!(opaque.format().color().alpha(), AlphaMode::Opaque);
 // (Or `into_opaque_filled()` to fill alpha to max, or `assume_opaque()` if caller guarantees it.)
 # Ok::<(), Box<dyn std::error::Error>>(())

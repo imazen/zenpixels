@@ -306,7 +306,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
     let out1 = plan.execute(&img1).unwrap();
     assert_eq!(out1.as_view().row(0), &[3, 2, 1, 255, 6, 5, 4, 255]);
     assert!(
-        out1.facts().all_opaque,
+        out1.attached_facts().all_opaque,
         "ImagePlan swizzle must propagate proven all_opaque!"
     );
 
@@ -320,7 +320,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
     let out2 = plan.execute(&img2).unwrap();
     assert_eq!(out2.as_view().row(0), &[3, 2, 1, 254, 6, 5, 4, 255]);
     assert!(
-        !out2.facts().all_opaque,
+        !out2.attached_facts().all_opaque,
         "reused ImagePlan must NOT falsely assert all_opaque on alpha=254!"
     );
 
@@ -1016,7 +1016,10 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PeakSource::Declared,
     )
     .unwrap();
-    let out_depth = premul_out.facts().depth.expect("U8 output has ExactDepth");
+    let out_depth = premul_out
+        .attached_facts()
+        .depth
+        .expect("U8 output has ExactDepth");
     assert_eq!(
         out_depth.color_bits(),
         8,
@@ -1041,7 +1044,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     )
     .unwrap();
     assert_eq!(canon.as_view().row(0), &[10, 20, 30, 255]);
-    assert!(canon.facts().all_opaque);
+    assert!(canon.attached_facts().all_opaque);
 
     let op_ga_spec = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::GrayAlpha),
@@ -1057,13 +1060,13 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     )
     .unwrap();
     assert_eq!(canon_ga.as_view().row(0), &[77, 255]);
-    assert!(canon_ga.facts().all_opaque);
+    assert!(canon_ga.attached_facts().all_opaque);
 
     let fresh_op = PixelBuf::new(1, 1, op_rgba_spec.clone()).unwrap();
     let id_plan = RowPlan::build(
         op_rgba_spec.clone(),
         op_rgba_spec,
-        &ConvertPolicy::permissive().with_source_facts(fresh_op.facts()),
+        &ConvertPolicy::permissive().with_source_facts(fresh_op.attached_facts()),
         None,
     )
     .unwrap();
@@ -1090,7 +1093,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PeakSource::Declared,
     )
     .unwrap();
-    let d_u16_3 = u16_from_3.facts().depth.unwrap();
+    let d_u16_3 = u16_from_3.attached_facts().depth.unwrap();
     assert_eq!(
         d_u16_3.color_bits(),
         8,
@@ -1111,7 +1114,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PeakSource::Declared,
     )
     .unwrap();
-    let d_u16_4 = u16_from_4.facts().depth.unwrap();
+    let d_u16_4 = u16_from_4.attached_facts().depth.unwrap();
     assert_eq!(d_u16_4.color_bits(), 4);
     assert!(d_u16_4.holds_for(&u16_from_4.as_view()).unwrap());
 

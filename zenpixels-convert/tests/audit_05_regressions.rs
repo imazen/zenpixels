@@ -598,10 +598,13 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
     )
     .unwrap();
     assert!(
-        !out_f16.facts().float.contains(FloatFacts::UNIT_INTERVAL),
+        !out_f16
+            .attached_facts()
+            .float
+            .contains(FloatFacts::UNIT_INTERVAL),
         "F32->F16 with 2.5/inf/NaN must not claim UNIT_INTERVAL"
     );
-    assert_eq!(out_f16.facts().depth, None);
+    assert_eq!(out_f16.attached_facts().depth, None);
 
     // 6. scan_facts on F16 detects semitransparent alpha, color, and FloatFacts!
     let mut f16_raw = Vec::new();
@@ -1377,7 +1380,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
     let mut dst_buf = PixelBuf::new(1, 1, PixelFormat::RGBA8_SRGB).unwrap();
     ImagePlan::convert_into(&one_px, &mut dst_buf, &ConvertPolicy::permissive()).unwrap();
     assert_eq!(dst_buf.as_view().row(0), &[11, 22, 33, 255]);
-    assert!(dst_buf.facts().all_opaque);
+    assert!(dst_buf.attached_facts().all_opaque);
 
     // Confirm ColorOrigin::from_cicp helper exists.
     let _orig = ColorOrigin::from_cicp(Cicp::SRGB);
@@ -1505,7 +1508,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     .unwrap();
     let copied = id_plan.execute(&gray_rgb_buf).unwrap();
     assert!(
-        copied.facts().all_grayscale,
+        copied.attached_facts().all_grayscale,
         "identity ImagePlan must preserve src buffer SampleFacts!"
     );
 
@@ -1892,7 +1895,7 @@ fn image_plan_convert_and_pixel_convert_ext_cover_all_carriers_and_dyn() {
     let view = buf.as_view();
     let mut banded = BandedBuf::new(2, 2, p3_rgba8.clone(), BandSizing::RowsPerBand(1)).unwrap();
     ImagePlan::convert_into(&buf, &mut banded, &ConvertPolicy::lossless()).unwrap();
-    assert!(banded.facts().all_opaque);
+    assert!(banded.attached_facts().all_opaque);
     assert_eq!(
         banded.orientation(),
         zenpixels_convert::Orientation::Rotate90

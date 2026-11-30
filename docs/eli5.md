@@ -116,7 +116,7 @@ assert_eq!(srgb.row(0), &[0; 12]);
 
 // Any mutable borrow automatically clears cached facts so stale proofs never lie:
 let _mut_view = buf.as_view_mut();
-assert_eq!(buf.facts(), SampleFacts::NONE);
+assert_eq!(buf.attached_facts(), SampleFacts::NONE);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

@@ -249,7 +249,7 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
     .execute(&src)
     .unwrap();
     assert_eq!(out.orientation(), Orientation::Rotate90);
-    assert!(out.facts().all_opaque);
+    assert!(out.attached_facts().all_opaque);
     let expected_word = poisoned_word | (3u32 << 30);
     let out_words: &[u32] = out
         .as_view()

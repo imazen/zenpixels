@@ -19,7 +19,8 @@
 //!   Defaults to [`PeakSource::Measured`] only when HDR tone mapping needs a peak; use
 //!   `*_with_peak` for explicit [`PeakSource`].
 //! - **Sample evidence:** [`PixelFactsExt::measure_facts`] scans a buffer or view. The
-//!   carrier's `facts()` accessor reads the evidence already attached to it.
+//!   carrier's `attached_facts()` accessor reads the evidence already attached to it.
+//!   [`PixelFactsExt::measure_and_attach_facts`] refreshes that evidence in place.
 //! - **Reusable image plan:** [`ImagePlan::build`] (accepts [`PeakSource`], works on
 //!   [`PixelView`], [`PixelBuf`], and [`BandedBuf`]).
 //! - **Streaming row loop (zero heap scratch):** [`RowPlan::build`] (accepts
@@ -145,7 +146,9 @@ pub use policy::{
 };
 #[allow(deprecated)]
 pub use scan::scan_facts;
-pub use scan::{PixelCheckError, PixelFactsExt, SampleBounds, SampleValidationError};
+pub use scan::{
+    FactVerificationError, PixelCheckError, PixelFactsExt, SampleBounds, SampleValidationError,
+};
 #[cfg(feature = "oklab")]
 pub use tonemap::SoftCompress;
 #[cfg(feature = "bt2446a")]

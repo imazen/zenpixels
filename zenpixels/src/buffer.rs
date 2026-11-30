@@ -1256,7 +1256,7 @@ impl<'a> PixelView<'a> {
     /// Read the sample facts already attached to this view in constant time.
     #[inline]
     #[must_use]
-    pub const fn facts(&self) -> SampleFacts {
+    pub const fn attached_facts(&self) -> SampleFacts {
         self.facts
     }
 
@@ -3347,10 +3347,10 @@ impl PixelBuf {
         Ok(self)
     }
 
-    /// Read the buffer's cached sample facts in constant time.
+    /// Read the sample claims attached to the buffer in constant time.
     #[inline]
     #[must_use]
-    pub const fn facts(&self) -> SampleFacts {
+    pub const fn attached_facts(&self) -> SampleFacts {
         self.facts
     }
 
@@ -4580,7 +4580,7 @@ impl<'a> BandMut<'a> {
 
     /// Commit proven post-mutation [`SampleFacts`] for this band.
     ///
-    /// When [`BandedBuf::with_bands_mut`] returns, whole-image [`BandedBuf::facts`] is
+    /// When [`BandedBuf::with_bands_mut`] returns, whole-image [`BandedBuf::attached_facts`] is
     /// automatically recomputed as the disjoint-region union across all bands.
     #[inline]
     pub fn commit_facts(&mut self, facts: SampleFacts) {
@@ -4807,7 +4807,7 @@ impl BandedBuf {
             NonZeroU32::new(rows_per_band).ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let band_count = height.div_ceil(rows_per_band) as usize;
         let sample = view.format().layout().sample();
-        let facts = view.facts();
+        let facts = view.attached_facts();
         let mut bands = Vec::new();
         bands
             .try_reserve_exact(band_count)
@@ -5072,7 +5072,7 @@ impl BandedBuf {
 
     /// Mutate band `index` in place with access to that band's starting [`SampleFacts`],
     /// atomically committing its updated [`SampleFacts`] and recomputing whole-image
-    /// [`facts`](Self::facts) via [`SampleFacts::union_disjoint_regions`].
+    /// [`attached_facts`](Self::attached_facts) via [`SampleFacts::union_disjoint_regions`].
     ///
     /// **Localized & panic/error safe:** Clears only band `index`'s facts (and the whole-image
     /// summary) before invoking `f`; all untouched bands preserve their proven [`SampleFacts`].
@@ -5114,7 +5114,7 @@ impl BandedBuf {
     /// Fallibly copy-on-write promotes any immutable external bands upfront before clearing facts.
     /// Each [`BandMut`] exposes its band's [`starting_facts`](BandMut::starting_facts) and lets
     /// the worker commit updated facts via [`BandMut::commit_facts`] or
-    /// [`BandMut::keep_starting_facts`]. When `f` returns, whole-image [`facts`](Self::facts) is
+    /// [`BandMut::keep_starting_facts`]. When `f` returns, whole-image [`attached_facts`](Self::attached_facts) is
     /// recomputed across all bands via [`SampleFacts::union_disjoint_regions`].
     pub fn with_bands_mut<R, F>(&mut self, f: F) -> Result<R, At<BufferError>>
     where
@@ -5173,7 +5173,7 @@ impl BandedBuf {
     /// Cached whole-image sample facts (lattice meet across all bands).
     #[inline]
     #[must_use]
-    pub const fn facts(&self) -> SampleFacts {
+    pub const fn attached_facts(&self) -> SampleFacts {
         self.facts
     }
 
@@ -5187,7 +5187,7 @@ impl BandedBuf {
     }
 
     /// Attach caller-asserted [`SampleFacts`] for band `index` and recompute whole-image
-    /// [`facts`](Self::facts) via [`SampleFacts::union_disjoint_regions`].
+    /// [`attached_facts`](Self::attached_facts) via [`SampleFacts::union_disjoint_regions`].
     #[inline]
     pub fn assume_band_facts(
         &mut self,

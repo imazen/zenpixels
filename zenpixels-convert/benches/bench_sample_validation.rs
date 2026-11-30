@@ -108,7 +108,7 @@ fn main() {
             let pixels = Arc::new(pixels);
             let cached = pixels.clone();
             bench(suite, format!("{name}/cached_facts"), move || {
-                black_box(cached.as_ref()).facts()
+                black_box(cached.as_ref()).attached_facts()
             });
             let measured = pixels.clone();
             bench(suite, format!("{name}/measure_facts"), move || {

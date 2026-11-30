@@ -10,11 +10,11 @@
 ## summary
 #
 #   free functions                             22
-#   inherent methods                           36
-#   trait roster entries (type × trait)        39
+#   inherent methods                           37
+#   trait roster entries (type × trait)        40
 #
 # per-module pub lines:
-#   (root)                           14
+#   (root)                           15
 #   cms                               1
 #   codes                             4
 #   compact                           4
@@ -32,8 +32,9 @@
 #   tonemap                           2
 #   ycbcr                             1
 
-## items (47 lines)
+## items (48 lines)
 
+pub fn FactVerificationError::assert_fields_are_eq(&self)
 pub fn PixelCheckError::assert_fields_are_eq(&self)
 pub fn SampleBounds::assert_fields_are_eq(&self)
 pub fn SampleValidationError::assert_fields_are_eq(&self)
@@ -82,8 +83,9 @@ pub fn tonemap::bt2446a::Bt2446APipelineManaged::assert_fields_are_eq(&self)
 pub fn tonemap::tone_mapper::Requirements::assert_fields_are_eq(&self)
 pub fn ycbcr::YcbcrMatrix::assert_fields_are_eq(&self)
 
-## trait impls (39 types)
+## trait impls (40 types)
 
+FactVerificationError: TrivialClone
 Lcms: TrivialClone
 LcmsUnoptimized: TrivialClone
 MoxCms: TrivialClone

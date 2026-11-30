@@ -14,7 +14,7 @@ This is the **0.5.0 greenfield candidate**. Start with the
 | Need | API |
 |---|---|
 | Unified one-shot conversion (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::convert(&src, dst, &policy)`, `ImagePlan::convert_into(&src, &mut dst, &policy)`, or method syntax via `PixelConvertExt` (`src.convert_to(...)`, `src.convert_into(&mut dst, ...)`, `src.to_rgba8()`, `src.to_rgb8_if_opaque()`) — add `_with_peak` for explicit `PeakSource` |
-| Evidence for a conversion or diagnostics | Use `PixelFactsExt::verify_facts(expected)` for a specific claim. Use `check_pixels_nominal()` to locate a bad pixel or `measure_facts()` for a fresh report. See the [runnable examples](../docs/guide.md#validate-and-measure-an-image). |
+| Evidence for a conversion or diagnostics | Use `verify_facts(required)` to check a claim, `validate_samples(bounds)` to locate an invalid pixel, or `measure_and_attach_facts()` to refresh the attached evidence. These methods come from `PixelFactsExt`. See the [runnable examples](../docs/guide.md#validate-and-measure-an-image). |
 | Quick 8-bit sRGB output | `ImagePlan::to_rgb8_if_opaque(&src)`, `ImagePlan::to_gray8_if_opaque(&src)` (refuse unproven alpha discard), `ImagePlan::to_rgba8(&src)`, `ImagePlan::to_bgra8(&src)` (also available through `PixelConvertExt`) |
 | Reusable whole-image plan (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::build(src, dst, &policy, peak)` → `.execute(&src)` / `.execute_into(&src, &mut dst)` |
 | Streaming row loop (zero per-row heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` → `.convert_row(src_row, dst_row, width_pixels)` (or `.convert_row_at(row_index, ...)` for ordered dithering) |

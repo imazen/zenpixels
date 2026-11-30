@@ -226,7 +226,7 @@ impl OutputPlan {
         } else {
             HdrMetadata::default()
         };
-        let runtime_opaque = self.policy_all_opaque || view.facts().all_opaque;
+        let runtime_opaque = self.policy_all_opaque || view.attached_facts().all_opaque;
         if self.same_spec && (!self.src_opaque_slot || runtime_opaque) {
             return Ok(EncodeReady {
                 pixels: PixelCow::Borrowed(view),
@@ -260,7 +260,7 @@ impl OutputPlan {
         } else {
             HdrMetadata::default()
         };
-        let runtime_opaque = self.policy_all_opaque || buf.facts().all_opaque;
+        let runtime_opaque = self.policy_all_opaque || buf.attached_facts().all_opaque;
         if self.same_spec && (!self.src_opaque_slot || runtime_opaque) {
             return Ok(EncodeReady {
                 pixels: PixelCow::Owned(buf),
@@ -320,7 +320,7 @@ impl OutputPlan {
     ///
     /// Thin wrapper combining [`Negotiate::select`](crate::Negotiate::select),
     /// [`OutputPlan::build`], and [`OutputPlan::execute_view`], automatically merging
-    /// `src.facts()` into `policy.source_facts` before negotiation. Returns
+    /// `src.attached_facts()` into `policy.source_facts` before negotiation. Returns
     /// [`ConvertError::UnsupportedRoute`] if no candidate in `supported` satisfies `policy`.
     pub fn adapt_for_encode<'a>(
         src: PixelView<'a>,
@@ -331,7 +331,8 @@ impl OutputPlan {
         signaling: OutputSignaling,
     ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
         let mut eff_policy = policy.clone();
-        eff_policy.source_facts = crate::plan::merge_facts(policy.source_facts, src.facts());
+        eff_policy.source_facts =
+            crate::plan::merge_facts(policy.source_facts, src.attached_facts());
         let negotiated = crate::negotiate::Negotiate::select(src.format(), supported, &eff_policy)
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         let plan = Self::build(

@@ -125,6 +125,8 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ### Breaking Changes (vs 0.2 / 0.4)
 
+- Read attached sample claims with `attached_facts()` on `PixelBuf`,
+  `PixelView`, and `BandedBuf`.
 - Read recognized ICC information through `IccIdentification` getters. Read
   encoder pixels and signaling through `EncodeReady` and `ResolvedSignaling`
   accessors, or use `into_parts` to take ownership.
@@ -211,6 +213,8 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ### Added
 
+- `PixelFactsExt::measure_and_attach_facts` refreshes attached sample claims
+  in one scan on a `PixelBuf` or `PixelView`.
 - **Cohesive planning & execution:**
   - `ConvertPolicy` (`default() == lossless()`, `permissive()`, `working_linear()`,
     `display_sdr()`) with `DepthPolicy`, `AlphaPolicy`, `GamutPolicy`, `RangePolicy`,
@@ -304,6 +308,9 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ### Breaking Changes (vs 0.2 / 0.4)
 
+- `PixelFactsExt::validate_samples` returns `PixelCheckError` with a
+  view-relative pixel for either bounds policy. `verify_facts` returns
+  `FactVerificationError` identifying the failed claim.
 - Replaces `ConvertPlan` / `RowConverter` / `ConvertOptions` / `ConversionSpec` with
   `RowPlan` / `ImagePlan` / `ConvertPolicy`.
 - Replaces `PluggableCms` / `RowTransform` / `RowTransformMut` with `CmsBackend` /

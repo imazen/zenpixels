@@ -853,7 +853,7 @@ big.mutate_band_with_facts(1, |mut view, old| {
     Ok(old.with_all_grayscale(false))
 })?;
 assert!(big.band_facts(0).unwrap().all_grayscale);
-assert!(!big.facts().all_grayscale);`,
+assert!(!big.attached_facts().all_grayscale);`,
   },
   {
     id: 'PixelCow', name: 'PixelCow<\'a>', kind: 'enum', crate: 'zenpixels', layer: 2,
@@ -1267,7 +1267,7 @@ assert!(hdr.content_light_level.is_some());`,
     ],
     contracts: [
       'Stored inline with buffer or view metadata. Fill constructors seed known facts, and measure_facts() returns fresh evidence from the active samples.',
-      'verify_facts(expected) checks requested properties against the samples. check_pixels_nominal() reports the pixel coordinates of a nominal bounds failure.',
+      'verify_facts(required) identifies the failed claim. validate_samples(bounds) locates the offending pixel in view-relative coordinates.',
       'Automatically reset to SampleFacts::NONE on mutable pixel borrows so stale proofs can never silently miscompile downstream SIMD or lossless checks.',
     ],
     gotchas: [
@@ -1280,12 +1280,11 @@ assert!(hdr.content_light_level.is_some());`,
     code: `use zenpixels_convert::{FloatFacts, PixelBuf, PixelFactsExt, PixelFormat, SampleFacts};
 
 let mut buf = PixelBuf::from_typed(vec![0.0f32, 0.25, 1.0], 1, 1, PixelFormat::RGBF32_LINEAR)?;
-let facts = buf.measure_facts();
+let facts = buf.measure_and_attach_facts();
 assert!(facts.float.contains(FloatFacts::UNIT_INTERVAL));
-buf.assume_facts(facts);
-let prev = buf.facts(); // snapshot before mutating in place
+let prev = buf.attached_facts(); // snapshot before mutating in place
 let _ = buf.as_view_mut(); // clears cached facts automatically
-assert_eq!(buf.facts(), SampleFacts::NONE);
+assert_eq!(buf.attached_facts(), SampleFacts::NONE);
 assert!(prev.float.is_unit_interval());`,
   },
   {
@@ -1686,7 +1685,7 @@ const EDGES = [
   ['PlanarCapturePlan', 'PlanarBuf', 'converts', 'capture_to_buf'],
   ['PixelBuf', 'ColorOrigin', 'owns', 'origin()'],
   ['PixelBuf', 'HdrMetadata', 'owns', 'hdr()'],
-  ['PixelBuf', 'SampleFacts', 'owns', 'facts()'],
+  ['PixelBuf', 'SampleFacts', 'owns', 'attached_facts()'],
   ['DualLayerHdrBuf', 'PixelBuf', 'owns', 'base + gain_map'],
   ['ColorServices', 'ConvertPolicy', 'bridges', 'with_color_services()'],
   ['ConvertPolicy', 'ImagePlan', 'converts', 'governs'],

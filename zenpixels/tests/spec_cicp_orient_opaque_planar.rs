@@ -329,12 +329,12 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
         .with_alpha(AlphaMode::Opaque)
         .unwrap();
     let black = PixelBuf::new(2, 2, op_rgba8.clone()).unwrap();
-    assert!(black.facts().all_opaque);
+    assert!(black.attached_facts().all_opaque);
     assert_eq!(black.as_view().row(0), &[0, 0, 0, 255, 0, 0, 0, 255]);
 
     // 2. `new_white` fills reference white across Full, Narrow, Bitfields, Oklab, Xyz, CMYK.
     let white_rgba8 = PixelBuf::new_white(2, 1, op_rgba8.clone()).unwrap();
-    assert!(white_rgba8.facts().all_opaque);
+    assert!(white_rgba8.attached_facts().all_opaque);
     assert_eq!(
         white_rgba8.as_view().row(0),
         &[255, 255, 255, 255, 255, 255, 255, 255]
@@ -396,14 +396,14 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     // `into_opaque_filled` repairs alpha to 255 and retags as Opaque.
     let filled = fast.clone().into_opaque_filled().unwrap();
     assert_eq!(filled.format().color().alpha(), AlphaMode::Opaque);
-    assert!(filled.facts().all_opaque);
+    assert!(filled.attached_facts().all_opaque);
     assert_eq!(filled.as_view().row(0), &[10, 20, 30, 255, 40, 50, 60, 255]);
 
     // Fixing alpha then calling `into_opaque_verified` succeeds zero-copy.
     fast.as_view_mut().row_mut(0)[7] = 255;
     let verified = fast.into_opaque_verified().unwrap();
     assert_eq!(verified.format().color().alpha(), AlphaMode::Opaque);
-    assert!(verified.facts().all_opaque);
+    assert!(verified.attached_facts().all_opaque);
 
     // `assume_opaque` retags in O(1) without scanning.
     let mut fast2 = PixelBuf::new_with_fill(
@@ -416,7 +416,7 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     .unwrap();
     fast2 = fast2.assume_opaque().unwrap();
     assert_eq!(fast2.format().color().alpha(), AlphaMode::Opaque);
-    assert!(fast2.facts().all_opaque);
+    assert!(fast2.attached_facts().all_opaque);
 
     // No-alpha layout rejects all three opaque retags.
     let rgb = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
@@ -1295,14 +1295,14 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
             .error(),
         BufferError::OutOfBounds
     );
-    assert!(pbuf.facts().all_grayscale);
+    assert!(pbuf.attached_facts().all_grayscale);
 
     // Valid `crop_view_mut` mutates in-place and clears cached `SampleFacts`.
     pbuf.crop_view_mut(PixelRect::new(1, 1, 2, 2))
         .unwrap()
         .row_as_mut::<u16>(0)
         .unwrap()[0] = 999;
-    assert!(!pbuf.facts().all_grayscale);
+    assert!(!pbuf.attached_facts().all_grayscale);
     assert_eq!(pbuf.as_view().row_as::<u16>(1).unwrap()[3], 999);
 
     // Re-assume facts, then O(1) zero-copy `into_crop` preserves pointer shift, alignment,
@@ -1318,7 +1318,7 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
         base_ptr + orig_stride + 6
     );
     assert_eq!(cropped.as_view().row_as::<u16>(0).unwrap()[0], 999);
-    assert!(cropped.facts().all_grayscale);
+    assert!(cropped.attached_facts().all_grayscale);
     assert_eq!(cropped.hdr(), hdr);
     assert_eq!(cropped.origin(), &origin);
     assert_eq!(cropped.orientation(), Orientation::Rotate90);
@@ -1326,7 +1326,7 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
     let tight = cropped.into_tight_rows().unwrap();
     assert_eq!(tight.stride_bytes(), 2 * 6);
     assert_eq!(tight.as_view().row_as::<u16>(0).unwrap()[0], 999);
-    assert!(tight.facts().all_grayscale);
+    assert!(tight.attached_facts().all_grayscale);
 
     // 4. Crop symmetry on `PlanarBuf`, `PlanarView`, `PlanarViewMut` (odd crop_origin on 4:2:0!).
     let pspecs = [

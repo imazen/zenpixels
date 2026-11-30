@@ -264,6 +264,19 @@ fn reference_flags(view: &PixelView<'_>) -> FloatFacts {
 
 fn assert_nominal(view: &PixelView<'_>, expected: Option<SampleValidationError>) {
     let result = view.check_pixels_nominal();
+    assert_eq!(result, view.validate_samples(SampleBounds::Nominal));
+    assert_bounds_result(view, result, expected);
+}
+
+fn assert_format(view: &PixelView<'_>, expected: Option<SampleValidationError>) {
+    assert_bounds_result(view, view.validate_samples(SampleBounds::Format), expected);
+}
+
+fn assert_bounds_result(
+    view: &PixelView<'_>,
+    result: Result<(), zenpixels_convert::PixelCheckError>,
+    expected: Option<SampleValidationError>,
+) {
     assert_eq!(
         result.as_ref().err().map(|error| error.reason()),
         expected,
@@ -301,18 +314,13 @@ fn check_float(image: &mut PixelBuf) {
             view.format()
         );
         let expected = if tagged && !value.is_finite() {
-            Some(SampleValidationError::NonFiniteColor(1))
+            Some(SampleValidationError::NonFiniteColor)
         } else {
             None
         };
-        assert_eq!(
-            view.validate_samples(SampleBounds::Format).err(),
-            expected,
-            "{:?}, {word:#x}",
-            view.format()
-        );
+        assert_format(&view, expected);
         let nominal = expected.or((bounded_color && !(0.0..=1.0).contains(&value))
-            .then_some(SampleValidationError::ColorOutOfRange(1)));
+            .then_some(SampleValidationError::ColorOutOfRange));
         assert_nominal(&view, nominal);
     }
     store_sample(image, BAD, 0, float_word(sample, 0.5));
@@ -323,13 +331,13 @@ fn check_float(image: &mut PixelBuf) {
             let (value, _) = reference_float(sample, word);
             let view = image.as_view();
             let expected = if !(0.0..=1.0).contains(&value) {
-                Some(SampleValidationError::AlphaOutOfRange(1))
+                Some(SampleValidationError::AlphaOutOfRange)
             } else if opaque && value != 1.0 {
-                Some(SampleValidationError::NonOpaqueAlpha(1))
+                Some(SampleValidationError::NonOpaqueAlpha)
             } else {
                 None
             };
-            assert_eq!(view.validate_samples(SampleBounds::Format).err(), expected);
+            assert_format(&view, expected);
             assert_nominal(&view, expected);
             assert_eq!(
                 view.verify_facts(SampleFacts::NONE.with_binary_alpha(true))
@@ -359,9 +367,9 @@ fn all_named_presets_full_carriers_and_channel_orders() {
             let sign_bit = 1u64 << (sample.bits() - 1);
             store_sample(&mut image, BAD, order.channels() - 1, sign_bit);
             let expected = if alpha == AlphaMode::Opaque {
-                Some(SampleValidationError::NonOpaqueAlpha(1))
+                Some(SampleValidationError::NonOpaqueAlpha)
             } else if sample.is_signed() {
-                Some(SampleValidationError::AlphaOutOfRange(1))
+                Some(SampleValidationError::AlphaOutOfRange)
             } else {
                 None
             };
@@ -413,7 +421,7 @@ fn narrow_codes_and_cicp_cover_footroom_and_headroom() {
                 assert!(view.validate_samples(SampleBounds::Format).is_ok());
                 assert_nominal(
                     &view,
-                    (!valid).then_some(SampleValidationError::ColorOutOfRange(1)),
+                    (!valid).then_some(SampleValidationError::ColorOutOfRange),
                 );
             }
         }
@@ -477,7 +485,7 @@ fn packed_integer_constructors_and_checks_cover_all_word_widths() {
             }
             assert_nominal(
                 &image.as_view(),
-                Some(SampleValidationError::NonOpaqueAlpha(1)),
+                Some(SampleValidationError::NonOpaqueAlpha),
             );
         }
     }

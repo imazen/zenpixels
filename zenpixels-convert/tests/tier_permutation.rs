@@ -408,9 +408,9 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                 if !witness[0].is_finite() || witness[1] < 0.0 {
                     let error = view.check_pixels_nominal().unwrap_err();
                     let reason = if witness[0].is_finite() {
-                        SampleValidationError::ColorOutOfRange(0)
+                        SampleValidationError::ColorOutOfRange
                     } else {
-                        SampleValidationError::NonFiniteColor(0)
+                        SampleValidationError::NonFiniteColor
                     };
                     assert_eq!(error.reason(), reason, "diagnostics under {perm}");
                     assert_eq!(error.pixel(), PixelRect::new(x, 0, 1, 1));

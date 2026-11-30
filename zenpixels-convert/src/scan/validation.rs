@@ -4,8 +4,8 @@ use super::{
 };
 use core::fmt;
 use zenpixels::{
-    AlphaMode, ChannelOrder, ColorSpace, F16Sample, FloatFacts, PixelRect, PixelView, SampleFacts,
-    SampleLayout, SampleType, SignalRange,
+    AlphaMode, ChannelOrder, ColorSpace, ExactDepth, ExactDepthError, F16Sample, FloatFacts,
+    PixelRect, PixelView, SampleFacts, SampleLayout, SampleType, SignalRange,
 };
 
 /// Choose the numeric bounds to check on stored pixels.
@@ -24,57 +24,34 @@ pub enum SampleBounds {
     Nominal,
 }
 
-/// A stored sample violated a requested bound or a claimed fact.
+/// The numeric bound violated at the pixel reported by [`PixelCheckError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SampleValidationError {
-    /// Tagged color has a NaN or infinite sample in this zero-based row.
-    NonFiniteColor(u32),
-    /// Color is outside the requested nominal range in this zero-based row.
-    ColorOutOfRange(u32),
-    /// Alpha is outside its normalized range in this zero-based row.
-    AlphaOutOfRange(u32),
-    /// Stored alpha differs from maximum in this zero-based row.
-    NonOpaqueAlpha(u32),
-    /// At least one requested sample fact could not be proven.
-    UnprovenFacts,
-}
-
-impl SampleValidationError {
-    fn description(self) -> &'static str {
-        match self {
-            Self::NonFiniteColor(_) => "non-finite color",
-            Self::ColorOutOfRange(_) => "color outside nominal range",
-            Self::AlphaOutOfRange(_) => "alpha outside its range",
-            Self::NonOpaqueAlpha(_) => "stored alpha differs from maximum",
-            Self::UnprovenFacts => "could not verify the requested sample facts",
-        }
-    }
-
-    fn row(self) -> Option<u32> {
-        match self {
-            Self::NonFiniteColor(row)
-            | Self::ColorOutOfRange(row)
-            | Self::AlphaOutOfRange(row)
-            | Self::NonOpaqueAlpha(row) => Some(row),
-            Self::UnprovenFacts => None,
-        }
-    }
+    /// Tagged color contains NaN or infinity.
+    NonFiniteColor,
+    /// Color is outside the nominal range.
+    ColorOutOfRange,
+    /// Alpha is outside its normalized range.
+    AlphaOutOfRange,
+    /// Stored alpha differs from the opaque maximum.
+    NonOpaqueAlpha,
 }
 
 impl fmt::Display for SampleValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.description())?;
-        if let Some(row) = self.row() {
-            write!(f, " in row {row}")?;
-        }
-        Ok(())
+        f.write_str(match self {
+            Self::NonFiniteColor => "non-finite color",
+            Self::ColorOutOfRange => "color outside nominal range",
+            Self::AlphaOutOfRange => "alpha outside its range",
+            Self::NonOpaqueAlpha => "stored alpha differs from maximum",
+        })
     }
 }
 
 impl core::error::Error for SampleValidationError {}
 
-/// A nominal sample check failed at a specific pixel in the checked view.
+/// A sample bounds check failed at a specific pixel in the checked view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PixelCheckError {
     reason: SampleValidationError,
@@ -100,19 +77,93 @@ impl fmt::Display for PixelCheckError {
         write!(
             f,
             "{} at pixel ({}, {})",
-            self.reason.description(),
-            self.pixel.x,
-            self.pixel.y
+            self.reason, self.pixel.x, self.pixel.y
         )
     }
 }
 
 impl core::error::Error for PixelCheckError {}
 
+/// A requested fact failed verification against the current samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FactVerificationError {
+    /// Some samples do not round trip at the required code grid.
+    ExactDepthMismatch(ExactDepth),
+    /// The requested depth cannot be checked on this format.
+    ExactDepthIncompatible(ExactDepthError),
+    /// At least one alpha sample in this view-relative row differs from maximum.
+    NonOpaqueAlpha { row: u32 },
+    /// At least one alpha sample in this view-relative row is neither zero nor maximum.
+    NonBinaryAlpha { row: u32 },
+    /// At least one required floating-point property could not be established.
+    Float {
+        /// The properties the caller asked to verify.
+        required: FloatFacts,
+        /// The properties measured on the active samples.
+        observed: FloatFacts,
+    },
+    /// The samples could not be proven grayscale.
+    NotGrayscale,
+}
+
+impl fmt::Display for FactVerificationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ExactDepthMismatch(depth) => write!(
+                f,
+                "samples are not exact on the required {:?} grid ({} color bits, {} alpha bits)",
+                depth.range(),
+                depth.color_bits(),
+                depth.alpha_bits(),
+            ),
+            Self::ExactDepthIncompatible(cause) => write!(f, "cannot verify exact depth ({cause})"),
+            Self::NonOpaqueAlpha { row } => {
+                write!(f, "stored alpha differs from maximum in row {row}")
+            }
+            Self::NonBinaryAlpha { row } => {
+                write!(f, "stored alpha is neither zero nor maximum in row {row}")
+            }
+            Self::Float { required, observed } => {
+                f.write_str("unproven float properties")?;
+                let mut separator = ": ";
+                for (fact, label) in [
+                    (FloatFacts::NO_NAN, "no NaN"),
+                    (FloatFacts::NO_INFINITE, "no infinity"),
+                    (FloatFacts::NO_SUBNORMALS, "no subnormals"),
+                    (FloatFacts::NON_NEGATIVE, "non-negative"),
+                    (FloatFacts::POSITIVE, "positive"),
+                    (FloatFacts::AT_MOST_ONE, "at most one"),
+                ] {
+                    if required.contains(fact) && !observed.contains(fact) {
+                        write!(f, "{separator}{label}")?;
+                        separator = ", ";
+                    }
+                }
+                Ok(())
+            }
+            Self::NotGrayscale => f.write_str("could not verify grayscale samples"),
+        }
+    }
+}
+
+impl core::error::Error for FactVerificationError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::ExactDepthIncompatible(cause) => Some(cause),
+            _ => None,
+        }
+    }
+}
+
+type RowError = (u32, SampleValidationError);
+
 #[cold]
-pub(super) fn locate_error(view: &PixelView<'_>, reason: SampleValidationError) -> PixelCheckError {
-    let y = reason.row().expect("numeric sample error must name a row");
-    let kind = core::mem::discriminant(&reason);
+fn locate_error(
+    view: &PixelView<'_>,
+    bounds: SampleBounds,
+    (y, reason): RowError,
+) -> PixelCheckError {
     let mut x = 0;
     let mut width = view.width();
     while width > 1 {
@@ -123,8 +174,7 @@ pub(super) fn locate_error(view: &PixelView<'_>, reason: SampleValidationError) 
         // In integer layouts, opaque alpha is checked before nominal color.
         // Keep the reported failure class even if another pixel fails for a
         // different reason.
-        let same_failure = validate_samples(&left, SampleBounds::Nominal)
-            .is_err_and(|error| core::mem::discriminant(&error) == kind);
+        let same_failure = validate_rows(&left, bounds).is_err_and(|(_, found)| found == reason);
         if same_failure {
             width = half;
         } else {
@@ -141,7 +191,11 @@ pub(super) fn locate_error(view: &PixelView<'_>, reason: SampleValidationError) 
 pub(super) fn validate_samples(
     view: &PixelView<'_>,
     bounds: SampleBounds,
-) -> Result<(), SampleValidationError> {
+) -> Result<(), PixelCheckError> {
+    validate_rows(view, bounds).map_err(|error| locate_error(view, bounds, error))
+}
+
+fn validate_rows(view: &PixelView<'_>, bounds: SampleBounds) -> Result<(), RowError> {
     let color = view.format().color();
     let layout = view.format().layout();
     let alpha = color.alpha();
@@ -166,7 +220,7 @@ pub(super) fn validate_samples(
     }
 
     if alpha == AlphaMode::Opaque {
-        verify_alpha(view, true)?;
+        verify_alpha(view, true).map_err(|y| (y, SampleValidationError::NonOpaqueAlpha))?;
     } else if layout.order().has_alpha_slot() && layout.sample().is_signed() {
         let alpha_offset = layout.bytes_per_pixel() - layout.sample().byte_size();
         let sign = 1u64 << (layout.sample().bits() - 1);
@@ -176,7 +230,7 @@ pub(super) fn validate_samples(
                 .chunks_exact(layout.bytes_per_pixel())
                 .any(|pixel| read_word(&pixel[alpha_offset..]) & sign != 0)
             {
-                return Err(SampleValidationError::AlphaOutOfRange(y));
+                return Err((y, SampleValidationError::AlphaOutOfRange));
             }
         }
     }
@@ -192,7 +246,7 @@ fn validate_float<T: bytemuck::Pod>(
     check_color: bool,
     nominal: bool,
     value: impl Fn(T) -> f64,
-) -> Result<(), SampleValidationError> {
+) -> Result<(), RowError> {
     let layout = view.format().layout();
     let alpha = view.format().color().alpha();
     let has_alpha = layout.order().has_alpha_slot();
@@ -223,20 +277,20 @@ fn validate_float<T: bytemuck::Pod>(
                 for &sample in &pixel[..color_channels] {
                     let v = value(sample);
                     if !v.is_finite() {
-                        return Err(SampleValidationError::NonFiniteColor(y));
+                        return Err((y, SampleValidationError::NonFiniteColor));
                     }
                     if nominal && !(0.0..=1.0).contains(&v) {
-                        return Err(SampleValidationError::ColorOutOfRange(y));
+                        return Err((y, SampleValidationError::ColorOutOfRange));
                     }
                 }
             }
             if has_alpha {
                 let v = value(pixel[color_channels]);
                 if !(0.0..=1.0).contains(&v) {
-                    return Err(SampleValidationError::AlphaOutOfRange(y));
+                    return Err((y, SampleValidationError::AlphaOutOfRange));
                 }
                 if alpha == AlphaMode::Opaque && v != 1.0 {
-                    return Err(SampleValidationError::NonOpaqueAlpha(y));
+                    return Err((y, SampleValidationError::NonOpaqueAlpha));
                 }
             }
         }
@@ -244,7 +298,7 @@ fn validate_float<T: bytemuck::Pod>(
     Ok(())
 }
 
-fn validate_narrow(view: &PixelView<'_>) -> Result<(), SampleValidationError> {
+fn validate_narrow(view: &PixelView<'_>) -> Result<(), RowError> {
     let layout = view.format().layout();
     let sample = layout.sample();
     let packing = layout.packing();
@@ -264,7 +318,7 @@ fn validate_narrow(view: &PixelView<'_>) -> Result<(), SampleValidationError> {
             for (c, &(lo, hi)) in bounds[..color_channels].iter().enumerate() {
                 let code = integer_code(layout, pixel, c);
                 if code < u64::from(lo) || code > u64::from(hi) {
-                    return Err(SampleValidationError::ColorOutOfRange(y));
+                    return Err((y, SampleValidationError::ColorOutOfRange));
                 }
             }
         }
@@ -272,7 +326,7 @@ fn validate_narrow(view: &PixelView<'_>) -> Result<(), SampleValidationError> {
     Ok(())
 }
 
-fn verify_alpha(view: &PixelView<'_>, opaque_only: bool) -> Result<(), SampleValidationError> {
+fn verify_alpha(view: &PixelView<'_>, opaque_only: bool) -> Result<(), u32> {
     let layout = view.format().layout();
     if !layout.order().has_alpha_slot() {
         return Ok(());
@@ -325,11 +379,7 @@ fn verify_alpha(view: &PixelView<'_>, opaque_only: bool) -> Result<(), SampleVal
     };
     for y in 0..view.height() {
         if !row_matches(view.row(y)) {
-            return Err(if opaque_only {
-                SampleValidationError::NonOpaqueAlpha(y)
-            } else {
-                SampleValidationError::UnprovenFacts
-            });
+            return Err(y);
         }
     }
     Ok(())
@@ -363,21 +413,35 @@ fn read_word(bytes: &[u8]) -> u64 {
 
 pub(super) fn verify_facts(
     view: &PixelView<'_>,
-    expected: SampleFacts,
-) -> Result<(), SampleValidationError> {
-    if let Some(depth) = expected.depth
-        && !depth.holds_for(view).unwrap_or(false)
-    {
-        return Err(SampleValidationError::UnprovenFacts);
+    required: SampleFacts,
+) -> Result<(), FactVerificationError> {
+    if let Some(depth) = required.depth {
+        match depth.holds_for(view) {
+            Ok(true) => {}
+            Ok(false) => return Err(FactVerificationError::ExactDepthMismatch(depth)),
+            Err(error) => return Err(FactVerificationError::ExactDepthIncompatible(error)),
+        }
     }
-    if expected.all_opaque || expected.binary_alpha {
-        verify_alpha(view, expected.all_opaque)?;
+    if required.all_opaque || required.binary_alpha {
+        verify_alpha(view, required.all_opaque).map_err(|row| {
+            if required.all_opaque {
+                FactVerificationError::NonOpaqueAlpha { row }
+            } else {
+                FactVerificationError::NonBinaryAlpha { row }
+            }
+        })?;
     }
-    if expected.float != FloatFacts::NONE && !view.measure_float_facts().contains(expected.float) {
-        return Err(SampleValidationError::UnprovenFacts);
+    if required.float != FloatFacts::NONE {
+        let observed = view.measure_float_facts();
+        if !observed.contains(required.float) {
+            return Err(FactVerificationError::Float {
+                required: required.float,
+                observed,
+            });
+        }
     }
-    if expected.all_grayscale && !scan_opacity_and_grayscale(view, false).1 {
-        return Err(SampleValidationError::UnprovenFacts);
+    if required.all_grayscale && !scan_opacity_and_grayscale(view, false).1 {
+        return Err(FactVerificationError::NotGrayscale);
     }
     Ok(())
 }

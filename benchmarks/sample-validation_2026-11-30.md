@@ -16,7 +16,7 @@ The RGB8 bounds checks can decide from the format alone. The opaque RGBA8
 checks scan stored alpha using SIMD. For the float image, both bounds checks
 read the active samples. Measuring all facts also computes content predicates
 such as grayscale, float flags, and exact code depth wherever supported.
-`facts()` reads cached metadata in constant time and fell below the timing
+`attached_facts()` reads cached metadata in constant time and fell below the timing
 resolution of this run.
 
 The harness reported 65 noisy rounds across the suite and did not verify CPU
@@ -143,3 +143,28 @@ default target flags. The SHA-256 of that section was
 These exploratory six-round means include variation in the F32 baseline.
 Evidence IDs are `18ece44e81e87b62-b7e00-a9360fa8fa27d573` and
 `18ece4505d416633-b7dff-72c6a05230f1eb08`.
+
+## Unified pixel diagnostics
+
+Both bounds policies now locate a pixel only after their scan fails.
+Successful inputs used the same 1080p fixtures as before. On the Ryzen 9
+7900X with Rust 1.99.1 and default target flags, the six-round exploratory
+means were:
+
+| Operation | `816bf6a9` | Pixel diagnostics and typed fact errors |
+|---|---:|---:|
+| RGB8 nominal validation, bounds implied by layout | 8.49 ns | 8.99 ns |
+| Opaque RGBA8 nominal validation | 106.2 µs | 103.0 µs |
+| RGBF32 nominal validation | 426.5 µs | 432.4 µs |
+| RGBA8 opacity verification | 106.2 µs | 103.7 µs |
+| RGBA8 grayscale verification | 103.1 µs | 103.2 µs |
+
+The release benchmark's `.text` grew from 1,474,493 to 1,475,021 bytes
+(528 bytes). The comparison ran at 0.18 GiB peak RSS under `run-heavy`.
+The F32 nominal intervals overlapped. The test uses one six-round run
+per executable and group.
+
+Evidence IDs are `18ece5db2dbfe966-c62ce-ba46df3127a9ead2` and
+`18ece5dc6afc07c1-c633f-2bd6a28fbf48dfc4` for validation, and
+`18ece5dd4c219406-c641a-a34d39cf3b5f579a` and
+`18ece5de2c75331d-c6457-9515e2c3cbaf406d` for claims.

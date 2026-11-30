@@ -290,12 +290,12 @@ fn with_spec_with_color_reinterpret_and_origin_preservation_contracts() {
     // `relabel_color` changing color space clears stale `origin` and `facts`!
     let p3_buf = buf.clone().relabel_color(ColorSpace::DISPLAY_P3).unwrap();
     assert_eq!(p3_buf.origin(), &ColorOrigin::assumed());
-    assert_eq!(p3_buf.facts(), SampleFacts::NONE);
+    assert_eq!(p3_buf.attached_facts(), SampleFacts::NONE);
 
     // Explicit `reinterpret_bytes` permits U8 -> I8 and clears stale `origin` and `facts`!
     let re = buf.reinterpret_bytes(i8_spec).unwrap();
     assert_eq!(re.origin(), &ColorOrigin::assumed());
-    assert_eq!(re.facts(), SampleFacts::NONE);
+    assert_eq!(re.attached_facts(), SampleFacts::NONE);
     assert_eq!(re.as_view().row_as::<i8>(0).unwrap(), &[-1i8, -128, 127]);
 
     // B21: Owned -> View -> Crop -> SubRows -> TightCopy MUST preserve `origin` and `hdr`!
@@ -521,7 +521,7 @@ fn cicp_wire_range_aces_ap0_opaque_init_and_transfer_distinctness() {
             .unwrap(),
     )
     .unwrap();
-    assert!(op_u8.facts().all_opaque);
+    assert!(op_u8.attached_facts().all_opaque);
     for y in 0..2 {
         for px in op_u8.as_view().row(y).chunks_exact(4) {
             assert_eq!(px, &[0, 0, 0, 255]);

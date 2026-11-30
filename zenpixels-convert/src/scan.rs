@@ -10,7 +10,7 @@ use archmage::prelude::*;
 use zenpixels::{ChannelOrder, ExactDepth, PixelBuf, PixelView, SampleFacts, SampleType};
 
 mod validation;
-pub use validation::{PixelCheckError, SampleBounds, SampleValidationError};
+pub use validation::{FactVerificationError, PixelCheckError, SampleBounds, SampleValidationError};
 
 // ── Repeating-pattern masks ────────────────────────────────────────────
 
@@ -686,39 +686,47 @@ mod sealed {
     impl Sealed for zenpixels::PixelBuf {}
 }
 
-/// Measure sample facts on a borrowed view or owned interleaved buffer.
+/// Measure sample facts and validate samples on a borrowed view or owned interleaved buffer.
 pub trait PixelFactsExt: sealed::Sealed {
     /// Scan active pixels and return fresh evidence about opacity, grayscale,
     /// binary alpha, float values, and exact integer code depth.
     ///
     /// The scan reads supported stored alpha samples even when the format
     /// declares `AlphaMode::Opaque`. It ignores padding in strided rows and
-    /// applies SIMD predicates where available. The result is returned by
-    /// value. Use `assume_facts` on the same buffer to cache it.
+    /// applies SIMD predicates where available. Use
+    /// [`measure_and_attach_facts`](Self::measure_and_attach_facts) to store the result.
     #[must_use]
     fn measure_facts(&self) -> SampleFacts;
 
+    /// Scan active pixels once, replace the attached claims with the result,
+    /// and return those fresh facts. On a view, updates the view's own metadata.
+    fn measure_and_attach_facts(&mut self) -> SampleFacts;
+
     /// Check stored values against the requested [`SampleBounds`].
     ///
-    /// Reads the current samples when the format's representation cannot
-    /// establish a bound by itself. Attached facts play no role in this check.
-    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError>;
+    /// Reads the current samples when their layout alone cannot establish a
+    /// bound. Attached facts play no role. On failure, locate the offending
+    /// pixel in the reported row and return its view-relative rectangle.
+    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError>;
 
     /// Check nominal sample bounds and report the bad pixel on failure.
     ///
-    /// A successful check uses the same scan as
-    /// `validate_samples(SampleBounds::Nominal)`. The pixel is located
-    /// by checking subregions of the failing row only after an error.
-    fn check_pixels_nominal(&self) -> Result<(), PixelCheckError>;
+    /// Equivalent to `validate_samples(SampleBounds::Nominal)`.
+    #[inline]
+    fn check_pixels_nominal(&self) -> Result<(), PixelCheckError> {
+        self.validate_samples(SampleBounds::Nominal)
+    }
 
     /// Check caller-supplied facts directly against stored samples.
     ///
-    /// Use this to check only the properties a conversion needs. For example,
+    /// Pass `view.attached_facts()` to audit previously attached claims. A
+    /// false flag leaves that property unspecified. Use this to check only
+    /// the properties a conversion needs. For example,
     /// an all-opaque claim checks stored alpha independently of color
     /// bounds, grayscale, and exact depth.
     /// Exact depth is checked against the requested code grid, including when
     /// the measured minimum depth differs.
-    fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError>;
+    fn verify_facts(&self, required: SampleFacts) -> Result<(), FactVerificationError>;
 }
 
 impl PixelFactsExt for PixelView<'_> {
@@ -727,17 +735,18 @@ impl PixelFactsExt for PixelView<'_> {
         measure_view_facts(self)
     }
 
-    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError> {
+    fn measure_and_attach_facts(&mut self) -> SampleFacts {
+        let measured = self.measure_facts();
+        *self = self.clone().with_assumed_facts(measured);
+        measured
+    }
+
+    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError> {
         validation::validate_samples(self, bounds)
     }
 
-    fn check_pixels_nominal(&self) -> Result<(), PixelCheckError> {
-        self.validate_samples(SampleBounds::Nominal)
-            .map_err(|reason| validation::locate_error(self, reason))
-    }
-
-    fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError> {
-        validation::verify_facts(self, expected)
+    fn verify_facts(&self, required: SampleFacts) -> Result<(), FactVerificationError> {
+        validation::verify_facts(self, required)
     }
 }
 
@@ -747,16 +756,18 @@ impl PixelFactsExt for PixelBuf {
         self.as_view().measure_facts()
     }
 
-    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError> {
+    fn measure_and_attach_facts(&mut self) -> SampleFacts {
+        let measured = self.measure_facts();
+        self.assume_facts(measured);
+        measured
+    }
+
+    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError> {
         self.as_view().validate_samples(bounds)
     }
 
-    fn check_pixels_nominal(&self) -> Result<(), PixelCheckError> {
-        self.as_view().check_pixels_nominal()
-    }
-
-    fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError> {
-        self.as_view().verify_facts(expected)
+    fn verify_facts(&self, required: SampleFacts) -> Result<(), FactVerificationError> {
+        self.as_view().verify_facts(required)
     }
 }
 

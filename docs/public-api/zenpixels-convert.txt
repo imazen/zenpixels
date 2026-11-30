@@ -9,19 +9,19 @@
 ## summary
 #
 #   pub modules                                23
-#   pub types (struct/enum/trait/alias)       128
+#   pub types (struct/enum/trait/alias)       130
 #   pub consts/statics                        217
 #   free functions                             52
-#   inherent methods                          309
-#   struct fields                             168
-#   enum variants                             220
+#   inherent methods                          311
+#   struct fields                             176
+#   enum variants                             230
 #   re-exports                                  4
-#   trait roster entries (type × trait)       296
-#   auto-trait-complete types                  47
+#   trait roster entries (type × trait)       303
+#   auto-trait-complete types                  48
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          465
+#   (root)                          476
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -39,11 +39,11 @@
 #   planar                           13
 #   planar_capture                   47
 #   policy                           86
-#   scan                             15
+#   scan                             26
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (960 lines)
+## items (981 lines)
 
 pub mod zenpixels_convert
 pub use <<zenpixels::*>>
@@ -546,19 +546,29 @@ pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::sync::Arc<dyn tonema
 pub fn policy::ConvertPolicy::with_tone_mapping(self, bool) -> Self
 pub fn policy::ConvertPolicy::working_linear() -> Self
 pub mod scan
+pub scan::FactVerificationError::ExactDepthIncompatible(zenpixels::sample::exact::ExactDepthError)
+pub scan::FactVerificationError::ExactDepthMismatch(zenpixels::sample::exact::ExactDepth)
+pub scan::FactVerificationError::Float
+pub scan::FactVerificationError::Float::observed: zenpixels::facts::FloatFacts
+pub scan::FactVerificationError::Float::required: zenpixels::facts::FloatFacts
+pub scan::FactVerificationError::NonBinaryAlpha
+pub scan::FactVerificationError::NonBinaryAlpha::row: u32
+pub scan::FactVerificationError::NonOpaqueAlpha
+pub scan::FactVerificationError::NonOpaqueAlpha::row: u32
+pub scan::FactVerificationError::NotGrayscale
 pub scan::SampleBounds::Format
 pub scan::SampleBounds::Nominal
-pub scan::SampleValidationError::AlphaOutOfRange(u32)
-pub scan::SampleValidationError::ColorOutOfRange(u32)
-pub scan::SampleValidationError::NonFiniteColor(u32)
-pub scan::SampleValidationError::NonOpaqueAlpha(u32)
-pub scan::SampleValidationError::UnprovenFacts
+pub scan::SampleValidationError::AlphaOutOfRange
+pub scan::SampleValidationError::ColorOutOfRange
+pub scan::SampleValidationError::NonFiniteColor
+pub scan::SampleValidationError::NonOpaqueAlpha
 pub const fn PixelCheckError::pixel(self) -> zenpixels::layout::PixelRect [also: (root)]
 pub const fn PixelCheckError::reason(self) -> SampleValidationError [also: (root)]
 pub fn scan::PixelFactsExt::check_pixels_nominal(&self) -> core::result::Result<(), PixelCheckError>
+pub fn scan::PixelFactsExt::measure_and_attach_facts(&mut self) -> zenpixels::facts::SampleFacts
 pub fn scan::PixelFactsExt::measure_facts(&self) -> zenpixels::facts::SampleFacts
-pub fn scan::PixelFactsExt::validate_samples(&self, SampleBounds) -> core::result::Result<(), SampleValidationError>
-pub fn scan::PixelFactsExt::verify_facts(&self, zenpixels::facts::SampleFacts) -> core::result::Result<(), SampleValidationError>
+pub fn scan::PixelFactsExt::validate_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
+pub fn scan::PixelFactsExt::verify_facts(&self, zenpixels::facts::SampleFacts) -> core::result::Result<(), FactVerificationError>
 pub mod tonemap
 pub mod tonemap::gamut_compress
 pub const tonemap::gamut_compress::SoftCompress::DEFAULT_KNEE: f32
@@ -708,6 +718,17 @@ pub DepthPolicy::Forbid
 pub DepthPolicy::OrderedDither
 pub DepthPolicy::Round
 pub DepthPolicy::Truncate
+#[non_exhaustive] pub enum FactVerificationError [also: scan]
+pub FactVerificationError::ExactDepthIncompatible(zenpixels::sample::exact::ExactDepthError)
+pub FactVerificationError::ExactDepthMismatch(zenpixels::sample::exact::ExactDepth)
+pub FactVerificationError::Float
+pub FactVerificationError::Float::observed: zenpixels::facts::FloatFacts
+pub FactVerificationError::Float::required: zenpixels::facts::FloatFacts
+pub FactVerificationError::NonBinaryAlpha
+pub FactVerificationError::NonBinaryAlpha::row: u32
+pub FactVerificationError::NonOpaqueAlpha
+pub FactVerificationError::NonOpaqueAlpha::row: u32
+pub FactVerificationError::NotGrayscale
 #[non_exhaustive] pub enum GamutPolicy [also: policy]
 pub GamutPolicy::Clip
 pub GamutPolicy::Forbid
@@ -747,11 +768,10 @@ pub RangePolicy::Forbid
 pub SampleBounds::Format
 pub SampleBounds::Nominal
 #[non_exhaustive] pub enum SampleValidationError [also: scan]
-pub SampleValidationError::AlphaOutOfRange(u32)
-pub SampleValidationError::ColorOutOfRange(u32)
-pub SampleValidationError::NonFiniteColor(u32)
-pub SampleValidationError::NonOpaqueAlpha(u32)
-pub SampleValidationError::UnprovenFacts
+pub SampleValidationError::AlphaOutOfRange
+pub SampleValidationError::ColorOutOfRange
+pub SampleValidationError::NonFiniteColor
+pub SampleValidationError::NonOpaqueAlpha
 #[non_exhaustive] pub enum YcbcrMatrix [also: ycbcr]
 pub YcbcrMatrix::Bt2020
 pub YcbcrMatrix::Bt470Bg
@@ -972,9 +992,10 @@ pub fn PixelConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixe
 pub fn PixelConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
 pub trait PixelFactsExt: scan::sealed::Sealed [also: scan]
 pub fn PixelFactsExt::check_pixels_nominal(&self) -> core::result::Result<(), PixelCheckError>
+pub fn PixelFactsExt::measure_and_attach_facts(&mut self) -> zenpixels::facts::SampleFacts
 pub fn PixelFactsExt::measure_facts(&self) -> zenpixels::facts::SampleFacts
-pub fn PixelFactsExt::validate_samples(&self, SampleBounds) -> core::result::Result<(), SampleValidationError>
-pub fn PixelFactsExt::verify_facts(&self, zenpixels::facts::SampleFacts) -> core::result::Result<(), SampleValidationError>
+pub fn PixelFactsExt::validate_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
+pub fn PixelFactsExt::verify_facts(&self, zenpixels::facts::SampleFacts) -> core::result::Result<(), FactVerificationError>
 pub trait PlanarConvertExt: planar::sealed::Sealed [also: planar]
 pub fn PlanarConvertExt::reconstruct_f32(&self, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn PlanarConvertExt::reconstruct_into(&self, &mut zenpixels::buffer::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
@@ -1006,8 +1027,9 @@ pub fn reconstruct_planar_into(&zenpixels::buffer::PlanarView<'_>, &mut zenpixel
 pub fn reconstruct_planar_to_buf(&zenpixels::buffer::PlanarView<'_>, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
 pub fn unpack_code_planes_into(&[zenpixels::sample::plane::CodePlane<'_>], zenpixels::color::SignalRange, (usize, usize), &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<zenpixels::sample::exact::ExactDepth, whereat::at::At<codes::CodesError>> [also: codes]
 
-## trait impls (65 types)
+## trait impls (66 types)
 
+FactVerificationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 PixelCheckError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 S: plan::PixelConvertExt
 SampleBounds: Clone, Copy, Debug, Default, Eq, PartialEq

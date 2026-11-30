@@ -643,8 +643,8 @@ SampleFacts (Copy, Default = NONE; automatically cleared on any mutable pixel ac
 ```
 
 - `PixelBuf` and `PixelView` carry `SampleFacts` inline with their metadata. Borrowing a view copies the facts and borrows the sample bytes.
-- Fill constructors seed known properties. `view.measure_facts()` returns fresh properties supported for the view's format. `buf.assume_facts(facts)`, `view.with_assumed_facts(facts)`, and `policy.with_source_facts(facts)` attach caller assertions that planners may use directly.
-- `validate_samples(bounds)` checks allowed values for the format. `verify_facts(expected)` checks requested properties such as all-opaque or exact 8-bit depth in a 16-bit buffer. Both inspect the current active samples where the check requires it.
+- Fill constructors seed known properties. `attached_facts()` reads the attached claims. `measure_facts()` returns fresh evidence, and `measure_and_attach_facts()` replaces attached claims with that evidence. `buf.assume_facts(facts)`, `view.with_assumed_facts(facts)`, and `policy.with_source_facts(facts)` attach caller assertions that planners may use directly.
+- `validate_samples(bounds)` checks allowed values for the format and reports violations at a view-relative pixel. `verify_facts(required)` checks requested properties such as all-opaque or exact 8-bit depth in a 16-bit buffer and identifies the failed claim. Both inspect the current active samples where the check requires it.
 - **Builder:** `SampleFacts::NONE.with_all_opaque(true).with_depth(exact_depth)` (`with_depth` accepts either `ExactDepth` or `Option<ExactDepth>`).
 
 ### `Orientation`

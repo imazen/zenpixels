@@ -697,7 +697,7 @@ impl PixelBuf {
         let w = self.width();
         let h = self.height();
         let needs_opaque_fix =
-            self.format().color().alpha() == AlphaMode::Opaque && !self.facts().all_opaque;
+            self.format().color().alpha() == AlphaMode::Opaque && !self.attached_facts().all_opaque;
         let channels = self.format().layout().order().channels();
         let mut samples = self.into_vec::<P::Subpixel>()?;
         if needs_opaque_fix {

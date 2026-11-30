@@ -177,25 +177,25 @@ fn banded_buf_rejects_zero_band_bytes_and_tracks_facts_across_child_bands() {
     // Attach facts via sink_finish -> propagates to parent AND child bands.
     let facts = SampleFacts::NONE.with_all_opaque(true);
     banded.sink_finish(facts, HdrMetadata::default());
-    assert!(banded.facts().all_opaque);
-    assert!(banded.band_views().all(|b| b.facts().all_opaque));
+    assert!(banded.attached_facts().all_opaque);
+    assert!(banded.band_views().all(|b| b.attached_facts().all_opaque));
 
     // Mutating row 2 via PixelSink::sink_row_mut must clear parent and mutated child band facts
     // while leaving untouched bands' proven facts intact!
     let r = PixelSink::sink_row_mut(&mut banded, 2);
     r[3] = 0;
-    assert!(!banded.facts().all_opaque);
+    assert!(!banded.attached_facts().all_opaque);
     let mut y_acc = 0u32;
     for b in banded.band_views() {
         let bh = b.height();
         if 2 >= y_acc && 2 < y_acc + bh {
             assert!(
-                !b.facts().all_opaque,
+                !b.attached_facts().all_opaque,
                 "child band containing mutated row 2 must have cleared facts"
             );
         } else {
             assert!(
-                b.facts().all_opaque,
+                b.attached_facts().all_opaque,
                 "untouched child band must preserve its proven facts"
             );
         }
@@ -402,7 +402,7 @@ fn stage_d_api_clarity_regressions() {
     })
     .unwrap();
     assert_eq!(buf.format().color().alpha(), AlphaMode::Opaque);
-    assert!(buf.facts().all_opaque);
+    assert!(buf.attached_facts().all_opaque);
 
     // `Chromaticity::new_unbounded_primary` accepts imaginary AP0 primaries while `new` rejects them.
     assert!(Chromaticity::new(0.0001, -0.0770).is_none());
@@ -823,7 +823,7 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
     })
     .unwrap();
     assert!(
-        buf.facts().all_opaque,
+        buf.attached_facts().all_opaque,
         "Unchanged must preserve starting facts"
     );
 
@@ -842,7 +842,7 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
         BufferError::StrideTooSmall
     ));
     assert_eq!(
-        buf.facts(),
+        buf.attached_facts(),
         SampleFacts::NONE,
         "failed transform_in_place must not leave stale facts"
     );
@@ -860,7 +860,7 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
         }));
         assert!(panicked.is_err());
         assert_eq!(
-            buf.facts(),
+            buf.attached_facts(),
             SampleFacts::NONE,
             "panicking transform_in_place must clear facts"
         );
@@ -880,8 +880,8 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
             Ok(old_facts.with_all_opaque(true).with_binary_alpha(true))
         })
         .unwrap();
-    assert!(ext_buf.facts().all_opaque);
-    assert!(ext_buf.facts().binary_alpha);
+    assert!(ext_buf.attached_facts().all_opaque);
+    assert!(ext_buf.attached_facts().binary_alpha);
     assert_eq!(ext_buf.row_as::<[u8; 4]>(0).unwrap()[0][3], 255);
 
     // Returning Err from mutate_with_facts clears facts safely.
@@ -895,7 +895,7 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
         err.unwrap_err().error(),
         BufferError::IncompatibleLayout
     ));
-    assert_eq!(ext_buf.facts(), SampleFacts::NONE);
+    assert_eq!(ext_buf.attached_facts(), SampleFacts::NONE);
 
     #[cfg(panic = "unwind")]
     {
@@ -909,7 +909,7 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
             });
         }));
         assert!(panicked.is_err());
-        assert_eq!(ext_buf.facts(), SampleFacts::NONE);
+        assert_eq!(ext_buf.attached_facts(), SampleFacts::NONE);
     }
 
     // Successful Updated commit preserves caller-proven facts & origin.
@@ -931,8 +931,8 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
             })
         })
         .unwrap();
-    assert!(ok_buf.facts().all_opaque);
-    assert!(ok_buf.facts().binary_alpha);
+    assert!(ok_buf.attached_facts().all_opaque);
+    assert!(ok_buf.attached_facts().binary_alpha);
 }
 
 #[test]
@@ -983,7 +983,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         BufferError::IncompatibleLayout
     ));
     assert!(
-        buf.facts().all_opaque,
+        buf.attached_facts().all_opaque,
         "rejected mutable borrow must preserve facts"
     );
 
@@ -993,7 +993,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
 
     // Mutate via PixelBuf::try_cow_contiguous_samples_mut and PixelViewMut::as_contiguous_typed_mut
     buf.try_cow_contiguous_samples_mut::<u16>().unwrap()[0] = 777;
-    assert_eq!(buf.facts(), SampleFacts::NONE);
+    assert_eq!(buf.attached_facts(), SampleFacts::NONE);
     assert_eq!(buf.row_samples::<u16>(0).unwrap()[0], 777);
 
     {
@@ -1069,7 +1069,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         p010.row_as::<[u16; 3]>(0).unwrap_err().error(),
         BufferError::IncompatibleLayout
     ));
-    assert!(p010.facts().all_opaque);
+    assert!(p010.attached_facts().all_opaque);
 
     // Explicit PassThrough reads raw P010 words as-is.
     assert_eq!(
@@ -1108,7 +1108,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
             .error(),
         BufferError::IncompatibleLayout
     ));
-    assert!(p010.facts().all_opaque);
+    assert!(p010.attached_facts().all_opaque);
 
     p010.mutate_rows_with_packing::<u16, _, _, _>(
         BitPackingTransform::pre_post(
@@ -1190,7 +1190,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
             .error(),
         BufferError::StrideNotPixelAligned
     ));
-    assert!(padded.facts().all_opaque);
+    assert!(padded.attached_facts().all_opaque);
     padded.try_cow_row_samples_mut::<u16>(1).unwrap()[0] = 42;
     assert_eq!(padded.row_samples::<u16>(1).unwrap()[0], 42);
 
@@ -1201,7 +1201,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
     let mut ext = PixelBuf::from_external(raw, 2, 1, 12, PixelFormat::RGB16_SRGB).unwrap();
     ext.assume_facts(SampleFacts::NONE.with_all_opaque(true));
     assert!(ext.try_cow_row_samples_mut::<f32>(0).is_err());
-    assert!(ext.facts().all_opaque);
+    assert!(ext.attached_facts().all_opaque);
     ext.try_cow_row_as_mut::<u16>(0).unwrap()[1] = 99;
     assert_eq!(ext.row_samples::<u16>(0).unwrap()[1], 99);
 
@@ -1489,7 +1489,7 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
         .with_all_grayscale(true)
         .with_depth(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 1).unwrap());
     banded.assume_facts(opaque_gray_8);
-    assert_eq!(banded.facts(), opaque_gray_8);
+    assert_eq!(banded.attached_facts(), opaque_gray_8);
 
     // Mutate band 1 with facts: make pixel translucent + non-gray, return updated band facts
     banded
@@ -1507,10 +1507,10 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
     assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
     assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
     assert!(!banded.band_facts(1).unwrap().all_opaque);
-    assert!(!banded.facts().all_opaque);
-    assert!(!banded.facts().all_grayscale);
+    assert!(!banded.attached_facts().all_opaque);
+    assert!(!banded.attached_facts().all_grayscale);
     assert_eq!(
-        banded.facts().depth,
+        banded.attached_facts().depth,
         Some(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 8).unwrap())
     );
 
@@ -1522,7 +1522,7 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
             Ok(opaque_gray_8)
         })
         .unwrap();
-    assert_eq!(banded.facts(), opaque_gray_8);
+    assert_eq!(banded.attached_facts(), opaque_gray_8);
 
     // Error safety: failing closure leaves ONLY band 1 cleared; bands 0 & 2 keep their facts!
     let err = banded
@@ -1535,11 +1535,11 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
     assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
     assert_eq!(banded.band_facts(1), Some(SampleFacts::NONE));
     assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
-    assert_eq!(banded.facts(), SampleFacts::NONE);
+    assert_eq!(banded.attached_facts(), SampleFacts::NONE);
 
     // Restore band 1 via assume_band_facts -> whole-image facts immediately restored!
     banded.assume_band_facts(1, opaque_gray_8).unwrap();
-    assert_eq!(banded.facts(), opaque_gray_8);
+    assert_eq!(banded.attached_facts(), opaque_gray_8);
 
     #[cfg(panic = "unwind")]
     {
@@ -1553,7 +1553,7 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
         assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
         assert_eq!(banded.band_facts(1), Some(SampleFacts::NONE));
         assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
-        assert_eq!(banded.facts(), SampleFacts::NONE);
+        assert_eq!(banded.attached_facts(), SampleFacts::NONE);
     }
 
     // 2. Parallel multi-threaded mutation via with_bands_mut (proves BandMut<'_>: Send!)
@@ -1604,9 +1604,14 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
     assert!(f32_banded.band_facts(0).unwrap().float.is_unit_interval());
     assert!(f32_banded.band_facts(1).unwrap().float.is_unit_interval());
     assert!(!f32_banded.band_facts(2).unwrap().float.is_unit_interval());
-    assert!(f32_banded.facts().float.is_finite());
-    assert!(f32_banded.facts().float.contains(FloatFacts::NON_NEGATIVE));
-    assert!(!f32_banded.facts().float.is_unit_interval());
+    assert!(f32_banded.attached_facts().float.is_finite());
+    assert!(
+        f32_banded
+            .attached_facts()
+            .float
+            .contains(FloatFacts::NON_NEGATIVE)
+    );
+    assert!(!f32_banded.attached_facts().float.is_unit_interval());
 
     // 3. External read-only PixelBuf moved zero-copy into 1-band BandedBuf properly CoW-promotes!
     let shared: Arc<[u8]> = Arc::from(vec![77u8; 4 * 2 * 3]);

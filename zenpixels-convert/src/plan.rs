@@ -1654,6 +1654,10 @@ pub trait PixelConvertExt: PixelSource {
 
     /// Convert `self` to full-range sRGB `RGB8`, refusing unproven alpha discard
     /// (`AlphaPolicy::DiscardIfOpaque`).
+    ///
+    /// The alpha-discard decision trusts the source format and attached facts.
+    /// To prove opacity from the bytes of an owned buffer, use
+    /// [`PixelBuf::into_opaque_verified`] before conversion.
     #[doc(alias = "to_rgb8")]
     #[inline]
     fn to_rgb8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
@@ -1668,6 +1672,10 @@ pub trait PixelConvertExt: PixelSource {
 
     /// Convert `self` to full-range sRGB `GRAY8`, refusing unproven alpha discard
     /// (`AlphaPolicy::DiscardIfOpaque`).
+    ///
+    /// The alpha-discard decision trusts the source format and attached facts.
+    /// To prove opacity from the bytes of an owned buffer, use
+    /// [`PixelBuf::into_opaque_verified`] before conversion.
     #[doc(alias = "to_gray8")]
     #[inline]
     fn to_gray8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
