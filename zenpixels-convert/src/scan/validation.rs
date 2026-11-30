@@ -1,6 +1,6 @@
 use super::{
-    FusedRequest, PixelFactsExt, fused_predicates_rgba8_cg, is_opaque_ga8, is_opaque_ga16,
-    is_opaque_rgba16,
+    FusedRequest, fused_predicates_rgba8_cg, is_opaque_ga8, is_opaque_ga16, is_opaque_rgba16,
+    scan_opacity_and_grayscale,
 };
 use core::fmt;
 use zenpixels::{
@@ -294,7 +294,7 @@ pub(super) fn verify_facts(
     if expected.float != FloatFacts::NONE && !view.measure_float_facts().contains(expected.float) {
         return Err(SampleValidationError::UnprovenFacts);
     }
-    if expected.all_grayscale && !view.measure_facts().all_grayscale {
+    if expected.all_grayscale && !scan_opacity_and_grayscale(view, false).1 {
         return Err(SampleValidationError::UnprovenFacts);
     }
     Ok(())

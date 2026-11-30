@@ -706,8 +706,9 @@ pub trait PixelFactsExt: sealed::Sealed {
 
     /// Check caller-supplied facts directly against stored samples.
     ///
-    /// Only asserted properties impose requirements. For example, straight
-    /// alpha at 50% can pass format validation and fail an all-opaque claim.
+    /// Use this to check only the properties a conversion needs. For example,
+    /// an all-opaque claim checks stored alpha independently of color
+    /// bounds, grayscale, and exact depth.
     /// Exact depth is checked against the requested code grid, including when
     /// the measured minimum depth differs.
     fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError>;
@@ -755,28 +756,44 @@ pub fn scan_facts(view: &PixelView<'_>) -> SampleFacts {
 fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
     let layout = view.format().layout();
     let float = view.measure_float_facts();
-
     let depth = ExactDepth::measure(view).ok();
+    let (all_opaque, all_grayscale) = scan_opacity_and_grayscale(view, true);
+    let binary_alpha = if all_opaque {
+        true
+    } else if !layout.packing().is_full() {
+        false
+    } else if let Some(d) = depth {
+        d.alpha_bits() == 1
+    } else {
+        scan_binary_alpha_float(view)
+    };
 
-    if !layout.packing().is_full() {
-        let all_opaque = !layout.order().has_alpha_slot();
-        let all_grayscale = matches!(layout.order(), ChannelOrder::Gray | ChannelOrder::GrayAlpha);
-        return SampleFacts::NONE
-            .with_float(float)
-            .with_depth(depth)
-            .with_all_opaque(all_opaque)
-            .with_all_grayscale(all_grayscale)
-            .with_binary_alpha(all_opaque);
+    SampleFacts::NONE
+        .with_float(float)
+        .with_depth(depth)
+        .with_all_opaque(all_opaque)
+        .with_all_grayscale(all_grayscale)
+        .with_binary_alpha(binary_alpha)
+}
+
+fn scan_opacity_and_grayscale(view: &PixelView<'_>, check_opaque: bool) -> (bool, bool) {
+    let layout = view.format().layout();
+    let order = layout.order();
+    let has_alpha = order.has_alpha_slot();
+    let scan_alpha = check_opaque && has_alpha;
+    let is_gray_layout = order.is_gray_family();
+    let is_rgb_family = order.is_rgb_family();
+    if !layout.packing().is_full() || !(scan_alpha || is_rgb_family) {
+        return (!has_alpha, is_gray_layout);
     }
 
-    let has_alpha = layout.order().has_alpha_slot();
-    let is_gray_layout = matches!(layout.order(), ChannelOrder::Gray | ChannelOrder::GrayAlpha);
-    let is_rgb_family = layout.order().is_rgb_family();
-
-    let (all_opaque, all_grayscale) = match (layout.sample(), layout.order()) {
-        (SampleType::U8, ChannelOrder::Rgba | ChannelOrder::Bgra) => {
+    match (layout.sample(), order) {
+        (
+            SampleType::U8,
+            ChannelOrder::Rgba | ChannelOrder::Bgra | ChannelOrder::Rgbx | ChannelOrder::Bgrx,
+        ) => {
             let mut req = FusedRequest {
-                check_opaque: true,
+                check_opaque: scan_alpha,
                 check_grayscale: true,
             };
             let mut op = true;
@@ -801,19 +818,7 @@ fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
                     }
                 }
             }
-            (op, gr)
-        }
-        (SampleType::U8, ChannelOrder::Rgbx | ChannelOrder::Bgrx) => {
-            let req = FusedRequest {
-                check_opaque: false,
-                check_grayscale: true,
-            };
-            let gr = if let Some(bytes) = view.as_contiguous_bytes() {
-                fused_predicates_rgba8_cg(bytes, req).is_grayscale
-            } else {
-                (0..view.height()).all(|y| fused_predicates_rgba8_cg(view.row(y), req).is_grayscale)
-            };
-            (true, gr)
+            (!has_alpha || (scan_alpha && op), gr)
         }
         (SampleType::U8, ChannelOrder::Rgb | ChannelOrder::Bgr) => {
             let gr = if let Some(bytes) = view.as_contiguous_bytes() {
@@ -831,7 +836,6 @@ fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
             };
             (op, true)
         }
-        (SampleType::U8, ChannelOrder::Gray) => (true, true),
         (
             SampleType::U16,
             ChannelOrder::Rgba
@@ -844,10 +848,9 @@ fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
             | ChannelOrder::Gray,
         ) => {
             let ch = layout.channels();
-            let scan_alpha = has_alpha;
             let scan_chroma = is_rgb_family;
             let padding = layout.order().has_padding_slot();
-            let mut flags = [false, false, true]; // skip low_bits (ExactDepth measured it)
+            let mut flags = [false, false, true]; // check depth separately
             for y in 0..view.height() {
                 let row = view.row(y);
                 if let Ok(s16) = bytemuck::try_cast_slice::<u8, u16>(row) {
@@ -874,15 +877,22 @@ fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
                     break;
                 }
             }
-            (!scan_alpha || !flags[0], !scan_chroma || !flags[1])
+            (
+                !has_alpha || (scan_alpha && !flags[0]),
+                !scan_chroma || !flags[1],
+            )
         }
-        (SampleType::F32, ChannelOrder::Rgba | ChannelOrder::Bgra) => {
-            let op = scan_rows_f32(view, is_opaque_rgba_f32, |row| {
-                row.as_chunks::<16>()
-                    .0
-                    .iter()
-                    .all(|p| f32::from_ne_bytes(p[12..16].try_into().unwrap()) == 1.0)
-            });
+        (
+            SampleType::F32,
+            ChannelOrder::Rgba | ChannelOrder::Bgra | ChannelOrder::Rgbx | ChannelOrder::Bgrx,
+        ) => {
+            let op = scan_alpha
+                && scan_rows_f32(view, is_opaque_rgba_f32, |row| {
+                    row.as_chunks::<16>()
+                        .0
+                        .iter()
+                        .all(|p| f32::from_ne_bytes(p[12..16].try_into().unwrap()) == 1.0)
+                });
             let gr = scan_rows_f32(view, is_grayscale_rgba_f32, |row| {
                 row.as_chunks::<16>().0.iter().all(|p| {
                     let r = f32::from_ne_bytes(p[0..4].try_into().unwrap());
@@ -891,18 +901,7 @@ fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
                     r == g && g == b
                 })
             });
-            (op, gr)
-        }
-        (SampleType::F32, ChannelOrder::Rgbx | ChannelOrder::Bgrx) => {
-            let gr = scan_rows_f32(view, is_grayscale_rgba_f32, |row| {
-                row.as_chunks::<16>().0.iter().all(|p| {
-                    let r = f32::from_ne_bytes(p[0..4].try_into().unwrap());
-                    let g = f32::from_ne_bytes(p[4..8].try_into().unwrap());
-                    let b = f32::from_ne_bytes(p[8..12].try_into().unwrap());
-                    r == g && g == b
-                })
-            });
-            (true, gr)
+            (!has_alpha || op, gr)
         }
         (SampleType::F32, ChannelOrder::Rgb | ChannelOrder::Bgr) => {
             let gr = scan_rows_f32(view, is_grayscale_rgb_f32, |row| {
@@ -924,14 +923,13 @@ fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
             });
             (op, true)
         }
-        (SampleType::F32, ChannelOrder::Gray) => (true, true),
         (SampleType::F16, _) if is_gray_layout || is_rgb_family => {
             let ch = layout.channels();
             let mut op = true;
             let mut gr = true;
             for y in 0..view.height() {
                 for px in view.row(y).chunks_exact(ch * 2) {
-                    if has_alpha && op {
+                    if scan_alpha && op {
                         let a = crate::f16_scalar::f16_bits_to_f32(u16::from_ne_bytes([
                             px[(ch - 1) * 2],
                             px[(ch - 1) * 2 + 1],
@@ -952,29 +950,14 @@ fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
                         }
                     }
                 }
-                if (!has_alpha || !op) && (!is_rgb_family || !gr) {
+                if (!scan_alpha || !op) && (!is_rgb_family || !gr) {
                     break;
                 }
             }
-            (!has_alpha || op, is_gray_layout || gr)
+            (!has_alpha || (scan_alpha && op), is_gray_layout || gr)
         }
         _ => (!has_alpha, is_gray_layout),
-    };
-
-    let binary_alpha = if all_opaque || !has_alpha {
-        true
-    } else if let Some(d) = depth {
-        d.alpha_bits() == 1
-    } else {
-        scan_binary_alpha_float(view)
-    };
-
-    SampleFacts::NONE
-        .with_float(float)
-        .with_depth(depth)
-        .with_all_opaque(all_opaque)
-        .with_all_grayscale(all_grayscale)
-        .with_binary_alpha(binary_alpha)
+    }
 }
 
 fn scan_rows_f32(

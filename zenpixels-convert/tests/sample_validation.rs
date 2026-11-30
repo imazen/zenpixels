@@ -123,6 +123,34 @@ fn verification_reads_storage_even_when_attached_facts_claim_success() {
 }
 
 #[test]
+fn grayscale_claim_checks_active_rows_independently_of_alpha() {
+    const WIDTH: u32 = 17;
+    const ROW_BYTES: usize = WIDTH as usize * 4;
+    const STRIDE: usize = ROW_BYTES + 4;
+    let mut pixels = [85u8; STRIDE + ROW_BYTES];
+    // Chroma in the padding is irrelevant. Active alpha is intentionally translucent.
+    pixels[ROW_BYTES..STRIDE].copy_from_slice(&[0, 255, 128, 0]);
+    let spec = PixelFormat::RGBA8_SRGB;
+    let grayscale = SampleFacts::NONE.with_all_grayscale(true);
+
+    let view = PixelView::new(&pixels, WIDTH, 2, STRIDE, &spec).unwrap();
+    assert_eq!(view.verify_facts(grayscale), Ok(()));
+    let measured = view.measure_facts();
+    assert!(measured.all_grayscale);
+    assert!(!measured.all_opaque);
+
+    // Alter the final active pixel to check the tail of a strided scan.
+    let last_color = pixels.len() - 4;
+    pixels[last_color] = 84;
+    let view = PixelView::new(&pixels, WIDTH, 2, STRIDE, &spec).unwrap();
+    assert_eq!(
+        view.verify_facts(grayscale),
+        Err(SampleValidationError::UnprovenFacts)
+    );
+    assert!(!view.measure_facts().all_grayscale);
+}
+
+#[test]
 fn exact_depth_verifies_the_requested_grid() {
     // This 16-bit value belongs to both the rounded 10-bit and 12-bit grids.
     let view =

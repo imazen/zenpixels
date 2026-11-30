@@ -31,3 +31,30 @@ cargo bench --locked -p zenpixels-convert --bench bench_sample_validation
 Run ID `18ecde5354c2bb76-8b6e7-2f5265a28592377c` was the interrupted
 calibration attempt. Evidence for the completed run is
 `18ecde90a745083d-8e9fa-80b8e809a2dd9909`.
+
+## Verifying one claim
+
+A resident 1920 × 1080 straight RGBA8 image filled with `[85, 85, 85, 255]`
+satisfies both opacity and grayscale. The benchmark checks each claim
+separately and measures all supported facts as a control. The input's
+repeated values also admit a narrower exact code grid.
+
+| Operation | Baseline at `3343c6ca` | Targeted grayscale check |
+|---|---:|---:|
+| Verify opacity | 70.3 µs | 71.6 µs |
+| Verify grayscale | 82.0 ms | 104.7 µs |
+| Measure all facts | 81.8 ms | 81.8 ms |
+
+The grayscale check now runs the existing grayscale predicate directly.
+The full measurement still checks exact depth and opacity. These are
+exploratory per-image means from the same Ryzen 9 7900X with six rounds per
+case. CPU frequency was unverified and zenbench reported six noisy rounds
+for the baseline.
+
+```sh
+cargo bench --locked -p zenpixels-convert --bench bench_sample_validation -- --group=1080p_gray_rgba8
+```
+
+Completed run evidence IDs are `18ece16d7c3311ae-9f516-ac1380a5fbac9095`
+for the baseline and `18ece17ffac846e2-9fb84-b97b7162e090b38f` for the
+targeted grayscale check.

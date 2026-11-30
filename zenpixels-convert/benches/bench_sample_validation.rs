@@ -1,6 +1,8 @@
 use std::{hint::black_box, sync::Arc, time::Duration};
 use zenbench::Suite;
-use zenpixels_convert::{AlphaMode, PixelBuf, PixelFactsExt as _, PixelFormat, SampleBounds};
+use zenpixels_convert::{
+    AlphaMode, PixelBuf, PixelFactsExt as _, PixelFormat, SampleBounds, SampleFacts,
+};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -48,6 +50,31 @@ fn main() {
     .unwrap();
 
     zenbench::run(|suite| {
+        let gray = Arc::new(
+            PixelBuf::from_typed(
+                vec![[85u8, 85, 85, 255]; PIXELS],
+                WIDTH,
+                HEIGHT,
+                PixelFormat::RGBA8_SRGB,
+            )
+            .unwrap(),
+        );
+        for (operation, expected) in [
+            ("verify_opaque", SampleFacts::NONE.with_all_opaque(true)),
+            (
+                "verify_grayscale",
+                SampleFacts::NONE.with_all_grayscale(true),
+            ),
+        ] {
+            let gray = gray.clone();
+            bench(suite, format!("1080p_gray_rgba8/{operation}"), move || {
+                black_box(black_box(gray.as_ref()).verify_facts(expected)).unwrap()
+            });
+        }
+        bench(suite, "1080p_gray_rgba8/measure_facts".into(), move || {
+            black_box(gray.as_ref()).measure_facts()
+        });
+
         for (name, pixels) in [
             ("1080p_rgb8", rgb),
             ("1080p_opaque_rgba8", rgba),

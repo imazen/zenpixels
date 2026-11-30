@@ -73,26 +73,60 @@ given layout. Use `PixelFactsExt` when you also need to check the sample values.
 | Is a particular claim true of these pixels? | `verify_facts(expected)` checks the requested predicates against the active samples. |
 | What can I prove about these pixels for downstream conversion? | `measure_facts()` scans for supported opacity, grayscale, depth, and float properties and returns a fresh `SampleFacts`. |
 
-Straight RGBA8 may legitimately contain translucent pixels. Alpha `128`
-passes format validation and fails an all-opaque claim. If the descriptor
-declares `AlphaMode::Opaque`, that same value fails format validation too.
+Facts travel with the buffer or view as a small value beside its format, even
+when the sample bytes are borrowed or externally owned. Each positive flag
+asserts a property. For example, `all_opaque == false` leaves opacity unknown.
+Planners trust attached facts, which may come from construction, measurement,
+or a caller assertion. Mutable pixel access clears them.
+
+#### Verify a claim for conversion
+
+For a straight RGBA8 image, dropping alpha requires proof that every stored
+alpha is `255`. Check that property on the source pixels, then attach it for
+the conversion to use.
+
+```rust
+use zenpixels_convert::{PixelBuf, PixelConvertExt, PixelFactsExt, PixelFormat, SampleFacts};
+
+let mut image = PixelBuf::from_typed(vec![17u8, 85, 153, 255], 1, 1, PixelFormat::RGBA8_SRGB)?;
+let opaque = SampleFacts::NONE.with_all_opaque(true);
+image.verify_facts(opaque)?;
+image.assume_facts(opaque);
+let rgb = image.to_rgb8_if_opaque()?;
+assert_eq!(rgb.row(0), &[17, 85, 153]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+When a decoder guarantees the stored alpha it wrote, it can attach that claim
+directly with `assume_facts` for a constant-time handoff. This method replaces
+the attached facts. To retain other established claims about the same pixels,
+combine them with `SampleFacts::intersect_same_buffer`.
+
+#### Diagnose sample values and attached claims
+
+Check the bounds and the attached claims independently, then measure the
+current facts. This example shows a valid straight-alpha pixel with an
+incorrect opacity claim attached by its caller.
 
 ```rust
 use zenpixels_convert::{PixelBuf, PixelFactsExt, PixelFormat, SampleBounds, SampleFacts};
 
-let image = PixelBuf::from_typed(vec![17u8, 85, 153, 128], 1, 1, PixelFormat::RGBA8_SRGB)?;
-image.validate_samples(SampleBounds::Format)?;
-assert!(image.verify_facts(SampleFacts::NONE.with_all_opaque(true)).is_err());
+let mut image = PixelBuf::from_typed(vec![17u8, 85, 153, 128], 1, 1, PixelFormat::RGBA8_SRGB)?;
+image.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+
+let bounds = image.validate_samples(SampleBounds::Nominal);
+let recorded = image.verify_facts(image.facts());
+let observed = image.measure_facts();
+eprintln!("bounds={bounds:?}, attached claims={recorded:?}, observed={observed:?}");
+assert!(bounds.is_ok());
+assert!(recorded.is_err());
+assert!(!observed.all_opaque);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Facts travel with the buffer or view as a small value beside its format, even
-when the sample bytes are borrowed or externally owned. Each positive flag
-asserts a property. For example, `all_opaque == false` leaves opacity unknown.
-You can attach a fresh measurement to the same pixels with
-`buf.assume_facts(facts)`. Planners trust attached facts, which may come from
-construction, measurement, or a caller assertion. Mutable pixel access
-clears the attached facts.
+Pass an explicit `SampleFacts` to `verify_facts` to check an expectation that
+the caller has yet to attach. For a format tagged `AlphaMode::Opaque`, bounds
+validation already checks that the stored alpha is maximal.
 
 `SampleBounds::Format` requires finite tagged float color and normalized alpha,
 including maximum alpha when declared opaque. It permits finite extended float
