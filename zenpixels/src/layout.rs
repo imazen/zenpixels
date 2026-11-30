@@ -1,0 +1,1416 @@
+//! Pure memory layout and bit-packing geometry for pixel storage.
+//!
+//! Layout describes **how bytes and bits sit in memory** without making any
+//! claim about color space, transfer curve, or primaries. Pair a
+//! [`SampleLayout`] with a [`ColorSpace`](crate::ColorSpace) in an
+//! [`PixelFormat`](crate::PixelFormat) to describe real pixels.
+
+use core::fmt;
+use core::num::NonZeroU8;
+
+const NZ1: NonZeroU8 = NonZeroU8::new(1).unwrap();
+const NZ2: NonZeroU8 = NonZeroU8::new(2).unwrap();
+const NZ4: NonZeroU8 = NonZeroU8::new(4).unwrap();
+const NZ10: NonZeroU8 = NonZeroU8::new(10).unwrap();
+const NZ12: NonZeroU8 = NonZeroU8::new(12).unwrap();
+
+/// Native numeric type of each stored channel sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SampleType {
+    /// Unsigned 8-bit integer (`0..=255`).
+    U8,
+    /// Signed 8-bit integer (`-128..=127`).
+    I8,
+    /// Unsigned 16-bit integer (`0..=65535`).
+    U16,
+    /// Signed 16-bit integer (`-32768..=32767`).
+    I16,
+    /// IEEE 754 `binary16` half-precision float ([`F16Sample`](crate::F16Sample)).
+    F16,
+    /// Unsigned 32-bit integer.
+    U32,
+    /// Signed 32-bit integer.
+    I32,
+    /// IEEE 754 `binary32` single-precision float (`f32`).
+    F32,
+    /// Unsigned 64-bit integer.
+    U64,
+    /// Signed 64-bit integer.
+    I64,
+    /// IEEE 754 `binary64` double-precision float (`f64`).
+    F64,
+}
+
+impl SampleType {
+    /// Size of one sample in bytes.
+    #[inline]
+    #[must_use]
+    pub const fn byte_size(self) -> usize {
+        match self {
+            Self::U8 | Self::I8 => 1,
+            Self::U16 | Self::I16 | Self::F16 => 2,
+            Self::U32 | Self::I32 | Self::F32 => 4,
+            Self::U64 | Self::I64 | Self::F64 => 8,
+        }
+    }
+
+    /// Required byte alignment for a slice of samples of this type on this target.
+    #[inline]
+    #[must_use]
+    pub const fn min_alignment(self) -> usize {
+        match self {
+            Self::U8 | Self::I8 => core::mem::align_of::<u8>(),
+            Self::U16 | Self::I16 | Self::F16 => core::mem::align_of::<u16>(),
+            Self::U32 | Self::I32 => core::mem::align_of::<u32>(),
+            Self::F32 => core::mem::align_of::<f32>(),
+            Self::U64 | Self::I64 => core::mem::align_of::<u64>(),
+            Self::F64 => core::mem::align_of::<f64>(),
+        }
+    }
+
+    /// Bit width of one sample.
+    #[inline]
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        (self.byte_size() * 8) as u8
+    }
+
+    /// Whether this sample type is IEEE floating point (`F16`, `F32`, or `F64`).
+    #[inline]
+    #[must_use]
+    pub const fn is_float(self) -> bool {
+        matches!(self, Self::F16 | Self::F32 | Self::F64)
+    }
+
+    /// Whether this sample type is an integer type (signed or unsigned).
+    #[inline]
+    #[must_use]
+    pub const fn is_integer(self) -> bool {
+        !self.is_float()
+    }
+
+    /// Whether this sample type is signed (integers `I*` or floats `F*`).
+    #[inline]
+    #[must_use]
+    pub const fn is_signed(self) -> bool {
+        matches!(
+            self,
+            Self::I8 | Self::I16 | Self::F16 | Self::I32 | Self::F32 | Self::I64 | Self::F64
+        )
+    }
+
+    /// Whether this sample type is one of the 4 standard processing types (`U8`, `U16`, `F16`, `F32`).
+    #[inline]
+    #[must_use]
+    pub const fn is_standard_color(self) -> bool {
+        matches!(self, Self::U8 | Self::U16 | Self::F16 | Self::F32)
+    }
+}
+
+/// Bit-level packing of integer codes inside storage words.
+///
+/// Ordinary full-width samples use [`BitPacking::Full`]. Codec-native 10/12-bit
+/// codes inside `U16` words (such as P010 or HEIF/AVIF 10-bit planes) and
+/// bitfield words such as `RGB565` or `RGB10A1` are first-class storage
+/// descriptions rather than a separate buffer universe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BitPacking {
+    /// All bits of each [`SampleType`] word hold the channel value (`0..=255` in `U8`, `0..=65535` in `U16`).
+    #[default]
+    Full,
+    /// Right-aligned `bits`-wide unsigned code in each `U8`/`U16`/`U32` sample (unused high bits ignored on read).
+    Lsb {
+        /// Significant bit depth (`1..=8` for `U8`, `1..=16` for `U16`, `1..=31` for `U32`).
+        bits: NonZeroU8,
+    },
+    /// Left-aligned `bits`-wide unsigned code in each `U8`/`U16`/`U32` sample (e.g., P010: 10-bit code shifted left by 6).
+    Msb {
+        /// Significant bit depth (`1..=8` for `U8`, `1..=16` for `U16`, `1..=31` for `U32`).
+        bits: NonZeroU8,
+    },
+    /// Strictly interior bit-shifted `bits`-wide unsigned code sitting at bit offset `shift >= 1`
+    /// in each `U8`/`U16`/`U32` sample (`bits + shift < sample.bits()`; use [`Self::Lsb`] for
+    /// `shift == 0` and [`Self::Msb`] for `bits + shift == sample.bits()`).
+    Shifted {
+        /// Significant bit depth (`1..=8` for `U8`, `1..=16` for `U16`, `1..=31` for `U32`).
+        bits: NonZeroU8,
+        /// Number of low padding bits below the code (`>= 1`).
+        shift: NonZeroU8,
+    },
+    /// Multiple channels bit-packed into a single [`SampleType`] word (e.g. `RGB565` in `U16`, `RGB10A1` in `U32`).
+    Bitfields {
+        /// Bit widths per channel (0 for unused slots).
+        bits: [u8; 4],
+        /// Right-shift from bit 0 for each channel.
+        shifts: [u8; 4],
+    },
+}
+
+impl BitPacking {
+    /// P010 / 10-bit MSB-aligned code in `U16` (code sits in bits `6..16`).
+    pub const P010: Self = Self::Msb { bits: NZ10 };
+    /// 10-bit LSB-aligned code in `U16` (code sits in bits `0..10`).
+    pub const U10_LSB: Self = Self::Lsb { bits: NZ10 };
+    /// 12-bit LSB-aligned code in `U16` (code sits in bits `0..12`).
+    pub const U12_LSB: Self = Self::Lsb { bits: NZ12 };
+    /// 16-bit `RGB565`: R in `11..16`, G in `5..11`, B in `0..5`.
+    pub const RGB565: Self = Self::Bitfields {
+        bits: [5, 6, 5, 0],
+        shifts: [11, 5, 0, 0],
+    };
+    /// 32-bit `RGB10A2`: R in `0..10`, G in `10..20`, B in `20..30`, A in `30..32`.
+    pub const RGB10A2: Self = Self::Bitfields {
+        bits: [10, 10, 10, 2],
+        shifts: [0, 10, 20, 30],
+    };
+
+    /// Construct [`Self::Lsb`] from a non-zero bit depth, returning `None` if `bits == 0`.
+    #[inline]
+    #[must_use]
+    pub const fn lsb(bits: u8) -> Option<Self> {
+        match NonZeroU8::new(bits) {
+            Some(bits) => Some(Self::Lsb { bits }),
+            None => None,
+        }
+    }
+
+    /// Construct [`Self::Msb`] from a non-zero bit depth, returning `None` if `bits == 0`.
+    #[inline]
+    #[must_use]
+    pub const fn msb(bits: u8) -> Option<Self> {
+        match NonZeroU8::new(bits) {
+            Some(bits) => Some(Self::Msb { bits }),
+            None => None,
+        }
+    }
+
+    /// Construct [`Self::Shifted`] from non-zero `bits` and `shift`, returning `None` if either is `0`.
+    #[inline]
+    #[must_use]
+    pub const fn shifted(bits: u8, shift: u8) -> Option<Self> {
+        match (NonZeroU8::new(bits), NonZeroU8::new(shift)) {
+            (Some(bits), Some(shift)) => Some(Self::Shifted { bits, shift }),
+            _ => None,
+        }
+    }
+
+    /// Fold equivalent representations into canonical form for `sample`:
+    /// - `Lsb { bits == word_bits }` and `Msb { bits == word_bits }` → [`Self::Full`]
+    /// - `Shifted { bits, shift }` with `bits + shift == word_bits` → [`Self::Msb`]
+    #[inline]
+    #[must_use]
+    pub const fn canonicalize(self, sample: SampleType) -> Self {
+        let word_bits = sample.bits();
+        match self {
+            Self::Lsb { bits } | Self::Msb { bits } if bits.get() == word_bits => Self::Full,
+            Self::Shifted { bits, shift }
+                if (bits.get() as u16) + (shift.get() as u16) == word_bits as u16 =>
+            {
+                Self::Msb { bits }
+            }
+            other => other,
+        }
+    }
+
+    /// Whether every bit of every sample word is a full-width value.
+    #[inline]
+    #[must_use]
+    pub const fn is_full(self) -> bool {
+        matches!(self, Self::Full)
+    }
+
+    /// Whether multiple channels share one storage word (`Bitfields`).
+    #[inline]
+    #[must_use]
+    pub const fn is_packed_word(self) -> bool {
+        matches!(self, Self::Bitfields { .. })
+    }
+
+    /// Validate that this packing fits inside `sample`, is canonical, and matches `channels`.
+    pub const fn validate(self, sample: SampleType, channels: usize) -> Result<(), LayoutError> {
+        let word_bits = sample.bits();
+        match self {
+            Self::Full => Ok(()),
+            Self::Lsb { bits } | Self::Msb { bits } => {
+                if !matches!(sample, SampleType::U8 | SampleType::U16 | SampleType::U32) {
+                    return Err(LayoutError::UnsupportedBitPacking);
+                }
+                let max_bits = if matches!(sample, SampleType::U32) {
+                    31
+                } else {
+                    word_bits
+                };
+                if bits.get() > max_bits {
+                    return Err(LayoutError::InvalidBitDepth);
+                }
+                Ok(())
+            }
+            Self::Shifted { bits, shift } => {
+                if !matches!(sample, SampleType::U8 | SampleType::U16 | SampleType::U32) {
+                    return Err(LayoutError::UnsupportedBitPacking);
+                }
+                let max_bits = if matches!(sample, SampleType::U32) {
+                    31
+                } else {
+                    word_bits
+                };
+                let b = bits.get();
+                let s = shift.get();
+                if b > max_bits || (b as u16) + (s as u16) > word_bits as u16 {
+                    return Err(LayoutError::InvalidBitDepth);
+                }
+                // `bits + shift == word_bits` duplicates `BitPacking::Msb { bits }`; refuse non-canonical form.
+                if (b as u16) + (s as u16) == word_bits as u16 {
+                    return Err(LayoutError::NonCanonicalBitPacking);
+                }
+                Ok(())
+            }
+            Self::Bitfields { bits, shifts } => {
+                if !matches!(sample, SampleType::U16 | SampleType::U32) {
+                    return Err(LayoutError::UnsupportedBitPacking);
+                }
+                if channels == 0 || channels > 4 {
+                    return Err(LayoutError::InvalidChannelCount);
+                }
+                let mut used_mask: u32 = 0;
+                let mut i = 0;
+                while i < channels {
+                    let b = bits[i];
+                    let s = shifts[i];
+                    if b == 0 || (b as u16) + (s as u16) > (word_bits as u16) {
+                        return Err(LayoutError::InvalidBitDepth);
+                    }
+                    let field_mask = if b >= 32 {
+                        u32::MAX
+                    } else {
+                        ((1u32 << b) - 1) << s
+                    };
+                    if (used_mask & field_mask) != 0 {
+                        return Err(LayoutError::UnsupportedBitPacking);
+                    }
+                    used_mask |= field_mask;
+                    i += 1;
+                }
+                while i < 4 {
+                    if bits[i] != 0 || shifts[i] != 0 {
+                        return Err(LayoutError::InvalidBitDepth);
+                    }
+                    i += 1;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Extract the unsigned integer code for `component` from a `u32`-widened word.
+    #[inline]
+    #[must_use]
+    pub const fn extract_code(self, sample: SampleType, component: usize, word: u32) -> u32 {
+        match self {
+            Self::Full => word,
+            Self::Lsb { bits } => {
+                let b = bits.get();
+                let mask = if b >= 32 { u32::MAX } else { (1u32 << b) - 1 };
+                word & mask
+            }
+            Self::Msb { bits } => {
+                let b = bits.get();
+                let shift = sample.bits().saturating_sub(b);
+                if shift >= 32 {
+                    return 0;
+                }
+                let mask = if b >= 32 { u32::MAX } else { (1u32 << b) - 1 };
+                (word >> shift) & mask
+            }
+            Self::Shifted { bits, shift } => {
+                let b = bits.get();
+                let s = shift.get();
+                if s >= 32 {
+                    return 0;
+                }
+                let mask = if b >= 32 { u32::MAX } else { (1u32 << b) - 1 };
+                (word >> s) & mask
+            }
+            Self::Bitfields { bits, shifts } => {
+                if component >= 4 {
+                    return 0;
+                }
+                let b = bits[component];
+                let s = shifts[component];
+                if b == 0 || s >= 32 {
+                    return 0;
+                }
+                let mask = if b >= 32 { u32::MAX } else { (1u32 << b) - 1 };
+                (word >> s) & mask
+            }
+        }
+    }
+
+    /// Pack an unsigned integer `code` into its bit position for `component`.
+    #[inline]
+    #[must_use]
+    pub const fn pack_code(self, sample: SampleType, component: usize, code: u32) -> u32 {
+        let clamped = {
+            let m = self.max_code(sample, component);
+            if code > m { m } else { code }
+        };
+        match self {
+            Self::Full | Self::Lsb { .. } => clamped,
+            Self::Msb { bits } => {
+                let shift = sample.bits().saturating_sub(bits.get());
+                if shift >= 32 { 0 } else { clamped << shift }
+            }
+            Self::Shifted { shift, .. } => {
+                let s = shift.get();
+                if s >= 32 { 0 } else { clamped << s }
+            }
+            Self::Bitfields { shifts, .. } => {
+                if component >= 4 || shifts[component] >= 32 {
+                    0
+                } else {
+                    clamped << shifts[component]
+                }
+            }
+        }
+    }
+
+    /// Maximum representable unsigned code for `component` under this packing.
+    #[inline]
+    #[must_use]
+    pub const fn max_code(self, sample: SampleType, component: usize) -> u32 {
+        let b = match self {
+            Self::Full => sample.bits(),
+            Self::Lsb { bits } | Self::Msb { bits } | Self::Shifted { bits, .. } => bits.get(),
+            Self::Bitfields { bits, .. } => {
+                if component < 4 {
+                    bits[component]
+                } else {
+                    0
+                }
+            }
+        };
+        if b == 0 {
+            0
+        } else if b >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << b) - 1
+        }
+    }
+}
+
+/// Memory order of interleaved channels within a single pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ChannelOrder {
+    /// Single-channel grayscale (`[Y]`).
+    Gray,
+    /// Two-channel grayscale + alpha (`[Y, A]`).
+    GrayAlpha,
+    /// Three-channel red-green-blue (`[R, G, B]`).
+    Rgb,
+    /// Three-channel blue-green-red (`[B, G, R]`).
+    Bgr,
+    /// Four-channel red-green-blue-alpha (`[R, G, B, A]`).
+    Rgba,
+    /// Four-channel blue-green-red-alpha (`[B, G, R, A]`).
+    Bgra,
+    /// Four-channel red-green-blue + unused padding (`[R, G, B, X]`).
+    Rgbx,
+    /// Four-channel blue-green-red + unused padding (`[B, G, R, X]`).
+    Bgrx,
+    /// Three-channel Oklab (`[L, a, b]`).
+    Oklab,
+    /// Four-channel Oklab + alpha (`[L, a, b, A]`).
+    OklabA,
+    /// Four-channel CMYK (`[C, M, Y, K]`, `0` = no ink).
+    Cmyk,
+    /// Four-channel inverted CMYK (`[C, M, Y, K]`, `max` = no ink, Adobe JPEG/JXL).
+    CmykInverted,
+    /// Five-channel CMYK + alpha (`[C, M, Y, K, A]`, `0` = no ink, e.g. TIFF CMYKA).
+    Cmyka,
+    /// Five-channel inverted CMYK + alpha (`[C, M, Y, K, A]`, `max` = no ink).
+    CmykaInverted,
+    /// Three-channel CIE XYZ (`[X, Y, Z]`, e.g. TIFF LogLuv).
+    Xyz,
+    /// Four-channel CIE XYZ + alpha (`[X, Y, Z, A]`).
+    XyzA,
+    /// Three-channel perceptual/cylindrical space (`Oklch`, `Lab`, `Lch`, `Jzazbz`, `HSL`, `HSV`).
+    Perceptual3,
+    /// Four-channel perceptual/cylindrical space + alpha.
+    Perceptual4,
+    /// Generic `N`-channel untagged layout (`1..=16`).
+    Generic(u8),
+}
+
+impl ChannelOrder {
+    /// Number of stored channels per pixel.
+    #[inline]
+    #[must_use]
+    pub const fn channels(self) -> usize {
+        match self {
+            Self::Gray => 1,
+            Self::GrayAlpha => 2,
+            Self::Rgb | Self::Bgr | Self::Oklab | Self::Xyz | Self::Perceptual3 => 3,
+            Self::Rgba
+            | Self::Bgra
+            | Self::Rgbx
+            | Self::Bgrx
+            | Self::OklabA
+            | Self::Cmyk
+            | Self::CmykInverted
+            | Self::XyzA
+            | Self::Perceptual4 => 4,
+            Self::Cmyka | Self::CmykaInverted => 5,
+            Self::Generic(n) => n as usize,
+        }
+    }
+
+    /// Whether this layout has a dedicated alpha channel slot (not padding).
+    #[inline]
+    #[must_use]
+    pub const fn has_alpha_slot(self) -> bool {
+        matches!(
+            self,
+            Self::GrayAlpha
+                | Self::Rgba
+                | Self::Bgra
+                | Self::OklabA
+                | Self::Cmyka
+                | Self::CmykaInverted
+                | Self::XyzA
+                | Self::Perceptual4
+        )
+    }
+
+    /// Whether this layout has an unused padding channel slot (`Rgbx` / `Bgrx`).
+    #[inline]
+    #[must_use]
+    pub const fn has_padding_slot(self) -> bool {
+        matches!(self, Self::Rgbx | Self::Bgrx)
+    }
+
+    /// Whether this layout stores blue before red (`Bgr`, `Bgra`, `Bgrx`).
+    #[inline]
+    #[must_use]
+    pub const fn is_bgr(self) -> bool {
+        matches!(self, Self::Bgr | Self::Bgra | Self::Bgrx)
+    }
+
+    /// Whether this layout is an RGB-family pixel arrangement.
+    #[inline]
+    #[must_use]
+    pub const fn is_rgb_family(self) -> bool {
+        matches!(
+            self,
+            Self::Rgb | Self::Bgr | Self::Rgba | Self::Bgra | Self::Rgbx | Self::Bgrx
+        )
+    }
+
+    /// Whether this layout is grayscale (`Gray` or `GrayAlpha`).
+    #[inline]
+    #[must_use]
+    pub const fn is_gray_family(self) -> bool {
+        matches!(self, Self::Gray | Self::GrayAlpha)
+    }
+
+    /// Whether this layout is Oklab (`Oklab` or `OklabA`).
+    #[inline]
+    #[must_use]
+    pub const fn is_oklab_family(self) -> bool {
+        matches!(self, Self::Oklab | Self::OklabA)
+    }
+
+    /// Whether this layout is CIE XYZ (`Xyz` or `XyzA`).
+    #[inline]
+    #[must_use]
+    pub const fn is_xyz_family(self) -> bool {
+        matches!(self, Self::Xyz | Self::XyzA)
+    }
+
+    /// Whether this layout is CMYK (`Cmyk`, `CmykInverted`, `Cmyka`, `CmykaInverted`).
+    #[inline]
+    #[must_use]
+    pub const fn is_cmyk_family(self) -> bool {
+        matches!(
+            self,
+            Self::Cmyk | Self::CmykInverted | Self::Cmyka | Self::CmykaInverted
+        )
+    }
+}
+
+/// Complete interleaved storage description for a single plane of pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct SampleLayout {
+    /// Underlying numeric sample storage type.
+    sample: SampleType,
+    /// Interleaved channel arrangement.
+    order: ChannelOrder,
+    /// Bit-level packing inside each storage word.
+    packing: BitPacking,
+}
+
+impl SampleLayout {
+    /// The sample of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn sample(self) -> SampleType {
+        self.sample
+    }
+
+    /// The order of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn order(self) -> ChannelOrder {
+        self.order
+    }
+
+    /// The packing of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn packing(self) -> BitPacking {
+        self.packing
+    }
+
+    /// Packed 8-bit RGB (`3 B/px`).
+    pub const RGB8: Self = Self::new(SampleType::U8, ChannelOrder::Rgb);
+    /// Packed 8-bit RGBA (`4 B/px`).
+    pub const RGBA8: Self = Self::new(SampleType::U8, ChannelOrder::Rgba);
+    /// Packed 8-bit BGR (`3 B/px`).
+    pub const BGR8: Self = Self::new(SampleType::U8, ChannelOrder::Bgr);
+    /// Packed 8-bit BGRA (`4 B/px`).
+    pub const BGRA8: Self = Self::new(SampleType::U8, ChannelOrder::Bgra);
+    /// Packed 8-bit RGBx (`4 B/px`, 4th byte padding).
+    pub const RGBX8: Self = Self::new(SampleType::U8, ChannelOrder::Rgbx);
+    /// Packed 8-bit BGRx (`4 B/px`, 4th byte padding).
+    pub const BGRX8: Self = Self::new(SampleType::U8, ChannelOrder::Bgrx);
+    /// Packed 8-bit grayscale (`1 B/px`).
+    pub const GRAY8: Self = Self::new(SampleType::U8, ChannelOrder::Gray);
+    /// Packed 8-bit grayscale + alpha (`2 B/px`).
+    pub const GRAYA8: Self = Self::new(SampleType::U8, ChannelOrder::GrayAlpha);
+
+    /// Packed 16-bit RGB (`6 B/px`).
+    pub const RGB16: Self = Self::new(SampleType::U16, ChannelOrder::Rgb);
+    /// Packed 16-bit RGBA (`8 B/px`).
+    pub const RGBA16: Self = Self::new(SampleType::U16, ChannelOrder::Rgba);
+    /// Packed 16-bit grayscale (`2 B/px`).
+    pub const GRAY16: Self = Self::new(SampleType::U16, ChannelOrder::Gray);
+    /// Packed 16-bit grayscale + alpha (`4 B/px`).
+    pub const GRAYA16: Self = Self::new(SampleType::U16, ChannelOrder::GrayAlpha);
+
+    /// Packed `f16` RGB (`6 B/px`).
+    pub const RGBF16: Self = Self::new(SampleType::F16, ChannelOrder::Rgb);
+    /// Packed `f16` RGBA (`8 B/px`).
+    pub const RGBAF16: Self = Self::new(SampleType::F16, ChannelOrder::Rgba);
+    /// Packed `f16` grayscale (`2 B/px`).
+    pub const GRAYF16: Self = Self::new(SampleType::F16, ChannelOrder::Gray);
+    /// Packed `f16` grayscale + alpha (`4 B/px`).
+    pub const GRAYAF16: Self = Self::new(SampleType::F16, ChannelOrder::GrayAlpha);
+
+    /// Packed `f32` RGB (`12 B/px`).
+    pub const RGBF32: Self = Self::new(SampleType::F32, ChannelOrder::Rgb);
+    /// Packed `f32` RGBA (`16 B/px`).
+    pub const RGBAF32: Self = Self::new(SampleType::F32, ChannelOrder::Rgba);
+    /// Packed `f32` grayscale (`4 B/px`).
+    pub const GRAYF32: Self = Self::new(SampleType::F32, ChannelOrder::Gray);
+    /// Packed `f32` grayscale + alpha (`8 B/px`).
+    pub const GRAYAF32: Self = Self::new(SampleType::F32, ChannelOrder::GrayAlpha);
+
+    /// Packed `f32` CIE XYZ (`12 B/px`).
+    pub const XYZF32: Self = Self::new(SampleType::F32, ChannelOrder::Xyz);
+    /// Packed `f32` CIE XYZ + alpha (`16 B/px`).
+    pub const XYZAF32: Self = Self::new(SampleType::F32, ChannelOrder::XyzA);
+
+    /// Packed `f32` Oklab (`12 B/px`).
+    pub const OKLABF32: Self = Self::new(SampleType::F32, ChannelOrder::Oklab);
+    /// Packed `f32` Oklab + alpha (`16 B/px`).
+    pub const OKLABAF32: Self = Self::new(SampleType::F32, ChannelOrder::OklabA);
+
+    /// Packed 8-bit CMYK (`4 B/px`, `0` = no ink).
+    pub const CMYK8: Self = Self::new(SampleType::U8, ChannelOrder::Cmyk);
+    /// Packed 8-bit inverted CMYK (`4 B/px`, `255` = no ink).
+    pub const CMYK8_INVERTED: Self = Self::new(SampleType::U8, ChannelOrder::CmykInverted);
+    /// Packed 8-bit CMYK + alpha (`5 B/px`, `0` = no ink).
+    pub const CMYKA8: Self = Self::new(SampleType::U8, ChannelOrder::Cmyka);
+    /// Packed 8-bit inverted CMYK + alpha (`5 B/px`, `255` = no ink).
+    pub const CMYKA8_INVERTED: Self = Self::new(SampleType::U8, ChannelOrder::CmykaInverted);
+    /// Packed 16-bit CMYK (`8 B/px`).
+    pub const CMYK16: Self = Self::new(SampleType::U16, ChannelOrder::Cmyk);
+    /// Packed `f32` CMYK (`16 B/px`).
+    pub const CMYKF32: Self = Self::new(SampleType::F32, ChannelOrder::Cmyk);
+
+    /// Packed 16-bit `RGB565` bitfield word (`2 B/px`).
+    pub const RGB565: Self = Self {
+        sample: SampleType::U16,
+        order: ChannelOrder::Rgb,
+        packing: BitPacking::RGB565,
+    };
+
+    /// Packed 32-bit `RGB10A2` bitfield word (`4 B/px`).
+    pub const RGB10A2: Self = Self {
+        sample: SampleType::U32,
+        order: ChannelOrder::Rgba,
+        packing: BitPacking::RGB10A2,
+    };
+
+    /// Construct a full-width interleaved sample layout.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the order declares zero or more than 16 channels. Use
+    /// [`try_new`](Self::try_new) for a dynamically supplied channel order.
+    #[inline]
+    #[must_use]
+    pub const fn new(sample: SampleType, order: ChannelOrder) -> Self {
+        match Self::try_new(sample, order) {
+            Ok(layout) => layout,
+            Err(_) => panic!("invalid channel count"),
+        }
+    }
+
+    /// Construct a full-width layout, checking the declared channel count.
+    pub const fn try_new(sample: SampleType, order: ChannelOrder) -> Result<Self, LayoutError> {
+        let layout = Self {
+            sample,
+            order,
+            packing: BitPacking::Full,
+        };
+        match layout.validate() {
+            Ok(()) => Ok(layout),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Attach bit packing compatible with the sample type and channel count.
+    pub const fn try_with_packing(mut self, packing: BitPacking) -> Result<Self, LayoutError> {
+        self.packing = packing;
+        match self.validate() {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Number of channels per pixel.
+    #[inline]
+    #[must_use]
+    pub const fn channels(self) -> usize {
+        self.order.channels()
+    }
+
+    /// Bytes occupied by one pixel in memory.
+    ///
+    /// For [`BitPacking::Bitfields`] (such as `RGB565`), all channels fit inside
+    /// a single storage word, so this equals `self.sample.byte_size()`.
+    #[inline]
+    #[must_use]
+    pub const fn bytes_per_pixel(self) -> usize {
+        if self.packing.is_packed_word() {
+            self.sample.byte_size()
+        } else {
+            self.order.channels() * self.sample.byte_size()
+        }
+    }
+
+    /// Minimum byte alignment required for row starts and slice pointers.
+    #[inline]
+    #[must_use]
+    pub const fn min_alignment(self) -> usize {
+        self.sample.min_alignment()
+    }
+
+    /// Validate that channel count and bit packing are well-formed.
+    pub const fn validate(self) -> Result<(), LayoutError> {
+        let ch = self.order.channels();
+        if ch == 0 || ch > 16 {
+            return Err(LayoutError::InvalidChannelCount);
+        }
+        self.packing.validate(self.sample, ch)
+    }
+
+    /// Compute the row byte stride for `width` pixels under `align`.
+    pub const fn aligned_stride(self, width: u32, align: RowAlign) -> Result<usize, LayoutError> {
+        let bpp = self.bytes_per_pixel();
+        let Some(row_bytes) = (width as usize).checked_mul(bpp) else {
+            return Err(LayoutError::GeometryOverflow);
+        };
+        if row_bytes == 0 {
+            return Ok(0);
+        }
+        let sample_bytes = self.sample.byte_size();
+        match align {
+            RowAlign::Tight => Ok(row_bytes),
+            RowAlign::Cache64 => {
+                let step = if sample_bytes > 64 { sample_bytes } else { 64 };
+                let Some(aligned) = round_up_checked(row_bytes, step) else {
+                    return Err(LayoutError::GeometryOverflow);
+                };
+                if aligned % 4096 == 0 {
+                    match aligned.checked_add(step) {
+                        Some(v) => Ok(v),
+                        None => Err(LayoutError::GeometryOverflow),
+                    }
+                } else {
+                    Ok(aligned)
+                }
+            }
+            RowAlign::PixelCache64 => {
+                let step = lcm(bpp, 64);
+                let Some(aligned) = round_up_checked(row_bytes, step) else {
+                    return Err(LayoutError::GeometryOverflow);
+                };
+                if aligned % 4096 == 0 {
+                    match aligned.checked_add(step) {
+                        Some(v) => Ok(v),
+                        None => Err(LayoutError::GeometryOverflow),
+                    }
+                } else {
+                    Ok(aligned)
+                }
+            }
+            RowAlign::Samples(n) => {
+                let mult = if n == 0 { 1 } else { n as usize };
+                let Some(step) = mult.checked_mul(sample_bytes) else {
+                    return Err(LayoutError::GeometryOverflow);
+                };
+                match round_up_checked(row_bytes, step) {
+                    Some(v) => Ok(v),
+                    None => Err(LayoutError::GeometryOverflow),
+                }
+            }
+        }
+    }
+}
+
+const fn gcd(mut a: usize, mut b: usize) -> usize {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a
+}
+
+const fn lcm(a: usize, b: usize) -> usize {
+    if a == 0 || b == 0 {
+        0
+    } else {
+        (a / gcd(a, b)) * b
+    }
+}
+
+const fn round_up_checked(val: usize, step: usize) -> Option<usize> {
+    if step <= 1 {
+        return Some(val);
+    }
+    let rem = val % step;
+    if rem == 0 {
+        Some(val)
+    } else {
+        val.checked_add(step - rem)
+    }
+}
+
+/// Validated interleaved component count (`1..=4`) for variable-arity plane roles
+/// ([`PlaneRole::Packed`] and [`PlaneRole::Extra`]).
+///
+/// Makes `0` or `> 4` components unrepresentable at compile time while keeping
+/// [`PlaneFormat`] 16 bytes (zero wasted alignment padding inside [`PlaneView`](crate::PlaneView)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum PlaneComponents {
+    /// 1 component per element.
+    #[default]
+    One = 1,
+    /// 2 interleaved components per element.
+    Two = 2,
+    /// 3 interleaved components per element.
+    Three = 3,
+    /// 4 interleaved components per element.
+    Four = 4,
+}
+
+impl PlaneComponents {
+    /// Construct from `1..=4`, returning `None` for `0` or `> 4`.
+    #[inline]
+    #[must_use]
+    pub const fn from_u8(n: u8) -> Option<Self> {
+        match n {
+            1 => Some(Self::One),
+            2 => Some(Self::Two),
+            3 => Some(Self::Three),
+            4 => Some(Self::Four),
+            _ => None,
+        }
+    }
+
+    /// Numeric component count (`1`, `2`, `3`, or `4`).
+    #[inline]
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self as u8
+    }
+}
+
+/// Role of a single plane inside a multi-plane image ([`PlanarBuf`](crate::PlanarBuf)).
+///
+/// Fixed-arity roles (`Y`/`Cb`/`Cr`/`R`/`G`/`B`/`Cyan`/`Magenta`/`Yellow`/`Key`/`Alpha`/
+/// `GainMap`/`Depth`/`Matte`/`Thermal` = 1 component; `CbCr`/`CrCb` = 2 components) encode
+/// their arity implicitly so mismatched component counts are unrepresentable at compile time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PlaneRole {
+    /// Interleaved packed plane (`1..=4` components).
+    Packed(PlaneComponents),
+    /// Luma (`Y'`).
+    Y,
+    /// Blue-difference chroma (`Cb` / `U`).
+    Cb,
+    /// Red-difference chroma (`Cr` / `V`).
+    Cr,
+    /// Semi-planar interleaved chroma (`[Cb, Cr]`, e.g. NV12 / P010).
+    CbCr,
+    /// Semi-planar reversed interleaved chroma (`[Cr, Cb]`, e.g. NV21).
+    CrCb,
+    /// Separate red plane (`GBR` / planar RGB).
+    R,
+    /// Separate green plane.
+    G,
+    /// Separate blue plane.
+    B,
+    /// Separate cyan ink plane (planar CMYK/CMYKA).
+    Cyan,
+    /// Separate magenta ink plane.
+    Magenta,
+    /// Separate yellow ink plane.
+    Yellow,
+    /// Separate black/key ink plane.
+    Key,
+    /// Separate alpha plane.
+    Alpha,
+    /// HDR gain-map plane (ISO 21496-1 / UltraHDR).
+    GainMap,
+    /// Depth / disparity map plane (HEIF/AVIF/JXL/TIFF depth auxiliary image).
+    Depth,
+    /// Segmentation / foreground matte plane (HEIF/AVIF portrait matte).
+    Matte,
+    /// Thermal / infrared radiance plane.
+    Thermal,
+    /// Indexed auxiliary / extra channel plane (JXL extra channels, TIFF extra/multispectral bands).
+    Extra {
+        /// Zero-based extra-channel identifier (must be unique within one [`PlanarBuf`](crate::PlanarBuf)).
+        id: u16,
+        /// Interleaved component count per element (`1..=4`).
+        components: PlaneComponents,
+    },
+}
+
+impl PlaneRole {
+    /// Convenience constructor for a single-component indexed extra plane (`Extra { id, components: One }`).
+    #[inline]
+    #[must_use]
+    pub const fn extra(id: u16) -> Self {
+        Self::Extra {
+            id,
+            components: PlaneComponents::One,
+        }
+    }
+
+    /// Convenience constructor for a multi-component indexed extra plane (`1..=4` components).
+    #[inline]
+    #[must_use]
+    pub const fn extra_multi(id: u16, components: PlaneComponents) -> Self {
+        Self::Extra { id, components }
+    }
+
+    /// Number of interleaved components per plane element (`1..=4`), guaranteed valid by type.
+    #[inline]
+    #[must_use]
+    pub const fn components(self) -> u8 {
+        match self {
+            Self::CbCr | Self::CrCb => 2,
+            Self::Packed(c) | Self::Extra { components: c, .. } => c.get(),
+            _ => 1,
+        }
+    }
+
+    /// Whether this role is an auxiliary plane (`GainMap`, `Depth`, `Matte`, `Thermal`, `Extra`)
+    /// whose dimensions may differ independently from the primary luma/color frame divisor grid.
+    #[inline]
+    #[must_use]
+    pub const fn is_auxiliary(self) -> bool {
+        matches!(
+            self,
+            Self::GainMap | Self::Depth | Self::Matte | Self::Thermal | Self::Extra { .. }
+        )
+    }
+}
+
+/// Rectangular pixel region specified by top-left origin `(x, y)` and `(width, height)` in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PixelRect {
+    /// Left edge in pixels (`0`-based).
+    pub x: u32,
+    /// Top edge in pixels (`0`-based).
+    pub y: u32,
+    /// Region width in pixels.
+    pub width: u32,
+    /// Region height in pixels.
+    pub height: u32,
+}
+
+impl PixelRect {
+    /// Construct a pixel rectangle from `(x, y, width, height)`.
+    #[inline]
+    #[must_use]
+    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+/// Storage specification for one plane in a multi-plane image (`16 B`, zero invalid arity or zero subsampling).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[doc(alias = "PlaneSpec")]
+pub struct PlaneFormat {
+    /// Semantic role of this plane (carries component arity by construction).
+    role: PlaneRole,
+    /// Sample numeric storage type.
+    sample: SampleType,
+    /// Bit packing within each sample word.
+    packing: BitPacking,
+    /// Non-zero horizontal and vertical subsampling divisors `(hx, vy)` relative to frame dimensions.
+    subsampling: (NonZeroU8, NonZeroU8),
+}
+
+impl PlaneFormat {
+    /// The role of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn role(self) -> PlaneRole {
+        self.role
+    }
+
+    /// The sample of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn sample(self) -> SampleType {
+        self.sample
+    }
+
+    /// The packing of this layout.
+    #[inline]
+    #[must_use]
+    pub const fn packing(self) -> BitPacking {
+        self.packing
+    }
+
+    /// Full-resolution `(1, 1)` subsampling divisors (4:4:4).
+    pub const SUBSAMPLING_444: (NonZeroU8, NonZeroU8) = (NZ1, NZ1);
+    /// Horizontal-half `(2, 1)` subsampling divisors (4:2:2).
+    pub const SUBSAMPLING_422: (NonZeroU8, NonZeroU8) = (NZ2, NZ1);
+    /// Half-both-axes `(2, 2)` subsampling divisors (4:2:0).
+    pub const SUBSAMPLING_420: (NonZeroU8, NonZeroU8) = (NZ2, NZ2);
+    /// Vertical-half `(1, 2)` subsampling divisors (4:4:0).
+    pub const SUBSAMPLING_440: (NonZeroU8, NonZeroU8) = (NZ1, NZ2);
+    /// Quarter-horizontal `(4, 1)` subsampling divisors (4:1:1).
+    pub const SUBSAMPLING_411: (NonZeroU8, NonZeroU8) = (NZ4, NZ1);
+
+    /// Construct a full-resolution plane specification (`subsampling = (1, 1)`, `BitPacking::Full`).
+    #[inline]
+    #[must_use]
+    pub const fn new(role: PlaneRole, sample: SampleType) -> Self {
+        Self {
+            role,
+            sample,
+            packing: BitPacking::Full,
+            subsampling: Self::SUBSAMPLING_444,
+        }
+    }
+
+    /// Number of interleaved components per element (`1..=4`), derived from [`PlaneRole`].
+    #[inline]
+    #[must_use]
+    pub const fn components(self) -> u8 {
+        self.role.components()
+    }
+
+    /// Nonzero horizontal and vertical subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn subsampling(self) -> (NonZeroU8, NonZeroU8) {
+        self.subsampling
+    }
+
+    /// Subsampling divisors `(hx, vy)` as plain `u8` values (both guaranteed `>= 1`).
+    #[inline]
+    #[must_use]
+    pub const fn subsampling_divisors(self) -> (u8, u8) {
+        (self.subsampling.0.get(), self.subsampling.1.get())
+    }
+
+    /// Set bit packing compatible with the sample type and plane role.
+    pub const fn try_with_packing(mut self, packing: BitPacking) -> Result<Self, LayoutError> {
+        self.packing = packing;
+        match self.validate() {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Set non-zero subsampling divisors `(horizontal_divisor, vertical_divisor)` infallibly.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_nz(
+        mut self,
+        horizontal_divisor: NonZeroU8,
+        vertical_divisor: NonZeroU8,
+    ) -> Self {
+        self.subsampling = (horizontal_divisor, vertical_divisor);
+        self
+    }
+
+    /// Fallibly set subsampling divisors `(horizontal_divisor, vertical_divisor)`, returning
+    /// `None` if either divisor is `0`.
+    #[inline]
+    #[must_use]
+    pub const fn try_with_subsampling(
+        mut self,
+        horizontal_divisor: u8,
+        vertical_divisor: u8,
+    ) -> Option<Self> {
+        match (
+            NonZeroU8::new(horizontal_divisor),
+            NonZeroU8::new(vertical_divisor),
+        ) {
+            (Some(hx), Some(vy)) => {
+                self.subsampling = (hx, vy);
+                Some(self)
+            }
+            _ => None,
+        }
+    }
+
+    /// Set subsampling divisors `(horizontal_divisor, vertical_divisor)` (panics if either is `0`;
+    /// prefer [`try_with_subsampling`](Self::try_with_subsampling), [`with_subsampling_nz`](Self::with_subsampling_nz),
+    /// or [`with_subsampling_420`](Self::with_subsampling_420) for infallible/fallible callers).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `horizontal_divisor == 0` or `vertical_divisor == 0`.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling(mut self, horizontal_divisor: u8, vertical_divisor: u8) -> Self {
+        let Some(hx) = NonZeroU8::new(horizontal_divisor) else {
+            panic!("horizontal subsampling divisor must be non-zero");
+        };
+        let Some(vy) = NonZeroU8::new(vertical_divisor) else {
+            panic!("vertical subsampling divisor must be non-zero");
+        };
+        self.subsampling = (hx, vy);
+        self
+    }
+
+    /// Set 4:2:0 `(2, 2)` subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_420(mut self) -> Self {
+        self.subsampling = Self::SUBSAMPLING_420;
+        self
+    }
+
+    /// Set 4:2:2 `(2, 1)` subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_422(mut self) -> Self {
+        self.subsampling = Self::SUBSAMPLING_422;
+        self
+    }
+
+    /// Set 4:4:0 `(1, 2)` subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_440(mut self) -> Self {
+        self.subsampling = Self::SUBSAMPLING_440;
+        self
+    }
+
+    /// Set 4:1:1 `(4, 1)` subsampling divisors.
+    #[inline]
+    #[must_use]
+    pub const fn with_subsampling_411(mut self) -> Self {
+        self.subsampling = Self::SUBSAMPLING_411;
+        self
+    }
+
+    /// Bytes per plane element (one luma sample or one `CbCr` pair).
+    #[inline]
+    #[must_use]
+    pub const fn bytes_per_element(self) -> usize {
+        if self.packing.is_packed_word() {
+            self.sample.byte_size()
+        } else {
+            (self.components() as usize) * self.sample.byte_size()
+        }
+    }
+
+    /// Compute this plane's `(width, height)` in elements for a full luma frame of `(frame_width, frame_height)`.
+    #[inline]
+    #[must_use]
+    pub const fn plane_dimensions_for_frame(
+        self,
+        frame_width: u32,
+        frame_height: u32,
+    ) -> (u32, u32) {
+        let hx = self.subsampling.0.get() as u32;
+        let vy = self.subsampling.1.get() as u32;
+        (frame_width.div_ceil(hx), frame_height.div_ceil(vy))
+    }
+
+    /// Compute this plane's `(width, height)` in elements for a cropped luma rectangle
+    /// `crop` (`PixelRect { x, y, width, height }`) within its parent full-resolution luma frame.
+    ///
+    /// Preserves chroma phase at odd crop origins: a `2×2` subsampled plane for a crop
+    /// `[crop.x .. crop.x + crop.width)` covers chroma columns
+    /// `[crop.x / hx .. ceil((crop.x + crop.width) / hx))`.
+    /// Returns `None` only if `crop.x + crop.width` or `crop.y + crop.height` overflows `u32`.
+    #[inline]
+    #[must_use]
+    pub const fn cropped_plane_dimensions(self, crop: PixelRect) -> Option<(u32, u32)> {
+        let hx = self.subsampling.0.get() as u32;
+        let vy = self.subsampling.1.get() as u32;
+        let Some(end_x) = crop.x.checked_add(crop.width) else {
+            return None;
+        };
+        let Some(end_y) = crop.y.checked_add(crop.height) else {
+            return None;
+        };
+        let pw = end_x.div_ceil(hx) - (crop.x / hx);
+        let ph = end_y.div_ceil(vy) - (crop.y / vy);
+        Some((pw, ph))
+    }
+
+    /// Compute the row byte stride for `plane_width` plane elements (post-subsampling) under `align`.
+    pub const fn aligned_stride_for_plane_width(
+        self,
+        plane_width: u32,
+        align: RowAlign,
+    ) -> Result<usize, LayoutError> {
+        let bpe = self.bytes_per_element();
+        let Some(row_bytes) = (plane_width as usize).checked_mul(bpe) else {
+            return Err(LayoutError::GeometryOverflow);
+        };
+        if row_bytes == 0 {
+            return Ok(0);
+        }
+        let sample_bytes = self.sample.byte_size();
+        match align {
+            RowAlign::Tight => Ok(row_bytes),
+            RowAlign::Cache64 => {
+                let step = if sample_bytes > 64 { sample_bytes } else { 64 };
+                let Some(aligned) = round_up_checked(row_bytes, step) else {
+                    return Err(LayoutError::GeometryOverflow);
+                };
+                if aligned % 4096 == 0 {
+                    match aligned.checked_add(step) {
+                        Some(v) => Ok(v),
+                        None => Err(LayoutError::GeometryOverflow),
+                    }
+                } else {
+                    Ok(aligned)
+                }
+            }
+            RowAlign::PixelCache64 => {
+                let step = lcm(bpe, 64);
+                let Some(aligned) = round_up_checked(row_bytes, step) else {
+                    return Err(LayoutError::GeometryOverflow);
+                };
+                if aligned % 4096 == 0 {
+                    match aligned.checked_add(step) {
+                        Some(v) => Ok(v),
+                        None => Err(LayoutError::GeometryOverflow),
+                    }
+                } else {
+                    Ok(aligned)
+                }
+            }
+            RowAlign::Samples(n) => {
+                let mult = if n == 0 { 1 } else { n as usize };
+                let Some(step) = mult.checked_mul(sample_bytes) else {
+                    return Err(LayoutError::GeometryOverflow);
+                };
+                match round_up_checked(row_bytes, step) {
+                    Some(v) => Ok(v),
+                    None => Err(LayoutError::GeometryOverflow),
+                }
+            }
+        }
+    }
+
+    /// Derive the [`SampleEncoding`](crate::SampleEncoding) for unpacked integer planes
+    /// (`U8`/`U16`/`U32` with `Full`, `Lsb`, `Msb`, or `Shifted` packing), or `None` for
+    /// floating-point or packed bitfield words.
+    #[inline]
+    #[must_use]
+    pub const fn sample_encoding(self) -> Option<crate::SampleEncoding> {
+        if !self.sample.is_integer() {
+            return None;
+        }
+        let word_bits = self.sample.bits();
+        let (code_bits, bit_shift) = match self.packing {
+            BitPacking::Full => (word_bits, 0),
+            BitPacking::Lsb { bits } => (bits.get(), 0),
+            BitPacking::Msb { bits } => {
+                let b = bits.get();
+                if b > word_bits {
+                    return None;
+                }
+                (b, word_bits - b)
+            }
+            BitPacking::Shifted { bits, shift } => (bits.get(), shift.get()),
+            BitPacking::Bitfields { .. } => return None,
+        };
+        match crate::SampleEncoding::new(self.sample, code_bits, bit_shift) {
+            Ok(enc) => Some(enc),
+            Err(_) => None,
+        }
+    }
+
+    /// Validate bit packing compatibility with `sample` and `components()`.
+    ///
+    /// Role component arity (`1..=4`) and non-zero subsampling divisors are guaranteed by type.
+    pub const fn validate(self) -> Result<(), LayoutError> {
+        self.packing
+            .validate(self.sample, self.components() as usize)
+    }
+}
+
+/// Row-start alignment policy for allocated buffers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RowAlign {
+    /// Tightly packed rows (`stride == width * bytes_per_pixel`).
+    #[default]
+    Tight,
+    /// 64-byte row alignment (widest SIMD vector & cache line), with a `+64 B`
+    /// cache-set anti-aliasing bump whenever the rounded stride is a nonzero multiple of
+    /// `4096` bytes (4 KiB, preventing L1 cache-set thrashing on vertical stencils/transposes).
+    Cache64,
+    /// Whole-pixel 64-byte alignment (`lcm(bytes_per_pixel, 64)`), plus one alignment step
+    /// whenever the rounded stride is a nonzero multiple of `4096` bytes so whole-pixel
+    /// stride consumers like `imgref` stay aligned without 4 KiB set aliasing.
+    PixelCache64,
+    /// Align row stride to a multiple of `N` samples (`0` treated as `1`).
+    Samples(u16),
+}
+
+impl RowAlign {
+    /// Convert a byte pitch (such as `wgpu`'s 256-byte alignment) into [`RowAlign::Samples`].
+    #[inline]
+    #[must_use]
+    pub const fn from_bytes(bytes: u16, sample: SampleType) -> Option<Self> {
+        let sz = sample.byte_size();
+        if bytes == 0 || (bytes as usize) % sz != 0 {
+            None
+        } else {
+            Some(Self::Samples((bytes as usize / sz) as u16))
+        }
+    }
+}
+
+/// Row stride measured in **scalar samples** (not bytes).
+///
+/// Used by [`PlaneBuf::from_samples_strided`](crate::PlaneBuf::from_samples_strided),
+/// [`PlaneView::from_samples_strided`](crate::PlaneView::from_samples_strided), and
+/// [`PlaneViewMut::from_samples_strided`](crate::PlaneViewMut::from_samples_strided) so
+/// sample-count strides can never be confused with byte strides at the call site.
+///
+/// For tightly packed planes (`stride == width * spec.components`), use the 4-argument
+/// `from_samples` constructors instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub struct SampleStride(pub usize);
+
+impl SampleStride {
+    /// Construct a row stride measured in scalar samples.
+    #[inline]
+    #[must_use]
+    pub const fn new(samples: usize) -> Self {
+        Self(samples)
+    }
+
+    /// Row stride in scalar samples.
+    #[inline]
+    #[must_use]
+    pub const fn samples(self) -> usize {
+        self.0
+    }
+}
+
+impl fmt::Display for SampleStride {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} samples", self.0)
+    }
+}
+
+/// Downstream container contract for [`PixelBuf::new_for_interop`](crate::PixelBuf::new_for_interop).
+///
+/// Validates upfront that an [`PixelFormat`](crate::PixelFormat) can move into the
+/// target container **without copying or silently relabeling pixels**.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum InteropTarget {
+    /// Tightly packed native storage (`stride == width * bytes_per_pixel`, `offset == 0`).
+    #[default]
+    Tight,
+    /// Zero-copy `imgref::ImgVec<P>` / `ImgRef<P>` handoff.
+    Imgref,
+    /// Zero-copy `image::flat::FlatSamples<Vec<S>>` handoff.
+    FlatSamples,
+    /// Zero-copy `image::ImageBuffer<P, Vec<S>>` handoff with lossless CICP color preservation.
+    ImageBuffer,
+    /// Zero-copy `image::DynamicImage` handoff with lossless CICP color preservation.
+    DynamicImage,
+}
+
+/// Layout validation or stride computation error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LayoutError {
+    /// Channel count is zero or exceeds the supported maximum.
+    InvalidChannelCount,
+    /// Bit depth or shift exceeds the underlying sample word.
+    InvalidBitDepth,
+    /// Bit packing is not supported for the chosen [`SampleType`].
+    UnsupportedBitPacking,
+    /// Bit packing is redundant with a canonical variant (e.g. `Shifted` with `bits + shift == sample.bits()`, which must use `Msb`).
+    NonCanonicalBitPacking,
+    /// Plane subsampling divisor is zero.
+    InvalidSubsampling,
+    /// Stride or byte-size computation overflowed `usize`.
+    GeometryOverflow,
+}
+
+impl fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidChannelCount => "invalid channel count for layout",
+            Self::InvalidBitDepth => "bit-packing depth or shift exceeds storage word",
+            Self::UnsupportedBitPacking => "bit packing is unsupported for this sample type",
+            Self::NonCanonicalBitPacking => {
+                "non-canonical bit packing (use BitPacking::Msb when bits + shift == sample width)"
+            }
+            Self::InvalidSubsampling => "plane subsampling divisor must be non-zero",
+            Self::GeometryOverflow => "row stride or byte size overflow",
+        })
+    }
+}
+
+impl core::error::Error for LayoutError {}

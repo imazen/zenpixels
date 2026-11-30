@@ -4,9 +4,53 @@
 //! [`OklabSpace`] holds the two matrices that planar Oklab kernels need and does
 //! scalar conversions. The constants are CSS Color 4's, for Björn Ottosson's Oklab.
 
-use crate::ext::ColorPrimariesExt;
 use crate::gamut::GamutMatrix;
-use zenpixels::ColorPrimaries;
+use magemath::cbrtf::{Cbrtf, CbrtfDomain, CbrtfOptions};
+use zenpixels::Primaries;
+
+const OKLAB_MATH_PORTABILITY: magemath::Portability = if cfg!(all(
+    target_arch = "wasm32",
+    not(feature = "precise-portable")
+)) {
+    magemath::Portability::BackendDependent
+} else {
+    magemath::Portability::BitExact
+};
+
+/// Division-free `magemath` cube root for untrusted / arbitrary `f32` inputs
+/// (`<= 1.47 ULP`, exact on `±0.0`, subnormals, `±inf`, and `NaN`, bit-identical
+/// between scalar and all SIMD tiers).
+pub(crate) const OKLAB_CBRT_ALL: u128 = CbrtfOptions::new()
+    .domain(CbrtfDomain::AllFloats)
+    .midp()
+    .portability(OKLAB_MATH_PORTABILITY)
+    .caller()
+    .bits();
+
+/// Division-free `magemath` cube root for verified finite bounded LMS inputs
+/// (`|x| < f32::MAX / 3`, admitting signed zeros and subnormals because
+/// `m1[r][c] * f32::MIN_POSITIVE` can be subnormal even when RGB has
+/// `FloatFacts::NO_SUBNORMALS | POSITIVE`). Bit-identical to [`OKLAB_CBRT_ALL`]
+/// across the full finite bounded domain.
+pub(crate) const OKLAB_CBRT_FINITE: u128 = CbrtfOptions::new()
+    .domain(CbrtfDomain::Bounded)
+    .midp()
+    .admit_subnormals()
+    .portability(OKLAB_MATH_PORTABILITY)
+    .assume_in_bounds()
+    .caller()
+    .bits();
+
+/// Division-free `magemath` cube root for strictly positive normal inputs
+/// (`[f32::MIN_POSITIVE, f32::MAX / 3)`). Bit-identical to [`OKLAB_CBRT_ALL`].
+const OKLAB_CBRT_POS_NORMAL: u128 = CbrtfOptions::new()
+    .domain(CbrtfDomain::PositiveNormals)
+    .midp()
+    .reject_subnormals()
+    .portability(OKLAB_MATH_PORTABILITY)
+    .assume_in_bounds()
+    .caller()
+    .bits();
 
 // ---------------------------------------------------------------------------
 // Oklab matrices: CSS Color 4's conversions.js, which recomputes Björn Ottosson's
@@ -52,15 +96,15 @@ pub const LMS_CBRT_FROM_OKLAB: GamutMatrix = GamutMatrix::from_rows([
 /// or [`lms_to_rgb`](Self::lms_to_rgb) directly.
 ///
 /// ```
-/// use zenpixels_convert::{ColorPrimaries, oklab::OklabSpace};
+/// use zenpixels_convert::{Primaries, oklab::OklabSpace};
 ///
-/// let space = OklabSpace::for_primaries(ColorPrimaries::Bt709).unwrap();
+/// let space = OklabSpace::for_primaries(Primaries::Bt709).unwrap();
 /// let [l, a, b] = space.from_rgb([1.0, 1.0, 1.0]);
 /// assert!((l - 1.0).abs() < 1e-3 && a.abs() < 1e-3 && b.abs() < 1e-3);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OklabSpace {
-    primaries: ColorPrimaries,
+    primaries: Primaries,
     rgb_to_lms: GamutMatrix,
     lms_to_rgb: GamutMatrix,
 }
@@ -68,7 +112,7 @@ pub struct OklabSpace {
 impl OklabSpace {
     /// The space for `primaries`, or `None` when they have no XYZ matrix here.
     #[must_use]
-    pub fn for_primaries(primaries: ColorPrimaries) -> Option<Self> {
+    pub fn for_primaries(primaries: Primaries) -> Option<Self> {
         Some(Self {
             primaries,
             rgb_to_lms: rgb_to_lms_matrix(primaries)?,
@@ -76,10 +120,23 @@ impl OklabSpace {
         })
     }
 
+    /// The space for validated [`zenpixels::CustomPrimaries`] (Bradford-adapted to D65).
+    #[must_use]
+    pub fn for_custom_primaries(primaries: zenpixels::CustomPrimaries) -> Option<Self> {
+        let to_xyz = GamutMatrix::from_rows(primaries.rgb_to_xyz_f32(zenpixels::WhitePoint::D65)?);
+        let from_xyz =
+            GamutMatrix::from_rows(primaries.xyz_to_rgb_f32(zenpixels::WhitePoint::D65)?);
+        Some(Self {
+            primaries: Primaries::Unknown,
+            rgb_to_lms: to_xyz.then(&LMS_FROM_XYZ),
+            lms_to_rgb: XYZ_FROM_LMS.then(&from_xyz),
+        })
+    }
+
     /// The primaries this space is relative to.
     #[inline]
     #[must_use]
-    pub const fn primaries(&self) -> ColorPrimaries {
+    pub const fn primaries(&self) -> Primaries {
         self.primaries
     }
 
@@ -114,42 +171,82 @@ impl OklabSpace {
 }
 
 /// `LMS_FROM_XYZ × RGB_TO_XYZ`.
-pub(crate) fn rgb_to_lms_matrix(primaries: ColorPrimaries) -> Option<GamutMatrix> {
-    Some(primaries.to_xyz_matrix()?.then(&LMS_FROM_XYZ))
+pub(crate) fn rgb_to_lms_matrix(primaries: Primaries) -> Option<GamutMatrix> {
+    Some(GamutMatrix::to_xyz(primaries)?.then(&LMS_FROM_XYZ))
 }
 
 /// `XYZ_TO_RGB × XYZ_FROM_LMS`.
-pub(crate) fn lms_to_rgb_matrix(primaries: ColorPrimaries) -> Option<GamutMatrix> {
-    Some(XYZ_FROM_LMS.then(primaries.from_xyz_matrix()?))
+pub(crate) fn lms_to_rgb_matrix(primaries: Primaries) -> Option<GamutMatrix> {
+    Some(XYZ_FROM_LMS.then(GamutMatrix::from_xyz(primaries)?))
 }
 
 // ---------------------------------------------------------------------------
 // Fast cube root
 // ---------------------------------------------------------------------------
 
-/// Fast approximate cube root with ~22 bits of precision.
+/// Division-free cube root (`<= 1.47 ULP`) via const-configured `magemath::Cbrtf<Midp>`.
 ///
-/// Uses bit-manipulation for an initial estimate followed by two
-/// Newton-Raphson iterations. Handles negative inputs and zero correctly.
+/// Exact on signed zeros, subnormals, negatives, infinities, and `NaN`, and
+/// bit-identical between scalar and all SIMD tiers.
 #[inline]
 pub(crate) fn fast_cbrt(x: f32) -> f32 {
-    if x == 0.0 {
-        return 0.0;
+    Cbrtf::<OKLAB_CBRT_ALL>::scalar_infallible(x)
+}
+
+/// Const-specialized [`fast_cbrt`] matching [`fast_cbrt`] bit-for-bit on its promised domain.
+#[inline(always)]
+#[allow(dead_code)]
+pub(crate) fn fast_cbrt_spec<
+    const NO_SPECIAL: bool,
+    const NO_SUBNORMALS: bool,
+    const NON_NEGATIVE: bool,
+    const POSITIVE: bool,
+>(
+    x: f32,
+) -> f32 {
+    if !NO_SPECIAL {
+        return Cbrtf::<OKLAB_CBRT_ALL>::scalar_infallible(x);
     }
-    let sign = x.signum();
-    let x = x.abs();
+    if POSITIVE && NO_SUBNORMALS {
+        return Cbrtf::<OKLAB_CBRT_POS_NORMAL>::scalar_infallible(x);
+    }
+    Cbrtf::<OKLAB_CBRT_FINITE>::scalar_infallible(x)
+}
 
-    // Initial estimate via IEEE 754 bit trick: cbrt(x) ≈ 2^(log2(x)/3)
-    let bits = x.to_bits();
-    let estimate = f32::from_bits((bits / 3) + (0x2a51_7d48)); // magic constant
+/// Const-specialized linear RGB → Oklab `[L, a, b]`, bit-identical to [`rgb_to_oklab`]
+/// whenever the `LMS` cone intermediates satisfy the enabled flags.
+#[inline(always)]
+#[allow(dead_code)]
+pub(crate) fn rgb_to_oklab_spec<
+    const NO_SPECIAL: bool,
+    const LMS_NO_SUBNORMALS: bool,
+    const LMS_NON_NEGATIVE: bool,
+    const LMS_POSITIVE: bool,
+>(
+    r: f32,
+    g: f32,
+    b: f32,
+    m1: &[[f32; 3]; 3],
+) -> [f32; 3] {
+    let l = m1[0][0] * r + m1[0][1] * g + m1[0][2] * b;
+    let m = m1[1][0] * r + m1[1][1] * g + m1[1][2] * b;
+    let s = m1[2][0] * r + m1[2][1] * g + m1[2][2] * b;
 
-    // Two Newton-Raphson iterations for cbrt: y = y - (y³ - x) / (3y²)
-    // Rearranged: y = (2y + x/y²) / 3
-    let mut y = estimate;
-    y = (2.0 * y + x / (y * y)) / 3.0;
-    y = (2.0 * y + x / (y * y)) / 3.0;
+    let l_ = fast_cbrt_spec::<NO_SPECIAL, LMS_NO_SUBNORMALS, LMS_NON_NEGATIVE, LMS_POSITIVE>(l);
+    let m_ = fast_cbrt_spec::<NO_SPECIAL, LMS_NO_SUBNORMALS, LMS_NON_NEGATIVE, LMS_POSITIVE>(m);
+    let s_ = fast_cbrt_spec::<NO_SPECIAL, LMS_NO_SUBNORMALS, LMS_NON_NEGATIVE, LMS_POSITIVE>(s);
 
-    sign * y
+    let ok_l = OKLAB_FROM_LMS_CBRT.0[0][0] * l_
+        + OKLAB_FROM_LMS_CBRT.0[0][1] * m_
+        + OKLAB_FROM_LMS_CBRT.0[0][2] * s_;
+    let ok_a = OKLAB_FROM_LMS_CBRT.0[1][0] * l_
+        + OKLAB_FROM_LMS_CBRT.0[1][1] * m_
+        + OKLAB_FROM_LMS_CBRT.0[1][2] * s_;
+    let ok_b = OKLAB_FROM_LMS_CBRT.0[2][0] * l_
+        + OKLAB_FROM_LMS_CBRT.0[2][1] * m_
+        + OKLAB_FROM_LMS_CBRT.0[2][2] * s_;
+
+    [ok_l, ok_a, ok_b]
 }
 
 // ---------------------------------------------------------------------------
@@ -216,18 +313,16 @@ pub(crate) fn oklab_to_rgb(l: f32, a: f32, b: f32, m1_inv: &[[f32; 3]; 3]) -> [f
 }
 
 #[cfg(test)]
-#[path = "oklab_cbrt_compare.rs"]
-mod cbrt_compare;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use zenpixels::Primaries as ColorPrimaries;
 
     #[test]
     fn fast_cbrt_accuracy() {
         let test_values: [f32; 10] = [0.0, 0.001, 0.01, 0.1, 0.5, 1.0, 2.0, 8.0, 27.0, 100.0];
         for &x in &test_values {
-            let expected = x.cbrt();
+            // Keep the oracle independent of the target libc's cbrtf.
+            let expected = libm::cbrtf(x);
             let got = fast_cbrt(x);
             let err = (got - expected).abs();
             assert!(
@@ -279,7 +374,7 @@ mod tests {
                 let g = i as f32 / 4096.0;
                 let [l, a, b] = rgb_to_oklab(g, g, g, m1.rows());
                 assert!(a.hypot(b) < 1e-6, "{p:?} gray {g}: a {a}, b {b}");
-                assert!((l - g.cbrt()).abs() < 2e-6, "{p:?} gray {g}: L {l}");
+                assert!((l - libm::cbrtf(g)).abs() < 2e-6, "{p:?} gray {g}: L {l}");
             }
         }
     }
@@ -332,5 +427,82 @@ mod tests {
 
         assert!(lms_to_rgb_matrix(ColorPrimaries::Bt709).is_some());
         assert!(lms_to_rgb_matrix(ColorPrimaries::Unknown).is_none());
+    }
+
+    #[test]
+    fn fast_cbrt_spec_is_bit_identical_to_fast_cbrt_across_domains() {
+        let mut samples = alloc::vec![
+            0.0_f32,
+            -0.0_f32,
+            f32::from_bits(1),
+            -f32::from_bits(1),
+            f32::from_bits(0x007f_ffff),
+            -f32::from_bits(0x007f_ffff),
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            1e-20,
+            -1e-20,
+            0.0031308,
+            0.5,
+            -0.5,
+            1.0,
+            -1.0,
+            100.0,
+            -100.0,
+            f32::MAX,
+            f32::MIN,
+        ];
+        // Sweep across subnormal and normal bit patterns.
+        let mut b = 1u32;
+        while b < 0x0080_0000 {
+            samples.push(f32::from_bits(b));
+            samples.push(-f32::from_bits(b));
+            b = b.saturating_add(65_521);
+        }
+        let mut b = 0x0080_0000u32;
+        while b < 0x7f80_0000 {
+            samples.push(f32::from_bits(b));
+            samples.push(-f32::from_bits(b));
+            b = b.saturating_add(524_287);
+        }
+
+        for x in samples {
+            let want = fast_cbrt(x).to_bits();
+            // All finite values satisfy NO_SPECIAL:
+            assert_eq!(
+                fast_cbrt_spec::<true, false, false, false>(x).to_bits(),
+                want,
+                "finite spec mismatch at {x:?} ({:#010x})",
+                x.to_bits()
+            );
+            if !x.is_sign_negative() {
+                assert_eq!(
+                    fast_cbrt_spec::<true, false, true, false>(x).to_bits(),
+                    want,
+                    "nonneg spec mismatch at {x:?}"
+                );
+            }
+            if !x.is_subnormal() {
+                assert_eq!(
+                    fast_cbrt_spec::<true, true, false, false>(x).to_bits(),
+                    want,
+                    "nosub spec mismatch at {x:?}"
+                );
+            }
+            if !x.is_sign_negative() && !x.is_subnormal() {
+                assert_eq!(
+                    fast_cbrt_spec::<true, true, true, false>(x).to_bits(),
+                    want,
+                    "nonneg+nosub spec mismatch at {x:?}"
+                );
+            }
+            if x > 0.0 && !x.is_subnormal() {
+                assert_eq!(
+                    fast_cbrt_spec::<true, true, true, true>(x).to_bits(),
+                    want,
+                    "pos+nosub spec mismatch at {x:?}"
+                );
+            }
+        }
     }
 }
