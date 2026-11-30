@@ -148,12 +148,8 @@ fn verify_partition_and_canary(
 #[test]
 fn row_partition_and_odd_stride_canary_invariance_matrix() {
     let perm = ConvertPolicy::permissive();
-    let p3_u8 = PixelFormat::RGB8_SRGB
-        .with_primaries(Primaries::DisplayP3)
-        .unwrap();
-    let p3_u16 = PixelFormat::RGB16_SRGB
-        .with_primaries(Primaries::DisplayP3)
-        .unwrap();
+    let p3_u8 = PixelFormat::RGB8_DISPLAY_P3;
+    let p3_u16 = PixelFormat::RGB16_DISPLAY_P3;
     let p3_f32 = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::DisplayP3)
         .unwrap();

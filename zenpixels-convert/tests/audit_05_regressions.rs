@@ -308,7 +308,7 @@ fn unpremul_subnormal_alpha_no_nan_and_opaque_alpha_canonicalization() {
 
 #[test]
 fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
-    let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap();
+    let p3_spec = PixelFormat::RGB8_DISPLAY_P3;
     let srgb_spec = PixelFormat::RGB8_SRGB;
 
     // 1. Identity plan rejects mismatched buffer/view spec!
@@ -1350,13 +1350,8 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
     }
 
     // 3. Orient: reject color mismatch and handle 1x1 buffers without stride overflow.
-    let p3_src = PixelBuf::from_typed(
-        vec![10u8, 20, 30],
-        1,
-        1,
-        PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap(),
-    )
-    .unwrap();
+    let p3_src =
+        PixelBuf::from_typed(vec![10u8, 20, 30], 1, 1, PixelFormat::RGB8_DISPLAY_P3).unwrap();
     let mut srgb_dst = PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB).unwrap();
     assert!(
         apply_orientation_into(
@@ -1453,7 +1448,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
 
     // 4. ConvertPolicy::lossless() rejects Display P3 U8 -> sRGB U8 (bounded gamut clip!),
     // while allowing Display P3 F32 -> sRGB F32 (unbounded float PreserveExtended!).
-    let p3_u8 = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap();
+    let p3_u8 = PixelFormat::RGB8_DISPLAY_P3;
     assert!(
         RowPlan::build(
             p3_u8,

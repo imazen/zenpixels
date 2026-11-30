@@ -236,7 +236,8 @@ flowchart LR
 | Premultiplied RGBA8 (compositing/GPU) | `PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Premultiplied)` | `U8` · `Rgba` · `Full` | `Rgb { Bt709, Srgb, Full, Premultiplied, None }` |
 | Opaque 4-channel RGBA8 (fast 32-bit pixels) | `PixelFormat::RGBA8_SRGB.with_alpha(AlphaMode::Opaque)` | `U8` · `Rgba` · `Full` | `Rgb { Bt709, Srgb, Full, Opaque, None }` |
 | RGBX / BGRX with ignored padding byte | `PixelFormat::BGRX8_SRGB` | `U8` · `Bgrx` · `Full` | `Rgb { Bt709, Srgb, Full, Undefined, None }` |
-| Display P3 16-bit sRGB | `PixelFormat::RGB16_SRGB.with_primaries(Primaries::DisplayP3)` | `U16` · `Rgb` · `Full` | `Rgb { DisplayP3, Srgb, Full, None, None }` |
+| Display P3 8-bit | `PixelFormat::RGB8_DISPLAY_P3` / `&formats::RGB8_DISPLAY_P3` | `U8` · `Rgb` · `Full` | `Rgb { DisplayP3, Srgb, Full, None, None }` |
+| Display P3 16-bit | `PixelFormat::RGB16_DISPLAY_P3` / `&formats::RGB16_DISPLAY_P3` | `U16` · `Rgb` · `Full` | `Rgb { DisplayP3, Srgb, Full, None, None }` |
 | Linear working-space float | `PixelFormat::RGBAF32_LINEAR` / `&formats::RGBAF32_LINEAR` | `F32` · `Rgba` · `Full` | `Rgb { Bt709, Linear, Full, Straight, None }` |
 | HDR10 / BT.2100 PQ 16-bit | `PixelFormat::RGB16_BT2100_PQ` | `U16` · `Rgb` · `Full` | `Rgb { Bt2020, Pq, Full, None, None }` |
 | HDR BT.2100 HLG (scene vs 1000-nit display) | `PixelFormat::RGB16_BT2100_HLG_SCENE` / `RGB16_BT2100_HLG_1000` | `U16` · `Rgb` · `Full` | `Rgb { Bt2020, Hlg(Scene \| Display(1000 nit)), ... }` |
@@ -271,6 +272,7 @@ let pq10_narrow = PixelFormat::new(
 // 4. Static capability table (Copy + const) <-> PixelFormat:
 const ENCODER_FORMATS: &[ParametricFormat] = &[
     ParametricFormat::RGB8_SRGB,
+    ParametricFormat::RGB8_DISPLAY_P3,
     ParametricFormat::RGBA8_SRGB,
     ParametricFormat::GRAY8_SRGB,
 ];

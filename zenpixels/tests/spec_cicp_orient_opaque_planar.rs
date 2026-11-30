@@ -1081,6 +1081,49 @@ fn view_and_buffer_sizeof_layout_budgets_and_ergonomics() {
 }
 
 #[test]
+fn display_p3_presets_share_static_formats() {
+    use zenpixels::{FormatCow, formats};
+
+    let presets = [
+        (
+            SampleLayout::RGB8,
+            ParametricFormat::RGB8_DISPLAY_P3,
+            PixelFormat::RGB8_DISPLAY_P3,
+            &formats::RGB8_DISPLAY_P3,
+        ),
+        (
+            SampleLayout::RGB16,
+            ParametricFormat::RGB16_DISPLAY_P3,
+            PixelFormat::RGB16_DISPLAY_P3,
+            &formats::RGB16_DISPLAY_P3,
+        ),
+    ];
+    for (layout, parametric, owned, static_format) in presets {
+        assert_eq!(owned.layout(), layout);
+        assert_eq!(&owned, static_format);
+        assert_eq!(parametric.to_pixel_format(), owned);
+        assert_eq!(owned.color().project_cicp().unwrap(), Cicp::DISPLAY_P3);
+        assert_eq!(owned.color().alpha(), AlphaMode::None);
+
+        assert!(matches!(
+            FormatCow::from_owned(owned),
+            FormatCow::Borrowed(format) if core::ptr::eq(format, static_format)
+        ));
+        assert!(matches!(
+            FormatCow::from_parametric(parametric),
+            FormatCow::Borrowed(format) if core::ptr::eq(format, static_format)
+        ));
+    }
+    assert!(
+        PixelFormat::RGB8_DISPLAY_P3
+            .with_range(SignalRange::Narrow)
+            .unwrap()
+            .as_static_ref()
+            .is_none()
+    );
+}
+
+#[test]
 fn option_1a_static_spec_refs_and_zero_alloc_view_construction() {
     extern crate alloc;
     use alloc::sync::Arc;

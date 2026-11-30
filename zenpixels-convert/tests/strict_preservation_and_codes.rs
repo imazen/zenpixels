@@ -572,7 +572,7 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
 
     // B42: Borrowed vs owned OutputPlan checks ACTUAL transformed P3 -> sRGB pixels (not just tag!),
     // and execute_view rejects mismatched spec!
-    let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap();
+    let p3_spec = PixelFormat::RGB8_DISPLAY_P3;
     let out_plan = OutputPlan::build(
         p3_spec.clone(),
         PixelFormat::RGB8_SRGB,
@@ -890,9 +890,7 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
 
     // Load-bearing RGB -> Gray collapse MUST preserve original source `ColorOrigin` provenance
     // and refuse collapsing non-D65 primaries (`DciP3`) to D65 Gray!
-    let p3_rgb_spec = PixelFormat::RGB8_SRGB
-        .with_primaries(Primaries::DisplayP3)
-        .unwrap();
+    let p3_rgb_spec = PixelFormat::RGB8_DISPLAY_P3;
     let mut neutral_p3 = PixelBuf::from_typed(vec![128u8, 128, 128, 64, 64, 64], 2, 1, p3_rgb_spec)
         .unwrap()
         .with_origin(orig.clone())
@@ -1118,16 +1116,9 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     let mut reused_sink = PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB)
         .unwrap()
         .with_origin(p3_origin.clone());
-    let src_p3 = PixelBuf::from_typed(
-        vec![200u8, 50, 50],
-        1,
-        1,
-        PixelFormat::RGB8_SRGB
-            .with_primaries(Primaries::DisplayP3)
-            .unwrap(),
-    )
-    .unwrap()
-    .with_origin(p3_origin);
+    let src_p3 = PixelBuf::from_typed(vec![200u8, 50, 50], 1, 1, PixelFormat::RGB8_DISPLAY_P3)
+        .unwrap()
+        .with_origin(p3_origin);
     let plan_p3_to_srgb = ImagePlan::build(
         src_p3.format().clone(),
         reused_sink.format().clone(),

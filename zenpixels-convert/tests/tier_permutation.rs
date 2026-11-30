@@ -40,9 +40,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
         })
         .collect();
 
-    let p3_u8 = PixelFormat::RGB8_SRGB
-        .with_primaries(Primaries::DisplayP3)
-        .unwrap();
+    let p3_u8 = PixelFormat::RGB8_DISPLAY_P3;
     let p3_f32 = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::DisplayP3)
         .unwrap();
@@ -230,9 +228,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
         (
             "u16_p3_to_u16_srgb",
             RowPlan::build(
-                PixelFormat::RGB16_SRGB
-                    .with_primaries(Primaries::DisplayP3)
-                    .unwrap(),
+                PixelFormat::RGB16_DISPLAY_P3,
                 PixelFormat::RGB16_SRGB,
                 &ConvertPolicy::permissive().with_accelerators(Accelerators::ALL),
                 None,

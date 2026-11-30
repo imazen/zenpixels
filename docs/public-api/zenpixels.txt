@@ -10,7 +10,7 @@
 #
 #   pub modules                                15
 #   pub types (struct/enum/trait/alias)       237
-#   pub consts/statics                       1346
+#   pub consts/statics                       1358
 #   free functions                             28
 #   inherent methods                          952
 #   struct fields                             276
@@ -24,9 +24,9 @@
 #   (root)                         1545
 #   buffer                          762
 #   cicp                            102
-#   color                           506
+#   color                           516
 #   facts                            36
-#   formats                          21
+#   formats                          23
 #   hdr                              31
 #   icc                              26
 #   layout                          181
@@ -35,7 +35,7 @@
 #   sample                           41
 #   storage                          96
 
-## items (2790 lines)
+## items (2800 lines)
 
 pub mod zenpixels
 pub use At
@@ -993,7 +993,9 @@ pub const color::ParametricFormat::OKLAB_F32: Self
 pub const color::ParametricFormat::RGB16_BT2100_HLG_1000: Self
 pub const color::ParametricFormat::RGB16_BT2100_HLG_SCENE: Self
 pub const color::ParametricFormat::RGB16_BT2100_PQ: Self
+pub const color::ParametricFormat::RGB16_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGB16_SRGB: Self
+pub const color::ParametricFormat::RGB8_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGB8_SRGB: Self
 pub const color::ParametricFormat::RGBA16_SRGB: Self
 pub const color::ParametricFormat::RGBA8_SRGB: Self
@@ -1029,7 +1031,9 @@ pub const color::PixelFormat::OKLAB_F32: Self
 pub const color::PixelFormat::RGB16_BT2100_HLG_1000: Self
 pub const color::PixelFormat::RGB16_BT2100_HLG_SCENE: Self
 pub const color::PixelFormat::RGB16_BT2100_PQ: Self
+pub const color::PixelFormat::RGB16_DISPLAY_P3: Self
 pub const color::PixelFormat::RGB16_SRGB: Self
+pub const color::PixelFormat::RGB8_DISPLAY_P3: Self
 pub const color::PixelFormat::RGB8_SRGB: Self
 pub const color::PixelFormat::RGBA16_SRGB: Self
 pub const color::PixelFormat::RGBA8_SRGB: Self
@@ -1149,7 +1153,9 @@ pub static formats::OKLAB_F32: color::PixelFormat [also: color::formats]
 pub static formats::RGB16_BT2100_HLG_1000: color::PixelFormat [also: color::formats]
 pub static formats::RGB16_BT2100_HLG_SCENE: color::PixelFormat [also: color::formats]
 pub static formats::RGB16_BT2100_PQ: color::PixelFormat [also: color::formats]
+pub static formats::RGB16_DISPLAY_P3: color::PixelFormat [also: color::formats]
 pub static formats::RGB16_SRGB: color::PixelFormat [also: color::formats]
+pub static formats::RGB8_DISPLAY_P3: color::PixelFormat [also: color::formats]
 pub static formats::RGB8_SRGB: color::PixelFormat [also: color::formats]
 pub static formats::RGBA16_SRGB: color::PixelFormat [also: color::formats]
 pub static formats::RGBA8_SRGB: color::PixelFormat [also: color::formats]
@@ -2373,7 +2379,9 @@ pub const color::ParametricFormat::OKLAB_F32: Self
 pub const color::ParametricFormat::RGB16_BT2100_HLG_1000: Self
 pub const color::ParametricFormat::RGB16_BT2100_HLG_SCENE: Self
 pub const color::ParametricFormat::RGB16_BT2100_PQ: Self
+pub const color::ParametricFormat::RGB16_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGB16_SRGB: Self
+pub const color::ParametricFormat::RGB8_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGB8_SRGB: Self
 pub const color::ParametricFormat::RGBA16_SRGB: Self
 pub const color::ParametricFormat::RGBA8_SRGB: Self
@@ -2491,7 +2499,9 @@ pub const color::PixelFormat::OKLAB_F32: Self
 pub const color::PixelFormat::RGB16_BT2100_HLG_1000: Self
 pub const color::PixelFormat::RGB16_BT2100_HLG_SCENE: Self
 pub const color::PixelFormat::RGB16_BT2100_PQ: Self
+pub const color::PixelFormat::RGB16_DISPLAY_P3: Self
 pub const color::PixelFormat::RGB16_SRGB: Self
+pub const color::PixelFormat::RGB8_DISPLAY_P3: Self
 pub const color::PixelFormat::RGB8_SRGB: Self
 pub const color::PixelFormat::RGBA16_SRGB: Self
 pub const color::PixelFormat::RGBA8_SRGB: Self

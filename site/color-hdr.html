@@ -588,11 +588,11 @@ $('cicp-preset').addEventListener('change', updateCicp);
 // 04: Live Rust scenarios (zenpixels-convert 0.5)
 const HDR_SCENARIOS = {
   p3_soft: `use zenpixels_convert::{
-    Accelerators, ConvertPolicy, DepthPolicy, GamutPolicy, PixelBuf, PixelFormat, Primaries,
+    Accelerators, ConvertPolicy, DepthPolicy, GamutPolicy, PixelBuf, PixelFormat,
     PixelConvertExt, formats,
 };
 
-let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3)?;
+let p3 = PixelFormat::RGB8_DISPLAY_P3;
 let src = PixelBuf::from_typed(vec![0u8, 255, 128], 1, 1, p3)?;
 
 // SoftCompress compresses out-of-sRGB chroma smoothly in OKLch instead of hard-clipping:
@@ -604,10 +604,10 @@ let dst = src.convert_to(&formats::RGB8_SRGB, &policy)?;
 assert_eq!(dst.format(), &formats::RGB8_SRGB);`,
 
   p3_oklab: `use zenpixels_convert::{
-    ConvertPolicy, DepthPolicy, PixelBuf, PixelFormat, Primaries, PixelConvertExt, formats,
+    ConvertPolicy, DepthPolicy, PixelBuf, PixelFormat, PixelConvertExt, formats,
 };
 
-let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3)?;
+let p3 = PixelFormat::RGB8_DISPLAY_P3;
 let src = PixelBuf::from_typed(vec![0u8, 255, 128], 1, 1, p3.clone())?;
 
 // Oklab is CIE XYZ D65-anchored: P3 -> OKLAB_F32 -> P3 uses P3's RGB<->LMS matrix directly (bit-exact):

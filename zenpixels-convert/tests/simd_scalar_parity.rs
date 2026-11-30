@@ -215,9 +215,7 @@ fn parity_srgb_gamut_f16_oklab_and_extended_floats() {
     );
 
     // Cross-gamut 3x3 (DisplayP3 <-> Bt709 <-> Bt2020 <-> AdobeRgb)
-    let p3_srgb = PixelFormat::RGB8_SRGB
-        .with_primaries(Primaries::DisplayP3)
-        .unwrap();
+    let p3_srgb = PixelFormat::RGB8_DISPLAY_P3;
     let bt2020_u16 = PixelFormat::RGB16_SRGB
         .with_primaries(Primaries::Bt2020)
         .unwrap();
@@ -710,9 +708,7 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
     );
     assert_scalar_simd_bit_exact(
         "P3_U16->sRGB_U16",
-        PixelFormat::RGB16_SRGB
-            .with_primaries(Primaries::DisplayP3)
-            .unwrap(),
+        PixelFormat::RGB16_DISPLAY_P3,
         PixelFormat::RGB16_SRGB,
         pol.clone(),
         rgb16_bytes,
@@ -1101,9 +1097,7 @@ fn web_hdr_preset_composition_and_zero_bit_parity() {
     let rgb16: Vec<u16> = (0..width as usize * 3)
         .map(|i| ((i * 2503 + 17) % 65536) as u16)
         .collect();
-    let p3_srgb = PixelFormat::RGB8_SRGB
-        .with_primaries(Primaries::DisplayP3)
-        .unwrap();
+    let p3_srgb = PixelFormat::RGB8_DISPLAY_P3;
     #[cfg(feature = "hdr-transfers")]
     let lin_2020 = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
