@@ -458,7 +458,7 @@ assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
     summary: 'Wire a decoder directly into an encoder without mismatched tags: bake EXIF orientation if needed, scan content facts, negotiate from the encoder’s const PixelFormat table, and hand EncodeReady (pixels + CICP + ICC + HDR) atomically to the encoder.',
     types: ['PixelBuf', 'PixelFormat', 'ColorOrigin', 'OutputSignaling', 'EncodeReady'],
     code: `use zenpixels_convert::{
-    Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling, PixelFormat,
+    Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling,
     PeakSource, PixelBuf, PixelFormat, OutputPlan,
     bake_orientation_owned, scan_facts,
 };
@@ -477,7 +477,7 @@ assert_eq!((oriented.width(), oriented.height()), (4, 2));
 let facts = scan_facts(&oriented.as_view());
 oriented.assume_facts(facts);
 
-// 4. Target encoder's static capability table (Copy + const, zero heap allocation)
+// 4. Target encoder's static capability table
 const JPEG_ENCODER_SUPPORTED: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGB8_DISPLAY_P3,
