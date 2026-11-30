@@ -214,7 +214,7 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 ### Added
 
 - `PixelFactsExt::measure_and_attach_facts` refreshes attached sample claims
-  in one scan on a `PixelBuf` or `PixelView`.
+  on a `PixelBuf` or `PixelView`.
 - **Cohesive planning & execution:**
   - `ConvertPolicy` (`default() == lossless()`, `permissive()`, `working_linear()`,
     `display_sdr()`) with `DepthPolicy`, `AlphaPolicy`, `GamutPolicy`, `RangePolicy`,

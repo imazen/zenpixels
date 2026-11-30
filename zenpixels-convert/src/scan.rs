@@ -698,7 +698,7 @@ pub trait PixelFactsExt: sealed::Sealed {
     #[must_use]
     fn measure_facts(&self) -> SampleFacts;
 
-    /// Scan active pixels once, replace the attached claims with the result,
+    /// Replace the attached claims with the result of [`measure_facts`](Self::measure_facts)
     /// and return those fresh facts. On a view, updates the view's own metadata.
     fn measure_and_attach_facts(&mut self) -> SampleFacts;
 
