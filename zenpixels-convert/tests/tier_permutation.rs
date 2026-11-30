@@ -11,7 +11,8 @@ use zenpixels::{ColorSpace, DiffuseWhite, HlgMode, HlgRendering, SampleLayout, S
 #[cfg(feature = "oklab")]
 use zenpixels_convert::GamutPolicy;
 use zenpixels_convert::{
-    Accelerators, ConvertPolicy, DepthPolicy, LumaCoefficients, RowPlan, apply_orientation,
+    Accelerators, ConvertPolicy, DepthPolicy, LumaCoefficients, PixelFactsExt, PixelRect, RowPlan,
+    SampleValidationError, apply_orientation,
 };
 
 #[test]
@@ -375,6 +376,48 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                 expected.as_slice(),
                 "orient Rotate90 mismatch on spec[{idx}] under tier {perm}"
             );
+        }
+        // Keep the witness in the SIMD body and then at the final pixel.
+        // Rust scalar equality classifies signed zeros, subnormals and NaNs.
+        let tiny = f32::from_bits(1);
+        for x in [32, w - 1] {
+            for witness in [
+                [-0.0, 0.0, -0.0, 1.0],
+                [tiny, tiny, tiny, -0.0],
+                [tiny, -tiny, tiny, 1.0],
+                [f32::INFINITY; 4],
+                [f32::from_bits(0x7f80_0001); 4],
+            ] {
+                let mut pixels = vec![[0.0f32, 0.0, 0.0, 1.0]; w as usize];
+                pixels[x as usize] = witness;
+                let image =
+                    PixelBuf::from_typed(pixels, w, 1, PixelFormat::RGBAF32_LINEAR).unwrap();
+                let view = image.as_view();
+                let facts = view.measure_facts();
+                assert_eq!(
+                    facts.all_grayscale,
+                    witness[0] == witness[1] && witness[1] == witness[2],
+                    "grayscale under {perm}"
+                );
+                assert_eq!(facts.all_opaque, witness[3] == 1.0, "opacity under {perm}");
+                assert_eq!(
+                    facts.binary_alpha,
+                    witness[3] == 0.0 || witness[3] == 1.0,
+                    "binary alpha under {perm}"
+                );
+                if !witness[0].is_finite() || witness[1] < 0.0 {
+                    let error = view.check_pixels_nominal().unwrap_err();
+                    let reason = if witness[0].is_finite() {
+                        SampleValidationError::ColorOutOfRange(0)
+                    } else {
+                        SampleValidationError::NonFiniteColor(0)
+                    };
+                    assert_eq!(error.reason(), reason, "diagnostics under {perm}");
+                    assert_eq!(error.pixel(), PixelRect::new(x, 0, 1, 1));
+                } else {
+                    assert!(view.check_pixels_nominal().is_ok());
+                }
+            }
         }
     });
     assert!(

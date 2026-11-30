@@ -105,3 +105,41 @@ nominal checks.
 cargo bench --locked -p zenpixels-convert --bench bench_sample_validation -- --group=measure_facts
 cargo bench --locked -p zenpixels-convert --bench bench_sample_validation -- --group=nominal
 ```
+
+## Adversarial format and peak audit
+
+The numerical matrix covers 467 descriptors, including all 25 named presets,
+all 11 full-width storage types, every named channel order, generic arities
+1 through 16, and each compatible alpha mode. It also covers 699 uniform
+packed widths and offsets, mixed bitfields, 80 exact-depth cases against
+integer round-trip arithmetic, and 12 narrow PQ/scene-HLG format cases.
+Binary16, binary32, and binary64 witnesses include signed zero, both ends
+of the subnormal interval, the first normal, values around unity, maximum
+finite values, infinities, and quiet and signaling NaNs. The SIMD permutation
+test checks witnesses in the vector loop and the scalar tail.
+HDR checks distinguish the BT.2100 PQ absolute scale, HLG rendering
+conditions, and measured, declared, and fixed content peaks.
+[ITU-R BT.2100-3, tables 4, 5, and 9](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-3-202502-I%21%21PDF-E.pdf)
+
+On s390x, the original packed P010 opaque fill wrote all-zero alpha.
+The same regression passes after writing packed words at their native
+carrier width. Native x86-64 and emulated AArch64 and s390x test the same
+sample witnesses. QEMU runs establish correctness for the compiled
+targets.
+
+The release benchmark's x86-64 `.text` section was byte-identical to
+`3d4ffee1` at 1,474,493 bytes. Both artifacts used Rust 1.99.1 and
+default target flags. The SHA-256 of that section was
+`39e8887d6d29a469853cd0865bba7d969d335ee7dc23939338696a418b890997`.
+
+| Full facts fixture, 1080p | Baseline | Native-width fill fix |
+|---|---:|---:|
+| Grayscale RGBA8 | 392.0 µs | 393.6 µs |
+| Full-range RGB8 | 206.5 µs | 208.3 µs |
+| Opaque RGBA8 | 370.8 µs | 372.2 µs |
+| Rounded 10-bit RGBA16 | 3.6 ms | 3.6 ms |
+| RGBF32 | 3.8 ms | 3.4 ms |
+
+These exploratory six-round means include variation in the F32 baseline.
+Evidence IDs are `18ece44e81e87b62-b7e00-a9360fa8fa27d573` and
+`18ece4505d416633-b7dff-72c6a05230f1eb08`.

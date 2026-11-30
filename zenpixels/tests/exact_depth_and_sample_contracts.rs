@@ -16,15 +16,49 @@ extern crate alloc;
 use core::num::NonZeroU32;
 
 use zenpixels::{
-    AlphaMode, BufferError, ChannelOrder, ChromaSiting, ChromaSubsampling, Chromaticity, Cicp,
-    CodePlane, ColorOrigin, ColorSpace, ContentLightLevel, CustomPrimaries, DualLayerHdrBuf,
-    DualLayerHdrView, ExactDepth, ExactDepthError, F16Sample, GainMapChannels, GainMapColorSpace,
-    GainMapComponent, GainMapMetadata, Gamma, HdrMetadata, MasteringDisplay, Orientation, PixelBuf,
-    PixelFormat, PixelRect, PixelStorage, PixelView, PlanarBuf, PlanarView, PlaneFormat, PlaneRole,
-    PlaneView, Primaries, RenderingIntent, SampleEncoding, SampleFacts, SampleLayout, SampleType,
-    SignalRange, SignedFraction, Transfer, UnsignedFraction, full_range_grid_nests,
-    narrow_range_grid_nests,
+    AlphaMode, BitPacking, BufferError, ChannelOrder, ChromaSiting, ChromaSubsampling,
+    Chromaticity, Cicp, CodePlane, ColorOrigin, ColorSpace, ContentLightLevel, CustomPrimaries,
+    DualLayerHdrBuf, DualLayerHdrView, ExactDepth, ExactDepthError, F16Sample, GainMapChannels,
+    GainMapColorSpace, GainMapComponent, GainMapMetadata, Gamma, HdrMetadata, MasteringDisplay,
+    Orientation, PixelBuf, PixelFormat, PixelRect, PixelStorage, PixelView, PlanarBuf, PlanarView,
+    PlaneFormat, PlaneRole, PlaneView, Primaries, RenderingIntent, SampleEncoding, SampleFacts,
+    SampleLayout, SampleType, SignalRange, SignedFraction, Transfer, UnsignedFraction,
+    full_range_grid_nests, narrow_range_grid_nests,
 };
+
+#[test]
+fn packed_alpha_and_white_fills_use_the_carrier_byte_order() {
+    let layout = SampleLayout::RGBA16
+        .try_with_packing(BitPacking::P010)
+        .unwrap();
+    let format = PixelFormat::new(
+        layout,
+        ColorSpace::SRGB
+            .with_range(SignalRange::Narrow)
+            .with_alpha(AlphaMode::Opaque),
+    )
+    .unwrap();
+    let black = PixelBuf::new(2, 1, format.clone()).unwrap();
+    assert_eq!(
+        bytemuck::cast_slice::<u8, u16>(black.row(0)),
+        &[0, 0, 0, 0xffc0].repeat(2)
+    );
+    let white = PixelBuf::new_white(2, 1, format).unwrap();
+    assert_eq!(
+        bytemuck::cast_slice::<u8, u16>(white.row(0)),
+        &[0xeb00, 0xeb00, 0xeb00, 0xffc0].repeat(2)
+    );
+    let rgb565 = PixelBuf::new_white(
+        2,
+        1,
+        PixelFormat::from_layout_assuming_color(SampleLayout::RGB565).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        bytemuck::cast_slice::<u8, u16>(rgb565.row(0)),
+        &[u16::MAX; 2]
+    );
+}
 
 #[test]
 fn exact_depth_late_samples_reject_the_prefix_grid() {

@@ -646,7 +646,7 @@ fn fill_alpha_max_unconditional(
         ) => {
             let max_code = packing.max_code(sample, alpha_idx);
             let packed = packing.pack_code(sample, alpha_idx, max_code);
-            let b = packed.to_ne_bytes();
+            let b = packed_word_bytes(sample, packed);
             [b[0], b[1], b[2], b[3], 0, 0, 0, 0]
         }
         _ => return,
@@ -739,6 +739,19 @@ fn check_alpha_all_max(
     true
 }
 
+/// Encode a packed word in its native carrier width at the start of the array.
+fn packed_word_bytes(sample: SampleType, word: u32) -> [u8; 4] {
+    match sample {
+        SampleType::U8 => [word as u8, 0, 0, 0],
+        SampleType::U16 => {
+            let [a, b] = (word as u16).to_ne_bytes();
+            [a, b, 0, 0]
+        }
+        SampleType::U32 => word.to_ne_bytes(),
+        _ => unreachable!("validated packed integer sample"),
+    }
+}
+
 /// Fill every active pixel with the format's white sample and maximum alpha.
 fn fill_white_pixels(bytes: &mut [u8], width: u32, height: u32, stride: usize, spec: &PixelFormat) {
     let layout = spec.layout();
@@ -763,7 +776,7 @@ fn fill_white_pixels(bytes: &mut [u8], width: u32, height: u32, stride: usize, s
             };
             word |= packing.pack_code(sample, c, code);
         }
-        let wb = word.to_ne_bytes();
+        let wb = packed_word_bytes(sample, word);
         for y in 0..height as usize {
             let row = &mut bytes[y * stride..y * stride + (width as usize) * bpp];
             for px in row.chunks_exact_mut(word_bytes) {
@@ -787,7 +800,7 @@ fn fill_white_pixels(bytes: &mut [u8], width: u32, height: u32, stride: usize, s
                 max_c
             };
             let packed = packing.pack_code(sample, ch_idx, code);
-            dst.copy_from_slice(&packed.to_ne_bytes()[..sz]);
+            dst.copy_from_slice(&packed_word_bytes(sample, packed)[..sz]);
             return;
         }
         match sample {

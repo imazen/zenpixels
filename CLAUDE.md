@@ -156,6 +156,11 @@ See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated b
 
 ## Known Bugs
 
+- Fixed in the adversarial sample audit. Packed white and opaque-alpha fills
+  formerly copied the leading bytes of a native-endian `u32`, which wrote
+  zero alpha for P010 on s390x. The fills now encode the actual carrier width.
+  The s390x regression checks P010 black and white fills and RGB565 white.
+
 - Fixed in the 0.5 CI follow-up: the software F16 decoder retained the
   signaling-NaN bit while the scalar converter and F16C quieted it.
   The slice converter now quiets NaNs while preserving sign and payload.
