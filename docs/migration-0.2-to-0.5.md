@@ -89,7 +89,7 @@ Neither pinned 0.2 nor pinned 0.4 implemented `Default` on `ConvertOptions`. In 
     ```
   - **Bare `E`** on const-capable layout, storage, code-plane, validation, and projection primitives (`LayoutError`, `StorageError`, `SampleEncodingError`, `ExactDepthError`, `CodePlaneError`, `CicpProjectionError`, `IccValidationError`, `CodeMapError`, plus `TryFrom<Cicp> for image::metadata::Cicp` returning bare `BufferError`):
     ```rust
-    match spec.color.project_cicp_tag() {
+    match spec.color().project_cicp_tag() {
         Ok(tag) => tag,
         Err(CicpProjectionError::HlgDisplayRenderingLost) => { /* ... */ }
         Err(other) => { /* ... */ }

@@ -592,7 +592,7 @@ const HDR_SCENARIOS = {
     PixelConvertExt, formats,
 };
 
-let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3)?;
 let src = PixelBuf::from_typed(vec![0u8, 255, 128], 1, 1, p3)?;
 
 // SoftCompress compresses out-of-sRGB chroma smoothly in OKLch instead of hard-clipping:
@@ -607,7 +607,7 @@ assert_eq!(dst.format(), &formats::RGB8_SRGB);`,
     ConvertPolicy, DepthPolicy, PixelBuf, PixelFormat, Primaries, PixelConvertExt, formats,
 };
 
-let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3);
+let p3 = PixelFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3)?;
 let src = PixelBuf::from_typed(vec![0u8, 255, 128], 1, 1, p3.clone())?;
 
 // Oklab is CIE XYZ D65-anchored: P3 -> OKLAB_F32 -> P3 uses P3's RGB<->LMS matrix directly (bit-exact):
@@ -621,7 +621,7 @@ assert_eq!(back.row(0), &[0, 255, 128]);`,
     PixelConvertExt, formats,
 };
 
-let lin_2020 = PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::Bt2020);
+let lin_2020 = PixelFormat::RGBF32_LINEAR.with_primaries(Primaries::Bt2020)?;
 let src = PixelBuf::new(4, 1, lin_2020)?;
 
 // Explicit DiffuseWhite anchor defines what linear 1.0 means in absolute PQ nits (BT.2408 = 203):

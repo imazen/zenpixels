@@ -1051,20 +1051,20 @@ function rustCode(R, st) {
   if (PRESET[f.id]) {
     const chain = [];
     if (isColorish(f)) {
-      chain.push(`.with_transfer(${tfExpr})`);
+      chain.push(`.with_transfer(${tfExpr})?`);
       uses.add("Transfer");
       if (cfg.transfer === "Hlg") uses.add("HlgMode");
       if (!f.layout.startsWith("Gray")) {
-        chain.push(`.with_primaries(Primaries::${cfg.primaries})`);
+        chain.push(`.with_primaries(Primaries::${cfg.primaries})?`);
         uses.add("Primaries");
       }
     }
     if (f.alphaKind === "alpha" && cfg.alphaMode !== "Straight") {
-      chain.push(`.with_alpha(AlphaMode::${cfg.alphaMode})`);
+      chain.push(`.with_alpha(AlphaMode::${cfg.alphaMode})?`);
       uses.add("AlphaMode");
     }
     if (R.narrow) {
-      chain.push(`.with_range(SignalRange::Narrow)`);
+      chain.push(`.with_range(SignalRange::Narrow)?`);
       uses.add("SignalRange");
     }
     lines.push(`let format = PixelFormat::${PRESET[f.id]}` + chain.map(c => `\n    ${c}`).join("") + ";");
@@ -1085,8 +1085,7 @@ function rustCode(R, st) {
     }
     lines.push(`let format = PixelFormat::new(layout, ${colorExpr})?;`);
   }
-  lines.push(`format.validate()?;`);
-  lines.push(`assert_eq!(format.layout.bytes_per_pixel(), ${CT[f.ct].bytes * f.chans.length});`, "");
+  lines.push(`assert_eq!(format.layout().bytes_per_pixel(), ${CT[f.ct].bytes * f.chans.length});`, "");
   if (S.align) {
     uses.add("RowAlign");
     lines.push(`// Each row is padded to a multiple of lcm(bytes_per_pixel, 64): stride ${st}.`);

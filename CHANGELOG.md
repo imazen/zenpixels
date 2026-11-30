@@ -122,15 +122,6 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ## [Unreleased]
 
-### QUEUED BREAKING CHANGES
-
-- Validate layout and color at `PixelFormat::new`. Add checked const
-  constructors for `SampleLayout` and `ParametricFormat` and checked packing
-  for sample and plane layouts. Format changes that can violate compatibility
-  return `Result`. Read descriptor fields and `ColorOrigin` through accessors.
-  Raw color declarations remain available through `ColorOrigin`.
-
-
 ### Added
 
 - Gate opt-in perceptual/cylindrical descriptor variants (`Oklch`, `OklchAlpha`,
@@ -168,6 +159,12 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
   borrowing views. Layout remains Vec-backed (`c8949ec2`).
 
 ### QUEUED BREAKING CHANGES
+
+- Validate layout and color at `PixelFormat::new`. Add checked const
+  constructors for `SampleLayout` and `ParametricFormat` and checked packing
+  for sample and plane layouts. Format changes that can violate compatibility
+  return `Result`. Read descriptor fields and `ColorOrigin` through accessors.
+  Raw color declarations remain available through `ColorOrigin` (`bf1d13be`).
 
 - `PlanarBuffer<P>` and `PlanarSliceMut<'a, P>` carry concrete plane owner types;
   the latter replaces the initial two-lifetime-only review signature. Explicit
@@ -298,12 +295,6 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ## [Unreleased]
 
-### QUEUED BREAKING CHANGES
-
-- Read `NegotiatedFormat` and `CompactionReport` through accessors. The
-  compaction report describes the pixels it was measured from.
-
-
 ### Added
 
 - Replace compile-time `caps` / `ConverterProfile<const CAPS: u64>` with a hybrid
@@ -397,6 +388,9 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
   `LightLevelHistogram::try_merge`.
 
 ### QUEUED BREAKING CHANGES
+
+- Read `NegotiatedFormat` and `CompactionReport` through accessors. The
+  compaction report describes the pixels it was measured from (`bf1d13be`).
 
 - Compile validated encodings with `ConvertPlan::build` or `select` (returning
   unified `At<ConvertError>`), steer selection with optional `ConvertIntent` and

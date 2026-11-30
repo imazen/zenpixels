@@ -371,7 +371,7 @@ PixelView<'a>                               PixelViewMut<'a>
 | Nothing yet — decoder will overwrite every byte | `PixelBuf::new_raw_zeroed(w, h, format)` | Fastest (zero-fill only); **refuses `AlphaMode::Opaque`** on alpha-bearing layouts |
 | Custom row alignment (e.g. 64-byte SIMD) | `PixelBuf::new_aligned(w, h, format, RowAlign::Cache64)` or `new_raw_zeroed_aligned` / `new_with_fill` | `RowAlign::{Tight, Cache64, PixelCache64, Samples(u16)}` |
 | Tight `Vec<u8>` raw bytes | `PixelBuf::from_bytes(bytes, w, h, format)` | Use `from_bytes_recover` to get `Vec<u8>` back on error |
-| Tight `Vec<P>` (`u8`, `u16`, `f32`, `[u8; 3]`, `Rgbx`, `rgb::Rgb<u8>`) | `PixelBuf::from_typed(vec, w, h, format)` | Checks `P: TypedElement` against `format.layout`; use `from_typed_recover` to recover |
+| Tight `Vec<P>` (`u8`, `u16`, `f32`, `[u8; 3]`, `Rgbx`, `rgb::Rgb<u8>`) | `PixelBuf::from_typed(vec, w, h, format)` | Checks `P: TypedElement` against `format.layout()`; use `from_typed_recover` to recover |
 | Tight scalar `Vec<S>` (`u8`/`u16`/`f32`/`F16Sample`) | `PixelBuf::from_samples(vec, w, h, format)` | Checks `S::SAMPLE_TYPE == format.layout().sample()` |
 | Tight `rgb::Rgb<T>` / `Rgba<T>` (`rgb` feature) | `PixelBuf::from_pixels_with_color(vec, w, h, ColorSpace::SRGB)` | Layout inferred from `P::LAYOUT`, so takes `ColorSpace` (not `PixelFormat`) |
 | Arbitrary `Vec<P: Pod>` (unchecked cast) | `PixelBuf::from_pod_bytes_unchecked(vec, w, h, format)` | Reinterprets native-endian bytes without checking `P`'s channel structure |

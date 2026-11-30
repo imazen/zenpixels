@@ -425,7 +425,7 @@ use zenpixels_convert::{
 };
 
 // Suppose a decoder produced a 16-bit Display P3 straight-alpha image (or HDR PQ/HLG):
-let p3_fmt = PixelFormat::RGBA16_SRGB.with_primaries(Primaries::DisplayP3);
+let p3_fmt = PixelFormat::RGBA16_SRGB.with_primaries(Primaries::DisplayP3)?;
 let mut decoded = PixelBuf::from_typed(
     vec![65535u16, 0, 0, 65535, 0, 65535, 0, 65535],
     2,
@@ -458,13 +458,13 @@ assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
     summary: 'Wire a decoder directly into an encoder without mismatched tags: bake EXIF orientation if needed, scan content facts, negotiate from the encoder’s const ParametricFormat table, and hand EncodeReady (pixels + CICP + ICC + HDR) atomically to the encoder.',
     types: ['PixelBuf', 'ParametricFormat', 'ColorOrigin', 'OutputSignaling', 'EncodeReady'],
     code: `use zenpixels_convert::{
-    Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling, ParametricFormat,
-    PeakSource, PixelBuf, PixelFormat, Primaries, OutputPlan,
+    Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling, ParametricColor, ParametricFormat,
+    PeakSource, PixelBuf, PixelFormat, Primaries, OutputPlan, SampleLayout,
     bake_orientation_owned, scan_facts,
 };
 
 // 1. Decoder output: 16-bit Display P3 PNG/AVIF with EXIF orientation & CICP provenance
-let src_fmt = PixelFormat::RGBA16_SRGB.with_primaries(Primaries::DisplayP3);
+let src_fmt = PixelFormat::RGBA16_SRGB.with_primaries(Primaries::DisplayP3)?;
 let decoded = PixelBuf::from_typed(vec![40000u16; 2 * 4 * 4], 2, 4, src_fmt)?
     .with_origin(ColorOrigin::from_cicp(Cicp::DISPLAY_P3))
     .with_orientation(Orientation::Rotate90);
@@ -480,7 +480,7 @@ oriented.assume_facts(facts);
 // 4. Target encoder's static capability table (Copy + const, zero heap allocation)
 const JPEG_ENCODER_SUPPORTED: &[ParametricFormat] = &[
     ParametricFormat::RGB8_SRGB,
-    ParametricFormat::RGB8_SRGB.with_primaries(Primaries::DisplayP3),
+    ParametricFormat::new(SampleLayout::RGB8, ParametricColor::SRGB.with_primaries(Primaries::DisplayP3)),
     ParametricFormat::GRAY8_SRGB,
 ];
 

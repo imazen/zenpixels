@@ -981,9 +981,9 @@ function formatExpr(fmt, tf, prim) {
   let expr = baseMap[fmt];
   if (tf !== defTf) {
     const tfCode = tf === 'Hlg' ? 'Transfer::Hlg(HlgMode::Scene)' : `Transfer::${tf}`;
-    expr += `.with_transfer(${tfCode})`;
+    expr += `.with_transfer(${tfCode})?`;
   }
-  if (prim !== 'Bt709') expr += `.with_primaries(Primaries::${prim})`;
+  if (prim !== 'Bt709') expr += `.with_primaries(Primaries::${prim})?`;
   return expr;
 }
 

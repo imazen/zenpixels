@@ -532,7 +532,8 @@ const TYPES = [
 
 let p3_premul = PixelFormat::RGBA8_SRGB
     .with_primaries(Primaries::DisplayP3)?
-    .with_alpha(AlphaMode::Premultiplied);
+    .with_alpha(AlphaMode::Premultiplied)?;
+assert_eq!(p3_premul.color().alpha(), AlphaMode::Premultiplied);
 assert_eq!(formats::RGB8_SRGB, PixelFormat::RGB8_SRGB);`,
   },
   {
@@ -602,9 +603,9 @@ assert!(ColorSpace::GRAY_SRGB.try_with_primaries(Primaries::DisplayP3).is_none()
     summary: 'Drop-free, Copy + const counterpart to PixelFormat that pairs SampleLayout with ParametricColor (excluding heap-owned Arc<[u8]> ICC profiles). Built for static codec capability tables (&[ParametricFormat]) passed to Negotiate and adapt_for_encode_parametric.',
     anatomy: [
       ['layout() → SampleLayout', 'Exact physical SampleType, ChannelOrder, and BitPacking'],
-      ['color: ParametricColor', 'Copy + const mirror of ColorSpace without Arc<[u8]> ICC profiles'],
+      ['color() → ParametricColor', 'Copy + const mirror of ColorSpace without Arc<[u8]> ICC profiles'],
       ['to_pixel_format() -> PixelFormat', 'Lossless const-friendly lift into PixelFormat'],
-      ['from_pixel_format(&PixelFormat) -> Option<Self>', 'Projects back from PixelFormat (returns None if ColorSpace::Icc or CMYK ICC is attached)'],
+      ['PixelFormat::as_parametric()', 'Returns a Copy descriptor for formats without ICC or custom RGB primaries'],
     ],
     contracts: [
       'Copy + const with zero Drop glue so codecs can publish const SUPPORTED: &[ParametricFormat] = &[...] in static ROM.',
@@ -779,9 +780,9 @@ assert_ne!(scene, disp);`,
     keywords: 'alpha straight premultiplied opaque undefined padding rgbx narrow full range studio',
     code: `use zenpixels::{AlphaMode, PixelFormat, SignalRange};
 
-assert_eq!(PixelFormat::RGBA8_SRGB.color.alpha(), AlphaMode::Straight);
-assert_eq!(PixelFormat::BGRX8_SRGB.color.alpha(), AlphaMode::Undefined);
-assert_eq!(PixelFormat::RGB8_SRGB.color.range(), Some(SignalRange::Full));`,
+assert_eq!(PixelFormat::RGBA8_SRGB.color().alpha(), AlphaMode::Straight);
+assert_eq!(PixelFormat::BGRX8_SRGB.color().alpha(), AlphaMode::Undefined);
+assert_eq!(PixelFormat::RGB8_SRGB.color().range(), Some(SignalRange::Full));`,
   },
 
   // ---------- LAYER 2: PACKED CARRIERS ----------
@@ -798,7 +799,7 @@ assert_eq!(PixelFormat::RGB8_SRGB.color.range(), Some(SignalRange::Full));`,
     ],
     contracts: [
       'size_of::<PixelBuf>() <= 136 B (hdr and origin are Option<Arc<...>>, 0 heap alloc when None; ColorSpace::RgbCustom keeps common ColorSpace <= 32 B).',
-      'Every row start is guaranteed aligned to format.layout.min_alignment(); row_as::<P>(y) / row_samples::<S>(y) / try_cow_row_as_mut(y) validate sample type, channel order, and BitPacking::Full semantically (supporting rgb::Rgb<S>/Rgba<S>/Bgra<S>/GrayAlpha<S>).',
+      'Every row start is guaranteed aligned to format.layout().min_alignment(); row_as::<P>(y) / row_samples::<S>(y) / try_cow_row_as_mut(y) validate sample type, channel order, and BitPacking::Full semantically (supporting rgb::Rgb<S>/Rgba<S>/Bgra<S>/GrayAlpha<S>).',
       'into_crop(PixelRect) runs in O(1); mutate_with_facts() and transform_in_place() pass starting SampleFacts and commit updated facts atomically (panic- and error-safe).',
     ],
     gotchas: [
@@ -1199,7 +1200,7 @@ assert_eq!(MatrixCoefficients::BT709.code(), 1);`,
       ['unknown_siting_fallback', 'Optional fallback ChromaSiting when source declares Unknown'],
     ],
     contracts: [
-      'reconstruct_into writes directly into a pre-allocated PixelViewMut with zero output allocation and validates that dst.format().color matches the derived color space.',
+      'reconstruct_into writes directly into a pre-allocated PixelViewMut with zero output allocation and validates that dst.format().color() matches the derived color space.',
     ],
     gotchas: [
       'All reconstruction methods place &PlanarReconstructionOptions LAST: src.reconstruct_to_buf(dst_layout, &opts) and src.reconstruct_into(&mut dst, &opts).',
@@ -1262,7 +1263,7 @@ assert_eq!(scratch.len_f64s(), plan.required_scratch_f64s());`,
     badges: ['Provenance only', '4B CICP + 44B CicpTag', 'CustomPrimaries'],
     summary: 'ColorOrigin records what the source container originally declared (CICP, ICC, both, or assumed) without overriding active pixels. Cicp is the 4-byte H.273 tuple; CicpTag also encodes the 44-byte ICC.1 custom-primaries amendment.',
     anatomy: [
-      ['ColorOrigin { kind, cicp, icc }', 'OriginKind::{Assumed, Cicp, Icc, IccAndCicp, GamaChrm}, Option<Cicp>, Option<Arc<[u8]>>'],
+      ['ColorOrigin::kind(), cicp(), icc()', 'OriginKind::{Assumed, Cicp, Icc, IccAndCicp, GamaChrm}, Option<Cicp>, Option<Arc<[u8]>>'],
       ['Cicp', '(color_primaries, transfer_characteristics, matrix_coefficients, full_range) — presets SRGB, DISPLAY_P3, BT2100_PQ_RGB'],
       ['CicpTag', '12-byte base or 44-byte extended ICC.1 cicpType with signed s15Fixed16 CustomPrimaries'],
     ],
@@ -1271,7 +1272,7 @@ assert_eq!(scratch.len_f64s(), plan.required_scratch_f64s());`,
       'Cicp::to_color_space(AlphaMode) rejects non-identity YCbCr matrix codes instead of misinterpreting YCbCr as RGB.',
     ],
     gotchas: [
-      'origin.cicp and origin.icc are public fields (not getter methods).',
+      'ColorOrigin preserves raw declarations, including unrecognized CICP codes and incomplete ICC bytes.',
       'CICP cannot represent Transfer::Hlg(HlgMode::Display(_)) — OutputPlan refuses CicpOnly eagerly with OutputSignalingUnavailable.',
     ],
     rustdoc: 'rustdoc/zenpixels/struct.ColorOrigin.html',
@@ -1283,7 +1284,7 @@ let cs = Cicp::DISPLAY_P3.to_color_space(AlphaMode::None)?;
 let origin = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
 let tag = CicpTag::with_custom_primaries(CustomPrimaries::ACES_AP0, 16, 0, true);
 assert_eq!(tag.encoded_len(), 44);
-assert!(origin.cicp.is_some() && cs.project_cicp().is_ok());`,
+assert!(origin.cicp().is_some() && cs.project_cicp().is_ok());`,
   },
   {
     id: 'HdrMetadata', name: 'HdrMetadata / Nits / White', kind: 'struct', crate: 'zenpixels', layer: 4,
@@ -1602,7 +1603,7 @@ assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));`,
     badges: ['Lowest-loss picker', 'ParametricFormat slice', 'Signaling policy'],
     summary: 'Negotiate picks the lowest-loss, lowest-cost encoder format from &[ParametricFormat] or &[PixelFormat] under a ConvertPolicy; OutputSignaling declares how OutputPlan emits CICP/ICC container metadata.',
     anatomy: [
-      ['Negotiate::select_parametric(src, &[ParametricFormat], &policy)', 'Returns Option<NegotiatedFormat { index, format, loss: LossKind, cost: FormatCost }>'],
+      ['Negotiate::select_parametric(src, &[ParametricFormat], &policy)', 'Returns the selected NegotiatedFormat with index(), format(), loss(), and cost()'],
       ['OutputSignaling', 'Auto | SameAsOrigin | CicpOnly | EmbedIcc | CustomIcc(Arc<[u8]>) | Strip'],
     ],
     contracts: [
@@ -1618,7 +1619,7 @@ assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));`,
 
 const CAPS: &[ParametricFormat] = &[ParametricFormat::GRAY8_SRGB, ParametricFormat::RGB8_SRGB];
 let pick = Negotiate::select_parametric(&formats::RGB8_SRGB, CAPS, &ConvertPolicy::lossless()).unwrap();
-assert_eq!(pick.index, 1);`,
+assert_eq!(pick.index(), 1);`,
   },
   {
     id: 'Accelerators', name: 'Accelerators', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'RowPlan',
@@ -1677,7 +1678,7 @@ assert!(policy.tone_map_hdr_to_sdr);`,
     badges: ['Lossless shrink', 'In-place RGBA->RGB', 'MaxCLL / MaxFALL'],
     summary: 'Content analysis and HDR measurement helpers: CompactionReport::measure + compact_to_buf / compact_in_place shrink opaque/gray/8-bit-in-16 buffers losslessly; measure_histogram / measure_content_light_level compute HDR MaxCLL, MaxFALL, and robust quantiles.',
     anatomy: [
-      ['CompactionReport', 'requires_alpha, requires_chroma, requires_u16_precision + candidate_format()'],
+      ['CompactionReport', 'requires_alpha(), requires_chroma(), requires_u16_precision(), and candidate_format()'],
       ['compact_in_place', 'RetagOpaque or DropUnusedLanes reusing the exact same allocation'],
       ['LightLevelHistogram', 'quantile_nits(fraction 0.0..=1.0), to_content_light_level(), to_robust_content_light_level()'],
     ],

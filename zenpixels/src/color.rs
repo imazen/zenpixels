@@ -3356,7 +3356,7 @@ impl PixelFormat {
         format.to_pixel_format()
     }
 
-    /// Project this spec into a `Copy` [`ParametricFormat`], returning `None` if it owns an ICC profile.
+    /// Project this format into a `Copy` [`ParametricFormat`]. ICC and custom RGB formats return `None`.
     #[inline]
     #[must_use]
     pub const fn as_parametric(&self) -> Option<ParametricFormat> {
@@ -3379,13 +3379,13 @@ impl PixelFormat {
         )
     }
 
-    /// Replace primaries on an RGB spec (no-op on non-RGB).
+    /// Replace RGB primaries, checking compatibility with the format. Other color models are unchanged.
     #[inline]
     pub fn with_primaries(self, primaries: Primaries) -> Result<Self, At<ColorError>> {
         Self::new(self.layout, self.color.with_primaries(primaries))
     }
 
-    /// Replace primaries on an RGB spec, returning `None` on non-RGB variants.
+    /// Replace RGB primaries. Returns `None` for other models or incompatible primaries.
     #[inline]
     #[must_use]
     pub fn try_with_primaries(self, primaries: Primaries) -> Option<Self> {
@@ -3393,13 +3393,13 @@ impl PixelFormat {
         Self::new(self.layout, color).ok()
     }
 
-    /// Replace primaries on an RGB spec with validated [`CustomPrimaries`] (no-op on non-RGB).
+    /// Replace RGB primaries with [`CustomPrimaries`], checking format compatibility.
     #[inline]
     pub fn with_custom_primaries(self, primaries: CustomPrimaries) -> Result<Self, At<ColorError>> {
         Self::new(self.layout, self.color.with_custom_primaries(primaries))
     }
 
-    /// Replace primaries on an RGB spec with validated [`CustomPrimaries`], returning `None` on non-RGB variants.
+    /// Replace RGB primaries with [`CustomPrimaries`]. Returns `None` for other models or incompatible primaries.
     #[inline]
     #[must_use]
     pub fn try_with_custom_primaries(self, primaries: CustomPrimaries) -> Option<Self> {
@@ -3407,13 +3407,13 @@ impl PixelFormat {
         Self::new(self.layout, color).ok()
     }
 
-    /// Replace transfer on an RGB or Gray spec (no-op on other variants).
+    /// Replace the RGB or Gray transfer, checking compatibility with the format.
     #[inline]
     pub fn with_transfer(self, transfer: Transfer) -> Result<Self, At<ColorError>> {
         Self::new(self.layout, self.color.with_transfer(transfer))
     }
 
-    /// Replace transfer on an RGB or Gray spec, returning `None` on other variants.
+    /// Replace the RGB or Gray transfer. Returns `None` for other models or an incompatible transfer.
     #[inline]
     #[must_use]
     pub fn try_with_transfer(self, transfer: Transfer) -> Option<Self> {
@@ -3421,13 +3421,13 @@ impl PixelFormat {
         Self::new(self.layout, color).ok()
     }
 
-    /// Replace signal range on an RGB or Gray spec (no-op on other variants).
+    /// Replace the RGB or Gray signal range, checking compatibility with the format.
     #[inline]
     pub fn with_range(self, range: SignalRange) -> Result<Self, At<ColorError>> {
         Self::new(self.layout, self.color.with_range(range))
     }
 
-    /// Replace signal range on an RGB or Gray spec, returning `None` on other variants.
+    /// Replace the RGB or Gray range. Returns `None` for other models or an incompatible range.
     #[inline]
     #[must_use]
     pub fn try_with_range(self, range: SignalRange) -> Option<Self> {
