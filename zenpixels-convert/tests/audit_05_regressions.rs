@@ -6,16 +6,15 @@
 //! scan_facts F16, YCbCr Cr validation, GainMap validation, orient color & 1x1 stride).
 
 use std::sync::Arc;
+use zenpixels_convert::PixelFactsExt as _;
 
-#[cfg(feature = "bt2446a")]
-use zenpixels_convert::convert_to_buf_with_peak;
 use zenpixels_convert::{
     Accelerators, AlphaMode, AlphaPolicy, BitPacking, ChannelOrder, Cicp, Color, ColorOrigin,
     ColorSpace, ConvertError, ConvertPolicy, DepthPolicy, DiffuseWhite, F16Sample, FloatFacts,
     GamutPolicy, ImagePlan, Orientation, OutputPlan, OutputSignaling, PeakSource, PixelBuf,
     PixelFormat, PlanarView, PlaneFormat, PlaneRole, PlaneView, Primaries, RowPlan, SampleFacts,
     SampleLayout, SampleType, SignalRange, Transfer, YcbcrMatrix, apply_orientation,
-    apply_orientation_into, convert_into, convert_to_buf, reconstruct_planar_f32, scan_facts,
+    apply_orientation_into, reconstruct_planar_f32,
 };
 
 #[test]
@@ -44,9 +43,9 @@ fn exhaustive_256x256_rgba8_straight_to_premul_simd_matches_scalar_and_exact_ora
             .with_accelerators(Accelerators::ALL);
 
         let out_scalar =
-            convert_to_buf(&src.as_view(), destination_format.clone(), &pol_scalar).unwrap();
+            ImagePlan::convert(&src.as_view(), destination_format.clone(), &pol_scalar).unwrap();
         let out_simd =
-            convert_to_buf(&src.as_view(), destination_format.clone(), &pol_simd).unwrap();
+            ImagePlan::convert(&src.as_view(), destination_format.clone(), &pol_simd).unwrap();
 
         for y in 0..256u32 {
             let rs = out_scalar.as_view().row(y);
@@ -85,13 +84,13 @@ fn exhaustive_f16_including_signaling_nan_zero_bit_parity_simd_vs_scalar() {
     let destination_format = PixelFormat::RGBAF32_LINEAR;
     let src = PixelBuf::from_bytes(raw, 256, 64, source_format).unwrap();
 
-    let out_scalar = convert_to_buf(
+    let out_scalar = ImagePlan::convert(
         &src.as_view(),
         destination_format.clone(),
         &ConvertPolicy::permissive().with_accelerators(Accelerators::SCALAR),
     )
     .unwrap();
-    let out_simd = convert_to_buf(
+    let out_simd = ImagePlan::convert(
         &src.as_view(),
         destination_format,
         &ConvertPolicy::permissive().with_accelerators(Accelerators::ALL),
@@ -131,7 +130,7 @@ fn narrow_range_u8_to_u16_and_p010_follow_bt2100_table_9() {
     )
     .unwrap();
     let destination_format = PixelFormat::new(SampleLayout::RGB16, narrow_rgb).unwrap();
-    let out = convert_to_buf(
+    let out = ImagePlan::convert(
         &src.as_view(),
         destination_format,
         &ConvertPolicy::permissive(),
@@ -173,7 +172,7 @@ fn narrow_range_u8_to_u16_and_p010_follow_bt2100_table_9() {
     )
     .unwrap();
     let out_f32 =
-        convert_to_buf(&src_p010.as_view(), dst_f32, &ConvertPolicy::permissive()).unwrap();
+        ImagePlan::convert(&src_p010.as_view(), dst_f32, &ConvertPolicy::permissive()).unwrap();
     let f = out_f32.as_view().row_as::<f32>(0).unwrap();
     assert!(
         (f[0] - 0.0).abs() < 1e-6,
@@ -210,10 +209,10 @@ fn rgba_and_bgra_srgb_u8_to_lin_f32_alpha_and_fused_lin_to_srgb_zero_bit_parity(
     let pol_s = ConvertPolicy::permissive().with_accelerators(Accelerators::SCALAR);
     let pol_v = ConvertPolicy::permissive().with_accelerators(Accelerators::ALL);
 
-    let r_s = convert_to_buf(&src_rgba.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_s).unwrap();
-    let r_v = convert_to_buf(&src_rgba.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_v).unwrap();
-    let b_s = convert_to_buf(&src_bgra.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_s).unwrap();
-    let b_v = convert_to_buf(&src_bgra.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_v).unwrap();
+    let r_s = ImagePlan::convert(&src_rgba.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_s).unwrap();
+    let r_v = ImagePlan::convert(&src_rgba.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_v).unwrap();
+    let b_s = ImagePlan::convert(&src_bgra.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_s).unwrap();
+    let b_v = ImagePlan::convert(&src_bgra.as_view(), PixelFormat::RGBAF32_LINEAR, &pol_v).unwrap();
 
     let rs = r_s.as_view().row_transmute::<u32>(0).unwrap();
     let rv = r_v.as_view().row_transmute::<u32>(0).unwrap();
@@ -241,8 +240,10 @@ fn rgba_and_bgra_srgb_u8_to_lin_f32_alpha_and_fused_lin_to_srgb_zero_bit_parity(
     }
     let lin_buf = PixelBuf::from_bytes(lin_raw, 37, 1, PixelFormat::RGBAF32_LINEAR).unwrap();
     for destination_format in [PixelFormat::RGBA8_SRGB, PixelFormat::BGRA8_SRGB] {
-        let os = convert_to_buf(&lin_buf.as_view(), destination_format.clone(), &pol_s).unwrap();
-        let ov = convert_to_buf(&lin_buf.as_view(), destination_format.clone(), &pol_v).unwrap();
+        let os =
+            ImagePlan::convert(&lin_buf.as_view(), destination_format.clone(), &pol_s).unwrap();
+        let ov =
+            ImagePlan::convert(&lin_buf.as_view(), destination_format.clone(), &pol_v).unwrap();
         assert_eq!(
             os.as_view().row(0),
             ov.as_view().row(0),
@@ -264,7 +265,7 @@ fn unpremul_subnormal_alpha_no_nan_and_opaque_alpha_canonicalization() {
         .with_alpha(AlphaMode::Premultiplied)
         .unwrap();
     let src = PixelBuf::from_bytes(raw, 1, 1, premul_spec).unwrap();
-    let out = convert_to_buf(
+    let out = ImagePlan::convert(
         &src.as_view(),
         PixelFormat::RGBAF32_LINEAR,
         &ConvertPolicy::permissive(),
@@ -284,7 +285,7 @@ fn unpremul_subnormal_alpha_no_nan_and_opaque_alpha_canonicalization() {
         .unwrap();
     let src_op =
         PixelBuf::from_typed(vec![10u8, 20, 30, 0, 40, 50, 60, 17], 2, 1, opaque_u8).unwrap();
-    let dst_straight = convert_to_buf(
+    let dst_straight = ImagePlan::convert(
         &src_op.as_view(),
         PixelFormat::RGBA8_SRGB,
         &ConvertPolicy::permissive(),
@@ -295,7 +296,7 @@ fn unpremul_subnormal_alpha_no_nan_and_opaque_alpha_canonicalization() {
         &[10, 20, 30, 255, 40, 50, 60, 255]
     );
 
-    let dst_lin = convert_to_buf(
+    let dst_lin = ImagePlan::convert(
         &src_op.as_view(),
         PixelFormat::RGBAF32_LINEAR,
         &ConvertPolicy::permissive(),
@@ -499,7 +500,7 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
     let pol = ConvertPolicy::permissive()
         .with_alpha(AlphaPolicy::CompositeOnto(Color::BLACK))
         .with_gamut(GamutPolicy::Clip);
-    let out = convert_to_buf(&src.as_view(), PixelFormat::RGBF32_LINEAR, &pol).unwrap();
+    let out = ImagePlan::convert(&src.as_view(), PixelFormat::RGBF32_LINEAR, &pol).unwrap();
     let px = out.as_view().row_as::<f32>(0).unwrap();
     assert!(
         (px[0] - 1.0).abs() < 1e-5,
@@ -542,15 +543,15 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
     );
 
     // 3. Relative-to-relative diffuse white rescale (100 nits -> 203 nits).
-    let lin_100 = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::new(100.0).unwrap());
-    let lin_203 = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::new(203.0).unwrap());
+    let lin_100 = PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::new(100.0).unwrap());
+    let lin_203 = PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::new(203.0).unwrap());
     let mut w_raw = Vec::new();
     for v in [1.0f32, 0.5, 0.25] {
         w_raw.extend_from_slice(&v.to_ne_bytes());
     }
     let src_100 = PixelBuf::from_bytes(w_raw, 1, 1, lin_100).unwrap();
     let out_203 =
-        convert_to_buf(&src_100.as_view(), lin_203, &ConvertPolicy::permissive()).unwrap();
+        ImagePlan::convert(&src_100.as_view(), lin_203, &ConvertPolicy::permissive()).unwrap();
     let f = out_203.as_view().row_as::<f32>(0).unwrap();
     let ratio = 100.0 / 203.0;
     assert!(
@@ -590,7 +591,7 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
         big_f32.extend_from_slice(&v.to_ne_bytes());
     }
     let src_big = PixelBuf::from_bytes(big_f32, 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
-    let out_f16 = convert_to_buf(
+    let out_f16 = ImagePlan::convert(
         &src_big.as_view(),
         PixelFormat::RGBF16_LINEAR,
         &ConvertPolicy::permissive(),
@@ -608,7 +609,7 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
         f16_raw.extend_from_slice(&F16Sample::from_f32(v).to_bits().to_ne_bytes());
     }
     let f16_buf = PixelBuf::from_bytes(f16_raw, 1, 1, PixelFormat::RGBAF16_LINEAR).unwrap();
-    let facts = scan_facts(&f16_buf.as_view());
+    let facts = f16_buf.measure_facts();
     assert!(
         !facts.all_opaque,
         "F16 alpha 0.5 must not be marked all_opaque"
@@ -624,7 +625,7 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
         f16_nan_raw.extend_from_slice(&bits.to_ne_bytes());
     }
     let f16_nan = PixelBuf::from_bytes(f16_nan_raw, 1, 1, PixelFormat::RGBAF16_LINEAR).unwrap();
-    let nan_facts = scan_facts(&f16_nan.as_view());
+    let nan_facts = f16_nan.measure_facts();
     assert!(!nan_facts.float.contains(FloatFacts::NO_NAN));
 }
 
@@ -672,7 +673,7 @@ fn bt2446a_respects_baked_peaks_and_rejects_tiny_peaks() {
         raw.extend_from_slice(&0.9026f32.to_ne_bytes());
     }
     let src = PixelBuf::from_bytes(raw, 1, 1, source_format).unwrap();
-    let out = convert_to_buf_with_peak(
+    let out = ImagePlan::convert_with_peak(
         &src.as_view(),
         PixelFormat::RGBF32_LINEAR,
         &pol,
@@ -769,8 +770,9 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
     )
     .unwrap();
     let buf_op = PixelBuf::from_typed(vec![128u8, 64, 32, 0], 1, 1, src_p3_opaque).unwrap();
-    let out_mox = convert_to_buf(&buf_op.as_view(), PixelFormat::RGBA8_SRGB, &pol_mox).unwrap();
-    let out_lcms = convert_to_buf(&buf_op.as_view(), PixelFormat::RGBA8_SRGB, &pol_lcms).unwrap();
+    let out_mox = ImagePlan::convert(&buf_op.as_view(), PixelFormat::RGBA8_SRGB, &pol_mox).unwrap();
+    let out_lcms =
+        ImagePlan::convert(&buf_op.as_view(), PixelFormat::RGBA8_SRGB, &pol_lcms).unwrap();
     assert_eq!(out_mox.as_view().row(0)[3], 255);
     assert_eq!(out_lcms.as_view().row(0)[3], 255);
     // A10: Verify non-neutral P3 RGB channels actually transform and agree between MoxCms & Lcms!
@@ -829,17 +831,17 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
     let gray_abs_src = PixelBuf::from_typed(vec![180u8, 180, 180], 1, 1, src_dci_abs).unwrap();
     let gray_rel_src = PixelBuf::from_typed(vec![180u8, 180, 180], 1, 1, src_dci_rel).unwrap();
     let out_rel_mox =
-        convert_to_buf(&gray_rel_src.as_view(), dst_p3_rel.clone(), &pol_mox).unwrap();
+        ImagePlan::convert(&gray_rel_src.as_view(), dst_p3_rel.clone(), &pol_mox).unwrap();
     let err_abs_mox =
-        convert_to_buf(&gray_abs_src.as_view(), dst_p3_rel.clone(), &pol_mox).unwrap_err();
+        ImagePlan::convert(&gray_abs_src.as_view(), dst_p3_rel.clone(), &pol_mox).unwrap_err();
     assert_eq!(
         *err_abs_mox.error(),
         ConvertError::UnsupportedRoute,
         "MoxCms must refuse AbsoluteColorimetric instead of silently running Relative"
     );
     let out_rel_lcms =
-        convert_to_buf(&gray_rel_src.as_view(), dst_p3_rel.clone(), &pol_lcms).unwrap();
-    let out_abs_lcms = convert_to_buf(&gray_abs_src.as_view(), dst_p3_rel, &pol_lcms).unwrap();
+        ImagePlan::convert(&gray_rel_src.as_view(), dst_p3_rel.clone(), &pol_lcms).unwrap();
+    let out_abs_lcms = ImagePlan::convert(&gray_abs_src.as_view(), dst_p3_rel, &pol_lcms).unwrap();
     for (name, rel) in [
         ("MoxCms", out_rel_mox.as_view().row(0)),
         ("Lcms", out_rel_lcms.as_view().row(0)),
@@ -953,8 +955,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
     )
     .unwrap();
     for (name, pol) in [("MoxCms", &pol_mox), ("Lcms", &pol_lcms)] {
-        let p_out = convert_to_buf(&src_perc.as_view(), PixelFormat::RGB8_SRGB, pol).unwrap();
-        let r_out = convert_to_buf(&src_rel.as_view(), PixelFormat::RGB8_SRGB, pol).unwrap();
+        let p_out = ImagePlan::convert(&src_perc.as_view(), PixelFormat::RGB8_SRGB, pol).unwrap();
+        let r_out = ImagePlan::convert(&src_rel.as_view(), PixelFormat::RGB8_SRGB, pol).unwrap();
         let pp = p_out.as_view().row(0);
         let rp = r_out.as_view().row(0);
         assert!(
@@ -983,8 +985,8 @@ fn cms_policy_lossless_alpha_gate_intent_opaque_and_moxcms_gray_srgb() {
         },
     )
     .unwrap();
-    let g_mox = convert_to_buf(&src_gray.as_view(), dst_p3.clone(), &pol_mox).unwrap();
-    let g_lcms = convert_to_buf(&src_gray.as_view(), dst_p3, &pol_lcms).unwrap();
+    let g_mox = ImagePlan::convert(&src_gray.as_view(), dst_p3.clone(), &pol_mox).unwrap();
+    let g_lcms = ImagePlan::convert(&src_gray.as_view(), dst_p3, &pol_lcms).unwrap();
     let max_diff = g_mox
         .as_view()
         .row(0)
@@ -1113,7 +1115,8 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             SignedFraction, UnsignedFraction, Unstoppable,
         };
 
-        let base_spec = PixelFormat::RGB8_SRGB.with_white(DiffuseWhite::new(100.0).unwrap());
+        let base_spec =
+            PixelFormat::RGB8_SRGB.with_diffuse_white(DiffuseWhite::new(100.0).unwrap());
         let sdr =
             PixelBuf::from_typed(vec![128u8, 128, 128, 200, 100, 50], 2, 1, base_spec).unwrap();
         let mut hdr_raw = Vec::new();
@@ -1164,7 +1167,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         )
         .unwrap();
         assert_eq!(
-            applied.format().color().white(),
+            applied.format().color().diffuse_white(),
             Some(DiffuseWhite::new(100.0).unwrap())
         );
 
@@ -1372,7 +1375,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
 
     // 4. convert_into updates sink facts cleanly.
     let mut dst_buf = PixelBuf::new(1, 1, PixelFormat::RGBA8_SRGB).unwrap();
-    convert_into(&one_px, &mut dst_buf, &ConvertPolicy::permissive()).unwrap();
+    ImagePlan::convert_into(&one_px, &mut dst_buf, &ConvertPolicy::permissive()).unwrap();
     assert_eq!(dst_buf.as_view().row(0), &[11, 22, 33, 255]);
     assert!(dst_buf.facts().all_opaque);
 
@@ -1617,13 +1620,13 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
         .row_as_mut::<f32>(0)
         .unwrap()
         .copy_from_slice(&[0.5, 0.25, 0.75, 1.0, 1.0, 1.0]);
-    let in_xyz = convert_to_buf(
+    let in_xyz = ImagePlan::convert(
         &dci_buf.as_view(),
         xyz_spec,
         &ConvertPolicy::working_linear(),
     )
     .unwrap();
-    let back_dci = convert_to_buf(
+    let back_dci = ImagePlan::convert(
         &in_xyz.as_view(),
         dci_spec,
         &ConvertPolicy::working_linear(),
@@ -1882,7 +1885,7 @@ fn image_plan_convert_and_pixel_convert_ext_cover_all_carriers_and_dyn() {
     .unwrap();
     let mut buf = PixelBuf::from_typed(pixels.clone(), 2, 2, p3_rgba8.clone()).unwrap();
     buf.set_orientation(zenpixels_convert::Orientation::Rotate90);
-    let facts = scan_facts(&buf.as_view());
+    let facts = buf.measure_facts();
     assert!(facts.all_opaque);
     buf.assume_facts(facts);
 

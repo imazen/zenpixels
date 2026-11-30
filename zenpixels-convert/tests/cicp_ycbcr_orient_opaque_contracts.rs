@@ -4,6 +4,7 @@
 //! chroma upsampling, zero-alloc U8/U16/F32/BGR/Gray/PlanarRgb reconstruction, and
 //! decoupled GainMapRowExtractor 3-ch + Shared metadata.
 
+use zenpixels_convert::PixelFactsExt as _;
 #[cfg(feature = "gainmap")]
 use zenpixels_convert::gainmap::{
     GainMapApplyConfig, GainMapOrientation, GainMapRowExtractor, LinearInputChannels,
@@ -26,7 +27,7 @@ use zenpixels_convert::{
 
 #[test]
 fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
-    let linear_spec = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::BT2408);
+    let linear_spec = PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::BT2408);
     let mut ramp = Vec::with_capacity(65 * 3);
     for i in 0..65 {
         let v = (i as f32) / 64.0;
@@ -1040,8 +1041,7 @@ fn enough_stop_reexports_available_at_convert_root() {
 fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
     use zenpixels_convert::{
         AlphaCompaction, RowPlan, apply_orientation, apply_orientation_owned,
-        bake_orientation_owned, compact_in_place, scan_facts, to_gray8_if_opaque,
-        to_rgb8_if_opaque,
+        bake_orientation_owned, compact_in_place,
     };
 
     // M1: ConvertPolicy::default() is lossless (forbids depth, alpha, and range loss, preserves extended gamut).
@@ -1115,31 +1115,35 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
     let semi =
         PixelBuf::from_typed(vec![10u8, 20, 30, 128], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
     assert_eq!(
-        *to_rgb8_if_opaque(&semi.as_view()).unwrap_err().error(),
+        *ImagePlan::to_rgb8_if_opaque(&semi.as_view())
+            .unwrap_err()
+            .error(),
         ConvertError::AlphaLossForbidden
     );
     assert_eq!(
-        *to_gray8_if_opaque(&semi.as_view()).unwrap_err().error(),
+        *ImagePlan::to_gray8_if_opaque(&semi.as_view())
+            .unwrap_err()
+            .error(),
         ConvertError::AlphaLossForbidden
     );
     let mut opaque_rgba =
         PixelBuf::from_typed(vec![10u8, 20, 30, 255], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
     assert_eq!(
-        *to_rgb8_if_opaque(&opaque_rgba.as_view())
+        *ImagePlan::to_rgb8_if_opaque(&opaque_rgba.as_view())
             .unwrap_err()
             .error(),
         ConvertError::AlphaLossForbidden
     );
-    let facts = scan_facts(&opaque_rgba.as_view());
+    let facts = opaque_rgba.measure_facts();
     opaque_rgba.assume_facts(facts);
     assert_eq!(
-        to_rgb8_if_opaque(&opaque_rgba.as_view())
+        ImagePlan::to_rgb8_if_opaque(&opaque_rgba.as_view())
             .unwrap()
             .as_view()
             .row(0),
         &[10, 20, 30]
     );
-    assert!(to_gray8_if_opaque(&opaque_rgba.as_view()).is_ok());
+    assert!(ImagePlan::to_gray8_if_opaque(&opaque_rgba.as_view()).is_ok());
 
     // M7: apply_orientation_owned(rot90_buf, Identity) clears pending orientation to Identity
     // zero-copy, matching borrowed apply_orientation(&view, Identity).

@@ -7,7 +7,7 @@ use zenpixels_convert::{
     HdrMetadata, HlgMode, HlgRendering, Nits, PixelBuf, PixelFormat, PixelRect, PixelView,
     PixelViewMut, PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec,
     PlanarReconstructionOptions, PlanarViewMut, PlaneFormat, PlaneRole, PlaneViewMut, Primaries,
-    RangePolicy, RowPlan, SampleLayout, SampleType, SignalRange, Transfer, convert_to_buf, formats,
+    RangePolicy, RowPlan, SampleLayout, SampleType, SignalRange, Transfer, formats,
     reconstruct_planar_into, reconstruct_planar_to_buf,
 };
 
@@ -1261,7 +1261,9 @@ fn color_services_strict_no_icc_and_provider_swaps() {
     )
     .unwrap();
     let src_srgb = make_rgb8_pattern(4, 2);
-    let out_p3 = convert_to_buf(&src_srgb.as_view(), &dst_p3_fmt, &policy_strict).unwrap();
+    let out_p3 =
+        zenpixels_convert::ImagePlan::convert(&src_srgb.as_view(), &dst_p3_fmt, &policy_strict)
+            .unwrap();
     assert_eq!(out_p3.format(), &dst_p3_fmt);
 
     // 1b. Validated same-profile ICC carriage WITH actual RGB8 -> BGR8 swizzle works under StrictNoIcc!

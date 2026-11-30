@@ -50,7 +50,7 @@ Converting pixels separates **policy** (what lossy changes are allowed) from **p
    - **One-shot arbitrary format:** `view.convert_to(&formats::RGBF32_LINEAR, &policy)` or `src.convert_into(&mut dst, &policy)`.
    - **Reusable whole-image plan:** `ImagePlan::build(src_fmt, dst_fmt, &policy, PeakSource::Measured)` works on `PixelView`, `PixelBuf`, and `BandedBuf` via `PixelSource` / `PixelSink`.
    - **Streaming row loop (zero per-row heap allocation):** `RowPlan::build(src_fmt, dst_fmt, &policy, resolved_peak)` executes via `convert_row` / `convert_row_at` over a 1 KiB stack-allocated SoA `StripBuf`.
-   - **Encoder adaptation + CICP/ICC signaling:** `adapt_for_encode` / `OutputPlan::build` returns `EncodeReady<'a>` (`PixelCow::Borrowed` on identity with zero copy!) whose `cicp` and `icc` match the converted pixels atomically.
+   - **Encoder adaptation + CICP/ICC signaling:** `OutputPlan::adapt_for_encode` / `OutputPlan::build` returns `EncodeReady<'a>` (`PixelCow::Borrowed` on identity with zero copy!) whose `cicp` and `icc` match the converted pixels atomically.
    - **Planar YCbCr ↔ Packed:** `reconstruct_planar_to_buf` / `reconstruct_planar_into` (planar → packed) and `PlanarCapturePlan` + `CaptureScratch` (packed → planar YCbCr / GBR / RGB with phase-exact chroma downsampling).
 
 ## 4. Universal scalar core vs. opt-in SIMD (`accelerators` & `const Accelerators`)
@@ -99,11 +99,11 @@ Untrusted `f32` buffers can contain `NaN`, `±inf`, subnormals, negatives, or va
 ```rust
 use zenpixels_convert::{
     ConvertPolicy, DepthPolicy, FloatFacts, PixelBuf, PixelFormat, SampleFacts, PixelConvertExt,
-    formats, scan_facts,
+    PixelFactsExt, formats,
 };
 
 let mut buf = PixelBuf::new(4, 1, PixelFormat::RGBF32_LINEAR)?;
-let facts = scan_facts(&buf.as_view());
+let facts = buf.measure_facts();
 assert!(facts.float.contains(FloatFacts::UNIT_INTERVAL));
 
 // Attach proven facts to the buffer or policy:

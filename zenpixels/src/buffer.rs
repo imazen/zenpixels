@@ -395,8 +395,9 @@ pub enum BufFill {
     /// Zeroed black pixels (alpha slot filled to channel maximum when `AlphaMode::Opaque`).
     #[default]
     Black,
-    /// Solid opaque white pixels (`MAX` / `1.0` for full range, studio white `235 << shift`
-    /// for narrow integer range; alpha slot filled to channel maximum).
+    /// Opaque white fill in the format's sample encoding. RGB and gray use the
+    /// top signal code (`MAX` / `1.0` for full range, `235 << shift` for narrow
+    /// integer range). See [`PixelBuf::new_white`] for its HDR meaning.
     White,
 }
 
@@ -738,7 +739,7 @@ fn check_alpha_all_max(
     true
 }
 
-/// Fill every active pixel with reference white (and channel-maximum alpha on any alpha slot).
+/// Fill every active pixel with the format's white sample and maximum alpha.
 fn fill_white_pixels(bytes: &mut [u8], width: u32, height: u32, stride: usize, spec: &PixelFormat) {
     let layout = spec.layout();
     let bpp = layout.bytes_per_pixel();
@@ -1239,7 +1240,7 @@ impl<'a> PixelView<'a> {
         self.meta.format()
     }
 
-    /// Proven sample facts attached to this view.
+    /// Read the sample facts already attached to this view in constant time.
     #[inline]
     #[must_use]
     pub const fn facts(&self) -> SampleFacts {
@@ -1625,18 +1626,26 @@ impl<'a> PixelView<'a> {
         })
     }
 
-    /// Measure exact [`FloatFacts`] across all active `F32` or `F16` samples
-    /// (returns [`FloatFacts::NONE`] for non-float sample types or `F64`).
+    /// Measure exact [`FloatFacts`] across all active floating-point samples.
+    /// RGBX/BGRX padding is ignored. Integer sample types return [`FloatFacts::NONE`].
     #[must_use]
     pub fn measure_float_facts(&self) -> FloatFacts {
         let h = self.height.get();
-        match self.meta.format().layout().sample() {
+        let layout = self.format().layout();
+        let has_padding = layout.order().has_padding_slot();
+        match layout.sample() {
             SampleType::F32 => {
                 let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
                 for y in 0..h {
                     let row = self.row(y);
                     if let Ok(floats) = bytemuck::try_cast_slice::<u8, f32>(row) {
-                        acc = acc & FloatFacts::measure_f32_slice(floats);
+                        if has_padding {
+                            for pixel in floats.chunks_exact(4) {
+                                acc = acc & FloatFacts::measure_f32_slice(&pixel[..3]);
+                            }
+                        } else {
+                            acc = acc & FloatFacts::measure_f32_slice(floats);
+                        }
                     } else {
                         return FloatFacts::NONE;
                     }
@@ -1650,9 +1659,31 @@ impl<'a> PixelView<'a> {
                     if let Ok(halves) =
                         bytemuck::try_cast_slice::<u8, crate::pixel_types::F16Sample>(row)
                     {
-                        acc = acc & FloatFacts::measure_f16_slice(halves);
+                        if has_padding {
+                            for pixel in halves.chunks_exact(4) {
+                                acc = acc & FloatFacts::measure_f16_slice(&pixel[..3]);
+                            }
+                        } else {
+                            acc = acc & FloatFacts::measure_f16_slice(halves);
+                        }
                     } else {
                         return FloatFacts::NONE;
+                    }
+                }
+                acc
+            }
+            SampleType::F64 => {
+                let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
+                for y in 0..h {
+                    let Ok(floats) = bytemuck::try_cast_slice::<u8, f64>(self.row(y)) else {
+                        return FloatFacts::NONE;
+                    };
+                    if has_padding {
+                        for pixel in floats.chunks_exact(4) {
+                            acc = acc & FloatFacts::measure_f64_slice(&pixel[..3]);
+                        }
+                    } else {
+                        acc = acc & FloatFacts::measure_f64_slice(floats);
                     }
                 }
                 acc
@@ -2348,8 +2379,13 @@ impl PixelBuf {
         Self::new_with_fill(width, height, format, RowAlign::Tight, BufFill::Black)
     }
 
-    /// Fallibly allocate a tightly packed white-filled buffer (reference white on color channels
-    /// and canonical maximum on any alpha slot).
+    /// Fallibly allocate a tightly packed buffer filled with the format's white sample pattern
+    /// and canonical maximum on any alpha slot.
+    ///
+    /// RGB and gray use the top code of the declared signal range. On PQ that
+    /// code represents 10,000 cd/m². On display-rendered HLG it represents the
+    /// selected display peak. For a luminance-calibrated fill, convert linear
+    /// samples with an explicit [`DiffuseWhite`](crate::DiffuseWhite) anchor.
     pub fn new_white(
         width: u32,
         height: u32,
@@ -3293,7 +3329,7 @@ impl PixelBuf {
         Ok(self)
     }
 
-    /// Cached sample facts.
+    /// Read the buffer's cached sample facts in constant time.
     #[inline]
     #[must_use]
     pub const fn facts(&self) -> SampleFacts {

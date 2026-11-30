@@ -11,6 +11,15 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ### Added
 
+- `PixelFactsExt` measures fresh `SampleFacts` on `PixelBuf` and `PixelView`,
+  verifies specific claims against storage, and validates format or nominal
+  sample bounds. It ignores row and unused-channel padding.
+- Use `diffuse_white` and `with_diffuse_white` for the luminance anchor.
+  For RGB and gray, `PixelBuf::new_white` fills the format's top signal code.
+- Duplicate free wrappers for conversions, encoder adaptation, compaction
+  analysis, ICC header detection, and facts scanning forward to the associated
+  or extension methods and are deprecated.
+
 - Full-range `RGB8_DISPLAY_P3` and `RGB16_DISPLAY_P3` presets for owned formats,
   const capability tables, and allocation-free borrowed views. The matching
   `RGBA8_DISPLAY_P3` and `RGBA16_DISPLAY_P3` presets use straight alpha.

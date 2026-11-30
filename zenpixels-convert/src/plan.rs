@@ -197,7 +197,7 @@ impl RowPlan {
         let dst_is_pq = matches!(dst_tf, Transfer::Pq);
 
         let relative_white_scale = if !src_is_pq && !dst_is_pq {
-            match (src.color().white(), dst.color().white()) {
+            match (src.color().diffuse_white(), dst.color().diffuse_white()) {
                 (Some(sw), Some(dw)) if ((sw.nits() / dw.nits()) - 1.0).abs() > 1e-6 => {
                     sw.nits() / dw.nits()
                 }
@@ -230,18 +230,18 @@ impl RowPlan {
 
         let white = if src_is_pq && !dst_is_pq {
             dst.color()
-                .white()
+                .diffuse_white()
                 .or(policy.sdr_white)
                 .ok_or_else(|| err_at(ConvertError::MissingHdrAnchor))?
         } else if !src_is_pq && dst_is_pq {
             src.color()
-                .white()
+                .diffuse_white()
                 .or(policy.sdr_white)
                 .ok_or_else(|| err_at(ConvertError::MissingHdrAnchor))?
         } else {
             src.color()
-                .white()
-                .or_else(|| dst.color().white())
+                .diffuse_white()
+                .or_else(|| dst.color().diffuse_white())
                 .or(policy.sdr_white)
                 .unwrap_or(DiffuseWhite::BT2408)
         };
@@ -253,8 +253,8 @@ impl RowPlan {
             white_nits
         } else {
             src.color()
-                .white()
-                .or_else(|| dst.color().white())
+                .diffuse_white()
+                .or_else(|| dst.color().diffuse_white())
                 .or(policy.sdr_white)
                 .unwrap_or(DiffuseWhite::BT2408)
                 .nits()
@@ -263,8 +263,8 @@ impl RowPlan {
             white_nits
         } else {
             dst.color()
-                .white()
-                .or_else(|| src.color().white())
+                .diffuse_white()
+                .or_else(|| src.color().diffuse_white())
                 .or(policy.sdr_white)
                 .unwrap_or(DiffuseWhite::BT2408)
                 .nits()
@@ -548,7 +548,7 @@ impl RowPlan {
             // Input strip is relative-linear (`1.0 = white_nits`); ToneMapper expects `1.0 = src_peak_nits`.
             // Output of ToneMapper is `1.0 = target_peak_nits`. If destination declares a different
             // SDR diffuse white than `target_peak_nits`, rescale cleanly.
-            let out_scale = match dst.color().white() {
+            let out_scale = match dst.color().diffuse_white() {
                 Some(dw) if ((target_peak_nits / dw.nits()) - 1.0).abs() > 1e-6 => {
                     target_peak_nits / dw.nits()
                 }
@@ -1401,7 +1401,7 @@ impl ImagePlan {
     /// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
     /// `AlphaMode::Undefined`, or `src.source_facts().all_opaque == true`) — it does **not** scan
     /// pixels. For straight-alpha buffers whose pixels happen to be opaque, run
-    /// [`scan_facts`](crate::scan_facts) first (or pass [`AlphaPolicy::CompositeOnto`] /
+    /// [`PixelFactsExt::measure_facts`](crate::PixelFactsExt::measure_facts) first (or pass [`AlphaPolicy::CompositeOnto`] /
     /// [`AlphaPolicy::DiscardUnchecked`] to [`ImagePlan::convert`]).
     #[doc(alias = "to_rgb8")]
     #[inline]
@@ -1445,7 +1445,7 @@ impl ImagePlan {
     /// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
     /// `AlphaMode::Undefined`, or `src.source_facts().all_opaque == true`) — it does **not** scan
     /// pixels. For straight-alpha buffers whose pixels happen to be opaque, run
-    /// [`scan_facts`](crate::scan_facts) first (or pass [`AlphaPolicy::CompositeOnto`] /
+    /// [`PixelFactsExt::measure_facts`](crate::PixelFactsExt::measure_facts) first (or pass [`AlphaPolicy::CompositeOnto`] /
     /// [`AlphaPolicy::DiscardUnchecked`] to [`ImagePlan::convert`]).
     #[doc(alias = "to_gray8")]
     #[inline]
@@ -1535,8 +1535,8 @@ impl ImagePlan {
                     let white = self
                         .src
                         .color()
-                        .white()
-                        .or_else(|| self.dst.color().white())
+                        .diffuse_white()
+                        .or_else(|| self.dst.color().diffuse_white())
                         .or(policy.sdr_white)
                         .unwrap_or(DiffuseWhite::BT2408);
                     let measured = crate::measure::measure_max_nits_streaming_dyn(
@@ -1580,8 +1580,8 @@ impl ImagePlan {
                 let white = self
                     .src
                     .color()
-                    .white()
-                    .or_else(|| self.dst.color().white())
+                    .diffuse_white()
+                    .or_else(|| self.dst.color().diffuse_white())
                     .or(policy.sdr_white)
                     .unwrap_or(DiffuseWhite::BT2408);
                 let measured = crate::measure::measure_max_nits_streaming_dyn(
@@ -1689,6 +1689,8 @@ impl<S: PixelSource + ?Sized> PixelConvertExt for S {}
 /// and [`BandedBuf`](zenpixels::BandedBuf) without `.as_view()`). Accepts either borrowed
 /// `&PixelFormat` or owned `PixelFormat` at the call site.
 #[inline]
+#[doc(hidden)]
+#[deprecated(note = "use ImagePlan::convert")]
 pub fn convert_to_buf(
     src: &PixelView<'_>,
     destination_format: impl AsRef<PixelFormat>,
@@ -1706,6 +1708,8 @@ pub fn convert_to_buf(
 ///
 /// Equivalent to [`ImagePlan::convert_with_peak`] specialized for [`PixelView`].
 #[inline]
+#[doc(hidden)]
+#[deprecated(note = "use ImagePlan::convert_with_peak")]
 pub fn convert_to_buf_with_peak(
     src: &PixelView<'_>,
     destination_format: impl AsRef<PixelFormat>,
@@ -1721,6 +1725,8 @@ pub fn convert_to_buf_with_peak(
 /// **only when HDR→SDR tone mapping actually requires it**; for explicit peak control, use
 /// [`convert_into_with_peak`].
 #[inline]
+#[doc(hidden)]
+#[deprecated(note = "use ImagePlan::convert_into")]
 pub fn convert_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
     src: &S,
     dst: &mut D,
@@ -1733,6 +1739,8 @@ pub fn convert_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
 ///
 /// Equivalent to [`ImagePlan::convert_into_with_peak`].
 #[inline]
+#[doc(hidden)]
+#[deprecated(note = "use ImagePlan::convert_into_with_peak")]
 pub fn convert_into_with_peak<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
     src: &S,
     dst: &mut D,
@@ -1748,6 +1756,8 @@ pub fn convert_into_with_peak<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
 /// Equivalent to [`ImagePlan::to_rgb8_if_opaque`] specialized for [`PixelView`].
 #[doc(alias = "to_rgb8")]
 #[inline]
+#[doc(hidden)]
+#[deprecated(note = "use ImagePlan::to_rgb8_if_opaque")]
 pub fn to_rgb8_if_opaque(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
     ImagePlan::to_rgb8_if_opaque_dyn(src)
 }
@@ -1757,6 +1767,8 @@ pub fn to_rgb8_if_opaque(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertErro
 ///
 /// Equivalent to [`ImagePlan::to_rgba8`] specialized for [`PixelView`].
 #[inline]
+#[doc(hidden)]
+#[deprecated(note = "use ImagePlan::to_rgba8")]
 pub fn to_rgba8(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
     ImagePlan::to_rgba8_dyn(src)
 }
@@ -1767,6 +1779,8 @@ pub fn to_rgba8(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
 /// Equivalent to [`ImagePlan::to_gray8_if_opaque`] specialized for [`PixelView`].
 #[doc(alias = "to_gray8")]
 #[inline]
+#[doc(hidden)]
+#[deprecated(note = "use ImagePlan::to_gray8_if_opaque")]
 pub fn to_gray8_if_opaque(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
     ImagePlan::to_gray8_if_opaque_dyn(src)
 }
@@ -1776,6 +1790,8 @@ pub fn to_gray8_if_opaque(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertErr
 ///
 /// Equivalent to [`ImagePlan::to_bgra8`] specialized for [`PixelView`].
 #[inline]
+#[doc(hidden)]
+#[deprecated(note = "use ImagePlan::to_bgra8")]
 pub fn to_bgra8(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
     ImagePlan::to_bgra8_dyn(src)
 }
@@ -2152,8 +2168,8 @@ pub(crate) fn is_scene_linear_hdr_candidate(src: &PixelFormat, dst: &PixelFormat
 
 fn linear_sdr_ceiling_nits(src: &PixelFormat, dst: &PixelFormat, policy: &ConvertPolicy) -> f32 {
     src.color()
-        .white()
-        .or_else(|| dst.color().white())
+        .diffuse_white()
+        .or_else(|| dst.color().diffuse_white())
         .or(policy.sdr_white)
         .unwrap_or(DiffuseWhite::BT2408)
         .nits()
@@ -2309,7 +2325,7 @@ fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleFacts) -
             ColorSpace::Xyz { .. } | ColorSpace::Oklab { .. } | ColorSpace::Perceptual { .. }
         )) && !same_color_meaning(src.color(), dst.color());
         let range_changes = color_range(src.color()) != color_range(dst.color());
-        let white_changes = match (src.color().white(), dst.color().white()) {
+        let white_changes = match (src.color().diffuse_white(), dst.color().diffuse_white()) {
             (Some(a), Some(b)) => ((a.nits() / b.nits()) - 1.0).abs() > 1e-6,
             _ => false,
         };

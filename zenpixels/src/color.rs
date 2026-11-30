@@ -2075,11 +2075,11 @@ impl ColorSpace {
     /// Attach a [`DiffuseWhite`] luminance anchor to an RGB (`Rgb` or `RgbCustom`), `Gray`, or `Xyz` space
     /// (no-op on other variants).
     ///
-    /// Prefer [`try_with_white`](Self::try_with_white) when applying to an incompatible variant
+    /// Prefer [`try_with_diffuse_white`](Self::try_with_diffuse_white) when applying to an incompatible variant
     /// should be detected rather than silently ignored.
     #[inline]
     #[must_use]
-    pub fn with_white(mut self, white: DiffuseWhite) -> Self {
+    pub fn with_diffuse_white(mut self, white: DiffuseWhite) -> Self {
         match &mut self {
             Self::Rgb { white: w, .. }
             | Self::RgbCustom { white: w, .. }
@@ -2094,7 +2094,7 @@ impl ColorSpace {
     /// color space, returning `None` on other variants.
     #[inline]
     #[must_use]
-    pub fn try_with_white(mut self, white: DiffuseWhite) -> Option<Self> {
+    pub fn try_with_diffuse_white(mut self, white: DiffuseWhite) -> Option<Self> {
         match &mut self {
             Self::Rgb { white: w, .. }
             | Self::RgbCustom { white: w, .. }
@@ -2107,10 +2107,13 @@ impl ColorSpace {
         }
     }
 
-    /// Return the attached [`DiffuseWhite`] anchor, if any.
+    /// Return the attached luminance of relative-linear `1.0` (XYZ `Y = 1.0`).
+    ///
+    /// This reads the descriptor's explicit anchor. It derives no value from the
+    /// transfer, white-point chromaticity, display peak, or ICC profile.
     #[inline]
     #[must_use]
-    pub const fn white(&self) -> Option<DiffuseWhite> {
+    pub const fn diffuse_white(&self) -> Option<DiffuseWhite> {
         match *self {
             Self::Rgb { white, .. }
             | Self::RgbCustom { white, .. }
@@ -2118,6 +2121,33 @@ impl ColorSpace {
             | Self::Xyz { white, .. } => white,
             _ => None,
         }
+    }
+
+    /// Use [`Self::with_diffuse_white`].
+    #[doc(hidden)]
+    #[deprecated(note = "use ColorSpace::with_diffuse_white")]
+    #[inline]
+    #[must_use]
+    pub fn with_white(self, white: DiffuseWhite) -> Self {
+        self.with_diffuse_white(white)
+    }
+
+    /// Use [`Self::try_with_diffuse_white`].
+    #[doc(hidden)]
+    #[deprecated(note = "use ColorSpace::try_with_diffuse_white")]
+    #[inline]
+    #[must_use]
+    pub fn try_with_white(self, white: DiffuseWhite) -> Option<Self> {
+        self.try_with_diffuse_white(white)
+    }
+
+    /// Use [`Self::diffuse_white`].
+    #[doc(hidden)]
+    #[deprecated(note = "use ColorSpace::diffuse_white")]
+    #[inline]
+    #[must_use]
+    pub const fn white(&self) -> Option<DiffuseWhite> {
+        self.diffuse_white()
     }
 
     /// Lossily project this color space to a raw ITU-T H.273 RGB [`Cicp`] syntax tuple when possible.
@@ -2924,17 +2954,35 @@ impl PixelFormat {
     /// Attach a [`DiffuseWhite`] anchor (no-op on non-RGB/Gray/XYZ variants).
     #[inline]
     #[must_use]
-    pub fn with_white(mut self, white: DiffuseWhite) -> Self {
-        self.color = self.color.with_white(white);
+    pub fn with_diffuse_white(mut self, white: DiffuseWhite) -> Self {
+        self.color = self.color.with_diffuse_white(white);
         self
     }
 
     /// Attach a [`DiffuseWhite`] anchor, returning `None` on non-RGB/Gray/XYZ variants.
     #[inline]
     #[must_use]
-    pub fn try_with_white(mut self, white: DiffuseWhite) -> Option<Self> {
-        self.color = self.color.try_with_white(white)?;
+    pub fn try_with_diffuse_white(mut self, white: DiffuseWhite) -> Option<Self> {
+        self.color = self.color.try_with_diffuse_white(white)?;
         Some(self)
+    }
+
+    /// Use [`Self::with_diffuse_white`].
+    #[doc(hidden)]
+    #[deprecated(note = "use PixelFormat::with_diffuse_white")]
+    #[inline]
+    #[must_use]
+    pub fn with_white(self, white: DiffuseWhite) -> Self {
+        self.with_diffuse_white(white)
+    }
+
+    /// Use [`Self::try_with_diffuse_white`].
+    #[doc(hidden)]
+    #[deprecated(note = "use PixelFormat::try_with_diffuse_white")]
+    #[inline]
+    #[must_use]
+    pub fn try_with_white(self, white: DiffuseWhite) -> Option<Self> {
+        self.try_with_diffuse_white(white)
     }
 
     /// Whether this spec can represent HDR light levels above SDR diffuse white (`> 1.0`).

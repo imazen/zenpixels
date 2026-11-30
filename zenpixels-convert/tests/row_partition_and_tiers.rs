@@ -439,7 +439,7 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             PixelFormat::RGBF32_LINEAR
                 .with_primaries(Primaries::Bt2020)
                 .unwrap()
-                .with_white(DiffuseWhite::BT2408),
+                .with_diffuse_white(DiffuseWhite::BT2408),
             ConvertPolicy::working_linear(),
             None,
         );

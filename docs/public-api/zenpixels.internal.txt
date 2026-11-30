@@ -9,26 +9,29 @@
 
 ## summary
 #
-#   inherent methods                           74
+#   pub consts/statics                          1
+#   free functions                              1
+#   inherent methods                           78
 #   trait roster entries (type × trait)        82
 #
 # per-module pub lines:
-#   (root)                            6
+#   (root)                            7
 #   buffer                            7
 #   cicp                              5
-#   color                            24
+#   color                            28
 #   facts                             2
 #   hashing                           1
 #   hdr                               7
-#   icc                               4
+#   icc                               5
 #   layout                           12
 #   orientation                       1
 #   pixel_types                       2
 #   sample                            2
 #   storage                           1
 
-## items (74 lines)
+## items (80 lines)
 
+pub const fn color::ColorSpace::white(&self) -> core::option::Option<hdr::DiffuseWhite>
 pub fn ChromaSiting::assert_fields_are_eq(&self)
 pub fn ChromaSubsampling::assert_fields_are_eq(&self)
 pub fn CodePlaneError::assert_fields_are_eq(&self)
@@ -51,6 +54,8 @@ pub fn color::AlphaMode::assert_fields_are_eq(&self)
 pub fn color::ColorError::assert_fields_are_eq(&self)
 pub fn color::ColorOrigin::assert_fields_are_eq(&self)
 pub fn color::ColorSpace::assert_fields_are_eq(&self)
+pub fn color::ColorSpace::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self>
+pub fn color::ColorSpace::with_white(self, hdr::DiffuseWhite) -> Self
 pub fn color::CustomPrimaries::assert_fields_are_eq(&self)
 pub fn color::GainMapChannels::assert_fields_are_eq(&self)
 pub fn color::GainMapColorSpace::assert_fields_are_eq(&self)
@@ -64,6 +69,8 @@ pub fn color::IccValidationError::assert_fields_are_eq(&self)
 pub fn color::OriginKind::assert_fields_are_eq(&self)
 pub fn color::PerceptualSpace::assert_fields_are_eq(&self)
 pub fn color::PixelFormat::assert_fields_are_eq(&self)
+pub fn color::PixelFormat::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self>
+pub fn color::PixelFormat::with_white(self, hdr::DiffuseWhite) -> Self
 pub fn color::Primaries::assert_fields_are_eq(&self)
 pub fn color::RenderingIntent::assert_fields_are_eq(&self)
 pub fn color::SignalRange::assert_fields_are_eq(&self)
@@ -85,6 +92,7 @@ pub fn icc::IccFingerprint::assert_fields_are_eq(&self)
 pub fn icc::IccIdentification::assert_fields_are_eq(&self)
 pub fn icc::IccMatchTolerance::assert_fields_are_eq(&self)
 pub fn icc::IdentificationUse::assert_fields_are_eq(&self)
+pub fn icc::profile_color_space(&[u8]) -> core::option::Option<color::IccColorSpace>
 pub fn layout::BitPacking::assert_fields_are_eq(&self)
 pub fn layout::ChannelOrder::assert_fields_are_eq(&self)
 pub fn layout::InteropTarget::assert_fields_are_eq(&self)

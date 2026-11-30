@@ -232,10 +232,18 @@ fn native_route_feasible(
 
     let src_is_pq = st == Transfer::Pq;
     let dst_is_pq = dt == Transfer::Pq;
-    if src_is_pq && !dst_is_pq && dst.color().white().is_none() && policy.sdr_white.is_none() {
+    if src_is_pq
+        && !dst_is_pq
+        && dst.color().diffuse_white().is_none()
+        && policy.sdr_white.is_none()
+    {
         return false;
     }
-    if !src_is_pq && dst_is_pq && src.color().white().is_none() && policy.sdr_white.is_none() {
+    if !src_is_pq
+        && dst_is_pq
+        && src.color().diffuse_white().is_none()
+        && policy.sdr_white.is_none()
+    {
         return false;
     }
 
@@ -284,9 +292,9 @@ fn native_route_feasible(
         || (src.color().is_rgb()
             && matches!(dst.color(), ColorSpace::Gray { .. })
             && policy.luma_domain == crate::policy::LumaDomain::LinearLight)
-        || (src.color().white() != dst.color().white()
-            && src.color().white().is_some()
-            && dst.color().white().is_some());
+        || (src.color().diffuse_white() != dst.color().diffuse_white()
+            && src.color().diffuse_white().is_some()
+            && dst.color().diffuse_white().is_some());
 
     if (need_linear || !st.same_curve(dt)) && (st == Transfer::Unknown || dt == Transfer::Unknown) {
         return false;

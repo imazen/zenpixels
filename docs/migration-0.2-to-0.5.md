@@ -25,7 +25,9 @@ Both crates remain `#![forbid(unsafe_code)]` and support `no_std + alloc` (disab
 | Dual-layer gain maps | `DualLayerHdrBuf` / `DualLayerHdrView` / `DualLayerHdrBufParts` | Unified base + gain-map + ISO 21496-1 metadata + orientation carrier (`new_with_alternate_color` for `Alternate` space) |
 | `ConvertOptions` (0.2/0.4) + `ConversionSpec` (0.4) | `ConvertPolicy` | `Default` is **`lossless()`** (never silently drops alpha/depth/range); explicit `permissive()`, `working_linear()`, `display_sdr(...)`. All planners borrow `&ConvertPolicy` |
 | `RowConverter` (0.2) / `ConvertPlan` + `RowConverter` (0.4) | `RowPlan` + `ImagePlan` | `RowPlan` is stateless, `Send + Sync`, zero heap allocation per `convert_row` / `convert_row_at`, takes resolved `Option<Nits>`; `ImagePlan` takes `PeakSource` |
-| `buf.to_rgb8()` / `slice.convert_to(...)` | `view.to_rgb8_if_opaque()?` / `view.convert_to(&dst, &policy)?` | `to_rgb8_if_opaque` / `to_gray8_if_opaque` use `DiscardIfOpaque` (refuse unproven alpha discard); `convert_to_buf`/`convert_into` default to `PeakSource::Measured` when HDR needs it (`*_with_peak` for explicit `PeakSource`) |
+| `buf.to_rgb8()` / `slice.convert_to(...)` | `view.to_rgb8_if_opaque()?` / `view.convert_to(&dst, &policy)?` | `to_rgb8_if_opaque` / `to_gray8_if_opaque` use `DiscardIfOpaque` (refuse unproven alpha discard); `ImagePlan::convert`/`ImagePlan::convert_into` default to `PeakSource::Measured` when HDR needs it (`*_with_peak` for explicit `PeakSource`) |
+| `scan_facts` | `buf.measure_facts()` or `view.measure_facts()` with `PixelFactsExt` | `facts()` reads attached evidence. Use `verify_facts` to check a claim against storage, and `validate_samples` to check format or nominal sample bounds. |
+| `white`, `with_white`, `try_with_white` | `diffuse_white`, `with_diffuse_white`, `try_with_diffuse_white` | The anchor is separate from the signal endpoint filled for RGB and gray by `PixelBuf::new_white`. |
 | `OutputPlan` / `adapt_for_encode` | `OutputPlan::adapt_for_encode` (`OutputSignaling`, `ResolvedSignaling`) | Canonicalizes unverified `AlphaMode::Opaque`; rejects `MetadataOnly` ICC on structured RGB/Gray; rejects `HlgMode::Display` on `dst` under `CicpOnly`/`Auto` |
 | `PluggableCms` + `RowTransformMut` | `CmsBackend` + `CmsTransform` | Stateless `Send + Sync` row transforms; built-in `MoxCms` and `Lcms` |
 | `CllMeasure` / `LightLevelHistogram` | `measure_content_light_level`, `measure_histogram`, `measure_max_smoothed` | `LightLevelHistogram::{bins, merge, quantile_nits, to_robust_content_light_level}` + 3-tap smoothed peak |
@@ -71,7 +73,7 @@ Neither pinned 0.2 nor pinned 0.4 implemented `Default` on `ConvertOptions`. In 
 | `working_linear()` | `Round` | `DiscardIfOpaque` | `PreserveExtended` | `Convert` | `false` | `true` | Defaults `sdr_white` to BT.2408 (`203 cd/m²`) |
 | `display_sdr(white, peak)` | `Round` | `CompositeOnto(BLACK)` | `Clip` | `Convert` | `true` | `true` | Enables HDR→SDR tone mapping + HLG 1000-nit reference rendering |
 
-> **`to_rgb8_if_opaque` / `to_gray8_if_opaque`:** Both convenience helpers target full-range sRGB `RGB8` / encoded-Y' `GRAY8` under `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`. Unproven straight/premultiplied alpha returns `ConvertError::AlphaLossForbidden`; pass proven-opaque inputs (via `scan_facts` / `into_opaque_verified`) or call `convert_to_buf` with `AlphaPolicy::CompositeOnto` / `DiscardUnchecked`.
+> **`to_rgb8_if_opaque` / `to_gray8_if_opaque`:** Both convenience helpers target full-range sRGB `RGB8` / encoded-Y' `GRAY8` under `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`. Unproven straight/premultiplied alpha returns `ConvertError::AlphaLossForbidden`; pass proven-opaque inputs (via `PixelFactsExt::measure_facts` / `into_opaque_verified`) or call `ImagePlan::convert` with `AlphaPolicy::CompositeOnto` / `DiscardUnchecked`.
 
 ### Fallibility Naming & Error Shapes
 

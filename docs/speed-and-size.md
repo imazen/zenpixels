@@ -236,17 +236,17 @@ zenpixels-convert = { version = "0.5.0", default-features = false, features = ["
 
 When you already know an `f32` buffer has no `NaN`, `±inf`, negatives, or
 values above `1.0` — or that an `RGBA8` buffer is 100% opaque — measure once
-with `scan_facts(&view)` and attach those facts via `buf.assume_facts(facts)`
+with `view.measure_facts()` and attach those facts via `buf.assume_facts(facts)`
 or `ConvertPolicy::with_source_facts(facts)`:
 
 ```rust
 use zenpixels_convert::{
     Accelerators, ConvertPolicy, DepthPolicy, FloatFacts, PixelBuf, PixelFormat, RowPlan, formats,
-    scan_facts,
+    PixelFactsExt,
 };
 
 let mut lin = PixelBuf::new(16, 1, PixelFormat::RGBF32_LINEAR)?;
-let facts = scan_facts(&lin.as_view());
+let facts = lin.measure_facts();
 assert!(facts.float.contains(FloatFacts::NO_NAN | FloatFacts::AT_MOST_ONE));
 lin.assume_facts(facts);
 

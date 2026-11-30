@@ -20,7 +20,7 @@ use zenpixels_convert::{
     PlanarCaptureSpec, PlanarConvertExt, PlanarReconstructionOptions, PlanarView, PlanarViewMut,
     PlaneBuf, PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, Primaries, RenderingIntent,
     RowAlign, RowPlan, SampleEncoding, SampleFacts, SampleLayout, SampleStride, SampleType,
-    SignalRange, Transfer, convert_into, convert_to_buf, formats,
+    SignalRange, Transfer, formats,
 };
 #[cfg(feature = "gainmap")]
 use zenpixels_convert::{BufFill, Unstoppable};
@@ -750,7 +750,7 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
     let policy = ConvertPolicy::permissive();
     let via_ext: PixelBuf = src.convert_to(&formats::RGBF32_LINEAR, &policy).unwrap();
     assert_eq!(via_ext.format(), &formats::RGBF32_LINEAR);
-    let via_free = convert_to_buf(
+    let via_free = ImagePlan::convert(
         &src.as_view(),
         &formats::RGB8_SRGB,
         &ConvertPolicy::lossless(),
@@ -758,7 +758,7 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
     .unwrap();
     assert_eq!(via_free.row(0), src.row(0));
     let mut dst = PixelBuf::new(2, 1, PixelFormat::RGB8_SRGB).unwrap();
-    convert_into(&src, &mut dst, &ConvertPolicy::lossless()).unwrap();
+    ImagePlan::convert_into(&src, &mut dst, &ConvertPolicy::lossless()).unwrap();
     assert_eq!(dst.row(0), src.row(0));
 
     let row_plan = RowPlan::build(

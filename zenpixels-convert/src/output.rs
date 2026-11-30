@@ -347,6 +347,8 @@ impl OutputPlan {
 }
 
 /// One-shot encoder preparation. See [`OutputPlan::adapt_for_encode`].
+#[doc(hidden)]
+#[deprecated(note = "use OutputPlan::adapt_for_encode")]
 #[inline]
 pub fn adapt_for_encode<'a>(
     src: PixelView<'a>,

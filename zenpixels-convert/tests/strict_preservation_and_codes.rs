@@ -18,6 +18,7 @@
 
 extern crate alloc;
 use alloc::sync::Arc;
+use zenpixels_convert::PixelFactsExt as _;
 
 use zenpixels_convert::{
     AlphaCompaction, AlphaMode, AlphaPolicy, BitPacking, ChannelOrder, Cicp, CodeMap, CodePlane,
@@ -25,8 +26,8 @@ use zenpixels_convert::{
     ConvertPolicy, DepthPolicy, DiffuseWhite, FloatFacts, Gamma, HdrMetadata, ImagePlan, LossKind,
     MasteringDisplay, Negotiate, Nits, OutputPlan, OutputSignaling, PeakSource, PixelBuf,
     PixelFormat, Primaries, RangePolicy, RenderingIntent, RowPlan, SampleEncoding, SampleFacts,
-    SampleLayout, SampleType, SignalRange, Transfer, analyze_compaction, compact_in_place,
-    compact_to_buf, convert_to_buf_with_peak, scan_facts, unpack_code_planes_into,
+    SampleLayout, SampleType, SignalRange, Transfer, compact_in_place, compact_to_buf,
+    unpack_code_planes_into,
 };
 
 #[test]
@@ -298,7 +299,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
         PixelFormat::RGBA8_SRGB,
     )
     .unwrap();
-    let f1 = scan_facts(&img1.as_view());
+    let f1 = img1.measure_facts();
     assert!(f1.all_opaque && f1.binary_alpha && !f1.all_grayscale);
     img1.assume_facts(f1);
 
@@ -333,7 +334,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
             .unwrap(),
     )
     .unwrap();
-    let pf = scan_facts(&poisoned.as_view());
+    let pf = poisoned.measure_facts();
     assert!(
         !pf.all_opaque,
         "scan_facts must inspect stored alpha even on AlphaMode::Opaque"
@@ -350,7 +351,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
         PixelFormat::RGBA16_SRGB,
     )
     .unwrap();
-    let report: CompactionReport = analyze_compaction(&buf16.as_view());
+    let report: CompactionReport = CompactionReport::measure(&buf16.as_view());
     assert_eq!(report.requires_alpha(), Some(false));
     assert_eq!(report.requires_chroma(), Some(false));
     assert_eq!(report.requires_u16_precision(), Some(false));
@@ -382,7 +383,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
             .unwrap(),
     )
     .unwrap();
-    let nr = analyze_compaction(&narrow16.as_view());
+    let nr = CompactionReport::measure(&narrow16.as_view());
     assert_eq!(nr.requires_u16_precision(), None);
     assert_eq!(nr.candidate_format(narrow16.format()), *narrow16.format());
 }
@@ -730,7 +731,7 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
         let lin_rgb = PixelFormat::RGBF32_LINEAR
             .with_primaries(Primaries::Bt2020)
             .unwrap()
-            .with_white(DiffuseWhite::new(100.0).unwrap());
+            .with_diffuse_white(DiffuseWhite::new(100.0).unwrap());
         let lin_bgr = PixelFormat::new(
             SampleLayout::new(SampleType::F32, ChannelOrder::Bgr),
             lin_rgb.color().clone(),
@@ -780,8 +781,9 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
     let src_tiny = PixelFormat::RGB8_SRGB
         .with_transfer(Transfer::Linear)
         .unwrap()
-        .with_white(DiffuseWhite::new(1e-35).unwrap());
-    let dst_huge = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::new(10_000.0).unwrap());
+        .with_diffuse_white(DiffuseWhite::new(1e-35).unwrap());
+    let dst_huge =
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::new(10_000.0).unwrap());
     let p_sub = RowPlan::build(src_tiny, dst_huge, &ConvertPolicy::permissive(), None).unwrap();
     assert!(
         !p_sub
@@ -833,7 +835,9 @@ fn d03_codemap_and_to_canonical_exhaustive() {
         DepthPolicy::Round,
         RangePolicy::Convert,
         Nits::new_positive(100.0).unwrap(),
-        |v, s: &PixelFormat, p, pk| convert_to_buf_with_peak(v, s, p, pk),
+        |v: &zenpixels::PixelView<'_>, s: &PixelFormat, p, pk| {
+            ImagePlan::convert_with_peak(v, s, p, pk)
+        },
     );
 }
 
@@ -866,7 +870,7 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
         .unwrap()
         .with_origin(orig.clone())
         .with_hdr(hdr);
-    let copied = convert_to_buf_with_peak(
+    let copied = ImagePlan::convert_with_peak(
         &src_buf.as_view(),
         icc_spec.clone(),
         &ConvertPolicy::permissive(),
@@ -917,7 +921,7 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
         .with_primaries(Primaries::DciP3)
         .unwrap();
     let neutral_dci = PixelBuf::from_typed(vec![128u8, 128, 128], 1, 1, dci_spec.clone()).unwrap();
-    let dci_rep = analyze_compaction(&neutral_dci.as_view());
+    let dci_rep = CompactionReport::measure(&neutral_dci.as_view());
     assert_eq!(dci_rep.candidate_format(&dci_spec), dci_spec);
     assert!(
         compact_to_buf(&neutral_dci.as_view()).unwrap().is_none(),
@@ -956,14 +960,14 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         .unwrap();
     let premul_buf =
         PixelBuf::from_typed(vec![64u8, 0, 0, 128], 1, 1, premul_spec.clone()).unwrap();
-    let out_rgb8 = convert_to_buf_with_peak(
+    let out_rgb8 = ImagePlan::convert_with_peak(
         &premul_buf.as_view(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::permissive(),
         PeakSource::Declared,
     )
     .unwrap();
-    let out_rgb16 = convert_to_buf_with_peak(
+    let out_rgb16 = ImagePlan::convert_with_peak(
         &premul_buf.as_view(),
         PixelFormat::RGB16_SRGB,
         &ConvertPolicy::permissive(),
@@ -980,7 +984,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         ((r16 as i32) - (r8 as i32 * 257)).abs() <= 257,
         "RGB8 ({r8}) and RGB16 ({r16}) must agree on unpremultiplied red"
     );
-    let out_opaque = convert_to_buf_with_peak(
+    let out_opaque = ImagePlan::convert_with_peak(
         &premul_buf.as_view(),
         PixelFormat::RGBA8_SRGB
             .with_alpha(AlphaMode::Opaque)
@@ -1000,10 +1004,10 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PixelFormat::RGBA8_SRGB,
     )
     .unwrap();
-    let measured = scan_facts(&logo.as_view());
+    let measured = logo.measure_facts();
     assert_eq!(measured.depth.unwrap().color_bits(), 1);
     logo.assume_facts(measured);
-    let premul_out = convert_to_buf_with_peak(
+    let premul_out = ImagePlan::convert_with_peak(
         &logo.as_view(),
         PixelFormat::RGBA8_SRGB
             .with_alpha(AlphaMode::Premultiplied)
@@ -1029,7 +1033,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         .with_alpha(AlphaMode::Opaque)
         .unwrap();
     let poisoned = PixelBuf::from_typed(vec![10u8, 20, 30, 0], 1, 1, op_rgba_spec.clone()).unwrap();
-    let canon = convert_to_buf_with_peak(
+    let canon = ImagePlan::convert_with_peak(
         &poisoned.as_view(),
         op_rgba_spec.clone(),
         &ConvertPolicy::permissive(),
@@ -1045,7 +1049,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     )
     .unwrap();
     let poisoned_ga = PixelBuf::from_typed(vec![77u8, 0], 1, 1, op_ga_spec.clone()).unwrap();
-    let canon_ga = convert_to_buf_with_peak(
+    let canon_ga = ImagePlan::convert_with_peak(
         &poisoned_ga.as_view(),
         op_ga_spec,
         &ConvertPolicy::permissive(),
@@ -1076,10 +1080,10 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PixelFormat::GRAY8_SRGB,
     )
     .unwrap();
-    let f3 = scan_facts(&u8_3bit.as_view());
+    let f3 = u8_3bit.measure_facts();
     assert_eq!(f3.depth.unwrap().color_bits(), 3);
     u8_3bit.assume_facts(f3);
-    let u16_from_3 = convert_to_buf_with_peak(
+    let u16_from_3 = ImagePlan::convert_with_peak(
         &u8_3bit.as_view(),
         PixelFormat::GRAY16_SRGB,
         &ConvertPolicy::permissive(),
@@ -1097,10 +1101,10 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     // Conversely, 4-bit U8 grid {0, 17, 34, ..., 255} DOES nest in U16 (`4 | 8`)!
     let mut u8_4bit =
         PixelBuf::from_typed(vec![0u8, 17, 34, 51, 255], 5, 1, PixelFormat::GRAY8_SRGB).unwrap();
-    let f4 = scan_facts(&u8_4bit.as_view());
+    let f4 = u8_4bit.measure_facts();
     assert_eq!(f4.depth.unwrap().color_bits(), 4);
     u8_4bit.assume_facts(f4);
-    let u16_from_4 = convert_to_buf_with_peak(
+    let u16_from_4 = ImagePlan::convert_with_peak(
         &u8_4bit.as_view(),
         PixelFormat::GRAY16_SRGB,
         &ConvertPolicy::permissive(),

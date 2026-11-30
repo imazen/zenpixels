@@ -21,9 +21,8 @@ use zenpixels_convert::{
     Nits, Orientation, PeakSource, PixelBuf, PixelFormat, PixelRect, PlanarReconstructionOptions,
     PlanarView, PlaneFormat, PlaneRole, PlaneView, PreparedMapper, Primaries, Requirements,
     SampleLayout, SampleType, SignalRange, StripMapper, ToneMapContext, ToneMapper, Transfer,
-    YcbcrMatrix, apply_orientation, apply_orientation_into, convert_to_buf,
-    convert_to_buf_with_peak, measure_content_light_level, measure_histogram, measure_peak,
-    reconstruct_planar_f32, reconstruct_planar_into,
+    YcbcrMatrix, apply_orientation, apply_orientation_into, measure_content_light_level,
+    measure_histogram, measure_peak, reconstruct_planar_f32, reconstruct_planar_into,
 };
 
 #[cfg(feature = "hdr-transfers")]
@@ -39,19 +38,19 @@ fn b16_hlg_white_anchor_no_double_scale_and_relative_white_epsilon() {
     let src_lin = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
         .unwrap()
-        .with_white(DiffuseWhite::new(100.0).unwrap());
+        .with_diffuse_white(DiffuseWhite::new(100.0).unwrap());
     let dst_hlg_100 = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::BT2100_HLG_SCENE
             .with_transfer(Transfer::Hlg(HlgMode::Display(hlg_1000)))
-            .with_white(DiffuseWhite::new(100.0).unwrap()),
+            .with_diffuse_white(DiffuseWhite::new(100.0).unwrap()),
     )
     .unwrap();
     let dst_hlg_200 = PixelFormat::new(
         SampleLayout::RGBF32,
         ColorSpace::BT2100_HLG_SCENE
             .with_transfer(Transfer::Hlg(HlgMode::Display(hlg_1000)))
-            .with_white(DiffuseWhite::new(200.0).unwrap()),
+            .with_diffuse_white(DiffuseWhite::new(200.0).unwrap()),
     )
     .unwrap();
     let dst_hlg_200_bgr = PixelFormat::new(
@@ -115,8 +114,10 @@ fn b16_hlg_white_anchor_no_double_scale_and_relative_white_epsilon() {
     );
 
     // B16: Tiny white ratio 0.001 -> 0.00105 must apply exact physical scale 0.001/0.00105 ~= 0.95238!
-    let src_small_w = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::new(0.001).unwrap());
-    let dst_small_w = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::new(0.00105).unwrap());
+    let src_small_w =
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::new(0.001).unwrap());
+    let dst_small_w =
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::new(0.00105).unwrap());
     let mut o_small = [0f32; 3];
     RowPlan::build(src_small_w, dst_small_w, &ConvertPolicy::permissive(), None)
         .unwrap()
@@ -172,7 +173,7 @@ fn b17_scene_linear_hdr_triggers_tone_mapper_and_identity_retains_hdr_metadata()
     }
 
     let calls = Arc::new(AtomicUsize::new(0));
-    let src_hdr_lin = PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::BT2408);
+    let src_hdr_lin = PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::BT2408);
     let hdr_meta = HdrMetadata::new(
         Some(ContentLightLevel::new(812, 400)),
         Some(MasteringDisplay::new(
@@ -191,7 +192,7 @@ fn b17_scene_linear_hdr_triggers_tone_mapper_and_identity_retains_hdr_metadata()
         .with_tone_mapper(Arc::new(SpyMapper {
             calls: Arc::clone(&calls),
         }));
-    let out = convert_to_buf_with_peak(
+    let out = ImagePlan::convert_with_peak(
         &src_buf.as_view(),
         PixelFormat::RGB8_SRGB,
         &pol,
@@ -232,7 +233,7 @@ fn b17_scene_linear_hdr_triggers_tone_mapper_and_identity_retains_hdr_metadata()
             }));
     let sdr_buf =
         PixelBuf::from_typed(vec![0.5f32, 0.25, 0.0], 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
-    let _ = convert_to_buf(&sdr_buf.as_view(), PixelFormat::RGB8_SRGB, &sdr_pol).unwrap();
+    let _ = ImagePlan::convert(&sdr_buf.as_view(), PixelFormat::RGB8_SRGB, &sdr_pol).unwrap();
     assert_eq!(
         sdr_calls.load(Ordering::Relaxed),
         0,
@@ -247,7 +248,7 @@ fn b18_b41_native_primaries_cll_ceiling_and_histogram_ranks() {
         vec![4.0f32, 0.0, 0.0],
         1,
         1,
-        PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::BT2408),
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::BT2408),
     )
     .unwrap();
     let cll709 = measure_content_light_level(
@@ -268,7 +269,7 @@ fn b18_b41_native_primaries_cll_ceiling_and_histogram_ranks() {
         PixelFormat::RGBF32_LINEAR
             .with_primaries(Primaries::DisplayP3)
             .unwrap()
-            .with_white(DiffuseWhite::BT2408),
+            .with_diffuse_white(DiffuseWhite::BT2408),
     )
     .unwrap();
     let cll_p3 = measure_content_light_level(
@@ -286,7 +287,7 @@ fn b18_b41_native_primaries_cll_ceiling_and_histogram_ranks() {
         vec![100.4f32, 0.0, 0.0],
         1,
         1,
-        PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::new(1.0).unwrap()),
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::new(1.0).unwrap()),
     )
     .unwrap();
     let cll_frac = measure_content_light_level(
@@ -323,7 +324,7 @@ fn b18_b41_native_primaries_cll_ceiling_and_histogram_ranks() {
         vec![0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0, 100.0, 100.0, 100.0],
         3,
         1,
-        PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::new(1.0).unwrap()),
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::new(1.0).unwrap()),
     )
     .unwrap();
     let measured_h = measure_histogram(

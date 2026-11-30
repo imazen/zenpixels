@@ -197,7 +197,7 @@ fn lossless_h273_cicp_all_primaries_transfers_projective_and_clli() {
     );
     assert!(
         PixelFormat::OKLAB_F32
-            .try_with_white(DiffuseWhite::BT2408)
+            .try_with_diffuse_white(DiffuseWhite::BT2408)
             .is_none()
     );
     assert!(
@@ -943,7 +943,7 @@ fn icc1_cicptype_custom_primaries_amendment_and_annex1() {
     );
     assert_eq!(
         ColorSpace::SRGB
-            .with_white(DiffuseWhite::BT2408)
+            .with_diffuse_white(DiffuseWhite::BT2408)
             .project_cicp_tag(),
         Err(CicpProjectionError::DiffuseWhiteLost)
     );

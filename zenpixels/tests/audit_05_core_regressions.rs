@@ -256,7 +256,7 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
     gray_icc[36..40].copy_from_slice(b"acsp");
     #[cfg(feature = "icc")]
     assert_eq!(
-        zenpixels::icc::profile_color_space(&gray_icc),
+        zenpixels::IccColorSpace::from_icc(&gray_icc),
         Some(IccColorSpace::Gray)
     );
 

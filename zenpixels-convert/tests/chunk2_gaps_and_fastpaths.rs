@@ -18,13 +18,13 @@ use zenpixels::{
     PlaneFormat, PlaneRole, Primaries, RenderingIntent, SampleFacts, SampleLayout, SampleType,
     SignalRange, Transfer,
 };
+use zenpixels_convert::PixelFactsExt as _;
 use zenpixels_convert::{
     Accelerators, ConvertError, ConvertPolicy, DepthPolicy, LightLevelHistogram, LightLevelMethod,
     LumaCoefficients, LumaDomain, Negotiate, OutputPlan, OutputSignaling,
-    PlanarReconstructionOptions, RowPlan, YcbcrMatrix, adapt_for_encode, apply_orientation,
-    apply_orientation_banded, apply_orientation_banded_into, measure_content_light_level,
-    measure_histogram, measure_max_smoothed, reconstruct_planar_f32, reconstruct_planar_to_buf,
-    to_bgra8, to_gray8_if_opaque, to_rgb8_if_opaque, to_rgba8,
+    PlanarReconstructionOptions, RowPlan, YcbcrMatrix, apply_orientation, apply_orientation_banded,
+    apply_orientation_banded_into, measure_content_light_level, measure_histogram,
+    measure_max_smoothed, reconstruct_planar_f32, reconstruct_planar_to_buf,
 };
 
 extern crate alloc;
@@ -600,7 +600,7 @@ fn t2_3_banded_orientation_matches_contiguous_bit_exact_all_8_orientations() {
 #[test]
 fn t2_6_measure_max_smoothed_and_histogram_bins_try_merge() {
     let white = DiffuseWhite::new(100.0).unwrap();
-    let spec = PixelFormat::RGBF32_LINEAR.with_white(white);
+    let spec = PixelFormat::RGBF32_LINEAR.with_diffuse_white(white);
 
     // 1. Single stuck hot pixel at 9000 nits (90.0 relative) in black 9x1 row:
     //    literal MaxCLL = 9000, smoothed MaxCLL = 9000 / 3 = 3000, MaxFALL = 1000!
@@ -667,7 +667,7 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
     // 1. adapt_for_encode zero-copy identity + conversion.
     let buf = PixelBuf::from_typed(vec![10u8, 20, 30, 255], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
     let supported = [PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
-    let (neg, ready) = adapt_for_encode(
+    let (neg, ready) = zenpixels_convert::OutputPlan::adapt_for_encode(
         buf.as_view(),
         buf.origin(),
         &supported,
@@ -682,24 +682,28 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
     // 2. to_rgb8_if_opaque / to_rgba8 / to_gray8_if_opaque / to_bgra8 convenience wrappers.
     // Unproven straight-alpha RGBA8 is refused by alpha-dropping helpers (DiscardIfOpaque):
     assert_eq!(
-        *to_rgb8_if_opaque(&buf.as_view()).unwrap_err().error(),
+        *zenpixels_convert::ImagePlan::to_rgb8_if_opaque(&buf.as_view())
+            .unwrap_err()
+            .error(),
         ConvertError::AlphaLossForbidden
     );
     assert_eq!(
-        *to_gray8_if_opaque(&buf.as_view()).unwrap_err().error(),
+        *zenpixels_convert::ImagePlan::to_gray8_if_opaque(&buf.as_view())
+            .unwrap_err()
+            .error(),
         ConvertError::AlphaLossForbidden
     );
-    let ra = to_rgba8(&buf.as_view()).unwrap();
+    let ra = zenpixels_convert::ImagePlan::to_rgba8(&buf.as_view()).unwrap();
     assert_eq!(ra.as_view().row(0), &[10, 20, 30, 255]);
-    let bg = to_bgra8(&buf.as_view()).unwrap();
+    let bg = zenpixels_convert::ImagePlan::to_bgra8(&buf.as_view()).unwrap();
     assert_eq!(bg.as_view().row(0), &[30, 20, 10, 255]);
     // Once opacity is proven (scan_facts or into_opaque_verified), to_rgb8_if_opaque and to_gray8_if_opaque succeed:
     let mut proven_buf = buf.clone();
-    let facts = zenpixels_convert::scan_facts(&proven_buf.as_view());
+    let facts = proven_buf.measure_facts();
     proven_buf.assume_facts(facts);
-    let r = to_rgb8_if_opaque(&proven_buf.as_view()).unwrap();
+    let r = zenpixels_convert::ImagePlan::to_rgb8_if_opaque(&proven_buf.as_view()).unwrap();
     assert_eq!(r.as_view().row(0), &[10, 20, 30]);
-    let gr = to_gray8_if_opaque(&proven_buf.as_view()).unwrap();
+    let gr = zenpixels_convert::ImagePlan::to_gray8_if_opaque(&proven_buf.as_view()).unwrap();
     assert_eq!(
         gr.as_view().row(0),
         &[((10u16 * 54 + 20 * 183 + 30 * 19 + 128) >> 8) as u8]

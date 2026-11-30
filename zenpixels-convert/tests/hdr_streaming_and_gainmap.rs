@@ -152,7 +152,7 @@ fn dual_layer_hdr_gain_map_extract_and_apply_roundtrip() {
     let mut hdr = PixelBuf::new(
         w,
         h,
-        PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::BT2408),
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::BT2408),
     )
     .unwrap();
 
@@ -269,7 +269,6 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
     };
     use zenpixels_convert::{
         AlphaMode, BandSizing, BandedBuf, DualLayerHdrView, Orientation, PixelSource, SampleLayout,
-        convert_to_buf,
     };
 
     let (w, h) = (32u32, 32u32);
@@ -406,7 +405,7 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
     for target in [PixelFormat::RGBAF16_LINEAR, PixelFormat::RGBA8_SRGB] {
         let cfg_fused = cfg_bi.clone().with_destination_format(target.clone());
         let fused = apply_gain_map_with(&dual, &cfg_fused, &Unstoppable).unwrap();
-        let two_step = convert_to_buf(
+        let two_step = zenpixels_convert::ImagePlan::convert(
             &ref_lin.as_view(),
             target.clone(),
             &ConvertPolicy::working_linear(),
@@ -686,7 +685,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     let mut hdr = PixelBuf::new(
         w,
         h,
-        PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::BT2408),
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::BT2408),
     )
     .unwrap();
     let lin_128 = linear_srgb::precise::srgb_to_linear(128.0 / 255.0);
@@ -764,7 +763,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     let mut hdr_flat = PixelBuf::new(
         8,
         8,
-        PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::BT2408),
+        PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::BT2408),
     )
     .unwrap();
     let mut sdr_flat = PixelBuf::new(8, 8, PixelFormat::RGB8_SRGB).unwrap();
@@ -834,7 +833,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     let p3_hdr_spec = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::DisplayP3)
         .unwrap()
-        .with_white(DiffuseWhite::BT2408);
+        .with_diffuse_white(DiffuseWhite::BT2408);
     let mut hdr_p3 = PixelBuf::new(8, 8, p3_hdr_spec.clone()).unwrap();
     {
         let mut hv = hdr_p3.as_view_mut();

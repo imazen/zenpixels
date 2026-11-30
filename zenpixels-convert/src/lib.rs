@@ -18,9 +18,8 @@
 //!   without `.as_view()` and with zero monomorphization bloat across carrier combinations.
 //!   Defaults to [`PeakSource::Measured`] only when HDR tone mapping needs a peak; use
 //!   `*_with_peak` for explicit [`PeakSource`].
-//! - **Free-function shims:** [`to_rgb8_if_opaque`], [`to_gray8_if_opaque`] (both refuse
-//!   unproven alpha discard via [`AlphaPolicy::DiscardIfOpaque`]), [`to_rgba8`], [`to_bgra8`],
-//!   [`convert_to_buf`], and [`convert_into`].
+//! - **Sample evidence:** [`PixelFactsExt::measure_facts`] scans a buffer or view. The
+//!   carrier's `facts()` accessor reads the evidence already attached to it.
 //! - **Reusable image plan:** [`ImagePlan::build`] (accepts [`PeakSource`], works on
 //!   [`PixelView`], [`PixelBuf`], and [`BandedBuf`]).
 //! - **Streaming row loop (zero heap scratch):** [`RowPlan::build`] (accepts
@@ -31,8 +30,8 @@
 //!   `gainmap::apply_gain_map_with`, `gainmap::extract_gain_map_only`,
 //!   `gainmap::GainMapApplier`, `gainmap::GainMapRowExtractor`.
 //! - **Content compaction:** [`CompactionReport::measure`], [`compact_to_buf`], [`compact_in_place`].
-//! - **Encoder output + CICP/ICC signaling:** [`OutputPlan::adapt_for_encode`],
-//!   [`OutputPlan::adapt_for_encode`], or reusable [`OutputPlan::build`] with [`OutputSignaling`].
+//! - **Encoder output + CICP/ICC signaling:** [`OutputPlan::adapt_for_encode`] or
+//!   reusable [`OutputPlan::build`] with [`OutputSignaling`].
 //!
 //! [`ConvertPolicy::default()`] equals [`ConvertPolicy::lossless()`], a strict permission
 //! preset that forbids lossy depth, gamut, range, and alpha changes. Opt in explicitly to
@@ -107,9 +106,10 @@ pub use cms::{CmsBackend, CmsBinding, CmsChoice, CmsQuote, CmsTransform, ColorSe
 #[cfg(feature = "cms-lcms")]
 pub use cms::{Lcms, LcmsUnoptimized};
 pub use codes::{CodeMap, CodeMapError, CodeRole, CodesError, unpack_code_planes_into};
+#[allow(deprecated)]
+pub use compact::analyze_compaction;
 pub use compact::{
-    AlphaCompaction, CompactOutcome, CompactionReport, analyze_compaction, compact_in_place,
-    compact_to_buf,
+    AlphaCompaction, CompactOutcome, CompactionReport, compact_in_place, compact_to_buf,
 };
 pub use enough::{Stop, StopReason, Unstoppable};
 pub use error::ConvertError;
@@ -124,10 +124,14 @@ pub use orient::{
     apply_orientation_into, apply_orientation_owned, bake_orientation, bake_orientation_banded,
     bake_orientation_owned,
 };
-pub use output::{EncodeReady, OutputPlan, OutputSignaling, ResolvedSignaling, adapt_for_encode};
+#[allow(deprecated)]
+pub use output::adapt_for_encode;
+pub use output::{EncodeReady, OutputPlan, OutputSignaling, ResolvedSignaling};
+pub use plan::{ImagePlan, PixelConvertExt, RowPlan};
+#[allow(deprecated)]
 pub use plan::{
-    ImagePlan, PixelConvertExt, RowPlan, convert_into, convert_into_with_peak, convert_to_buf,
-    convert_to_buf_with_peak, to_bgra8, to_gray8_if_opaque, to_rgb8_if_opaque, to_rgba8,
+    convert_into, convert_into_with_peak, convert_to_buf, convert_to_buf_with_peak, to_bgra8,
+    to_gray8_if_opaque, to_rgb8_if_opaque, to_rgba8,
 };
 pub use planar::{
     ChromaUpsample, PlanarConvertExt, PlanarReconstructionOptions, reconstruct_planar_f32,
@@ -139,7 +143,9 @@ pub use planar_capture::{
 pub use policy::{
     AlphaPolicy, ConvertPolicy, DepthPolicy, GamutPolicy, LumaCoefficients, LumaDomain, RangePolicy,
 };
+#[allow(deprecated)]
 pub use scan::scan_facts;
+pub use scan::{PixelFactsExt, SampleBounds, SampleValidationError};
 #[cfg(feature = "oklab")]
 pub use tonemap::SoftCompress;
 #[cfg(feature = "bt2446a")]

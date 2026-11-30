@@ -97,3 +97,8 @@ required-features = ["cms-lcms", "cms-moxcms"]
 name = "bench_05_4k"
 harness = false
 required-features = ["oklab", "hdr-transfers", "gainmap", "bt2446a", "perceptual", "fast-transpose"]
+
+[[bench]]
+name = "bench_sample_validation"
+harness = false
+required-features = ["std"]

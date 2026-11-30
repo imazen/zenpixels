@@ -270,9 +270,9 @@ def classify_simd_fn(rel: str, fn: str):
         )
     if rel == "scan.rs":
         return (
-            "Scan Predicates", "Always (scan_facts)", P_ALWAYS, "always (scan_facts)",
+            "Scan Predicates", "Always (measure_facts())", P_ALWAYS, "always (measure_facts())",
             "default", "magetypes",
-            "Read-only SIMD scan predicate (opaque / grayscale / binary alpha / float facts) powering scan_facts and compaction.",
+            "Read-only SIMD scan predicate (opaque / grayscale / binary alpha / float facts) powering measure_facts() and compaction.",
         )
     if rel == "f16_scalar.rs":
         return (

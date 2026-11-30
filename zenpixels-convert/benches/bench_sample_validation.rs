@@ -1,0 +1,76 @@
+use std::{hint::black_box, sync::Arc, time::Duration};
+use zenbench::Suite;
+use zenpixels_convert::{AlphaMode, PixelBuf, PixelFactsExt as _, PixelFormat, SampleBounds};
+
+const WIDTH: u32 = 1920;
+const HEIGHT: u32 = 1080;
+const PIXELS: usize = (WIDTH * HEIGHT) as usize;
+
+fn bench<R: 'static>(
+    suite: &mut Suite,
+    name: String,
+    mut check: impl FnMut() -> R + Send + 'static,
+) {
+    suite.group(name, |group| {
+        group
+            .config()
+            .auto_rounds(false)
+            .min_rounds(6)
+            .max_rounds(6)
+            .max_time(Duration::from_millis(600));
+        group.bench("per_image", move |b| b.iter(&mut check));
+    });
+}
+
+fn main() {
+    let rgb = PixelBuf::from_typed(
+        vec![[17u8, 85, 153]; PIXELS],
+        WIDTH,
+        HEIGHT,
+        PixelFormat::RGB8_SRGB,
+    )
+    .unwrap();
+    let rgba = PixelBuf::from_typed(
+        vec![[17u8, 85, 153, 255]; PIXELS],
+        WIDTH,
+        HEIGHT,
+        PixelFormat::RGBA8_SRGB
+            .with_alpha(AlphaMode::Opaque)
+            .unwrap(),
+    )
+    .unwrap();
+    let linear = PixelBuf::from_typed(
+        vec![[0.0625f32, 0.25, 0.5]; PIXELS],
+        WIDTH,
+        HEIGHT,
+        PixelFormat::RGBF32_LINEAR,
+    )
+    .unwrap();
+
+    zenbench::run(|suite| {
+        for (name, pixels) in [
+            ("1080p_rgb8", rgb),
+            ("1080p_opaque_rgba8", rgba),
+            ("1080p_rgbf32", linear),
+        ] {
+            let pixels = Arc::new(pixels);
+            let cached = pixels.clone();
+            bench(suite, format!("{name}/cached_facts"), move || {
+                black_box(cached.as_ref()).facts()
+            });
+            let measured = pixels.clone();
+            bench(suite, format!("{name}/measure_facts"), move || {
+                black_box(measured.as_ref()).measure_facts()
+            });
+            for (operation, bounds) in [
+                ("validate_format", SampleBounds::Format),
+                ("validate_nominal", SampleBounds::Nominal),
+            ] {
+                let pixels = pixels.clone();
+                bench(suite, format!("{name}/{operation}"), move || {
+                    black_box(black_box(pixels.as_ref()).validate_samples(bounds)).unwrap()
+                });
+            }
+        }
+    });
+}

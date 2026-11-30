@@ -739,6 +739,8 @@ pub(crate) fn identify_common_for(
 /// Returns the [`IccColorSpace`] corresponding to the four-byte signature
 /// at offset 16 in the ICC header, or `None` if the profile is too short
 /// or uses an unrecognized color space.
+#[doc(hidden)]
+#[deprecated(note = "use IccColorSpace::from_icc")]
 #[must_use]
 pub fn profile_color_space(icc_bytes: &[u8]) -> Option<IccColorSpace> {
     IccColorSpace::from_icc(icc_bytes)
@@ -1586,41 +1588,41 @@ mod tests {
         eprintln!("No matrix-shaper tags:           {no_matrix}");
     }
 
-    // --- profile_color_space tests ---
+    // --- ICC data color space tests ---
 
     #[test]
     fn profile_color_space_detection() {
         // Minimal valid ICC header with CMYK color space at bytes 16-19
         let mut header = vec![0u8; 128];
         header[16..20].copy_from_slice(b"CMYK");
-        assert_eq!(profile_color_space(&header), Some(IccColorSpace::Cmyk));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Cmyk));
 
         header[16..20].copy_from_slice(b"RGB ");
-        assert_eq!(profile_color_space(&header), Some(IccColorSpace::Rgb));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Rgb));
 
         header[16..20].copy_from_slice(b"GRAY");
-        assert_eq!(profile_color_space(&header), Some(IccColorSpace::Gray));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Gray));
 
         header[16..20].copy_from_slice(b"Lab ");
-        assert_eq!(profile_color_space(&header), Some(IccColorSpace::Lab));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Lab));
 
         header[16..20].copy_from_slice(b"XYZ ");
-        assert_eq!(profile_color_space(&header), Some(IccColorSpace::Xyz));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Xyz));
 
         header[16..20].copy_from_slice(b"YCbr");
-        assert_eq!(profile_color_space(&header), Some(IccColorSpace::Ycbcr));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Ycbcr));
     }
 
     #[test]
     fn profile_color_space_too_short() {
-        assert_eq!(profile_color_space(&[0u8; 19]), None);
-        assert_eq!(profile_color_space(&[]), None);
+        assert_eq!(IccColorSpace::from_icc(&[0u8; 19]), None);
+        assert_eq!(IccColorSpace::from_icc(&[]), None);
     }
 
     #[test]
     fn profile_color_space_unknown() {
         let mut header = vec![0u8; 128];
         header[16..20].copy_from_slice(b"5CLR");
-        assert_eq!(profile_color_space(&header), None);
+        assert_eq!(IccColorSpace::from_icc(&header), None);
     }
 }

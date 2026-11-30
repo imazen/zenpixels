@@ -790,7 +790,7 @@ fn main() {
             let mut hdr_4k = PixelBuf::new(
                 W,
                 H,
-                PixelFormat::RGBF32_LINEAR.with_white(DiffuseWhite::BT2408),
+                PixelFormat::RGBF32_LINEAR.with_diffuse_white(DiffuseWhite::BT2408),
             )
             .unwrap();
             {

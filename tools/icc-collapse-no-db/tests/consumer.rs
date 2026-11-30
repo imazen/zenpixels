@@ -11,8 +11,7 @@ use zenpixels::{
 };
 use zenpixels_convert::icc_profiles::{ADOBE_RGB, DISPLAY_P3_V4, SynthesizedIcc};
 use zenpixels_convert::{
-    AlphaCompaction, ConvertPolicy, DiffuseWhite, Negotiate, Nits, RowPlan, analyze_compaction,
-    compact_in_place,
+    AlphaCompaction, ConvertPolicy, DiffuseWhite, Negotiate, Nits, RowPlan, compact_in_place,
 };
 
 #[test]
@@ -100,7 +99,7 @@ fn c03_load_bearing_reduction_without_icc_db_preserves_icc_and_drops_opaque_alph
         padded.extend_from_slice(&[0xa5; 4]);
     }
     let view = PixelView::new(&padded, 2, 2, 12, &p3_rgba).unwrap();
-    let report = analyze_compaction(&view);
+    let report = zenpixels_convert::CompactionReport::measure(&view);
     assert_eq!(report.requires_alpha(), Some(false));
     assert_eq!(report.requires_chroma(), Some(false));
     // Must drop opaque alpha (RGBA8 -> RGB8) while keeping RGB ICC (cannot drop to Gray8 without Gray ICC!).

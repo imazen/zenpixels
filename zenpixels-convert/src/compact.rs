@@ -478,6 +478,8 @@ impl CompactionReport {
 }
 
 /// Measure the pixel format requirements. See [`CompactionReport::measure`].
+#[doc(hidden)]
+#[deprecated(note = "use CompactionReport::measure")]
 #[inline]
 #[must_use]
 pub fn analyze_compaction(view: &PixelView<'_>) -> CompactionReport {
@@ -563,7 +565,7 @@ pub fn compact_in_place(
             let Ok(view) = PixelView::new(bytes, width, rows, in_stride, src) else {
                 return InPlaceTransformDecision::Unchanged;
             };
-            analyze_compaction(&view)
+            CompactionReport::measure(&view)
         };
         let plan = plan_chroma_collapse(src);
         if matches!(plan, GraySignalPlan::Suppress) {

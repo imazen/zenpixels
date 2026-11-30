@@ -175,7 +175,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
       <div class="cards" style="grid-template-columns:1fr">
         <article class="card" style="--c:var(--gold)">
           <h3><code>DiffuseWhite</code> (white anchor)</h3>
-          <p>Defines what relative linear <code>1.0</code> means in nits when crossing SDR ↔ PQ. ITU BT.2408 = <strong>203 nits</strong>; Windows scRGB = <strong>80 nits</strong>. Never guessed silently — pass <code>with_sdr_white(...)</code> on <code>ConvertPolicy</code> or <code>.with_white(...)</code> on <code>ColorSpace</code>.</p>
+          <p>Defines what relative linear <code>1.0</code> means in nits when crossing SDR ↔ PQ. ITU BT.2408 = <strong>203 nits</strong>; Windows scRGB = <strong>80 nits</strong>. Never guessed silently — pass <code>with_sdr_white(...)</code> on <code>ConvertPolicy</code> or <code>.with_diffuse_white(...)</code> on <code>ColorSpace</code>. <code>PixelBuf::new_white</code> fills the top signal code for RGB and gray, which represents 10,000 nits for PQ.</p>
         </article>
         <article class="card" style="--c:var(--c-hdr)">
           <h3><code>ContentLightLevel</code> (MaxCLL &amp; MaxFALL)</h3>

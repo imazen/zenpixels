@@ -277,7 +277,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                 PixelFormat::RGBF32_LINEAR
                     .with_primaries(Primaries::Bt2020)
                     .unwrap()
-                    .with_white(DiffuseWhite::BT2408),
+                    .with_diffuse_white(DiffuseWhite::BT2408),
                 &ConvertPolicy::working_linear().with_accelerators(Accelerators::ALL),
                 None,
             )
@@ -302,7 +302,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                 PixelFormat::RGBF32_LINEAR
                     .with_primaries(Primaries::Bt2020)
                     .unwrap()
-                    .with_white(DiffuseWhite::BT2408),
+                    .with_diffuse_white(DiffuseWhite::BT2408),
                 &ConvertPolicy::working_linear().with_accelerators(Accelerators::ALL),
                 None,
             )

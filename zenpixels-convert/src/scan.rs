@@ -7,7 +7,10 @@
 #![allow(clippy::needless_range_loop)]
 
 use archmage::prelude::*;
-use zenpixels::{ChannelOrder, ExactDepth, FloatFacts, PixelView, SampleFacts, SampleType};
+use zenpixels::{ChannelOrder, ExactDepth, PixelBuf, PixelView, SampleFacts, SampleType};
+
+mod validation;
+pub use validation::{SampleBounds, SampleValidationError};
 
 // ── Repeating-pattern masks ────────────────────────────────────────────
 
@@ -676,25 +679,76 @@ fn fused_u16_impl(
 
 // ── Public SampleFacts scanner ─────────────────────────────────────────
 
-/// Scan all active pixels of `view` and return proven [`SampleFacts`].
-///
-/// - Measures [`FloatFacts`] for `F32`/`F16`.
-/// - Measures range-aware [`ExactDepth`] (independent color & alpha bit depths,
-///   ignoring `RGBX`/`BGRX` and row padding) for canonical `U8`/`U16` (B06).
-/// - Scans **actual stored alpha bytes** whenever the layout has an alpha slot —
-///   even if `AlphaMode::Opaque` is declared — so a poisoned alpha byte is never
-///   falsely certified as opaque (B07).
-/// - Uses SIMD-accelerated predicates across contiguous or strided rows.
+mod sealed {
+    pub trait Sealed {}
+
+    impl Sealed for zenpixels::PixelView<'_> {}
+    impl Sealed for zenpixels::PixelBuf {}
+}
+
+/// Measure sample facts on a borrowed view or owned interleaved buffer.
+pub trait PixelFactsExt: sealed::Sealed {
+    /// Scan active pixels and return fresh evidence about opacity, grayscale,
+    /// binary alpha, float values, and exact integer code depth.
+    ///
+    /// The scan reads supported stored alpha samples even when the format
+    /// declares `AlphaMode::Opaque`. It ignores padding in strided rows and
+    /// applies SIMD predicates where available. The result is returned by
+    /// value. Use `assume_facts` on the same buffer to cache it.
+    #[must_use]
+    fn measure_facts(&self) -> SampleFacts;
+
+    /// Validate stored sample bounds, ignoring cached or caller-asserted facts.
+    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError>;
+
+    /// Check caller-supplied facts directly against stored samples. Unproven
+    /// flags impose no requirement. Exact depth is checked against the
+    /// requested code grid, including when the measured minimum depth differs.
+    fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError>;
+}
+
+impl PixelFactsExt for PixelView<'_> {
+    #[inline]
+    fn measure_facts(&self) -> SampleFacts {
+        measure_view_facts(self)
+    }
+
+    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError> {
+        validation::validate_samples(self, bounds)
+    }
+
+    fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError> {
+        validation::verify_facts(self, expected)
+    }
+}
+
+impl PixelFactsExt for PixelBuf {
+    #[inline]
+    fn measure_facts(&self) -> SampleFacts {
+        self.as_view().measure_facts()
+    }
+
+    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), SampleValidationError> {
+        self.as_view().validate_samples(bounds)
+    }
+
+    fn verify_facts(&self, expected: SampleFacts) -> Result<(), SampleValidationError> {
+        self.as_view().verify_facts(expected)
+    }
+}
+
+/// Use [`PixelFactsExt::measure_facts`].
+#[doc(hidden)]
+#[deprecated(note = "use PixelFactsExt::measure_facts")]
+#[inline]
 #[must_use]
 pub fn scan_facts(view: &PixelView<'_>) -> SampleFacts {
+    view.measure_facts()
+}
+
+fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
     let layout = view.format().layout();
-    let float = if layout.sample() == SampleType::F32 && layout.packing().is_full() {
-        view.measure_float_facts()
-    } else if layout.sample() == SampleType::F16 && layout.packing().is_full() {
-        measure_f16_float_facts(view)
-    } else {
-        FloatFacts::NONE
-    };
+    let float = view.measure_float_facts();
 
     let depth = ExactDepth::measure(view).ok();
 
@@ -972,63 +1026,4 @@ fn scan_binary_alpha_float(view: &PixelView<'_>) -> bool {
         }
         _ => false,
     }
-}
-
-fn measure_f16_float_facts(view: &PixelView<'_>) -> FloatFacts {
-    let mut no_nan = true;
-    let mut no_inf = true;
-    let mut no_sub = true;
-    let mut non_neg = true;
-    let mut positive = true;
-    let mut at_most_one = true;
-    for y in 0..view.height() {
-        for &chunk in view.row(y).as_chunks::<2>().0 {
-            let bits = u16::from_ne_bytes(chunk);
-            let exp = (bits >> 10) & 0x1f;
-            let mant = bits & 0x3ff;
-            if exp == 0 && mant != 0 {
-                no_sub = false;
-            }
-            let v = crate::f16_scalar::f16_bits_to_f32(bits);
-            if v.is_nan() {
-                no_nan = false;
-                non_neg = false;
-                positive = false;
-                at_most_one = false;
-                continue;
-            }
-            if v.is_infinite() {
-                no_inf = false;
-            }
-            if v < 0.0 {
-                non_neg = false;
-                positive = false;
-            } else if v == 0.0 {
-                positive = false;
-            }
-            if v > 1.0 {
-                at_most_one = false;
-            }
-        }
-    }
-    let mut out = FloatFacts::NONE;
-    if no_nan {
-        out = out | FloatFacts::NO_NAN;
-    }
-    if no_inf {
-        out = out | FloatFacts::NO_INFINITE;
-    }
-    if no_sub {
-        out = out | FloatFacts::NO_SUBNORMALS;
-    }
-    if non_neg {
-        out = out | FloatFacts::NON_NEGATIVE;
-    }
-    if positive {
-        out = out | FloatFacts::POSITIVE;
-    }
-    if at_most_one {
-        out = out | FloatFacts::AT_MOST_ONE;
-    }
-    out
 }

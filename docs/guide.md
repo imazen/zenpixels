@@ -50,14 +50,45 @@ You only need four types on day one:
 - **Borrowed `'static` statics** (for zero-allocation `PixelView` / `PixelViewMut` constructors and planner endpoints): `&formats::RGB8_SRGB`, `&formats::RGBA8_SRGB`, `&formats::RGBF32_LINEAR`, `&formats::GRAY8_SRGB`, `&formats::RGB16_BT2100_PQ`, etc.
   *(Because `PixelFormat` owns an `Arc<[u8]>` in `ColorSpace::Icc` and therefore has non-trivial `Drop`, Rust does not static-promote `&PixelFormat::RGB8_SRGB`; `&formats::RGB8_SRGB` borrows a true `'static` item with zero heap allocation.)*
 - Display P3 has `RGB8_DISPLAY_P3`, `RGB16_DISPLAY_P3`, `RGBA8_DISPLAY_P3`, and `RGBA16_DISPLAY_P3` presets on `PixelFormat` and `formats`. They use full-range RGB with the sRGB transfer curve. The RGBA presets use straight alpha.
-- Note on defaults: `PixelFormat::RGBA8_SRGB` and `BGRA8_SRGB` default to `AlphaMode::Straight`; change alpha, primaries, transfer, or range with the fallible `with_*` methods. `with_white` preserves format compatibility. To build a `PixelFormat` by intentionally assuming default color for a raw `SampleLayout`, use `PixelFormat::from_layout_assuming_color(layout)`.
+- Note on defaults: `PixelFormat::RGBA8_SRGB` and `BGRA8_SRGB` default to `AlphaMode::Straight`; change alpha, primaries, transfer, or range with the fallible `with_*` methods. `with_diffuse_white` preserves format compatibility. To build a `PixelFormat` by intentionally assuming default color for a raw `SampleLayout`, use `PixelFormat::from_layout_assuming_color(layout)`.
 - `PixelFormat::new(layout, color)?` checks layout and color compatibility, including any active ICC profile. Use `PixelFormat::new_const` for statically known layouts and colors without owned profile data. `SampleLayout::try_with_packing` and `PlaneFormat::try_with_packing` check packing against storage and channel count.
 
 **Auxiliary metadata carried on buffers/views:**
 - `Orientation` — EXIF orientation (`Identity`, `Rotate90`, `FlipH`, etc.), carried directly on all image/planar/banded/dual-layer buffers and views.
 - `ColorOrigin` — Provenance of the file's original color signaling (`ColorOrigin::assumed()`, `from_cicp`, `from_icc`, `from_icc_and_cicp`), separate from the pixel's active `ColorSpace`.
 - `HdrMetadata` — Optional `ContentLightLevel` (MaxCLL / MaxFALL) and ST 2086 `MasteringDisplay`.
-- `SampleFacts` — Content facts (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Distinguish **measured/seeded facts** (`scan_facts(&view)`, `into_opaque_verified()`, or freshly filled `PixelBuf::new` / `new_white` / `new_raw_zeroed`) from **caller-asserted facts** (`buf.assume_facts(facts)`, `view.with_assumed_facts(facts)`, `policy.with_source_facts(facts)`). Automatically cleared whenever mutable pixel access is taken.
+- `SampleFacts` — Content facts (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Distinguish **measured/seeded facts** (`view.measure_facts()`, `into_opaque_verified()`, or freshly filled `PixelBuf::new` / `new_white` / `new_raw_zeroed`) from **caller-asserted facts** (`buf.assume_facts(facts)`, `view.with_assumed_facts(facts)`, `policy.with_source_facts(facts)`). Automatically cleared whenever mutable pixel access is taken.
+
+### Validate and measure an image
+
+`facts()` reads attached evidence in constant time. Use `PixelFactsExt` when
+samples need to be checked directly, for example on input from a decoder or
+external buffer. `validate_samples` checks the active pixels against the format.
+`verify_facts` checks the specific content claims you supply.
+
+```rust
+use zenpixels_convert::{PixelBuf, PixelFactsExt, PixelFormat, SampleBounds, SampleFacts};
+
+let mut image = PixelBuf::new_white(4, 2, PixelFormat::RGBA8_SRGB)?;
+image.validate_samples(SampleBounds::Format)?;
+image.verify_facts(SampleFacts::NONE.with_all_opaque(true))?;
+
+let measured = image.measure_facts();
+image.assume_facts(measured);
+assert!(image.facts().all_opaque);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`SampleBounds::Format` requires finite tagged float color and normalized alpha,
+including maximum alpha when declared opaque. It permits finite extended float
+color and narrow-range headroom and footroom.
+`SampleBounds::Nominal` adds the nominal color-code limits for narrow-range
+integers and `[0, 1]` for RGB, gray, and CMYK floats. Both modes ignore row and
+unused-channel padding and check numeric values in the active format.
+
+For RGB and gray, `PixelBuf::new_white` fills the format’s top signal code. For PQ that code
+represents 10,000 cd/m². `ColorSpace::diffuse_white()` separately reports the
+luminance assigned to relative linear `1.0` during luminance conversion.
 
 ---
 
@@ -239,7 +270,7 @@ assert_eq!(back.as_ptr(), ptr);
 
 ### `ConvertPolicy` Presets (Safe by Default)
 
-`ConvertPolicy::default()` equals **`ConvertPolicy::lossless()`** — a strict **loss-permission preset** (not a universal mathematical identity proof for float operations) that refuses unprovable depth narrowing, alpha discard, and range scaling, and preserves extended float gamut. It is **content-aware** on whole-image plans (`ImagePlan` / `convert_to_buf`): freshly allocated all-black/white buffers (`PixelBuf::new`, `new_white`) seed exact 1-bit `SampleFacts`, so narrowing an untouched black `RGB16` buffer to `RGB8` is provably lossless and succeeds, whereas non-exact 16-bit content fails with `ConvertError::DepthReductionForbidden` (and `RowPlan::build`, which cannot see image content, refuses unconditionally unless facts are attached on the policy). Opt in explicitly when loss is desired:
+`ConvertPolicy::default()` equals **`ConvertPolicy::lossless()`** — a strict **loss-permission preset** (not a universal mathematical identity proof for float operations) that refuses unprovable depth narrowing, alpha discard, and range scaling, and preserves extended float gamut. It is **content-aware** on whole-image plans (`ImagePlan`): freshly allocated all-black/white buffers (`PixelBuf::new`, `new_white`) seed exact 1-bit `SampleFacts`, so narrowing an untouched black `RGB16` buffer to `RGB8` is provably lossless and succeeds, whereas non-exact 16-bit content fails with `ConvertError::DepthReductionForbidden` (and `RowPlan::build`, which cannot see image content, refuses unconditionally unless facts are attached on the policy). Opt in explicitly when loss is desired:
 
 | Preset | Depth | Alpha | Gamut | Range | HDR→SDR Tone Map | ICC Sub |
 |---|---|---|---|---|---|---|
@@ -653,7 +684,7 @@ let p3_from_image = PixelBuf::from_dynamic_image_with_color(dyn_img, ColorSpace:
 | Term | Meaning in `zenpixels` 0.5 |
 |---|---|
 | **`whereat::At<E>`** | Error wrapper pairing the typed error `E` with source-location trace frames. Match the inner enum via `*err.error()` (or take `(E, trace)` via `err.decompose()`). |
-| **`SampleFacts`** | Proven or caller-asserted content invariants (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Measured via `scan_facts(&view)` / `into_opaque_verified()`, seeded by `PixelBuf::new`/`new_white`/`new_raw_zeroed`, or asserted via `assume_facts` / `with_assumed_facts` / `policy.with_source_facts`. Cleared on mutable access. |
+| **`SampleFacts`** | Proven or caller-asserted content invariants (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Measured via `view.measure_facts()` / `into_opaque_verified()`, seeded by `PixelBuf::new`/`new_white`/`new_raw_zeroed`, or asserted via `assume_facts` / `with_assumed_facts` / `policy.with_source_facts`. Cleared on mutable access. |
 | **`ColorOrigin`** | File-level provenance (`assumed()`, `from_cicp`, `from_icc`, `from_icc_and_cicp`) recording *how the file originally signaled color*, distinct from the buffer's active `ColorSpace`. |
 | **`OutputSignaling`** | Encoder signaling policy (`Auto`, `SameAsOrigin`, `CicpOnly`, `EmbedIcc`, `CustomIcc`, `Strip`) controlling which CICP/ICC metadata `OutputPlan` emits alongside encoded pixels. |
 | **`CICP` / ITU-T H.273** | 4-byte wire code `(color_primaries, transfer_characteristics, matrix_coefficients, full_range)` used in PNG, AVIF, HEIF, JPEG XL, and video. `CicpTag` also supports the 44-byte ICC.1 custom-primaries amendment. |

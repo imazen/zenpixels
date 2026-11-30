@@ -590,7 +590,7 @@ assert_eq!(pq10.min_alignment(), 2);`,
 let p3_lin = ColorSpace::SRGB
     .with_primaries(Primaries::DisplayP3)
     .with_transfer(Transfer::Linear)
-    .with_white(DiffuseWhite::BT2408);
+    .with_diffuse_white(DiffuseWhite::BT2408);
 assert_eq!(p3_lin.alpha(), AlphaMode::None);
 assert!(ColorSpace::GRAY_SRGB.try_with_primaries(Primaries::DisplayP3).is_none());`,
   },
@@ -1258,7 +1258,7 @@ assert!(hdr.content_light_level.is_some());`,
   {
     id: 'SampleFacts', name: 'SampleFacts / FloatFacts / ExactDepth', kind: 'struct', crate: 'zenpixels', layer: 4,
     node: { x: 450, y: 392, w: 170, h: 52, sub: 'Opaque / Gray / NaN-free' },
-    badges: ['Copy', 'Cleared on mut', 'scan_facts()'],
+    badges: ['Copy', 'Cleared on mut', 'measure_facts()'],
     summary: 'Proven or caller-asserted content invariants carried on buffers, views, and ConvertPolicy: alpha opacity, grayscale neutrality, binary alpha, exact integer bit-grid depth (ExactDepth), and FloatFacts finiteness/range bitflags.',
     anatomy: [
       ['float: FloatFacts', 'Bitflags: NO_NAN, NO_INFINITE, NO_SUBNORMALS, NON_NEGATIVE, POSITIVE, AT_MOST_ONE, UNIT_INTERVAL'],
@@ -1266,7 +1266,7 @@ assert!(hdr.content_light_level.is_some());`,
       ['all_opaque / all_grayscale / binary_alpha', 'Unlocks lossless AlphaPolicy::DiscardIfOpaque and lossless compact_to_buf'],
     ],
     contracts: [
-      'Measured via scan_facts(&view) or seeded automatically by PixelBuf::new / new_white / into_opaque_verified().',
+      'Measured via view.measure_facts() or seeded automatically by PixelBuf::new / new_white / into_opaque_verified().',
       'Automatically reset to SampleFacts::NONE on mutable pixel borrows so stale proofs can never silently miscompile downstream SIMD or lossless checks.',
     ],
     gotchas: [
@@ -1276,10 +1276,11 @@ assert!(hdr.content_light_level.is_some());`,
     rustdoc: 'rustdoc/zenpixels/struct.SampleFacts.html',
     drilldown: 'types-and-relationships.html#samplefacts-exactdepth-and-floatfacts',
     keywords: 'facts floatfacts exactdepth opaque grayscale nan unit interval scan',
-    code: `use zenpixels_convert::{FloatFacts, PixelBuf, PixelFormat, SampleFacts, scan_facts};
+    code: `use zenpixels_convert::{FloatFacts, PixelBuf, PixelFactsExt, PixelFormat, SampleBounds, SampleFacts};
 
 let mut buf = PixelBuf::new(4, 1, PixelFormat::RGBF32_LINEAR)?;
-let facts = scan_facts(&buf.as_view());
+buf.validate_samples(SampleBounds::Nominal)?;
+let facts = buf.measure_facts();
 assert!(facts.float.contains(FloatFacts::UNIT_INTERVAL));
 buf.assume_facts(facts);
 let prev = buf.facts(); // snapshot before mutating in place
@@ -1829,7 +1830,7 @@ const ROLES = [
       { n: 'Step 1', t: 'PixelView', d: 'Borrow input & crop zero-copy with crop_view(PixelRect::new(...)).' },
       { n: 'Step 2', t: 'ConvertPolicy', d: 'Pick ConvertPolicy::working_linear() + Accelerators::WEB_SDR.' },
       { n: 'Step 3', t: 'RowPlan', d: 'Compile once; run convert_row() in parallel with 0 heap scratch.' },
-      { n: 'Step 4', t: 'SampleFacts', d: 'Scan opaque/float invariants once with scan_facts(&view).' },
+      { n: 'Step 4', t: 'SampleFacts', d: 'Scan opaque/float invariants once with view.measure_facts().' },
     ],
   },
   {

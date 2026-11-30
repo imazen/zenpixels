@@ -3,10 +3,11 @@
 
 #[cfg(any(feature = "hdr-transfers", feature = "perceptual"))]
 use zenpixels_convert::AlphaMode;
+use zenpixels_convert::PixelFactsExt as _;
 use zenpixels_convert::{
     AlphaPolicy, Color, ColorSpace, ConvertError, ConvertPolicy, DepthPolicy, ExactDepth,
     GamutPolicy, PixelBuf, PixelFormat, Primaries, RangePolicy, RowPlan, SampleFacts, SampleLayout,
-    SignalRange, convert_to_buf, scan_facts,
+    SignalRange,
 };
 #[cfg(feature = "hdr-transfers")]
 use zenpixels_convert::{DiffuseWhite, HlgMode, HlgRendering, Nits, Transfer};
@@ -88,7 +89,7 @@ fn pq_flushes_rgb_nan_to_zero_while_leaving_alpha_untouched() {
     let lin_rgba = PixelFormat::RGBAF32_LINEAR
         .with_primaries(Primaries::Bt2020)
         .unwrap()
-        .with_white(DiffuseWhite::BT2408);
+        .with_diffuse_white(DiffuseWhite::BT2408);
 
     let plan = RowPlan::build(pq_rgba, lin_rgba, &ConvertPolicy::working_linear(), None).unwrap();
     let alpha_bits = 0x7fc0_1234u32; // custom quiet NaN payload on alpha
@@ -213,7 +214,7 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
             px.copy_from_slice(&[100, 150, 200, 255]);
         }
     }
-    let err = convert_to_buf(
+    let err = zenpixels_convert::ImagePlan::convert(
         &rgba_buf.as_view(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::working_linear().with_alpha(AlphaPolicy::DiscardIfOpaque),
@@ -221,10 +222,10 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::AlphaLossForbidden);
 
-    let scanned = scan_facts(&rgba_buf.as_view());
+    let scanned = rgba_buf.measure_facts();
     assert!(scanned.all_opaque);
     rgba_buf.assume_facts(scanned);
-    let out = convert_to_buf(
+    let out = zenpixels_convert::ImagePlan::convert(
         &rgba_buf.as_view(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::working_linear().with_alpha(AlphaPolicy::DiscardIfOpaque),
@@ -355,7 +356,7 @@ fn pq_and_hlg_accuracy_bounds() {
     let lin = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
         .unwrap()
-        .with_white(DiffuseWhite::BT2408);
+        .with_diffuse_white(DiffuseWhite::BT2408);
     let to_lin = RowPlan::build(
         pq.clone(),
         lin.clone(),

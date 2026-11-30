@@ -216,7 +216,7 @@ flowchart LR
 | Use this | When |
 |---|---|
 | `PixelFormat::RGB8_SRGB` (owned `const`) | Constructing `PixelBuf` or chaining `.with_alpha(...)` / `.with_primaries(...)` |
-| `&formats::RGB8_SRGB` (`&'static PixelFormat`) | Borrowing into `PixelView::from_bytes` / `PixelView::new` or passing endpoints to `convert_to_buf` / `ImagePlan::build` / `RowPlan::build` with **zero heap allocation** |
+| `&formats::RGB8_SRGB` (`&'static PixelFormat`) | Borrowing into `PixelView::from_bytes` / `PixelView::new` or passing endpoints to `ImagePlan::convert` / `ImagePlan::build` / `RowPlan::build` with **zero heap allocation** |
 | `const SUPPORTED: &[PixelFormat]` | Static encoder capability tables using presets and `PixelFormat::new_const` |
 | `FormatCow<'a>` | Escape hatch for `PixelView::new_with_format_cow` when a view must hold a dynamically built custom/ICC `PixelFormat` |
 
@@ -258,7 +258,7 @@ assert!(PixelFormat::GRAY8_SRGB.try_with_primaries(Primaries::DisplayP3).is_none
 // 3. Explicit custom layout + ColorSpace (e.g. 10-bit narrow-range BT.2020 PQ):
 let pq10_narrow = PixelFormat::new(
     SampleLayout::new(SampleType::U16, ChannelOrder::Rgb).try_with_packing(BitPacking::U10_LSB)?,
-    ColorSpace::BT2100_PQ.with_range(SignalRange::Narrow).with_white(DiffuseWhite::BT2408),
+    ColorSpace::BT2100_PQ.with_range(SignalRange::Narrow).with_diffuse_white(DiffuseWhite::BT2408),
 )?;
 
 // 4. Static capability table:
@@ -642,7 +642,7 @@ SampleFacts (Copy, Default = NONE; automatically cleared on any mutable pixel ac
 └── binary_alpha:  bool               (every active alpha sample is 0 or max)
 ```
 
-- **Measured / seeded facts:** `scan_facts(&view)`, `buf.into_opaque_verified()`, or freshly filled `PixelBuf::new` / `new_white`.
+- **Measured / seeded facts:** `view.measure_facts()`, `buf.into_opaque_verified()`, or freshly filled `PixelBuf::new` / `new_white`.
 - **Caller-asserted facts:** `buf.assume_facts(facts)`, `view.with_assumed_facts(facts)`, `policy.with_source_facts(facts)`.
 - **Builder:** `SampleFacts::NONE.with_all_opaque(true).with_depth(exact_depth)` (`with_depth` accepts either `ExactDepth` or `Option<ExactDepth>`).
 
@@ -690,10 +690,10 @@ flowchart LR
     SIG["OutputSignaling (Auto | SameAsOrigin | CicpOnly | EmbedIcc | CustomIcc | Strip)"]
 
     SRC --> Q["to_rgb8_if_opaque / to_rgba8 / to_bgra8 / to_gray8_if_opaque"]
-    SRC --> ONESHOT["convert_to_buf / convert_into"]
+    SRC --> ONESHOT["ImagePlan::convert / convert_into"]
     SRC --> IP["ImagePlan::build -> execute / execute_into"]
     SRC --> RP["RowPlan::build(Option Nits) -> convert_row"]
-    SRC --> OP["OutputPlan::build / adapt_for_encode"]
+    SRC --> OP["OutputPlan::build / OutputPlan::adapt_for_encode"]
 
     POL --> ONESHOT
     POL --> IP
@@ -783,7 +783,7 @@ assert!(policy.cms.is_some());
 use std::sync::Arc;
 use zenpixels_convert::{
     Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, ImagePlan, Nits, PeakSource, PixelBuf,
-    PixelFormat, RowPlan, convert_to_buf, formats, to_rgba8,
+    PixelConvertExt, PixelFormat, RowPlan, formats,
 };
 
 # let src_buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
@@ -791,10 +791,10 @@ use zenpixels_convert::{
 # let pq_buf = PixelBuf::new_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
 # let pq_view = pq_buf.as_view();
 // 1. One-line 8-bit sRGB:
-let rgba = to_rgba8(&src_view)?;
+let rgba = src_view.to_rgba8()?;
 
 // 2. One-shot arbitrary destination (lossless widening RGB8 -> linear F32):
-let linear = convert_to_buf(&src_view, &formats::RGBF32_LINEAR, &ConvertPolicy::lossless())?;
+let linear = src_view.convert_to(&formats::RGBF32_LINEAR, &ConvertPolicy::lossless())?;
 
 // 3. Streaming row loop (zero per-row heap allocation):
 let row_plan = RowPlan::build(
@@ -828,8 +828,7 @@ Encoders combine format selection (`Negotiate`) with pixel conversion and contai
 
 ```rust
 use zenpixels_convert::{
-    ConvertPolicy, OutputSignaling, PeakSource, PixelBuf, PixelFormat,
-    adapt_for_encode,
+    ConvertPolicy, OutputPlan, OutputSignaling, PeakSource, PixelBuf, PixelFormat,
 };
 
 # let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
@@ -839,7 +838,7 @@ const SUPPORTED: &[PixelFormat] = &[
     PixelFormat::GRAY8_SRGB,
 ];
 
-let (negotiated, ready) = adapt_for_encode(
+let (negotiated, ready) = OutputPlan::adapt_for_encode(
     buf.as_view(),
     buf.origin(),
     SUPPORTED,
@@ -858,7 +857,7 @@ let (negotiated, ready) = adapt_for_encode(
 ### Gain Maps, Compaction, and Measurement
 
 - **Gain maps (`zenpixels_convert::gainmap`):** Configure application via `GainMapApplyConfig::from_headroom_stops(stops)` or `from_display_boost_linear(boost)` (plus `.with_destination_format(...)`, `.with_orientation(...)`, `.with_resample(...)`), then run `apply_gain_map_with(&dual_view, &cfg, &Unstoppable)` or streaming `GainMapApplier::for_view(&dual_view, &cfg)` (or `GainMapApplier::new(GainMapLayer::new(...), GainMapLayer::new(...), ...)`). Extract via `GainMapExtractConfig::default()` / `::ultrahdr()` + `extract_gain_map_only`.
-- **Compaction (`zenpixels_convert::compact`):** `analyze_compaction(&view)` returns `CompactionReport { requires_alpha, requires_chroma, requires_u16_precision }`, `.candidate_format(src_format)` computes the smallest lossless target, and `compact_to_buf` / `compact_in_place` (returning `CompactOutcome::{Compacted, Unchanged}`) perform the reduction.
+- **Compaction (`zenpixels_convert::compact`):** `CompactionReport::measure(&view)` returns `CompactionReport { requires_alpha, requires_chroma, requires_u16_precision }`, `.candidate_format(src_format)` computes the smallest lossless target, and `compact_to_buf` / `compact_in_place` (returning `CompactOutcome::{Compacted, Unchanged}`) perform the reduction.
 - **HDR Measurement (`zenpixels_convert::measure`):** `measure_content_light_level`, `measure_peak`, `measure_histogram` → `LightLevelHistogram` (note: `quantile_nits(quantile)` and `to_robust_content_light_level(quantile)` expect a fraction `0.0..=1.0`, e.g. `0.9999`).
 
 ---

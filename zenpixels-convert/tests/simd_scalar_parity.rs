@@ -338,7 +338,7 @@ fn parity_hlg_pq_narrow_matte_and_bitpacking() {
         let lin_2020 = PixelFormat::RGBF32_LINEAR
             .with_primaries(Primaries::Bt2020)
             .unwrap()
-            .with_white(DiffuseWhite::BT2408);
+            .with_diffuse_white(DiffuseWhite::BT2408);
         assert_scalar_simd_bit_exact(
             "HLG(lift)->LinearF32",
             hlg_spec.clone(),
@@ -733,7 +733,7 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
         let lin_2020 = PixelFormat::RGBF32_LINEAR
             .with_primaries(Primaries::Bt2020)
             .unwrap()
-            .with_white(DiffuseWhite::BT2408);
+            .with_diffuse_white(DiffuseWhite::BT2408);
         let pq_f32 = lin_2020.clone().with_transfer(Transfer::Pq).unwrap();
         let hlg_scene_f32 = lin_2020
             .clone()
@@ -1102,7 +1102,7 @@ fn web_hdr_preset_composition_and_zero_bit_parity() {
     let lin_2020 = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
         .unwrap()
-        .with_white(DiffuseWhite::BT2408);
+        .with_diffuse_white(DiffuseWhite::BT2408);
 
     for (label, src_fmt, dst_fmt, policy, input) in [
         (

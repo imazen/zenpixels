@@ -9,27 +9,35 @@
 
 ## summary
 #
-#   inherent methods                           33
-#   trait roster entries (type × trait)        36
+#   free functions                             22
+#   inherent methods                           35
+#   trait roster entries (type × trait)        38
 #
 # per-module pub lines:
+#   (root)                           13
 #   cms                               1
 #   codes                             4
-#   compact                           3
+#   compact                           4
 #   error                             1
 #   gainmap                           5
 #   icc_profiles                      1
 #   measure                           1
 #   negotiate                         3
-#   output                            2
+#   output                            3
+#   plan                              8
 #   planar                            2
 #   planar_capture                    3
 #   policy                            4
+#   scan                              1
 #   tonemap                           2
 #   ycbcr                             1
 
-## items (33 lines)
+## items (46 lines)
 
+pub fn SampleBounds::assert_fields_are_eq(&self)
+pub fn SampleValidationError::assert_fields_are_eq(&self)
+pub fn adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>> [also: output]
+pub fn analyze_compaction(&zenpixels::buffer::PixelView<'_>) -> compact::CompactionReport [also: compact]
 pub fn cms::CmsQuote::assert_fields_are_eq(&self)
 pub fn codes::CodeMap::assert_fields_are_eq(&self)
 pub fn codes::CodeMapError::assert_fields_are_eq(&self)
@@ -38,6 +46,10 @@ pub fn codes::CodesError::assert_fields_are_eq(&self)
 pub fn compact::AlphaCompaction::assert_fields_are_eq(&self)
 pub fn compact::CompactOutcome::assert_fields_are_eq(&self)
 pub fn compact::CompactionReport::assert_fields_are_eq(&self)
+pub fn convert_into<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: plan]
+pub fn convert_into_with_peak<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: plan]
+pub fn convert_to_buf(&zenpixels::buffer::PixelView<'_>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: plan]
+pub fn convert_to_buf_with_peak(&zenpixels::buffer::PixelView<'_>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: plan]
 pub fn error::ConvertError::assert_fields_are_eq(&self)
 pub fn gainmap::GainMapDownsample::assert_fields_are_eq(&self)
 pub fn gainmap::GainMapLayer::assert_fields_are_eq(&self)
@@ -60,15 +72,22 @@ pub fn policy::DepthPolicy::assert_fields_are_eq(&self)
 pub fn policy::GamutPolicy::assert_fields_are_eq(&self)
 pub fn policy::LumaDomain::assert_fields_are_eq(&self)
 pub fn policy::RangePolicy::assert_fields_are_eq(&self)
+pub fn scan_facts(&zenpixels::buffer::PixelView<'_>) -> zenpixels::facts::SampleFacts [also: scan]
+pub fn to_bgra8(&zenpixels::buffer::PixelView<'_>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: plan]
+pub fn to_gray8_if_opaque(&zenpixels::buffer::PixelView<'_>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: plan]
+pub fn to_rgb8_if_opaque(&zenpixels::buffer::PixelView<'_>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: plan]
+pub fn to_rgba8(&zenpixels::buffer::PixelView<'_>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: plan]
 pub fn tonemap::bt2446a::Bt2446APipelineManaged::assert_fields_are_eq(&self)
 pub fn tonemap::tone_mapper::Requirements::assert_fields_are_eq(&self)
 pub fn ycbcr::YcbcrMatrix::assert_fields_are_eq(&self)
 
-## trait impls (36 types)
+## trait impls (38 types)
 
 Lcms: TrivialClone
 LcmsUnoptimized: TrivialClone
 MoxCms: TrivialClone
+SampleBounds: TrivialClone
+SampleValidationError: TrivialClone
 accelerators::Accelerators: TrivialClone
 cms::CmsQuote: TrivialClone
 codes::CodeMap: TrivialClone

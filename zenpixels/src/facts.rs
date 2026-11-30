@@ -147,6 +147,20 @@ impl FloatFacts {
         Self(bits)
     }
 
+    pub(crate) fn measure_f64_slice(samples: &[f64]) -> Self {
+        let mut flags = Self::NORMAL_UNIT_INTERVAL | Self::POSITIVE;
+        for &value in samples {
+            let bits = (u8::from(!value.is_nan()) * Self::NO_NAN.0)
+                | (u8::from(!value.is_infinite()) * Self::NO_INFINITE.0)
+                | (u8::from(!value.is_subnormal()) * Self::NO_SUBNORMALS.0)
+                | (u8::from(value >= 0.0) * Self::NON_NEGATIVE.0)
+                | (u8::from(value > 0.0) * Self::POSITIVE.0)
+                | (u8::from(value <= 1.0) * Self::AT_MOST_ONE.0);
+            flags = flags & Self(bits);
+        }
+        flags
+    }
+
     /// Measure exact [`FloatFacts`] across a slice of IEEE 754 binary16 ([`F16Sample`](crate::F16Sample)) samples.
     ///
     /// Classifies `f16` subnormals, NaNs, infinities, signs, and `<= 1.0` directly on binary16 bits.
@@ -341,7 +355,7 @@ impl SampleFacts {
     }
 
     /// Facts guaranteed for a freshly allocated white-filled buffer of `format`
-    /// (color channels filled to reference white and any alpha slot filled to channel maximum).
+    /// (color channels filled with the format's white sample pattern and alpha filled to channel maximum).
     #[inline]
     #[must_use]
     pub const fn for_white_format(format: &PixelFormat) -> Self {

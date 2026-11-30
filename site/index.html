@@ -421,7 +421,7 @@ const RECIPES = [
     code: `use std::sync::Arc;
 use zenpixels_convert::{
     AlphaPolicy, Bt2446A, Color, ConvertPolicy, DiffuseWhite, ImagePlan, Nits,
-    PixelBuf, PixelConvertExt, PixelFormat, formats, scan_facts,
+    PixelBuf, PixelConvertExt, PixelFactsExt, PixelFormat, formats,
 };
 
 // Suppose a decoder produced a 16-bit Display P3 straight-alpha image (or HDR PQ/HLG):
@@ -437,8 +437,8 @@ let mut decoded = PixelBuf::from_typed(
 let rgba8 = decoded.to_rgba8()?;
 assert_eq!(rgba8.format(), &formats::RGBA8_SRGB);
 
-// Path B: opaque RGB8 only when alpha is proven opaque via scan_facts:
-let facts = scan_facts(&decoded.as_view());
+// Path B: opaque RGB8 only when alpha is proven opaque via measure_facts:
+let facts = decoded.measure_facts();
 decoded.assume_facts(facts);
 let rgb8_checked = decoded.to_rgb8_if_opaque()?;
 assert_eq!(rgb8_checked.format(), &formats::RGB8_SRGB);
@@ -460,7 +460,7 @@ assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
     code: `use zenpixels_convert::{
     Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling,
     PeakSource, PixelBuf, PixelFormat, OutputPlan,
-    bake_orientation_owned, scan_facts,
+    PixelFactsExt, bake_orientation_owned,
 };
 
 // 1. Decoder output: 16-bit Display P3 PNG/AVIF with EXIF orientation & CICP provenance
@@ -474,7 +474,7 @@ let mut oriented = bake_orientation_owned(decoded)?;
 assert_eq!((oriented.width(), oriented.height()), (4, 2));
 
 // 3. Scan content facts so Negotiation knows alpha is actually opaque (zero-loss RGB8/RGB16)
-let facts = scan_facts(&oriented.as_view());
+let facts = oriented.measure_facts();
 oriented.assume_facts(facts);
 
 // 4. Target encoder's static capability table

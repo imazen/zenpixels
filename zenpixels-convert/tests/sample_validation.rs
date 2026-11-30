@@ -1,0 +1,177 @@
+use zenpixels_convert::{
+    AlphaMode, BitPacking, ChannelOrder, ColorSpace, ExactDepth, F16Sample, FloatFacts, PixelBuf,
+    PixelFactsExt as _, PixelFormat, PixelView, SampleBounds, SampleFacts, SampleLayout,
+    SampleType, SampleValidationError, SignalRange,
+};
+
+#[test]
+fn format_accepts_extended_float_and_nominal_checks_active_strided_samples() {
+    let samples = [
+        0.0,
+        0.5,
+        1.0,
+        0.5,
+        f32::NAN,
+        f32::INFINITY,
+        -0.25,
+        2.0,
+        1.0,
+        1.0,
+    ];
+    let spec = PixelFormat::RGBAF32_LINEAR;
+    let view = PixelView::new(bytemuck::cast_slice(&samples), 1, 2, 24, &spec).unwrap();
+    assert_eq!(view.validate_samples(SampleBounds::Format), Ok(()));
+    assert_eq!(
+        view.validate_samples(SampleBounds::Nominal),
+        Err(SampleValidationError::ColorOutOfRange(1))
+    );
+
+    let mut invalid = samples;
+    invalid[9] = f32::NAN;
+    let view = PixelView::new(bytemuck::cast_slice(&invalid), 1, 2, 24, &spec).unwrap();
+    assert_eq!(
+        view.validate_samples(SampleBounds::Format),
+        Err(SampleValidationError::AlphaOutOfRange(1))
+    );
+}
+
+#[test]
+fn rgbx_padding_and_untagged_payload_are_outside_color_validation() {
+    let rgbx = PixelFormat::new(
+        SampleLayout::new(SampleType::F32, ChannelOrder::Rgbx),
+        ColorSpace::LINEAR_SRGB.with_alpha(AlphaMode::Undefined),
+    )
+    .unwrap();
+    let samples = [0.0f32, 0.5, 1.0, f32::NAN];
+    let view = PixelView::from_samples(&samples, 1, 1, &rgbx).unwrap();
+    assert_eq!(view.validate_samples(SampleBounds::Nominal), Ok(()));
+    assert!(view.measure_facts().float.is_unit_interval());
+    assert_eq!(
+        view.verify_facts(SampleFacts::from_float(FloatFacts::UNIT_INTERVAL)),
+        Ok(())
+    );
+
+    let generic = PixelFormat::from_layout_assuming_color(SampleLayout::new(
+        SampleType::F32,
+        ChannelOrder::Generic(4),
+    ))
+    .unwrap();
+    let view = PixelView::from_samples(&samples, 1, 1, &generic).unwrap();
+    assert_eq!(view.validate_samples(SampleBounds::Format), Ok(()));
+}
+
+#[test]
+fn packed_narrow_codes_keep_headroom_and_check_opaque_alpha() {
+    let layout = SampleLayout::RGBA16
+        .try_with_packing(BitPacking::P010)
+        .unwrap();
+    let spec = PixelFormat::new(
+        layout,
+        ColorSpace::SRGB
+            .with_range(SignalRange::Narrow)
+            .with_alpha(AlphaMode::Opaque),
+    )
+    .unwrap();
+    // 64 and 940 are nominal endpoints. Low six bits are padding.
+    let valid = [(64u16 << 6) | 9, 940 << 6, 64 << 6, u16::MAX];
+    let view = PixelView::from_samples(&valid, 1, 1, &spec).unwrap();
+    assert_eq!(view.validate_samples(SampleBounds::Nominal), Ok(()));
+    assert_eq!(
+        view.verify_facts(SampleFacts::NONE.with_all_opaque(true)),
+        Ok(())
+    );
+    let binary = SampleFacts::NONE.with_binary_alpha(true);
+    assert_eq!(view.verify_facts(binary), Ok(()));
+
+    let headroom = [1023u16 << 6, valid[1], valid[2], valid[3]];
+    let view = PixelView::from_samples(&headroom, 1, 1, &spec).unwrap();
+    assert_eq!(view.validate_samples(SampleBounds::Format), Ok(()));
+    assert_eq!(
+        view.validate_samples(SampleBounds::Nominal),
+        Err(SampleValidationError::ColorOutOfRange(0))
+    );
+    let poisoned = [valid[0], valid[1], valid[2], 255];
+    let view = PixelView::from_samples(&poisoned, 1, 1, &spec).unwrap();
+    assert_eq!(
+        view.verify_facts(binary),
+        Err(SampleValidationError::UnprovenFacts)
+    );
+    assert_eq!(
+        view.validate_samples(SampleBounds::Format),
+        Err(SampleValidationError::NonOpaqueAlpha(0))
+    );
+}
+
+#[test]
+fn verification_reads_storage_even_when_attached_facts_claim_success() {
+    let spec = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Opaque)
+        .unwrap();
+    let mut buf = PixelBuf::from_typed(vec![8u8, 10, 15, 0], 1, 1, spec).unwrap();
+    let assumed = SampleFacts::NONE.with_all_opaque(true);
+    buf.assume_facts(assumed);
+    assert!(buf.facts().all_opaque);
+    assert!(!buf.measure_facts().all_opaque);
+    assert_eq!(
+        buf.verify_facts(assumed),
+        Err(SampleValidationError::NonOpaqueAlpha(0))
+    );
+    assert_eq!(
+        buf.validate_samples(SampleBounds::Format),
+        Err(SampleValidationError::NonOpaqueAlpha(0))
+    );
+}
+
+#[test]
+fn exact_depth_verifies_the_requested_grid() {
+    // This 16-bit value belongs to both the rounded 10-bit and 12-bit grids.
+    let view =
+        PixelView::from_samples(&[64u16], 1, 1, &zenpixels_convert::formats::GRAY16_SRGB).unwrap();
+    for bits in [10, 12] {
+        let depth = ExactDepth::new(SampleType::U16, SignalRange::Full, bits, 16).unwrap();
+        assert_eq!(view.verify_facts(SampleFacts::from_depth(depth)), Ok(()));
+    }
+    let depth = ExactDepth::new(SampleType::U16, SignalRange::Full, 8, 16).unwrap();
+    assert_eq!(
+        view.verify_facts(SampleFacts::from_depth(depth)),
+        Err(SampleValidationError::UnprovenFacts)
+    );
+}
+
+#[test]
+fn nonfinite_color_is_checked_at_half_and_double_precision() {
+    let half = PixelFormat::new_const(
+        SampleLayout::new(SampleType::F16, ChannelOrder::Gray),
+        ColorSpace::GRAY_LINEAR,
+    );
+    let half_samples = [F16Sample::from_bits(0x7e00)];
+    let view = PixelView::from_samples(&half_samples, 1, 1, &half).unwrap();
+    assert_eq!(
+        view.validate_samples(SampleBounds::Format),
+        Err(SampleValidationError::NonFiniteColor(0))
+    );
+    assert_eq!(
+        view.verify_facts(SampleFacts::from_float(FloatFacts::FINITE)),
+        Err(SampleValidationError::UnprovenFacts)
+    );
+
+    let double = PixelFormat::new_const(
+        SampleLayout::new(SampleType::F64, ChannelOrder::Gray),
+        ColorSpace::GRAY_LINEAR,
+    );
+    let view = PixelView::from_samples(&[f64::INFINITY], 1, 1, &double).unwrap();
+    assert_eq!(
+        view.validate_samples(SampleBounds::Format),
+        Err(SampleValidationError::NonFiniteColor(0))
+    );
+    let subnormal = [f64::from_bits(1)];
+    let view = PixelView::from_samples(&subnormal, 1, 1, &double).unwrap();
+    assert_eq!(
+        view.verify_facts(SampleFacts::from_float(FloatFacts::UNIT_INTERVAL)),
+        Ok(())
+    );
+    assert_eq!(
+        view.verify_facts(SampleFacts::from_float(FloatFacts::NO_SUBNORMALS)),
+        Err(SampleValidationError::UnprovenFacts)
+    );
+}
