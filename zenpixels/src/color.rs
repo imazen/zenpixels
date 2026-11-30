@@ -1548,9 +1548,7 @@ impl ColorSpace {
     pub const DISPLAY_P3: Self = ParametricColor::DISPLAY_P3.to_color_space();
 
     /// Display P3 with sRGB transfer and straight alpha.
-    pub const DISPLAY_P3_ALPHA: Self = ParametricColor::DISPLAY_P3
-        .with_alpha(AlphaMode::Straight)
-        .to_color_space();
+    pub const DISPLAY_P3_ALPHA: Self = ParametricColor::DISPLAY_P3_ALPHA.to_color_space();
 
     /// BT.2100 PQ HDR (BT.2020 primaries, ST 2084 PQ, full range, no alpha).
     pub const BT2100_PQ: Self = Self::Rgb {
@@ -2307,6 +2305,7 @@ pub enum ParametricColor {
 
 impl ParametricColor {
     const DISPLAY_P3: Self = Self::SRGB.with_primaries(Primaries::DisplayP3);
+    const DISPLAY_P3_ALPHA: Self = Self::DISPLAY_P3.with_alpha(AlphaMode::Straight);
 
     /// Standard full-range sRGB (no alpha).
     pub const SRGB: Self = Self::Rgb {
@@ -2822,6 +2821,12 @@ impl ParametricFormat {
     pub const RGB8_DISPLAY_P3: Self = Self::new(SampleLayout::RGB8, ParametricColor::DISPLAY_P3);
     /// 16-bit full-range Display P3 RGB with the sRGB transfer curve.
     pub const RGB16_DISPLAY_P3: Self = Self::new(SampleLayout::RGB16, ParametricColor::DISPLAY_P3);
+    /// 8-bit full-range Display P3 RGBA with the sRGB transfer curve and straight alpha.
+    pub const RGBA8_DISPLAY_P3: Self =
+        Self::new(SampleLayout::RGBA8, ParametricColor::DISPLAY_P3_ALPHA);
+    /// 16-bit full-range Display P3 RGBA with the sRGB transfer curve and straight alpha.
+    pub const RGBA16_DISPLAY_P3: Self =
+        Self::new(SampleLayout::RGBA16, ParametricColor::DISPLAY_P3_ALPHA);
     /// 32-bit float linear RGB (`RGBF32`).
     pub const RGBF32_LINEAR: Self = Self::new(SampleLayout::RGBF32, ParametricColor::LINEAR_SRGB);
     /// 32-bit float linear RGBA straight alpha (`RGBAF32`).
@@ -3172,6 +3177,10 @@ pub mod formats {
     pub static RGB8_DISPLAY_P3: PixelFormat = PixelFormat::RGB8_DISPLAY_P3;
     /// Static `&'static PixelFormat` for [`PixelFormat::RGB16_DISPLAY_P3`].
     pub static RGB16_DISPLAY_P3: PixelFormat = PixelFormat::RGB16_DISPLAY_P3;
+    /// Static `&'static PixelFormat` for [`PixelFormat::RGBA8_DISPLAY_P3`].
+    pub static RGBA8_DISPLAY_P3: PixelFormat = PixelFormat::RGBA8_DISPLAY_P3;
+    /// Static `&'static PixelFormat` for [`PixelFormat::RGBA16_DISPLAY_P3`].
+    pub static RGBA16_DISPLAY_P3: PixelFormat = PixelFormat::RGBA16_DISPLAY_P3;
     /// Static `&'static PixelFormat` for [`PixelFormat::RGBF32_LINEAR`].
     pub static RGBF32_LINEAR: PixelFormat = PixelFormat::RGBF32_LINEAR;
     /// Static `&'static PixelFormat` for [`PixelFormat::RGBAF32_LINEAR`].
@@ -3253,6 +3262,12 @@ impl PixelFormat {
     pub const RGB8_DISPLAY_P3: Self = ParametricFormat::RGB8_DISPLAY_P3.to_pixel_format();
     /// 16-bit full-range Display P3 RGB with the sRGB transfer curve. Borrow [`&formats::RGB16_DISPLAY_P3`](crate::formats::RGB16_DISPLAY_P3) for views.
     pub const RGB16_DISPLAY_P3: Self = ParametricFormat::RGB16_DISPLAY_P3.to_pixel_format();
+    /// 8-bit full-range Display P3 RGBA with straight alpha and the sRGB transfer curve.
+    /// Borrow [`&formats::RGBA8_DISPLAY_P3`](crate::formats::RGBA8_DISPLAY_P3) for views.
+    pub const RGBA8_DISPLAY_P3: Self = ParametricFormat::RGBA8_DISPLAY_P3.to_pixel_format();
+    /// 16-bit full-range Display P3 RGBA with straight alpha and the sRGB transfer curve.
+    /// Borrow [`&formats::RGBA16_DISPLAY_P3`](crate::formats::RGBA16_DISPLAY_P3) for views.
+    pub const RGBA16_DISPLAY_P3: Self = ParametricFormat::RGBA16_DISPLAY_P3.to_pixel_format();
     /// 32-bit float linear RGB (`RGBF32`). Borrow [`&formats::RGBF32_LINEAR`](crate::formats::RGBF32_LINEAR) for views.
     pub const RGBF32_LINEAR: Self = ParametricFormat::RGBF32_LINEAR.to_pixel_format();
     /// 32-bit float linear RGBA straight alpha (`RGBAF32`). Borrow [`&formats::RGBAF32_LINEAR`](crate::formats::RGBAF32_LINEAR) for views.
@@ -3296,7 +3311,12 @@ impl PixelFormat {
                 }
                 &formats::RGB8_DISPLAY_P3
             }
-            SampleLayout::RGBA8 => &formats::RGBA8_SRGB,
+            SampleLayout::RGBA8 => {
+                if self == &formats::RGBA8_SRGB {
+                    return Some(&formats::RGBA8_SRGB);
+                }
+                &formats::RGBA8_DISPLAY_P3
+            }
             SampleLayout::BGR8 => &formats::BGR8_SRGB,
             SampleLayout::BGRA8 => &formats::BGRA8_SRGB,
             SampleLayout::RGBX8 => &formats::RGBX8_SRGB,
@@ -3313,7 +3333,12 @@ impl PixelFormat {
                 }
                 &formats::RGB16_DISPLAY_P3
             }
-            SampleLayout::RGBA16 => &formats::RGBA16_SRGB,
+            SampleLayout::RGBA16 => {
+                if self == &formats::RGBA16_SRGB {
+                    return Some(&formats::RGBA16_SRGB);
+                }
+                &formats::RGBA16_DISPLAY_P3
+            }
             SampleLayout::RGBF32 => {
                 if self == &formats::RGBF32_LINEAR {
                     return Some(&formats::RGBF32_LINEAR);
@@ -3835,6 +3860,21 @@ pub struct ColorOrigin {
 }
 
 impl ColorOrigin {
+    /// Preserve optional ICC and CICP declarations from a container as supplied.
+    ///
+    /// Returns `None` when both are absent, so the caller can fall back to other
+    /// provenance such as [`gama_chrm`](Self::gama_chrm) or [`assumed`](Self::assumed).
+    #[inline]
+    #[must_use]
+    pub fn from_icc_cicp(icc: Option<Arc<[u8]>>, cicp: Option<Cicp>) -> Option<Self> {
+        match (icc, cicp) {
+            (Some(icc), Some(cicp)) => Some(Self::from_icc_and_cicp(icc, cicp)),
+            (Some(icc), None) => Some(Self::from_icc(icc)),
+            (None, Some(cicp)) => Some(Self::from_cicp(cicp)),
+            (None, None) => None,
+        }
+    }
+
     /// How the source file declared its color.
     #[inline]
     #[must_use]

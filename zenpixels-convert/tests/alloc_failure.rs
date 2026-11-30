@@ -11,7 +11,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use zenpixels::{
     BandSizing, BandedBuf, ColorSpace, DiffuseWhite, Orientation, PixelBuf, PixelFormat, PlanarBuf,
-    PlaneBuf, PlaneFormat, PlaneRole, Primaries, SampleType,
+    PlaneBuf, PlaneFormat, PlaneRole, SampleType,
 };
 use zenpixels_convert::{
     Accelerators, ConvertError, ConvertPolicy, ImagePlan, LightLevelMethod, PeakSource,
@@ -174,9 +174,7 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
 fn into_and_row_apis_execute_with_zero_heap_allocations() {
     let pol = ConvertPolicy::permissive().with_accelerators(Accelerators::ALL);
     let row_plan = RowPlan::build(
-        PixelFormat::RGBA8_SRGB
-            .with_primaries(Primaries::DisplayP3)
-            .unwrap(),
+        PixelFormat::RGBA8_DISPLAY_P3,
         PixelFormat::RGB16_SRGB,
         &pol,
         None,

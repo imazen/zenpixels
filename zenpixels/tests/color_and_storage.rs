@@ -300,7 +300,7 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
 
 #[test]
 fn descriptors_check_local_invariants_in_const_context() {
-    use zenpixels::{ColorOrigin, LayoutError, OriginKind, ParametricColor, ParametricFormat};
+    use zenpixels::{LayoutError, ParametricColor, ParametricFormat};
 
     const ZERO_CHANNELS: Result<SampleLayout, LayoutError> =
         SampleLayout::try_new(SampleType::U8, ChannelOrder::Generic(0));
@@ -331,12 +331,35 @@ fn descriptors_check_local_invariants_in_const_context() {
             .error(),
         ColorError::AlphaLayoutMismatch
     );
+}
 
-    let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"incomplete ICC"[..]);
+#[test]
+fn origin_from_optional_tags_preserves_presence_and_bytes() {
+    use std::sync::Arc;
+    use zenpixels::{ColorOrigin, OriginKind};
+
+    let bytes: Arc<[u8]> = Arc::from(&b"incomplete ICC"[..]);
     let cicp = Cicp::new(255, 255, 255, false);
-    let origin = ColorOrigin::from_icc_and_cicp(bytes.clone(), cicp);
-    assert_eq!(origin.kind(), OriginKind::IccAndCicp);
-    assert!(std::sync::Arc::ptr_eq(origin.icc().unwrap(), &bytes));
-    assert_eq!(origin.cicp(), Some(cicp));
+    assert_eq!(ColorOrigin::from_icc_cicp(None, None), None);
+
+    let icc_only = ColorOrigin::from_icc_cicp(Some(bytes.clone()), None).unwrap();
+    assert_eq!(icc_only, ColorOrigin::from_icc(bytes.clone()));
+    assert!(Arc::ptr_eq(icc_only.icc().unwrap(), &bytes));
+    assert_eq!(icc_only.kind(), OriginKind::Icc);
+
+    let cicp_only = ColorOrigin::from_icc_cicp(None, Some(cicp)).unwrap();
+    assert_eq!(cicp_only, ColorOrigin::from_cicp(cicp));
+    assert_eq!(cicp_only.kind(), OriginKind::Cicp);
+
+    let both = ColorOrigin::from_icc_cicp(Some(bytes.clone()), Some(cicp)).unwrap();
+    assert_eq!(both, ColorOrigin::from_icc_and_cicp(bytes.clone(), cicp));
+    assert_eq!(both.kind(), OriginKind::IccAndCicp);
+    assert!(Arc::ptr_eq(both.icc().unwrap(), &bytes));
+    assert_eq!(both.cicp(), Some(cicp));
+
+    let empty: Arc<[u8]> = Arc::from([]);
+    let empty_origin = ColorOrigin::from_icc_cicp(Some(empty), None).unwrap();
+    assert!(empty_origin.icc().unwrap().is_empty());
+    assert_eq!(empty_origin.kind(), OriginKind::Icc);
     assert_eq!(ColorOrigin::gama_chrm().kind(), OriginKind::GamaChrm);
 }

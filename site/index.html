@@ -421,11 +421,11 @@ const RECIPES = [
     code: `use std::sync::Arc;
 use zenpixels_convert::{
     AlphaPolicy, Bt2446A, Color, ConvertPolicy, DiffuseWhite, ImagePlan, Nits,
-    PixelBuf, PixelConvertExt, PixelFormat, Primaries, formats, scan_facts,
+    PixelBuf, PixelConvertExt, PixelFormat, formats, scan_facts,
 };
 
 // Suppose a decoder produced a 16-bit Display P3 straight-alpha image (or HDR PQ/HLG):
-let p3_fmt = PixelFormat::RGBA16_SRGB.with_primaries(Primaries::DisplayP3)?;
+let p3_fmt = PixelFormat::RGBA16_DISPLAY_P3;
 let mut decoded = PixelBuf::from_typed(
     vec![65535u16, 0, 0, 65535, 0, 65535, 0, 65535],
     2,
@@ -459,12 +459,12 @@ assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
     types: ['PixelBuf', 'ParametricFormat', 'ColorOrigin', 'OutputSignaling', 'EncodeReady'],
     code: `use zenpixels_convert::{
     Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling, ParametricFormat,
-    PeakSource, PixelBuf, PixelFormat, Primaries, OutputPlan,
+    PeakSource, PixelBuf, PixelFormat, OutputPlan,
     bake_orientation_owned, scan_facts,
 };
 
 // 1. Decoder output: 16-bit Display P3 PNG/AVIF with EXIF orientation & CICP provenance
-let src_fmt = PixelFormat::RGBA16_SRGB.with_primaries(Primaries::DisplayP3)?;
+let src_fmt = PixelFormat::RGBA16_DISPLAY_P3;
 let decoded = PixelBuf::from_typed(vec![40000u16; 2 * 4 * 4], 2, 4, src_fmt)?
     .with_origin(ColorOrigin::from_cicp(Cicp::DISPLAY_P3))
     .with_orientation(Orientation::Rotate90);

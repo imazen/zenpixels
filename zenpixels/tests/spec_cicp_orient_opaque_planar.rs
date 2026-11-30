@@ -1090,20 +1090,36 @@ fn display_p3_presets_share_static_formats() {
             ParametricFormat::RGB8_DISPLAY_P3,
             PixelFormat::RGB8_DISPLAY_P3,
             &formats::RGB8_DISPLAY_P3,
+            AlphaMode::None,
         ),
         (
             SampleLayout::RGB16,
             ParametricFormat::RGB16_DISPLAY_P3,
             PixelFormat::RGB16_DISPLAY_P3,
             &formats::RGB16_DISPLAY_P3,
+            AlphaMode::None,
+        ),
+        (
+            SampleLayout::RGBA8,
+            ParametricFormat::RGBA8_DISPLAY_P3,
+            PixelFormat::RGBA8_DISPLAY_P3,
+            &formats::RGBA8_DISPLAY_P3,
+            AlphaMode::Straight,
+        ),
+        (
+            SampleLayout::RGBA16,
+            ParametricFormat::RGBA16_DISPLAY_P3,
+            PixelFormat::RGBA16_DISPLAY_P3,
+            &formats::RGBA16_DISPLAY_P3,
+            AlphaMode::Straight,
         ),
     ];
-    for (layout, parametric, owned, static_format) in presets {
+    for (layout, parametric, owned, static_format, alpha) in presets {
         assert_eq!(owned.layout(), layout);
         assert_eq!(&owned, static_format);
         assert_eq!(parametric.to_pixel_format(), owned);
         assert_eq!(owned.color().project_cicp().unwrap(), Cicp::DISPLAY_P3);
-        assert_eq!(owned.color().alpha(), AlphaMode::None);
+        assert_eq!(owned.color().alpha(), alpha);
 
         assert!(matches!(
             FormatCow::from_owned(owned),

@@ -11,7 +11,11 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 
 ### Added
 
-- Full-range `RGB8_DISPLAY_P3` and `RGB16_DISPLAY_P3` presets for owned formats, const capability tables, and allocation-free borrowed views.
+- Full-range `RGB8_DISPLAY_P3` and `RGB16_DISPLAY_P3` presets for owned formats,
+  const capability tables, and allocation-free borrowed views. The matching
+  `RGBA8_DISPLAY_P3` and `RGBA16_DISPLAY_P3` presets use straight alpha.
+- `ColorOrigin::from_icc_cicp` preserves optional raw ICC and CICP declarations
+  from a container and returns `None` when both are absent.
 
 - **Unified descriptor & buffer model:**
   - `SampleLayout` (`SampleType`, `ChannelOrder`, `BitPacking`), `ColorSpace`

@@ -238,6 +238,7 @@ flowchart LR
 | RGBX / BGRX with ignored padding byte | `PixelFormat::BGRX8_SRGB` | `U8` · `Bgrx` · `Full` | `Rgb { Bt709, Srgb, Full, Undefined, None }` |
 | Display P3 8-bit | `PixelFormat::RGB8_DISPLAY_P3` / `&formats::RGB8_DISPLAY_P3` | `U8` · `Rgb` · `Full` | `Rgb { DisplayP3, Srgb, Full, None, None }` |
 | Display P3 16-bit | `PixelFormat::RGB16_DISPLAY_P3` / `&formats::RGB16_DISPLAY_P3` | `U16` · `Rgb` · `Full` | `Rgb { DisplayP3, Srgb, Full, None, None }` |
+| Display P3 with straight alpha | `PixelFormat::RGBA8_DISPLAY_P3` / `PixelFormat::RGBA16_DISPLAY_P3` | `U8` or `U16` · `Rgba` · `Full` | `Rgb { DisplayP3, Srgb, Full, Straight, None }` |
 | Linear working-space float | `PixelFormat::RGBAF32_LINEAR` / `&formats::RGBAF32_LINEAR` | `F32` · `Rgba` · `Full` | `Rgb { Bt709, Linear, Full, Straight, None }` |
 | HDR10 / BT.2100 PQ 16-bit | `PixelFormat::RGB16_BT2100_PQ` | `U16` · `Rgb` · `Full` | `Rgb { Bt2020, Pq, Full, None, None }` |
 | HDR BT.2100 HLG (scene vs 1000-nit display) | `PixelFormat::RGB16_BT2100_HLG_SCENE` / `RGB16_BT2100_HLG_1000` | `U16` · `Rgb` · `Full` | `Rgb { Bt2020, Hlg(Scene \| Display(1000 nit)), ... }` |
@@ -256,9 +257,7 @@ use zenpixels::{
 };
 
 // 1. Owned const preset and checked builder methods:
-let p3_premul = PixelFormat::RGBA8_SRGB
-    .with_primaries(Primaries::DisplayP3)?
-    .with_alpha(AlphaMode::Premultiplied);
+let p3_premul = PixelFormat::RGBA8_DISPLAY_P3.with_alpha(AlphaMode::Premultiplied);
 
 // 2. Checked builder (returns Option<PixelFormat>; None if variant doesn't carry primaries):
 assert!(PixelFormat::GRAY8_SRGB.try_with_primaries(Primaries::DisplayP3).is_none());

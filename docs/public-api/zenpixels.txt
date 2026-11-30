@@ -10,9 +10,9 @@
 #
 #   pub modules                                15
 #   pub types (struct/enum/trait/alias)       237
-#   pub consts/statics                       1358
+#   pub consts/statics                       1370
 #   free functions                             28
-#   inherent methods                          952
+#   inherent methods                          954
 #   struct fields                             276
 #   enum variants                             552
 #   re-exports                                  1
@@ -24,9 +24,9 @@
 #   (root)                         1545
 #   buffer                          762
 #   cicp                            102
-#   color                           516
+#   color                           528
 #   facts                            36
-#   formats                          23
+#   formats                          25
 #   hdr                              31
 #   icc                              26
 #   layout                          181
@@ -35,7 +35,7 @@
 #   sample                           41
 #   storage                          96
 
-## items (2800 lines)
+## items (2812 lines)
 
 pub mod zenpixels
 pub use At
@@ -924,6 +924,7 @@ pub const fn color::ColorOrigin::cicp(&self) -> core::option::Option<cicp::Cicp>
 pub const fn color::ColorOrigin::from_cicp(cicp::Cicp) -> Self [also: (root)]
 pub fn color::ColorOrigin::from_icc(alloc::sync::Arc<[u8]>) -> Self
 pub fn color::ColorOrigin::from_icc_and_cicp(alloc::sync::Arc<[u8]>, cicp::Cicp) -> Self
+pub fn color::ColorOrigin::from_icc_cicp(core::option::Option<alloc::sync::Arc<[u8]>>, core::option::Option<cicp::Cicp>) -> core::option::Option<Self>
 pub const fn color::ColorOrigin::gama_chrm() -> Self [also: (root)]
 pub const fn color::ColorOrigin::icc(&self) -> core::option::Option<&alloc::sync::Arc<[u8]>> [also: (root)]
 pub const fn color::ColorOrigin::kind(&self) -> color::OriginKind [also: (root)]
@@ -997,7 +998,9 @@ pub const color::ParametricFormat::RGB16_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGB16_SRGB: Self
 pub const color::ParametricFormat::RGB8_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGB8_SRGB: Self
+pub const color::ParametricFormat::RGBA16_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGBA16_SRGB: Self
+pub const color::ParametricFormat::RGBA8_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGBA8_SRGB: Self
 pub const color::ParametricFormat::RGBAF16_LINEAR: Self
 pub const color::ParametricFormat::RGBAF32_LINEAR: Self
@@ -1035,7 +1038,9 @@ pub const color::PixelFormat::RGB16_DISPLAY_P3: Self
 pub const color::PixelFormat::RGB16_SRGB: Self
 pub const color::PixelFormat::RGB8_DISPLAY_P3: Self
 pub const color::PixelFormat::RGB8_SRGB: Self
+pub const color::PixelFormat::RGBA16_DISPLAY_P3: Self
 pub const color::PixelFormat::RGBA16_SRGB: Self
+pub const color::PixelFormat::RGBA8_DISPLAY_P3: Self
 pub const color::PixelFormat::RGBA8_SRGB: Self
 pub const color::PixelFormat::RGBAF16_LINEAR: Self
 pub const color::PixelFormat::RGBAF32_LINEAR: Self
@@ -1157,7 +1162,9 @@ pub static formats::RGB16_DISPLAY_P3: color::PixelFormat [also: color::formats]
 pub static formats::RGB16_SRGB: color::PixelFormat [also: color::formats]
 pub static formats::RGB8_DISPLAY_P3: color::PixelFormat [also: color::formats]
 pub static formats::RGB8_SRGB: color::PixelFormat [also: color::formats]
+pub static formats::RGBA16_DISPLAY_P3: color::PixelFormat [also: color::formats]
 pub static formats::RGBA16_SRGB: color::PixelFormat [also: color::formats]
+pub static formats::RGBA8_DISPLAY_P3: color::PixelFormat [also: color::formats]
 pub static formats::RGBA8_SRGB: color::PixelFormat [also: color::formats]
 pub static formats::RGBAF16_LINEAR: color::PixelFormat [also: color::formats]
 pub static formats::RGBAF32_LINEAR: color::PixelFormat [also: color::formats]
@@ -2215,6 +2222,7 @@ pub fn color::Color::to_primaries(self, color::Primaries) -> core::option::Optio
 #[non_exhaustive] pub struct ColorOrigin [also: color]
 pub fn color::ColorOrigin::from_icc(alloc::sync::Arc<[u8]>) -> Self
 pub fn color::ColorOrigin::from_icc_and_cicp(alloc::sync::Arc<[u8]>, cicp::Cicp) -> Self
+pub fn color::ColorOrigin::from_icc_cicp(core::option::Option<alloc::sync::Arc<[u8]>>, core::option::Option<cicp::Cicp>) -> core::option::Option<Self>
 pub struct ContentLightLevel [also: hdr]
 pub ContentLightLevel::max_content_light_level: u16
 pub ContentLightLevel::max_frame_average_light_level: u16
@@ -2383,7 +2391,9 @@ pub const color::ParametricFormat::RGB16_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGB16_SRGB: Self
 pub const color::ParametricFormat::RGB8_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGB8_SRGB: Self
+pub const color::ParametricFormat::RGBA16_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGBA16_SRGB: Self
+pub const color::ParametricFormat::RGBA8_DISPLAY_P3: Self
 pub const color::ParametricFormat::RGBA8_SRGB: Self
 pub const color::ParametricFormat::RGBAF16_LINEAR: Self
 pub const color::ParametricFormat::RGBAF32_LINEAR: Self
@@ -2503,7 +2513,9 @@ pub const color::PixelFormat::RGB16_DISPLAY_P3: Self
 pub const color::PixelFormat::RGB16_SRGB: Self
 pub const color::PixelFormat::RGB8_DISPLAY_P3: Self
 pub const color::PixelFormat::RGB8_SRGB: Self
+pub const color::PixelFormat::RGBA16_DISPLAY_P3: Self
 pub const color::PixelFormat::RGBA16_SRGB: Self
+pub const color::PixelFormat::RGBA8_DISPLAY_P3: Self
 pub const color::PixelFormat::RGBA8_SRGB: Self
 pub const color::PixelFormat::RGBAF16_LINEAR: Self
 pub const color::PixelFormat::RGBAF32_LINEAR: Self

@@ -528,11 +528,9 @@ const TYPES = [
     rustdoc: 'rustdoc/zenpixels/struct.PixelFormat.html',
     drilldown: 'types-and-relationships.html#drilldown-1-pixelformat-parametricformat-formatcow-samplelayout-colorspace',
     keywords: 'descriptor format preset formats static srgb linear p3 bt2020 icc label',
-    code: `use zenpixels::{AlphaMode, PixelFormat, Primaries, formats};
+    code: `use zenpixels::{AlphaMode, PixelFormat, formats};
 
-let p3_premul = PixelFormat::RGBA8_SRGB
-    .with_primaries(Primaries::DisplayP3)?
-    .with_alpha(AlphaMode::Premultiplied)?;
+let p3_premul = PixelFormat::RGBA8_DISPLAY_P3.with_alpha(AlphaMode::Premultiplied)?;
 assert_eq!(p3_premul.color().alpha(), AlphaMode::Premultiplied);
 assert_eq!(formats::RGB8_SRGB, PixelFormat::RGB8_SRGB);`,
   },
@@ -1263,6 +1261,7 @@ assert_eq!(scratch.len_f64s(), plan.required_scratch_f64s());`,
     badges: ['Provenance only', '4B CICP + 44B CicpTag', 'CustomPrimaries'],
     summary: 'ColorOrigin records what the source container originally declared (CICP, ICC, both, or assumed) without overriding active pixels. Cicp is the 4-byte H.273 tuple; CicpTag also encodes the 44-byte ICC.1 custom-primaries amendment.',
     anatomy: [
+      ['ColorOrigin::from_icc_cicp(icc, cicp)', 'Combine the optional raw ICC and CICP declarations; returns None when both are absent'],
       ['ColorOrigin::kind(), cicp(), icc()', 'OriginKind::{Assumed, Cicp, Icc, IccAndCicp, GamaChrm}, Option<Cicp>, Option<Arc<[u8]>>'],
       ['Cicp', '(color_primaries, transfer_characteristics, matrix_coefficients, full_range) — presets SRGB, DISPLAY_P3, BT2100_PQ_RGB'],
       ['CicpTag', '12-byte base or 44-byte extended ICC.1 cicpType with signed s15Fixed16 CustomPrimaries'],
@@ -1281,7 +1280,8 @@ assert_eq!(scratch.len_f64s(), plan.required_scratch_f64s());`,
     code: `use zenpixels::{AlphaMode, Cicp, CicpTag, ColorOrigin, CustomPrimaries};
 
 let cs = Cicp::DISPLAY_P3.to_color_space(AlphaMode::None)?;
-let origin = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
+let origin = ColorOrigin::from_icc_cicp(None, Some(Cicp::DISPLAY_P3))
+    .unwrap_or_else(ColorOrigin::assumed);
 let tag = CicpTag::with_custom_primaries(CustomPrimaries::ACES_AP0, 16, 0, true);
 assert_eq!(tag.encoded_len(), 44);
 assert!(origin.cicp().is_some() && cs.project_cicp().is_ok());`,

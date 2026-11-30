@@ -458,9 +458,7 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
 fn portable_xxh3_digests_are_invariant_across_simd_and_stride() {
     let w = 67u32;
     let h = 5u32;
-    let source_format = PixelFormat::RGBA8_SRGB
-        .with_primaries(Primaries::DisplayP3)
-        .unwrap();
+    let source_format = PixelFormat::RGBA8_DISPLAY_P3;
     let mut src_tight = PixelBuf::new(w, h, source_format.clone()).unwrap();
     let mut src_strided =
         PixelBuf::new_aligned(w, h, source_format.clone(), RowAlign::Cache64).unwrap();

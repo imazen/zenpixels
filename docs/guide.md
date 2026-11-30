@@ -50,7 +50,7 @@ You only need four types on day one:
 - **Owned `const` values** (for `PixelBuf` constructors or builder chaining `.with_alpha(...)`): `PixelFormat::RGB8_SRGB`, `PixelFormat::RGBA8_SRGB`, `PixelFormat::RGBF32_LINEAR`, `PixelFormat::GRAY8_SRGB`, `PixelFormat::RGB16_BT2100_PQ`, `PixelFormat::RGB16_BT2100_HLG_1000`, etc.
 - **Borrowed `'static` statics** (for zero-allocation `PixelView` / `PixelViewMut` constructors and planner endpoints): `&formats::RGB8_SRGB`, `&formats::RGBA8_SRGB`, `&formats::RGBF32_LINEAR`, `&formats::GRAY8_SRGB`, `&formats::RGB16_BT2100_PQ`, etc.
   *(Because `PixelFormat` owns an `Arc<[u8]>` in `ColorSpace::Icc` and therefore has non-trivial `Drop`, Rust does not static-promote `&PixelFormat::RGB8_SRGB`; `&formats::RGB8_SRGB` borrows a true `'static` item with zero heap allocation.)*
-- Display P3 has matching `RGB8_DISPLAY_P3` and `RGB16_DISPLAY_P3` presets on `ParametricFormat`, `PixelFormat`, and `formats`. Both use full-range RGB with the sRGB transfer curve.
+- Display P3 has `RGB8_DISPLAY_P3`, `RGB16_DISPLAY_P3`, `RGBA8_DISPLAY_P3`, and `RGBA16_DISPLAY_P3` presets on `ParametricFormat`, `PixelFormat`, and `formats`. They use full-range RGB with the sRGB transfer curve. The RGBA presets use straight alpha.
 - Note on defaults: `PixelFormat::RGBA8_SRGB` and `BGRA8_SRGB` default to `AlphaMode::Straight`; change alpha, primaries, transfer, or range with the fallible `with_*` methods. `with_white` preserves format compatibility. To build a `PixelFormat` by intentionally assuming default color for a raw `SampleLayout`, use `PixelFormat::from_layout_assuming_color(layout)`.
 - `PixelFormat::new(layout, color)?` checks layout and color compatibility, including any active ICC profile. Use `ParametricFormat::try_new` for custom checked `const` formats. `SampleLayout::try_with_packing` and `PlaneFormat::try_with_packing` check packing against storage and channel count.
 
@@ -516,6 +516,8 @@ assert_eq!((flat.width(), flat.height()), (6, 8));
 ---
 
 ## 7. Lossless H.273 CICP & 44-Byte ICC.1 `cicpType`
+
+`ColorOrigin::from_icc_cicp(embedded_icc, embedded_cicp)` preserves either or both raw declarations and returns `None` when both are absent. A decoder can then select its own fallback, such as `ColorOrigin::gama_chrm()` or `ColorOrigin::assumed()`.
 
 ```rust
 use zenpixels::{AlphaMode, Cicp, CicpTag, CustomPrimaries};
