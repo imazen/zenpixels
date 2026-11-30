@@ -28,7 +28,7 @@ Think of a shipping box:
 1. **`SampleLayout`** = **the box shape** (`sample: SampleType`, `order: ChannelOrder`, `packing: BitPacking` — e.g. `SampleLayout::RGB8`, `RGBAF32`, or 10-bit `U10_LSB` / `P010`). It describes bytes in memory only; it cannot authorize a color conversion by itself.
 2. **`ColorSpace`** = **what the numbers mean *right now*** (`Rgb`, `Gray`, `Oklab`, `Xyz`, `Perceptual`, `Cmyk`, `Icc`, or `Untagged`). Primaries (`Primaries`), transfer curve (`Transfer`), signal range (`SignalRange`), alpha mode (`AlphaMode`), and optional diffuse-white anchor (`Option<DiffuseWhite>`) live inside the variant that actually uses them — impossible states don't exist.
 3. **`PixelFormat`** = **the complete shipping label** (`layout: SampleLayout` + `color: ColorSpace`).
-   - Use owned presets like `PixelFormat::RGB8_SRGB` when constructing buffers, `&formats::RGB8_SRGB` (`&'static PixelFormat`) for zero-allocation views and plans, and `Copy + const` `ParametricFormat` for static codec capability tables (no `Arc<[u8]>` ICC drop glue).
+   - Use owned presets like `PixelFormat::RGB8_SRGB` when constructing buffers, `&formats::RGB8_SRGB` (`&'static PixelFormat`) for zero-allocation views and plans, and `const SUPPORTED: &[PixelFormat]` for static codec capability tables.
    - **Gotcha:** `buf.relabel_color(...)` or `buf.relabel_format(...)` **only replaces the sticker on the box** — it never converts a single pixel byte. To change sample values, use `zenpixels-convert`.
 4. **`ColorOrigin`** = **what the original file claimed on disk** (for example a PNG or AVIF carrying both an ICC chunk and a CICP chunk). It is history for encoder provenance (`OutputSignaling::SameAsOrigin` / `Auto`) and never overrides the active `ColorSpace`.
 5. **Carriers (`PixelBuf`, `PixelView`, `BandedBuf`, `PlanarBuf`, `DualLayerHdrBuf`)**:
@@ -50,7 +50,7 @@ Converting pixels separates **policy** (what lossy changes are allowed) from **p
    - **One-shot arbitrary format:** `view.convert_to(&formats::RGBF32_LINEAR, &policy)` or `src.convert_into(&mut dst, &policy)`.
    - **Reusable whole-image plan:** `ImagePlan::build(src_fmt, dst_fmt, &policy, PeakSource::Measured)` works on `PixelView`, `PixelBuf`, and `BandedBuf` via `PixelSource` / `PixelSink`.
    - **Streaming row loop (zero per-row heap allocation):** `RowPlan::build(src_fmt, dst_fmt, &policy, resolved_peak)` executes via `convert_row` / `convert_row_at` over a 1 KiB stack-allocated SoA `StripBuf`.
-   - **Encoder adaptation + CICP/ICC signaling:** `adapt_for_encode_parametric` / `OutputPlan::build` returns `EncodeReady<'a>` (`PixelCow::Borrowed` on identity with zero copy!) whose `cicp` and `icc` match the converted pixels atomically.
+   - **Encoder adaptation + CICP/ICC signaling:** `adapt_for_encode` / `OutputPlan::build` returns `EncodeReady<'a>` (`PixelCow::Borrowed` on identity with zero copy!) whose `cicp` and `icc` match the converted pixels atomically.
    - **Planar YCbCr ↔ Packed:** `reconstruct_planar_to_buf` / `reconstruct_planar_into` (planar → packed) and `PlanarCapturePlan` + `CaptureScratch` (packed → planar YCbCr / GBR / RGB with phase-exact chroma downsampling).
 
 ## 4. Universal scalar core vs. opt-in SIMD (`accelerators` & `const Accelerators`)

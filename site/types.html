@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Data Structures &amp; Type Atlas · zenpixels 0.5</title>
-<meta name="description" content="Interactive visual introduction to zenpixels 0.5 data structures: PixelFormat, ParametricFormat, ParametricColor, PixelBuf, PixelView, PlanarBuf, BandedBuf, DualLayerHdrBuf, ConvertPolicy, RowPlan, OutputPlan, ColorServices, and PlanarCapturePlan — their meaning, contracts, gotchas, and connections.">
+<meta name="description" content="Interactive visual introduction to zenpixels 0.5 data structures: PixelFormat, PixelBuf, PixelView, PlanarBuf, BandedBuf, DualLayerHdrBuf, ConvertPolicy, RowPlan, OutputPlan, ColorServices, and PlanarCapturePlan — their meaning, contracts, gotchas, and connections.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Martian+Mono:wght@400;600&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
@@ -420,11 +420,11 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 28px; display: gri
 
   <section class="sec" aria-labelledby="h-dir">
     <div class="sec-head"><span class="num">03</span><h2 id="h-dir">Complete 0.5 type directory</h2></div>
-    <p class="sub">Search across all core types in <code>zenpixels</code> and <code>zenpixels-convert</code> by name, field, or concept (e.g. <code>ParametricColor</code>, <code>crop</code>, <code>ICC</code>, <code>YCbCr</code>, <code>10-bit</code>, <code>zero-copy</code>, <code>dither</code>, <code>CMYK</code>, <code>gain map</code>). Click any card to inspect it above.</p>
+    <p class="sub">Search across all core types in <code>zenpixels</code> and <code>zenpixels-convert</code> by name, field, or concept (e.g. <code>ColorSpace</code>, <code>crop</code>, <code>ICC</code>, <code>YCbCr</code>, <code>10-bit</code>, <code>zero-copy</code>, <code>dither</code>, <code>CMYK</code>, <code>gain map</code>). Click any card to inspect it above.</p>
     <div class="dir-controls">
       <div class="search-box">
         <label for="dir-q">Search types, fields, or concepts</label>
-        <input type="search" id="dir-q" placeholder="Try: ParametricColor, YCbCr, crop, ICC, zero-copy, HDR, CMYK, BandedBuf, ColorServices...">
+        <input type="search" id="dir-q" placeholder="Try: ColorSpace, YCbCr, crop, ICC, zero-copy, HDR, CMYK, BandedBuf, ColorServices...">
       </div>
       <div style="display:grid;gap:5px;min-width:170px">
         <label for="dir-crate">Crate</label>
@@ -513,7 +513,7 @@ const TYPES = [
     anatomy: [
       ['layout() → SampleLayout', 'Physical SampleType, ChannelOrder, and BitPacking (U8/U16/F16/F32, RGB/RGBA/BGR/Gray/CMYK, Full/U10_LSB/RGB565)'],
       ['color() → &ColorSpace', 'Algebraic color space (Rgb, RgbCustom { Arc<CustomPrimaries> }, Gray, Oklab, Xyz, Perceptual, Cmyk, Icc { Arc<[u8]> }, Untagged)'],
-      ['as_parametric() -> Option<ParametricFormat>', 'Projects to Copy + const ParametricFormat when no heap ICC profile is attached'],
+      ['new_const(layout, color)', 'Validates a format for a constant or static codec capability table'],
       ['formats::*', '&\'static PixelFormat statics (&formats::RGB8_SRGB, &formats::RGBF32_LINEAR) so PixelView never allocates'],
     ],
     contracts: [
@@ -521,12 +521,12 @@ const TYPES = [
       'Standard presets exist both as owned const PixelFormat::* and borrowed &\'static formats::* (0 heap alloc).',
     ],
     gotchas: [
-      'PixelFormat::new checks layout, color, and active ICC structure. ParametricFormat::try_new supports checked construction in constants.',
-      'Because ColorSpace::Icc owns Arc<[u8]>, PixelFormat is not Copy; use ParametricFormat for const codec capability tables.',
+      'PixelFormat::new checks layout, color, and active ICC structure. PixelFormat::new_const supports checked construction in constants.',
+      'Declare codec capability tables as const slices of PixelFormat.',
       'Relabeling a PixelBuf\'s format (relabel_color / relabel_format) never converts pixel bytes.',
     ],
     rustdoc: 'rustdoc/zenpixels/struct.PixelFormat.html',
-    drilldown: 'types-and-relationships.html#drilldown-1-pixelformat-parametricformat-formatcow-samplelayout-colorspace',
+    drilldown: 'types-and-relationships.html#drilldown-1-pixelformat-formatcow-samplelayout-colorspace',
     keywords: 'descriptor format preset formats static srgb linear p3 bt2020 icc label',
     code: `use zenpixels::{AlphaMode, PixelFormat, formats};
 
@@ -595,92 +595,32 @@ assert_eq!(p3_lin.alpha(), AlphaMode::None);
 assert!(ColorSpace::GRAY_SRGB.try_with_primaries(Primaries::DisplayP3).is_none());`,
   },
   {
-    id: 'ParametricFormat', name: 'ParametricFormat', kind: 'struct', crate: 'zenpixels', layer: 1,
-    node: { x: 554, y: 40, w: 158, h: 48, sub: 'layout + ParametricColor' },
-    badges: ['Copy + const', 'No Drop glue', 'Codec tables'],
-    summary: 'Drop-free, Copy + const counterpart to PixelFormat that pairs SampleLayout with ParametricColor (excluding heap-owned Arc<[u8]> ICC profiles). Built for static codec capability tables (&[ParametricFormat]) passed to Negotiate and adapt_for_encode_parametric.',
-    anatomy: [
-      ['layout() → SampleLayout', 'Exact physical SampleType, ChannelOrder, and BitPacking'],
-      ['color() → ParametricColor', 'Copy + const mirror of ColorSpace without Arc<[u8]> ICC profiles'],
-      ['to_pixel_format() -> PixelFormat', 'Lossless const-friendly lift into PixelFormat'],
-      ['PixelFormat::as_parametric()', 'Returns a Copy descriptor for formats without ICC or custom RGB primaries'],
-    ],
-    contracts: [
-      'Copy + const with zero Drop glue so codecs can publish const SUPPORTED: &[ParametricFormat] = &[...] in static ROM.',
-      'Carries full parametric color (primaries, transfer, range, alpha, white), not just byte layout.',
-    ],
-    gotchas: [
-      'Two ParametricFormat values can share SampleLayout::RGB8 while differing in Primaries or Transfer (e.g. sRGB vs Display P3) — Negotiate compares color as well as layout.',
-      'Cannot hold an arbitrary ICC profile; ICC-tagged images stay in PixelFormat.',
-    ],
-    rustdoc: 'rustdoc/zenpixels/struct.ParametricFormat.html',
-    drilldown: 'types-and-relationships.html#pixelformat-vs-parametricformat-vs-formatcow-vs-formats',
-    keywords: 'copy const codec capability table negotiate encoder parametric parametriccolor',
-    code: `use zenpixels::{ParametricColor, ParametricFormat, PixelFormat, SampleLayout};
-
-const ENCODER_CAPS: &[ParametricFormat] = &[
-    ParametricFormat::RGB8_SRGB,
-    ParametricFormat::RGBA8_SRGB,
-    ParametricFormat::new(SampleLayout::GRAY8, ParametricColor::GRAY_SRGB),
-];
-let owned: PixelFormat = ENCODER_CAPS[0].to_pixel_format();
-assert_eq!(owned.as_parametric(), Some(ParametricFormat::RGB8_SRGB));`,
-  },
-  {
     id: 'FormatCow', name: 'FormatCow<\'a>', kind: 'enum', crate: 'zenpixels', layer: 1,
     node: { x: 730, y: 40, w: 128, h: 48, sub: 'Borrowed | Arc' },
     badges: ['0-alloc borrowed', 'Arc for dynamic ICC', 'Inside views'],
     summary: 'Borrow-or-share PixelFormat wrapper stored inside PixelView and PixelViewMut. Standard presets borrow &\'static formats::* with zero heap allocation; dynamically constructed ICC formats share an Arc<PixelFormat>.',
     anatomy: [
       ['Borrowed(&\'a PixelFormat)', 'Zero-allocation reference (default path for PixelView::from_bytes / PixelView::new)'],
-      ['Owned(Arc<PixelFormat>)', 'Shared owned format when no static reference exists (via FormatCow::from_owned / from_parametric)'],
+      ['Owned(Arc<PixelFormat>)', 'Shared owned format when no static reference exists (via FormatCow::from_owned)'],
     ],
     contracts: [
       'size_of::<FormatCow<\'static>>() <= 16 bytes; Borrowed touches zero reference counts and allocates 0 bytes.',
-      'FormatCow::from_parametric lifts standard presets to Borrowed(&formats::*) with 0 heap allocation.',
+      'FormatCow::from_owned lifts standard presets to Borrowed(&formats::*) with 0 heap allocation.',
     ],
     gotchas: [
       'Prefer passing &formats::RGB8_SRGB directly to PixelView::from_bytes/new; only use PixelView::new_with_format_cow when a view must outlive a dynamically built custom/ICC PixelFormat.',
     ],
     rustdoc: 'rustdoc/zenpixels/enum.FormatCow.html',
-    drilldown: 'types-and-relationships.html#pixelformat-vs-parametricformat-vs-formatcow-vs-formats',
+    drilldown: 'types-and-relationships.html#pixelformat-formatcow-and-formats',
     keywords: 'cow borrowed owned arc zero allocation static view format',
-    code: `use zenpixels::{FormatCow, ParametricFormat, PixelView};
+    code: `use zenpixels::{FormatCow, PixelFormat, PixelView};
 
 let raw = [10u8, 20, 30];
 let view = PixelView::new_with_format_cow(
     &raw, 1, 1, 3,
-    FormatCow::from_parametric(ParametricFormat::RGB8_SRGB),
+    FormatCow::from_owned(PixelFormat::RGB8_SRGB),
 )?;
 assert_eq!(view.row(0), &[10, 20, 30]);`,
-  },
-  {
-    id: 'ParametricColor', name: 'ParametricColor', kind: 'enum', crate: 'zenpixels', layer: 1, hub: 'ParametricFormat',
-    badges: ['Copy + const', 'No Arc / no Drop', 'Inside ParametricFormat'],
-    summary: 'Copy + const mirror of ColorSpace that covers every parametric color family (Rgb, Gray, Oklab, Xyz, Perceptual, Cmyk without ICC, Untagged) without heap ownership or Drop glue.',
-    anatomy: [
-      ['Rgb { primaries, transfer, range, alpha, white }', 'Primaries, Transfer, SignalRange, AlphaMode, Option<DiffuseWhite>'],
-      ['Gray { transfer, range, alpha, white }', 'Luminance channel with Transfer, SignalRange, AlphaMode, Option<DiffuseWhite>'],
-      ['Oklab / Xyz / Perceptual / Cmyk / Untagged', 'Same algebraic variants as ColorSpace except ColorSpace::Icc and Cmyk.icc'],
-      ['to_color_space() / from_color_space(&ColorSpace)', 'Const bidirectional bridge with ColorSpace (returns None for ICC profiles)'],
-    ],
-    contracts: [
-      'Every builder (.with_primaries, .with_transfer, .with_alpha, .with_range, .with_white, and .try_with_* twins) is const fn.',
-      'Stored directly inside ParametricFormat so codec capability tables remain Copy + const in ROM.',
-    ],
-    gotchas: [
-      'ParametricColor::from_color_space returns None for ColorSpace::Icc, ColorSpace::RgbCustom, and ColorSpace::Cmyk { icc: Some(_), .. } because ICC bytes and custom primaries are heap-owned Arc values.',
-    ],
-    rustdoc: 'rustdoc/zenpixels/enum.ParametricColor.html',
-    drilldown: 'types-and-relationships.html#pixelformat-vs-parametricformat-vs-formatcow-vs-formats',
-    keywords: 'parametric color copy const colorspace rgb gray oklab xyz perceptual cmyk untagged',
-    code: `use zenpixels::{ColorSpace, ParametricColor, Primaries, Transfer};
-
-const P3_LINEAR: ParametricColor = ParametricColor::SRGB
-    .with_primaries(Primaries::DisplayP3)
-    .with_transfer(Transfer::Linear);
-let cs: ColorSpace = P3_LINEAR.to_color_space();
-assert_eq!(ParametricColor::from_color_space(&cs), Some(P3_LINEAR));`,
   },
   {
     id: 'SampleType', name: 'SampleType / ChannelOrder / BitPacking', kind: 'enum', crate: 'zenpixels', layer: 1, hub: 'SampleLayout',
@@ -1571,7 +1511,7 @@ for y in 0..src.height() {
     summary: 'Encoder-side bridge combining format negotiation (Negotiate), pixel conversion, and container signaling (OutputSignaling). Returns EncodeReady so emitted CICP/ICC chunks match the encoded pixels.',
     anatomy: [
       ['OutputPlan::build(src, dst, &policy, peak, signaling)', 'Validates destination signaling capability eagerly at plan time'],
-      ['OutputPlan::adapt_for_encode_parametric(...)', 'One-shot Negotiate + OutputPlan over &[ParametricFormat]'],
+      ['OutputPlan::adapt_for_encode(...)', 'One-shot Negotiate + OutputPlan over &[PixelFormat]'],
       ['EncodeReady<\'a>', 'pixels(), cicp(), icc(), hdr(), and into_parts() for ownership'],
     ],
     contracts: [
@@ -1585,13 +1525,13 @@ for y in 0..src.height() {
     drilldown: 'types-and-relationships.html#outputplan-negotiate-and-encodeready',
     keywords: 'outputplan encodeready negotiate encoder cicp icc signaling adapt',
     code: `use zenpixels_convert::{
-    ConvertPolicy, OutputSignaling, ParametricFormat, PeakSource, PixelBuf, PixelCow,
+    ConvertPolicy, OutputSignaling, PeakSource, PixelBuf, PixelCow,
     PixelFormat, OutputPlan,
 };
 
-const SUPPORTED: &[ParametricFormat] = &[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB];
+const SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
 let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
-let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
+let (chosen, ready) = OutputPlan::adapt_for_encode(
     buf.as_view(), buf.origin(), SUPPORTED,
     &ConvertPolicy::permissive(), PeakSource::Measured, OutputSignaling::Auto,
 )?;
@@ -1600,10 +1540,10 @@ assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));`,
   },
   {
     id: 'Negotiate', name: 'Negotiate / OutputSignaling', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'OutputPlan',
-    badges: ['Lowest-loss picker', 'ParametricFormat slice', 'Signaling policy'],
-    summary: 'Negotiate picks the lowest-loss, lowest-cost encoder format from &[ParametricFormat] or &[PixelFormat] under a ConvertPolicy; OutputSignaling declares how OutputPlan emits CICP/ICC container metadata.',
+    badges: ['Lowest-loss picker', 'PixelFormat slice', 'Signaling policy'],
+    summary: 'Negotiate picks the lowest-loss, lowest-cost encoder format from &[PixelFormat] under a ConvertPolicy; OutputSignaling declares how OutputPlan emits CICP/ICC container metadata.',
     anatomy: [
-      ['Negotiate::select_parametric(src, &[ParametricFormat], &policy)', 'Returns the selected NegotiatedFormat with index(), format(), loss(), and cost()'],
+      ['Negotiate::select(src, &[PixelFormat], &policy)', 'Returns the selected NegotiatedFormat with index(), format(), loss(), and cost()'],
       ['OutputSignaling', 'Auto | SameAsOrigin | CicpOnly | EmbedIcc | CustomIcc(Arc<[u8]>) | Strip'],
     ],
     contracts: [
@@ -1615,10 +1555,10 @@ assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));`,
     rustdoc: 'rustdoc/zenpixels_convert/struct.Negotiate.html',
     drilldown: 'types-and-relationships.html#outputplan-negotiate-and-encodeready',
     keywords: 'negotiate select parametric outputsignaling cost loss encoder',
-    code: `use zenpixels_convert::{ConvertPolicy, Negotiate, ParametricFormat, formats};
+    code: `use zenpixels_convert::{ConvertPolicy, Negotiate, PixelFormat, formats};
 
-const CAPS: &[ParametricFormat] = &[ParametricFormat::GRAY8_SRGB, ParametricFormat::RGB8_SRGB];
-let pick = Negotiate::select_parametric(&formats::RGB8_SRGB, CAPS, &ConvertPolicy::lossless()).unwrap();
+const CAPS: &[PixelFormat] = &[PixelFormat::GRAY8_SRGB, PixelFormat::RGB8_SRGB];
+let pick = Negotiate::select(&formats::RGB8_SRGB, CAPS, &ConvertPolicy::lossless()).unwrap();
 assert_eq!(pick.index(), 1);`,
   },
   {
@@ -1729,8 +1669,6 @@ assert_eq!(*err.error(), ConvertError::AlphaLossForbidden);`,
 const EDGES = [
   ['PixelFormat', 'SampleLayout', 'owns', 'layout field'],
   ['PixelFormat', 'ColorSpace', 'owns', 'color field'],
-  ['ParametricFormat', 'SampleLayout', 'owns', 'layout field'],
-  ['ParametricFormat', 'PixelFormat', 'bridges', 'to_pixel_format()'],
   ['PixelFormat', 'FormatCow', 'borrows', '&formats::*'],
   ['PixelBuf', 'PixelFormat', 'owns', 'format()'],
   ['PixelBuf', 'PixelStorage', 'owns', 'storage'],
@@ -1763,17 +1701,8 @@ const EDGES = [
   ['SampleFacts', 'ConvertPolicy', 'bridges', 'with_source_facts()'],
 ];
 
-// Additional complete structural relationships (including non-SVG-hub types like ParametricColor!)
+// Additional complete structural relationships
 const EXTRA_RELATIONS = [
-  ['ParametricFormat', 'ParametricColor', 'color field'],
-  ['ParametricFormat', 'FormatCow', 'from_parametric()'],
-  ['ParametricFormat', 'Negotiate', 'select_parametric()'],
-  ['ParametricFormat', 'OutputPlan', 'OutputPlan::adapt_for_encode_parametric()'],
-  ['ParametricColor', 'Primaries', 'Rgb.primaries'],
-  ['ParametricColor', 'Transfer', 'Rgb/Gray.transfer'],
-  ['ParametricColor', 'AlphaMode', 'alpha'],
-  ['ParametricColor', 'ColorSpace', 'to_color_space()'],
-  ['ColorSpace', 'ParametricColor', 'as_parametric()'],
   ['ColorSpace', 'Primaries', 'Rgb.primaries'],
   ['ColorSpace', 'Transfer', 'Rgb/Gray.transfer'],
   ['ColorSpace', 'AlphaMode', 'alpha & range'],
@@ -1816,7 +1745,7 @@ const ALL_RELATIONS = [
 // Global alias table so EVERY referenced Rust type name anywhere is clickable!
 const ALIASES = {
   PixelFormat: 'PixelFormat', SampleLayout: 'SampleLayout', ColorSpace: 'ColorSpace',
-  ParametricFormat: 'ParametricFormat', ParametricColor: 'ParametricColor', FormatCow: 'FormatCow',
+  FormatCow: 'FormatCow',
   SampleType: 'SampleType', ChannelOrder: 'SampleType', BitPacking: 'SampleType',
   Primaries: 'Primaries', CustomPrimaries: 'Primaries', WhitePoint: 'Primaries', Chromaticity: 'Primaries',
   Transfer: 'Transfer', HlgMode: 'Transfer', Gamma: 'Transfer',
@@ -1864,7 +1793,7 @@ const ROLES = [
     summary: '<strong>Full 5-layer overview:</strong> Format &amp; Color descriptions (top) feed Packed, Planar, and Dual-Layer carriers (middle), which flow into the Conversion &amp; Codec Engine (bottom).',
     nodes: null,
     steps: [
-      { n: 'Layer 1', t: 'PixelFormat', d: 'Describe bytes (SampleLayout) + meaning (ColorSpace / ParametricColor).' },
+      { n: 'Layer 1', t: 'PixelFormat', d: 'Describe bytes (SampleLayout) + meaning (ColorSpace).' },
       { n: 'Layer 2–3', t: 'PixelBuf', d: 'Own or borrow packed 2D pixels, BandedBuf strips, or PlanarBuf YCbCr planes.' },
       { n: 'Layer 4', t: 'ColorOrigin', d: 'Carry provenance, HdrMetadata, EXIF Orientation & SampleFacts.' },
       { n: 'Layer 5', t: 'ConvertPolicy', d: 'Compile ImagePlan, RowPlan, OutputPlan, or PlanarCapturePlan.' },
@@ -1883,10 +1812,10 @@ const ROLES = [
   },
   {
     id: 'encoder', label: 'Writing an Encoder',
-    summary: '<strong>Encoder flow:</strong> Declare supported formats in a const &[ParametricFormat] table (pairing SampleLayout + ParametricColor), call OutputPlan::adapt_for_encode_parametric (or reusable OutputPlan), and emit EncodeReady pixels + matching CICP/ICC atomically.',
-    nodes: ['ParametricFormat', 'SampleLayout', 'PixelFormat', 'PixelView', 'PixelCow', 'ColorOrigin', 'ConvertPolicy', 'OutputPlan'],
+    summary: '<strong>Encoder flow:</strong> Declare supported formats in a const &[PixelFormat] table, call OutputPlan::adapt_for_encode (or reusable OutputPlan), and emit EncodeReady pixels + matching CICP/ICC atomically.',
+    nodes: ['SampleLayout', 'PixelFormat', 'PixelView', 'PixelCow', 'ColorOrigin', 'ConvertPolicy', 'OutputPlan'],
     steps: [
-      { n: 'Step 1', t: 'ParametricFormat', d: 'List encoder capabilities in a Copy + const slice using ParametricColor.' },
+      { n: 'Step 1', t: 'PixelFormat', d: 'Declare encoder capabilities in a const PixelFormat slice.' },
       { n: 'Step 2', t: 'PixelView', d: 'Accept caller pixels as a strided PixelView + ColorOrigin.' },
       { n: 'Step 3', t: 'OutputPlan', d: 'Negotiate format & resolve OutputSignaling (Auto / CicpOnly / EmbedIcc).' },
       { n: 'Step 4', t: 'PixelCow', d: 'Encode ready.pixels() (zero-copy Borrowed on identity!) + ready.cicp() and ready.icc().' },

@@ -31,7 +31,7 @@
 //!   `gainmap::apply_gain_map_with`, `gainmap::extract_gain_map_only`,
 //!   `gainmap::GainMapApplier`, `gainmap::GainMapRowExtractor`.
 //! - **Content compaction:** [`CompactionReport::measure`], [`compact_to_buf`], [`compact_in_place`].
-//! - **Encoder output + CICP/ICC signaling:** [`OutputPlan::adapt_for_encode_parametric`],
+//! - **Encoder output + CICP/ICC signaling:** [`OutputPlan::adapt_for_encode`],
 //!   [`OutputPlan::adapt_for_encode`], or reusable [`OutputPlan::build`] with [`OutputSignaling`].
 //!
 //! [`ConvertPolicy::default()`] equals [`ConvertPolicy::lossless()`], a strict permission
@@ -124,10 +124,7 @@ pub use orient::{
     apply_orientation_into, apply_orientation_owned, bake_orientation, bake_orientation_banded,
     bake_orientation_owned,
 };
-pub use output::{
-    EncodeReady, OutputPlan, OutputSignaling, ResolvedSignaling, adapt_for_encode,
-    adapt_for_encode_parametric,
-};
+pub use output::{EncodeReady, OutputPlan, OutputSignaling, ResolvedSignaling, adapt_for_encode};
 pub use plan::{
     ImagePlan, PixelConvertExt, RowPlan, convert_into, convert_into_with_peak, convert_to_buf,
     convert_to_buf_with_peak, to_bgra8, to_gray8_if_opaque, to_rgb8_if_opaque, to_rgba8,

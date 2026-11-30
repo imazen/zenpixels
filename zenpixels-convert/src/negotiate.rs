@@ -1,6 +1,6 @@
 //! Codec format negotiation: select the lowest-loss, lowest-effort supported [`PixelFormat`].
 
-use zenpixels::{ColorSpace, ParametricFormat, PixelFormat, Primaries, Transfer};
+use zenpixels::{ColorSpace, PixelFormat, Primaries, Transfer};
 
 use crate::plan::{
     color_primaries, color_transfer, preflight_and_classify, same_color_meaning, try_substitute_icc,
@@ -99,26 +99,6 @@ impl Negotiate {
         let mut best: Option<NegotiatedFormat> = None;
         for (index, cand) in supported.iter().enumerate() {
             if let Some(scored) = score_candidate(src, cand, index, policy)
-                && best.as_ref().is_none_or(|prev| scored.cost < prev.cost)
-            {
-                best = Some(scored);
-            }
-        }
-        best
-    }
-
-    /// Select the best candidate from a `Copy`/`const` [`ParametricFormat`] capability table
-    /// (e.g. `&[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB]`) under `policy`.
-    #[must_use]
-    pub fn select_parametric(
-        src: &PixelFormat,
-        supported: &[ParametricFormat],
-        policy: &ConvertPolicy,
-    ) -> Option<NegotiatedFormat> {
-        let mut best: Option<NegotiatedFormat> = None;
-        for (index, &fmt) in supported.iter().enumerate() {
-            let cand = fmt.to_pixel_format();
-            if let Some(scored) = score_candidate(src, &cand, index, policy)
                 && best.as_ref().is_none_or(|prev| scored.cost < prev.cost)
             {
                 best = Some(scored);

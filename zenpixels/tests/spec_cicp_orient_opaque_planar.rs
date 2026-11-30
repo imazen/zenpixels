@@ -1,4 +1,4 @@
-//! Integration tests for PixelFormat/ParametricFormat/FormatCow, lossless H.273 CICP,
+//! Integration tests for PixelFormat/FormatCow, lossless H.273 CICP,
 //! ICC structural validation, ClliCodes, Orientation on buffers/views/bands/planar,
 //! sound Opaque construction/new_zeroed/retag, recovery constructors, and zero-copy planar APIs.
 
@@ -7,11 +7,10 @@ use zenpixels::{
     AlphaMode, BandedBuf, BitPacking, BufFill, BufferError, Chromaticity, Cicp, ClliCodes,
     ColorError, ColorOrigin, ColorSpace, ContentLightLevel, DiffuseWhite, DualLayerHdrBuf,
     DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata, Gamma,
-    HdrMetadata, IccValidationError, Nits, Orientation, ParametricColor, ParametricFormat,
-    PixelBuf, PixelCow, PixelFormat, PixelRect, PixelSink, PixelSource, PixelView, PlanarBuf,
-    PlanarView, PlaneBuf, PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, Primaries,
-    RenderingIntent, RowAlign, SampleLayout, SampleType, SignalRange, SignedFraction, Transfer,
-    UnsignedFraction, WhitePoint, validate_icc_structure,
+    HdrMetadata, IccValidationError, Nits, Orientation, PixelBuf, PixelCow, PixelFormat, PixelRect,
+    PixelSink, PixelSource, PixelView, PlanarBuf, PlanarView, PlaneBuf, PlaneFormat, PlaneRole,
+    PlaneView, PlaneViewMut, Primaries, RenderingIntent, RowAlign, SampleLayout, SampleType,
+    SignalRange, SignedFraction, Transfer, UnsignedFraction, WhitePoint, validate_icc_structure,
 };
 
 fn minimal_valid_icc(class: &[u8; 4]) -> Vec<u8> {
@@ -44,9 +43,8 @@ fn sample_gm_meta() -> GainMapMetadata {
 }
 
 #[test]
-fn imagespec_const_promotion_pixelformat_copy_and_niches() {
-    // 1. Static slice promotion via `const` and inline `const { ... }` on PixelFormat,
-    //    plus direct static promotion on Copy/!Drop ParametricFormat!
+fn pixelformat_static_slices_and_luminance_niches() {
+    // 1. Static slice promotion via `const` and inline `const { ... }` on PixelFormat.
     const PROMOTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
     let promoted_in_fn: &'static [PixelFormat] = const {
         &[
@@ -55,44 +53,11 @@ fn imagespec_const_promotion_pixelformat_copy_and_niches() {
             PixelFormat::RGB16_BT2100_PQ,
         ]
     };
-    let promoted_formats: &'static [ParametricFormat] = &[
-        ParametricFormat::RGB8_SRGB,
-        ParametricFormat::RGBA8_SRGB,
-        ParametricFormat::RGB16_BT2100_PQ,
-    ];
     assert_eq!(PROMOTED.len(), 2);
     assert_eq!(promoted_in_fn[0], PixelFormat::RGB8_SRGB);
     assert_eq!(promoted_in_fn[2], PixelFormat::RGB16_BT2100_PQ);
-    assert_eq!(
-        promoted_formats[0].to_pixel_format(),
-        PixelFormat::RGB8_SRGB
-    );
 
-    // 2. ParametricFormat is Copy + !Drop + const.
-    fn assert_copy<T: Copy>() {}
-    assert_copy::<ParametricFormat>();
-    assert_copy::<ParametricColor>();
-    assert!(!core::mem::needs_drop::<ParametricFormat>());
-    assert!(!core::mem::needs_drop::<ParametricColor>());
-
-    let fmt = ParametricFormat::RGB8_SRGB;
-    let spec: PixelFormat = fmt.into();
-    assert_eq!(spec, PixelFormat::RGB8_SRGB);
-    assert_eq!(spec.as_parametric(), Some(fmt));
-
-    let icc_spec = PixelFormat::new(
-        SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(minimal_valid_icc(b"mntr")),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
-    )
-    .unwrap();
-    assert_eq!(icc_spec.as_parametric(), None);
-
-    // 3. NonZeroU32 niches keep Option<DiffuseWhite>, Option<Nits>, Option<Gamma> at 4 bytes!
+    // NonZeroU32 niches keep Option<DiffuseWhite>, Option<Nits>, Option<Gamma> at 4 bytes!
     assert_eq!(core::mem::size_of::<Option<DiffuseWhite>>(), 4);
     assert_eq!(core::mem::size_of::<Option<Nits>>(), 4);
     assert_eq!(core::mem::size_of::<Option<Gamma>>(), 4);
@@ -316,6 +281,48 @@ fn icc_structural_validation_wired_into_imagespec() {
 }
 
 #[test]
+fn active_icc_constructor_preserves_profile_alpha_and_intent() {
+    for (sig, channels, layout, alpha) in [
+        (b"RGB ", 3, SampleLayout::RGBA8, AlphaMode::Straight),
+        (b"GRAY", 1, SampleLayout::GRAY8, AlphaMode::None),
+        (b"CMYK", 4, SampleLayout::CMYK8, AlphaMode::None),
+        (b"CMYK", 4, SampleLayout::CMYK8_INVERTED, AlphaMode::None),
+    ] {
+        let mut bytes = minimal_valid_icc(b"mntr");
+        bytes[16..20].copy_from_slice(sig);
+        let profile: Arc<[u8]> = Arc::from(bytes);
+        let intent = RenderingIntent::RelativeColorimetric;
+        let color = ColorSpace::from_icc(Arc::clone(&profile), alpha, intent).unwrap();
+        let ColorSpace::Icc {
+            profile: active,
+            color_channels,
+            alpha: actual_alpha,
+            intent: actual_intent,
+        } = &color
+        else {
+            panic!("expected authoritative ICC color");
+        };
+        assert!(Arc::ptr_eq(&profile, active));
+        assert_eq!(*color_channels, channels);
+        assert_eq!(*actual_alpha, alpha);
+        assert_eq!(*actual_intent, intent);
+        assert_eq!(PixelFormat::new(layout, color).unwrap().layout(), layout);
+    }
+
+    let mut unknown = minimal_valid_icc(b"mntr");
+    unknown[16..20].copy_from_slice(b"bad!");
+    for bytes in [unknown, minimal_valid_icc(b"link"), vec![0; 128]] {
+        let error = ColorSpace::from_icc(
+            Arc::from(bytes),
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        )
+        .unwrap_err();
+        assert_eq!(*error.error(), ColorError::InvalidIccProfile);
+    }
+}
+
+#[test]
 fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     // 1. `new` black-fills and sets Opaque alpha to MAX.
     let op_rgba8 = PixelFormat::RGBA8_SRGB
@@ -412,7 +419,7 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     assert!(fast2.facts().all_opaque);
 
     // No-alpha layout rejects all three opaque retags.
-    let rgb = PixelBuf::new(2, 2, ParametricFormat::RGB8_SRGB).unwrap();
+    let rgb = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
     assert_eq!(
         *rgb.assume_opaque().unwrap_err().error(),
         BufferError::IncompatibleLayout
@@ -422,21 +429,21 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     let short_bytes = vec![7u8; 5];
     let ptr = short_bytes.as_ptr();
     let (err, recovered) =
-        PixelBuf::from_bytes_recover(short_bytes, 4, 4, ParametricFormat::RGB8_SRGB).unwrap_err();
+        PixelBuf::from_bytes_recover(short_bytes, 4, 4, PixelFormat::RGB8_SRGB).unwrap_err();
     assert_eq!(*err.error(), BufferError::InsufficientData);
     assert_eq!(recovered.as_ptr(), ptr);
 
     let wrong_vec = vec![123u16; 12];
     let vptr = wrong_vec.as_ptr();
     let (err, recovered_v) =
-        PixelBuf::from_typed_recover(wrong_vec, 2, 2, ParametricFormat::RGB8_SRGB).unwrap_err();
+        PixelBuf::from_typed_recover(wrong_vec, 2, 2, PixelFormat::RGB8_SRGB).unwrap_err();
     assert_eq!(*err.error(), BufferError::IncompatibleLayout);
     assert_eq!(recovered_v.as_ptr(), vptr);
 }
 
 #[test]
 fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
-    let mut buf = PixelBuf::new(6, 4, ParametricFormat::RGB8_SRGB)
+    let mut buf = PixelBuf::new(6, 4, PixelFormat::RGB8_SRGB)
         .unwrap()
         .with_orientation(Orientation::Rotate90);
     assert_eq!(buf.orientation(), Orientation::Rotate90);
@@ -473,7 +480,7 @@ fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
     let mut dst_band = BandedBuf::new(
         6,
         4,
-        ParametricFormat::RGB8_SRGB,
+        PixelFormat::RGB8_SRGB,
         zenpixels::BandSizing::MaxBandBytes(64),
     )
     .unwrap();
@@ -493,7 +500,7 @@ fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
         },
     )
     .unwrap();
-    let base_r90 = PixelBuf::new(4, 2, ParametricFormat::RGB8_SRGB)
+    let base_r90 = PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB)
         .unwrap()
         .with_orientation(Orientation::Rotate90);
     let gm_id = PixelBuf::new(4, 2, gm_spec.clone()).unwrap();
@@ -946,22 +953,12 @@ fn icc1_cicptype_custom_primaries_amendment_and_annex1() {
 fn view_and_buffer_sizeof_layout_budgets_and_ergonomics() {
     use core::mem::size_of;
     use zenpixels::{
-        CicpTag, FormatCow, ParametricColor, ParametricFormat, PixelViewMut, PlanarViewMut,
-        PlaneBuf, PlaneFormat, PlaneView, PlaneViewMut, Primaries,
+        CicpTag, FormatCow, PixelViewMut, PlanarViewMut, PlaneBuf, PlaneFormat, PlaneView,
+        PlaneViewMut, Primaries,
     };
 
     // Option 3 + Tier 1/2 compact stack footprints (on 64-bit targets; <= allows smaller 32-bit targets too).
     assert_eq!(size_of::<Primaries>(), 1, "Primaries must stay 1 byte");
-    assert!(
-        size_of::<ParametricColor>() <= 24,
-        "ParametricColor grew to {}",
-        size_of::<ParametricColor>()
-    );
-    assert!(
-        size_of::<ParametricFormat>() <= 36,
-        "ParametricFormat grew to {}",
-        size_of::<ParametricFormat>()
-    );
     assert!(
         size_of::<ColorSpace>() <= 32,
         "ColorSpace grew to {}",
@@ -1087,46 +1084,37 @@ fn display_p3_presets_share_static_formats() {
     let presets = [
         (
             SampleLayout::RGB8,
-            ParametricFormat::RGB8_DISPLAY_P3,
             PixelFormat::RGB8_DISPLAY_P3,
             &formats::RGB8_DISPLAY_P3,
             AlphaMode::None,
         ),
         (
             SampleLayout::RGB16,
-            ParametricFormat::RGB16_DISPLAY_P3,
             PixelFormat::RGB16_DISPLAY_P3,
             &formats::RGB16_DISPLAY_P3,
             AlphaMode::None,
         ),
         (
             SampleLayout::RGBA8,
-            ParametricFormat::RGBA8_DISPLAY_P3,
             PixelFormat::RGBA8_DISPLAY_P3,
             &formats::RGBA8_DISPLAY_P3,
             AlphaMode::Straight,
         ),
         (
             SampleLayout::RGBA16,
-            ParametricFormat::RGBA16_DISPLAY_P3,
             PixelFormat::RGBA16_DISPLAY_P3,
             &formats::RGBA16_DISPLAY_P3,
             AlphaMode::Straight,
         ),
     ];
-    for (layout, parametric, owned, static_format, alpha) in presets {
+    for (layout, owned, static_format, alpha) in presets {
         assert_eq!(owned.layout(), layout);
         assert_eq!(&owned, static_format);
-        assert_eq!(parametric.to_pixel_format(), owned);
         assert_eq!(owned.color().project_cicp().unwrap(), Cicp::DISPLAY_P3);
         assert_eq!(owned.color().alpha(), alpha);
 
         assert!(matches!(
             FormatCow::from_owned(owned),
-            FormatCow::Borrowed(format) if core::ptr::eq(format, static_format)
-        ));
-        assert!(matches!(
-            FormatCow::from_parametric(parametric),
             FormatCow::Borrowed(format) if core::ptr::eq(format, static_format)
         ));
     }
@@ -1155,13 +1143,13 @@ fn option_1a_static_spec_refs_and_zero_alloc_view_construction() {
     assert_eq!(&zenpixels::formats::GRAY8_SRGB, &PixelFormat::GRAY8_SRGB);
     assert!(PixelFormat::RGB8_SRGB.as_static_ref().is_some());
 
-    // `FormatCow::from_owned` and `FormatCow::from_parametric` hit static refs with 0 heap allocations.
+    // `FormatCow::from_owned` hits static refs with 0 heap allocations.
     assert!(matches!(
         FormatCow::from_owned(PixelFormat::RGB8_SRGB),
         FormatCow::Borrowed(_)
     ));
     assert!(matches!(
-        FormatCow::from_parametric(ParametricFormat::RGBA8_SRGB),
+        FormatCow::from_owned(PixelFormat::RGBA8_SRGB),
         FormatCow::Borrowed(_)
     ));
 
@@ -1399,11 +1387,11 @@ fn option3_tier1_tier2_contracts_and_invariants() {
     extern crate alloc;
     use alloc::sync::Arc;
     use zenpixels::{
-        BitPacking, CicpTag, CustomPrimaries, LayoutError, ParametricColor, PixelStorage,
-        PlanarViewMut, PlaneBuf, PlaneComponents, PlaneViewMut, SignalRange, Transfer,
+        BitPacking, CicpTag, CustomPrimaries, LayoutError, PixelStorage, PlanarViewMut, PlaneBuf,
+        PlaneComponents, PlaneViewMut, SignalRange, Transfer,
     };
 
-    // 1. Option 3: ColorSpace::RgbCustom round-trips, matrices, and ParametricColor exclusion.
+    // 1. Option 3: ColorSpace::RgbCustom round-trips, matrices, and const constructor rejection.
     let ap0_cs = ColorSpace::rgb_custom(
         CustomPrimaries::ACES_AP0,
         Transfer::Linear,
@@ -1418,7 +1406,10 @@ fn option3_tier1_tier2_contracts_and_invariants() {
         ap0_cs.effective_custom_primaries(),
         Some(CustomPrimaries::ACES_AP0)
     );
-    assert_eq!(ParametricColor::from_color_space(&ap0_cs), None);
+    assert!(
+        std::panic::catch_unwind(|| PixelFormat::new_const(SampleLayout::RGBAF32, ap0_cs.clone()))
+            .is_err()
+    );
     let converted = ColorSpace::SRGB.with_custom_primaries(CustomPrimaries::ACES_CG);
     assert_eq!(
         converted.custom_primaries(),

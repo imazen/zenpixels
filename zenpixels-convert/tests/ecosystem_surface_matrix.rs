@@ -15,12 +15,12 @@ use zenpixels_convert::{
     ChromaSiting, ChromaUpsample, Cicp, CicpTag, ColorOrigin, ColorSpace, ContentLightLevel,
     ConvertPolicy, CustomPrimaries, DualLayerHdrBuf, DualLayerHdrView, FormatCow, GainMapMetadata,
     HdrMetadata, ImagePlan, MatrixCoefficients, Orientation, OutputPlan, OutputSignaling,
-    ParametricFormat, PeakSource, PerceptualSpace, PixelBuf, PixelConvertExt, PixelCow,
-    PixelFormat, PixelRect, PixelSink, PixelSource, PixelView, PixelViewMut, PlanarBuf,
-    PlanarCapturePlan, PlanarCaptureSpec, PlanarConvertExt, PlanarReconstructionOptions,
-    PlanarView, PlanarViewMut, PlaneBuf, PlaneFormat, PlaneRole, PlaneView, PlaneViewMut,
-    Primaries, RenderingIntent, RowAlign, RowPlan, SampleEncoding, SampleFacts, SampleLayout,
-    SampleStride, SampleType, SignalRange, Transfer, convert_into, convert_to_buf, formats,
+    PeakSource, PerceptualSpace, PixelBuf, PixelConvertExt, PixelCow, PixelFormat, PixelRect,
+    PixelSink, PixelSource, PixelView, PixelViewMut, PlanarBuf, PlanarCapturePlan,
+    PlanarCaptureSpec, PlanarConvertExt, PlanarReconstructionOptions, PlanarView, PlanarViewMut,
+    PlaneBuf, PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, Primaries, RenderingIntent,
+    RowAlign, RowPlan, SampleEncoding, SampleFacts, SampleLayout, SampleStride, SampleType,
+    SignalRange, Transfer, convert_into, convert_to_buf, formats,
 };
 #[cfg(feature = "gainmap")]
 use zenpixels_convert::{BufFill, Unstoppable};
@@ -242,7 +242,7 @@ fn packed_buffer_view_ownership_typed_rows_bitpacking_and_external_cow() {
         1,
         1,
         3,
-        FormatCow::from_parametric(ParametricFormat::RGB8_SRGB),
+        FormatCow::from_owned(PixelFormat::RGB8_SRGB),
     )
     .unwrap();
     assert_eq!(static_view.format(), &PixelFormat::RGB8_SRGB);

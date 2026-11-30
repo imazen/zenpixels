@@ -333,7 +333,7 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
 <script>
 // Map Rust type names to their exact anchor in types.html.
 const TYPE_LINKS = {
-  PixelFormat: 'PixelFormat', ParametricFormat: 'ParametricFormat', ParametricColor: 'ParametricColor',
+  PixelFormat: 'PixelFormat',
   FormatCow: 'FormatCow', SampleLayout: 'SampleLayout', SampleType: 'SampleType',
   ChannelOrder: 'SampleType', BitPacking: 'SampleType', ColorSpace: 'ColorSpace',
   Primaries: 'Primaries', Transfer: 'Primaries', AlphaMode: 'Primaries', SignalRange: 'Primaries',
@@ -455,10 +455,10 @@ assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
     category: 'Transcoding',
     title: 'Manual transcoding between two codecs (negotiate + atomic CICP/ICC)',
     feature: 'default',
-    summary: 'Wire a decoder directly into an encoder without mismatched tags: bake EXIF orientation if needed, scan content facts, negotiate from the encoder’s const ParametricFormat table, and hand EncodeReady (pixels + CICP + ICC + HDR) atomically to the encoder.',
-    types: ['PixelBuf', 'ParametricFormat', 'ColorOrigin', 'OutputSignaling', 'EncodeReady'],
+    summary: 'Wire a decoder directly into an encoder without mismatched tags: bake EXIF orientation if needed, scan content facts, negotiate from the encoder’s const PixelFormat table, and hand EncodeReady (pixels + CICP + ICC + HDR) atomically to the encoder.',
+    types: ['PixelBuf', 'PixelFormat', 'ColorOrigin', 'OutputSignaling', 'EncodeReady'],
     code: `use zenpixels_convert::{
-    Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling, ParametricFormat,
+    Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling, PixelFormat,
     PeakSource, PixelBuf, PixelFormat, OutputPlan,
     bake_orientation_owned, scan_facts,
 };
@@ -478,16 +478,16 @@ let facts = scan_facts(&oriented.as_view());
 oriented.assume_facts(facts);
 
 // 4. Target encoder's static capability table (Copy + const, zero heap allocation)
-const JPEG_ENCODER_SUPPORTED: &[ParametricFormat] = &[
-    ParametricFormat::RGB8_SRGB,
-    ParametricFormat::RGB8_DISPLAY_P3,
-    ParametricFormat::GRAY8_SRGB,
+const JPEG_ENCODER_SUPPORTED: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGB8_DISPLAY_P3,
+    PixelFormat::GRAY8_SRGB,
 ];
 
 // 5. Negotiate lowest-loss format, convert (or borrow zero-copy on identity), and
 //    resolve matching CICP + ICC container tags atomically:
 let policy = ConvertPolicy::permissive();
-let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
+let (chosen, ready) = OutputPlan::adapt_for_encode(
     oriented.as_view(),
     oriented.origin(),
     JPEG_ENCODER_SUPPORTED,

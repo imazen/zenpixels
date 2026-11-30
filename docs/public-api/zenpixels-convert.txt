@@ -11,8 +11,8 @@
 #   pub modules                                23
 #   pub types (struct/enum/trait/alias)       120
 #   pub consts/statics                        213
-#   free functions                             76
-#   inherent methods                          305
+#   free functions                             74
+#   inherent methods                          301
 #   struct fields                             168
 #   enum variants                             206
 #   re-exports                                  4
@@ -21,7 +21,7 @@
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          458
+#   (root)                          457
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -31,10 +31,10 @@
 #   gamut                            11
 #   icc_profiles                     10
 #   measure                          30
-#   negotiate                        17
+#   negotiate                        15
 #   oklab                             9
 #   orient                            8
-#   output                           38
+#   output                           35
 #   plan                             53
 #   planar                           13
 #   planar_capture                   47
@@ -43,7 +43,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (948 lines)
+## items (943 lines)
 
 pub mod zenpixels_convert
 pub use <<zenpixels::*>>
@@ -367,7 +367,6 @@ pub negotiate::FormatCost::effort: u8
 pub negotiate::FormatCost::loss_mask: u8
 pub negotiate::FormatCost::loss_rank: u8
 pub fn negotiate::Negotiate::select(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
-pub fn negotiate::Negotiate::select_parametric(&zenpixels::color::PixelFormat, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
 pub const fn negotiate::NegotiatedFormat::cost(&self) -> negotiate::FormatCost [also: (root)]
 pub const fn negotiate::NegotiatedFormat::format(&self) -> &zenpixels::color::PixelFormat [also: (root)]
 pub const fn negotiate::NegotiatedFormat::index(&self) -> usize [also: (root)]
@@ -399,7 +398,6 @@ pub fn output::EncodeReady<'a>::icc(&self) -> core::option::Option<&[u8]>
 pub fn output::EncodeReady<'a>::into_parts(self) -> (zenpixels::buffer::PixelCow<'a>, output::ResolvedSignaling, zenpixels::color::HdrMetadata)
 pub const fn output::EncodeReady<'a>::pixels(&self) -> &zenpixels::buffer::PixelCow<'a> [also: (root)]
 pub fn output::OutputPlan::adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::adapt_for_encode_parametric<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build_row_plan(&self, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<plan::RowPlan, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::destination_format(&self) -> &zenpixels::color::PixelFormat
@@ -873,11 +871,9 @@ pub fn measure::LightLevelHistogram::to_content_light_level(&self) -> zenpixels:
 pub fn measure::LightLevelHistogram::to_robust_content_light_level(&self, f32) -> zenpixels::hdr::ContentLightLevel
 pub struct Negotiate [also: negotiate]
 pub fn negotiate::Negotiate::select(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
-pub fn negotiate::Negotiate::select_parametric(&zenpixels::color::PixelFormat, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
 #[non_exhaustive] pub struct NegotiatedFormat [also: negotiate]
 pub struct OutputPlan [also: output]
 pub fn output::OutputPlan::adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::adapt_for_encode_parametric<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build_row_plan(&self, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<plan::RowPlan, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::destination_format(&self) -> &zenpixels::color::PixelFormat
@@ -964,7 +960,6 @@ pub fn ToneMapper::prepare(&self, &tonemap::tone_mapper::ToneMapContext) -> core
 pub fn ToneMapper::requirements(&self) -> tonemap::tone_mapper::Requirements
 pub fn ToneMapper::working_primaries_for(&self, zenpixels::color::Primaries) -> zenpixels::color::Primaries
 pub fn adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>> [also: output]
-pub fn adapt_for_encode_parametric<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::ParametricFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>> [also: output]
 pub fn analyze_compaction(&zenpixels::buffer::PixelView<'_>) -> compact::CompactionReport [also: compact]
 pub fn apply_orientation(&zenpixels::buffer::PixelView<'_>, zenpixels::orientation::Orientation) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
 pub fn apply_orientation_banded(&zenpixels::buffer::BandedBuf, zenpixels::orientation::Orientation, zenpixels::buffer::BandSizing) -> core::result::Result<zenpixels::buffer::BandedBuf, whereat::at::At<error::ConvertError>> [also: orient]

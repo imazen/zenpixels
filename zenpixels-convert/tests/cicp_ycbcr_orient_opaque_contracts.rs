@@ -12,11 +12,11 @@ use zenpixels_convert::gainmap::{
 use zenpixels_convert::{
     Accelerators, AlphaMode, BandSizing, BandedBuf, ChromaSiting, Cicp, ColorOrigin, ColorSpace,
     ContentLightLevel, ConvertError, ConvertPolicy, DiffuseWhite, GamutPolicy, HdrMetadata,
-    HlgMode, HlgRendering, ImagePlan, Orientation, OutputPlan, OutputSignaling, ParametricFormat,
-    PeakSource, PixelBuf, PixelFormat, PixelRect, PlanarBuf, PlanarReconstructionOptions,
-    PlaneFormat, PlaneRole, PlaneView, Primaries, RowPlan, SampleLayout, SampleType, SignalRange,
-    Transfer, YcbcrMatrix, bake_orientation_owned, compact_in_place, compact_to_buf,
-    reconstruct_planar_f32, reconstruct_planar_into, reconstruct_planar_to_buf,
+    HlgMode, HlgRendering, ImagePlan, Orientation, OutputPlan, OutputSignaling, PeakSource,
+    PixelBuf, PixelFormat, PixelRect, PlanarBuf, PlanarReconstructionOptions, PlaneFormat,
+    PlaneRole, PlaneView, Primaries, RowPlan, SampleLayout, SampleType, SignalRange, Transfer,
+    YcbcrMatrix, bake_orientation_owned, compact_in_place, compact_to_buf, reconstruct_planar_f32,
+    reconstruct_planar_into, reconstruct_planar_to_buf,
 };
 #[cfg(feature = "gainmap")]
 use zenpixels_convert::{
@@ -273,7 +273,7 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
         vec![100u8, 100, 100, 255, 50, 50, 50, 255],
         2,
         1,
-        ParametricFormat::RGBA8_SRGB,
+        PixelFormat::RGBA8_SRGB,
     )
     .unwrap()
     .with_orientation(Orientation::Rotate270);
@@ -292,20 +292,16 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
 
     // 3. `bake_orientation_owned` is zero-copy on Identity and bakes + resets to Identity otherwise.
     let id_buf =
-        PixelBuf::from_typed(vec![1u8, 2, 3, 4, 5, 6], 2, 1, ParametricFormat::RGB8_SRGB).unwrap();
+        PixelBuf::from_typed(vec![1u8, 2, 3, 4, 5, 6], 2, 1, PixelFormat::RGB8_SRGB).unwrap();
     let orig_ptr = id_buf.as_view().as_strided_bytes().as_ptr();
     let baked_id = bake_orientation_owned(id_buf).unwrap();
     assert_eq!(baked_id.as_view().as_strided_bytes().as_ptr(), orig_ptr);
     assert_eq!(baked_id.orientation(), Orientation::Identity);
 
-    let rot_buf = PixelBuf::from_typed(
-        vec![10u8, 20, 30, 40, 50, 60],
-        2,
-        1,
-        ParametricFormat::RGB8_SRGB,
-    )
-    .unwrap()
-    .with_orientation(Orientation::Rotate90);
+    let rot_buf =
+        PixelBuf::from_typed(vec![10u8, 20, 30, 40, 50, 60], 2, 1, PixelFormat::RGB8_SRGB)
+            .unwrap()
+            .with_orientation(Orientation::Rotate90);
     let baked_rot = bake_orientation_owned(rot_buf).unwrap();
     assert_eq!(baked_rot.orientation(), Orientation::Identity);
     assert_eq!((baked_rot.width(), baked_rot.height()), (1, 2));
@@ -482,14 +478,14 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
     );
 
     // 5. Zero-alloc `reconstruct_planar_into` into BGR8, RGB8, RGBA8, GRAY8 + strict dst validation!
-    let mut bgr8_buf = PixelBuf::new(4, 4, ParametricFormat::BGR8_SRGB).unwrap();
+    let mut bgr8_buf = PixelBuf::new(4, 4, PixelFormat::BGR8_SRGB).unwrap();
     reconstruct_planar_into(
         &center_420,
         &mut bgr8_buf.as_view_mut(),
         &PlanarReconstructionOptions::bilinear(),
     )
     .unwrap();
-    let mut rgb8_buf = PixelBuf::new(4, 4, ParametricFormat::RGB8_SRGB).unwrap();
+    let mut rgb8_buf = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
     reconstruct_planar_into(
         &center_420,
         &mut rgb8_buf.as_view_mut(),
@@ -556,7 +552,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
     let mono_view = zenpixels_convert::PlanarView::new(4, 4, &[y_p])
         .unwrap()
         .with_color(ColorSpace::GRAY_SRGB);
-    let mut gray8 = PixelBuf::new(4, 4, ParametricFormat::GRAY8_SRGB).unwrap();
+    let mut gray8 = PixelBuf::new(4, 4, PixelFormat::GRAY8_SRGB).unwrap();
     reconstruct_planar_into(
         &mono_view,
         &mut gray8.as_view_mut(),
@@ -721,7 +717,7 @@ fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
         },
     )
     .unwrap();
-    let base_buf = PixelBuf::new_white(4, 2, ParametricFormat::RGB8_SRGB).unwrap();
+    let base_buf = PixelBuf::new_white(4, 2, PixelFormat::RGB8_SRGB).unwrap();
     let gm_buf = PixelBuf::new(4, 2, gm_spec).unwrap();
     let dual = zenpixels_convert::DualLayerHdrBuf::new(base_buf, gm_buf, shared_meta)
         .unwrap()

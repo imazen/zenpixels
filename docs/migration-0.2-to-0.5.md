@@ -8,13 +8,13 @@ Both crates remain `#![forbid(unsafe_code)]` and support `no_std + alloc` (disab
 
 ## 1. Descriptor & Concept Map
 
-**Important:** In 0.5, the old layout-only `PixelFormat` enum became `SampleLayout`, while the new `Copy + const` `ParametricFormat` struct carries **both layout and parametric color** (replacing color-bearing `PixelDescriptor` in `const` codec tables). Two `ParametricFormat` values can share `SampleLayout::RGB8` while differing in primaries or transfer, and format negotiation compares color as well as layout.
+**In 0.5,** the old layout-only `PixelFormat` became `SampleLayout`. The new `PixelFormat` pairs a layout with its color meaning. Encoder capability tables use `const SUPPORTED: &[PixelFormat]`, so negotiation compares both layout and color.
 
 | 0.2 (`e96e4e9c`) / 0.4 (`666814ab`) | 0.5 | Notes |
 |---|---|---|
 | `PixelFormat::Rgb8` + `ChannelType` + `ChannelLayout` | `SampleLayout::RGB8` (`SampleType`, `ChannelOrder`, `BitPacking`) | Physical byte/sample layout only; cannot authorize a color conversion |
-| `PixelDescriptor::RGB8_SRGB` | `ParametricFormat::RGB8_SRGB` (`Copy`/`const` codec tables), `PixelFormat::RGB8_SRGB` (owned), or `&formats::RGB8_SRGB` (`'static` ref) | Both include color; use `PixelFormat::from_layout_assuming_color` only when intentionally assuming default color for a raw layout |
-| `PixelDescriptor` + `ColorContext` (ICC) | `PixelFormat::new(layout, ColorSpace::Icc { ... })?` + optional `ColorOrigin` | Attach active ICC with checked `PixelFormat::new`. Preserve the original profile bytes in `ColorOrigin`. Use `ParametricFormat::try_new` for checked `const` construction |
+| `PixelDescriptor::RGB8_SRGB` | `PixelFormat::RGB8_SRGB` (owned), or `&formats::RGB8_SRGB` (`'static` ref) | Both include color; use `PixelFormat::from_layout_assuming_color` only when intentionally assuming default color for a raw layout |
+| `PixelDescriptor` + `ColorContext` (ICC) | `PixelFormat::new(layout, ColorSpace::from_icc(profile, alpha, intent)?)?` + optional `ColorOrigin` | Attach active ICC with checked `PixelFormat::new`. Preserve the original profile bytes in `ColorOrigin`. Use `PixelFormat::new_const` for checked constant construction |
 | `TransferFunction` / `ColorPrimaries` | `Transfer` / `Primaries` + `CicpTag` | Lossless H.273 (11 CP, 16 TC, 9 MC) + ICC.1 `cicpType` 44-byte custom-primaries amendment (`CicpTag`, `CustomPrimaries::{ACES_AP0, ACES_CG, PROPHOTO_RGB}`, Annex 1 `to_icc_d50_matrix_f64`); explicit `Transfer::Hlg(HlgMode::Scene \| HlgMode::Display(HlgRendering))` |
 | `PixelBuffer<P, S>` | `PixelBuf` | Type-erased, stride-preserving, fallible (`into_tight_rows`), O(1) zero-copy `into_crop`, symmetric `crop_view`/`crop_view_mut`/`sub_rows`/`sub_rows_mut`, direct `row`/`row_mut`, carries `Orientation`; supports external storage (`from_external*`), `new_for_interop`, `new_white`, fast `new_raw_zeroed` + `into_opaque_verified`/`assume_opaque`, and explicit `relabel_color`/`relabel_format`/`reinterpret_bytes` |
 | `PixelSlice<'a>` / `PixelSliceMut<'a>` | `PixelView<'a>` / `PixelViewMut<'a>` | Borrowed strided views taking `&'a PixelFormat` (0 heap allocations; borrow `&formats::*` or any local spec; explicit `new_with_format_cow` when owning/sharing a `FormatCow`) |
@@ -26,7 +26,7 @@ Both crates remain `#![forbid(unsafe_code)]` and support `no_std + alloc` (disab
 | `ConvertOptions` (0.2/0.4) + `ConversionSpec` (0.4) | `ConvertPolicy` | `Default` is **`lossless()`** (never silently drops alpha/depth/range); explicit `permissive()`, `working_linear()`, `display_sdr(...)`. All planners borrow `&ConvertPolicy` |
 | `RowConverter` (0.2) / `ConvertPlan` + `RowConverter` (0.4) | `RowPlan` + `ImagePlan` | `RowPlan` is stateless, `Send + Sync`, zero heap allocation per `convert_row` / `convert_row_at`, takes resolved `Option<Nits>`; `ImagePlan` takes `PeakSource` |
 | `buf.to_rgb8()` / `slice.convert_to(...)` | `view.to_rgb8_if_opaque()?` / `view.convert_to(&dst, &policy)?` | `to_rgb8_if_opaque` / `to_gray8_if_opaque` use `DiscardIfOpaque` (refuse unproven alpha discard); `convert_to_buf`/`convert_into` default to `PeakSource::Measured` when HDR needs it (`*_with_peak` for explicit `PeakSource`) |
-| `OutputPlan` / `adapt_for_encode` | `OutputPlan::adapt_for_encode` / `OutputPlan::adapt_for_encode_parametric` (`OutputSignaling`, `ResolvedSignaling`) | Canonicalizes unverified `AlphaMode::Opaque`; rejects `MetadataOnly` ICC on structured RGB/Gray; rejects `HlgMode::Display` on `dst` under `CicpOnly`/`Auto` |
+| `OutputPlan` / `adapt_for_encode` | `OutputPlan::adapt_for_encode` (`OutputSignaling`, `ResolvedSignaling`) | Canonicalizes unverified `AlphaMode::Opaque`; rejects `MetadataOnly` ICC on structured RGB/Gray; rejects `HlgMode::Display` on `dst` under `CicpOnly`/`Auto` |
 | `PluggableCms` + `RowTransformMut` | `CmsBackend` + `CmsTransform` | Stateless `Send + Sync` row transforms; built-in `MoxCms` and `Lcms` |
 | `CllMeasure` / `LightLevelHistogram` | `measure_content_light_level`, `measure_histogram`, `measure_max_smoothed` | `LightLevelHistogram::{bins, merge, quantile_nits, to_robust_content_light_level}` + 3-tap smoothed peak |
 
@@ -77,7 +77,7 @@ Neither pinned 0.2 nor pinned 0.4 implemented `Default` on `ConvertOptions`. In 
 
 - **Naming rule:** Standalone fallible operations use ordinary descriptive names (`from_typed`, `from_bytes`, `from_parts`, `from_storage_parts`, `into_tight_rows`, `into_vec_zero_copy`, `into_external`, `make_mut`, `merge`, `project_cicp`, `Nits::new_positive`, `DiffuseWhite::new`, `LightLevelHistogram::new`, etc.). The `try_` prefix is used **only** when the same type already exposes a direct value-returning twin or returns `Option` for partial domain inputs (e.g. `try_clone` / `clone`, `try_cow_view_mut` / `as_view_mut`, `try_with_*` / `with_*`, `try_image_srgb_default_color`, `Cicp::try_from_bytes` / `Cicp::from_bytes_lenient`).
 - **Error shape boundary (not every fallible API uses `At<E>`!):**
-  - **Located `whereat::At<E>`** on carrier/pipeline boundaries (`PixelBuf`, `PixelView`, `PlanarBuf`, `BandedBuf`, `DualLayerHdrBuf`, `PixelFormat::validate`, `ParametricFormat::validate`, `Cicp::try_from_bytes`, `CicpTag::from_tag_bytes`, `RowPlan`, `ImagePlan`, `OutputPlan`, `apply_orientation*`, `reconstruct_planar_*`, `compact_to_buf`, `gainmap`, `CmsBackend`, `measure_*`, `unpack_code_planes_into`, `TryFrom<DynamicImage> for PixelBuf`):
+  - **Located `whereat::At<E>`** on carrier/pipeline boundaries (`PixelBuf`, `PixelView`, `PlanarBuf`, `BandedBuf`, `DualLayerHdrBuf`, `PixelFormat::validate`, `Cicp::try_from_bytes`, `CicpTag::from_tag_bytes`, `RowPlan`, `ImagePlan`, `OutputPlan`, `apply_orientation*`, `reconstruct_planar_*`, `compact_to_buf`, `gainmap`, `CmsBackend`, `measure_*`, `unpack_code_planes_into`, `TryFrom<DynamicImage> for PixelBuf`):
     ```rust
     match PixelBuf::from_typed(data, w, h, PixelFormat::RGB8_SRGB) {
         Ok(buf) => buf,
@@ -164,7 +164,7 @@ let gray = linear.to_gray8_if_opaque()?;
 Normal `PixelView` / `PixelViewMut` constructors take `&'a PixelFormat` so view construction **never allocates**:
 
 ```rust
-use zenpixels::{ParametricFormat, PixelView, FormatCow, formats};
+use zenpixels::{PixelFormat, PixelView, FormatCow, formats};
 
 // Zero heap allocation: borrow a static preset (or any local `PixelFormat`):
 let view = PixelView::from_bytes(rgb_bytes, w, h, &formats::RGB8_SRGB)?;
@@ -172,7 +172,7 @@ let view = PixelView::from_bytes(rgb_bytes, w, h, &formats::RGB8_SRGB)?;
 // Only when a view must carry an owned/shared spec (e.g. a dynamically built custom spec),
 // opt in explicitly via `new_with_format_cow` + `FormatCow`:
 let view_cow = PixelView::new_with_format_cow(
-    rgb_bytes, w, h, stride, FormatCow::from_parametric(ParametricFormat::RGB8_SRGB), // 0-alloc for presets!
+    rgb_bytes, w, h, stride, FormatCow::from_owned(PixelFormat::RGB8_SRGB), // 0-alloc for presets!
 )?;
 ```
 
@@ -230,16 +230,16 @@ the pixel carrier, resolved signaling, and HDR metadata. Call
 
 
 ```rust
-use zenpixels::{ParametricFormat, formats};
+use zenpixels::{PixelFormat, formats};
 use zenpixels_convert::{
     ConvertPolicy, OutputSignaling, PeakSource, OutputPlan,
 };
 
-// Quick one-shot adaptation over Copy `ParametricFormat` slices (borrows zero-copy when compatible):
-let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
+// Quick one-shot adaptation over a `&[PixelFormat]` capability table (borrows zero-copy when compatible):
+let (chosen, ready) = OutputPlan::adapt_for_encode(
     buf.as_view(),
     buf.origin(),
-    &[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB],
+    &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB],
     &ConvertPolicy::permissive(),
     PeakSource::Measured,
     OutputSignaling::Auto,

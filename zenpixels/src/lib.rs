@@ -14,8 +14,6 @@
 //!   [`Orientation`], [`HdrMetadata`], [`ColorOrigin`], and [`SampleFacts`].
 //! - [`PixelView<'a>`] / [`PixelViewMut<'a>`]: zero-copy borrowed strided views and
 //!   rectangular crops (`width()`, `height()`, `stride_bytes()`, `row(y)`).
-//! - [`ParametricFormat`]: `Copy + const` layout + [`ParametricColor`] for static codec
-//!   capability tables without heap ownership.
 //!
 //! ## Quick Example
 //!
@@ -84,9 +82,8 @@ pub use color::{
     AlphaMode, Chromaticity, Color, ColorError, ColorOrigin, ColorSpace, CustomPrimaries,
     FormatCow, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapDirection,
     GainMapMetadata, Gamma, HdrMetadata, HlgMode, IccColorSpace, IccValidationError, OriginKind,
-    ParametricColor, ParametricFormat, PerceptualSpace, PixelFormat, Primaries, RenderingIntent,
-    SignalRange, SignedFraction, Transfer, UnsignedFraction, WhitePoint, formats,
-    validate_icc_structure,
+    PerceptualSpace, PixelFormat, Primaries, RenderingIntent, SignalRange, SignedFraction,
+    Transfer, UnsignedFraction, WhitePoint, formats, validate_icc_structure,
 };
 pub use facts::{ExactDepth, FloatFacts, SampleFacts};
 #[cfg(feature = "hash")]

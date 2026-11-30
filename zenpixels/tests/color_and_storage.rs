@@ -300,20 +300,17 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
 
 #[test]
 fn descriptors_check_local_invariants_in_const_context() {
-    use zenpixels::{LayoutError, ParametricColor, ParametricFormat};
+    use zenpixels::LayoutError;
 
     const ZERO_CHANNELS: Result<SampleLayout, LayoutError> =
         SampleLayout::try_new(SampleType::U8, ChannelOrder::Generic(0));
     const BAD_PACKING: Result<SampleLayout, LayoutError> =
         SampleLayout::RGB8.try_with_packing(BitPacking::P010);
-    const BAD_ALPHA: Result<ParametricFormat, ColorError> =
-        ParametricFormat::try_new(SampleLayout::RGBX8, ParametricColor::SRGB_ALPHA);
     const RGB_U10: SampleLayout = match SampleLayout::RGB16.try_with_packing(BitPacking::U10_LSB) {
         Ok(layout) => layout,
         Err(_) => panic!("U16 accepts 10-bit packing"),
     };
-    const VALID: Result<ParametricFormat, ColorError> =
-        ParametricFormat::try_new(RGB_U10, ParametricColor::SRGB);
+    const VALID: PixelFormat = PixelFormat::new_const(RGB_U10, ColorSpace::SRGB);
 
     assert_eq!(ZERO_CHANNELS, Err(LayoutError::InvalidChannelCount));
     assert!(BAD_PACKING.is_err());
@@ -322,8 +319,14 @@ fn descriptors_check_local_invariants_in_const_context() {
             .try_with_packing(BitPacking::P010)
             .is_err()
     );
-    assert_eq!(BAD_ALPHA, Err(ColorError::AlphaLayoutMismatch));
-    assert_eq!(VALID.unwrap().to_pixel_format().layout(), RGB_U10);
+    assert!(
+        std::panic::catch_unwind(|| PixelFormat::new_const(
+            SampleLayout::RGBX8,
+            ColorSpace::SRGB_ALPHA
+        ))
+        .is_err()
+    );
+    assert_eq!(VALID.layout(), RGB_U10);
     assert_eq!(
         *PixelFormat::RGB8_SRGB
             .with_alpha(AlphaMode::Straight)

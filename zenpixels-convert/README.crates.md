@@ -22,7 +22,7 @@ This is the **0.5.0 greenfield candidate**. Start with the
 | Planar YCbCr / GBR / RGB / monochrome reconstruction | `planar.reconstruct_to_buf(layout, &opts)` / `planar.reconstruct_into(&mut dst, &opts)` / `planar.reconstruct_f32(&opts)` |
 | ISO 21496-1 / UltraHDR gain maps (`gainmap` module) | `gainmap::apply_gain_map_with`, `gainmap::apply_gain_map_oriented`, `gainmap::extract_gain_map_only`, `gainmap::GainMapApplier`, `gainmap::GainMapRowExtractor` |
 | Content compaction (alpha, chroma, U16→U8) | `CompactionReport::measure(&view)`, `compact_to_buf(&view)`, `compact_in_place(&mut buf, mode)?` |
-| Encoder negotiation + CICP/ICC signaling | `OutputPlan::adapt_for_encode_parametric(view, origin, &[ParametricFormat], &policy, peak, signaling)` or reusable `OutputPlan::build(...)` |
+| Encoder negotiation + CICP/ICC signaling | `OutputPlan::adapt_for_encode(view, origin, &[PixelFormat], &policy, peak, signaling)` or reusable `OutputPlan::build(...)` |
 
 ## Quick start
 

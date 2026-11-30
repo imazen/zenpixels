@@ -9,14 +9,14 @@
 
 ## summary
 #
-#   inherent methods                           76
-#   trait roster entries (type × trait)        84
+#   inherent methods                           74
+#   trait roster entries (type × trait)        82
 #
 # per-module pub lines:
 #   (root)                            6
 #   buffer                            7
 #   cicp                              5
-#   color                            26
+#   color                            24
 #   facts                             2
 #   hashing                           1
 #   hdr                               7
@@ -27,7 +27,7 @@
 #   sample                            2
 #   storage                           1
 
-## items (76 lines)
+## items (74 lines)
 
 pub fn ChromaSiting::assert_fields_are_eq(&self)
 pub fn ChromaSubsampling::assert_fields_are_eq(&self)
@@ -62,8 +62,6 @@ pub fn color::HlgMode::assert_fields_are_eq(&self)
 pub fn color::IccColorSpace::assert_fields_are_eq(&self)
 pub fn color::IccValidationError::assert_fields_are_eq(&self)
 pub fn color::OriginKind::assert_fields_are_eq(&self)
-pub fn color::ParametricColor::assert_fields_are_eq(&self)
-pub fn color::ParametricFormat::assert_fields_are_eq(&self)
 pub fn color::PerceptualSpace::assert_fields_are_eq(&self)
 pub fn color::PixelFormat::assert_fields_are_eq(&self)
 pub fn color::Primaries::assert_fields_are_eq(&self)
@@ -106,7 +104,7 @@ pub fn sample::SampleEncoding::assert_fields_are_eq(&self)
 pub fn sample::SampleEncodingError::assert_fields_are_eq(&self)
 pub fn storage::StorageError::assert_fields_are_eq(&self)
 
-## trait impls (84 types)
+## trait impls (82 types)
 
 ChromaSiting: TrivialClone
 ChromaSubsampling: TrivialClone
@@ -145,8 +143,6 @@ color::HlgMode: TrivialClone
 color::IccColorSpace: TrivialClone
 color::IccValidationError: TrivialClone
 color::OriginKind: TrivialClone
-color::ParametricColor: TrivialClone
-color::ParametricFormat: TrivialClone
 color::PerceptualSpace: TrivialClone
 color::Primaries: TrivialClone
 color::RenderingIntent: TrivialClone

@@ -44,15 +44,14 @@ You only need four types on day one:
 | `PixelFormat` | Full image description: `SampleLayout` (bytes/order/depth) + `ColorSpace` (RGB/Gray/Oklab/XYZ/CMYK/ICC/Untagged) | Only if `ColorSpace::Icc` (`Arc<[u8]>`) | No | Describing any buffer or conversion endpoint |
 | `PixelBuf` | Owned, stride-preserving, alignment-exact 2D pixel buffer (+ `Orientation`, `HdrMetadata`, `ColorOrigin`, `SampleFacts`) | Yes (`Vec`, aligned, or external `Arc`/`Box`/FFI) | No | Holding decoded or converted images |
 | `PixelView<'a>` / `PixelViewMut<'a>` | Borrowed strided 2D view or rectangular crop (zero copies) | No | No | Passing images or tiles into functions |
-| `ParametricFormat` | Compact `SampleLayout` + `ParametricColor` (no ICC) | No | **Yes (`const`)** | `const` codec capability tables (`&[ParametricFormat]`) |
 
 **Two preset jobs, two spellings:**
 - **Owned `const` values** (for `PixelBuf` constructors or builder chaining `.with_alpha(...)`): `PixelFormat::RGB8_SRGB`, `PixelFormat::RGBA8_SRGB`, `PixelFormat::RGBF32_LINEAR`, `PixelFormat::GRAY8_SRGB`, `PixelFormat::RGB16_BT2100_PQ`, `PixelFormat::RGB16_BT2100_HLG_1000`, etc.
 - **Borrowed `'static` statics** (for zero-allocation `PixelView` / `PixelViewMut` constructors and planner endpoints): `&formats::RGB8_SRGB`, `&formats::RGBA8_SRGB`, `&formats::RGBF32_LINEAR`, `&formats::GRAY8_SRGB`, `&formats::RGB16_BT2100_PQ`, etc.
   *(Because `PixelFormat` owns an `Arc<[u8]>` in `ColorSpace::Icc` and therefore has non-trivial `Drop`, Rust does not static-promote `&PixelFormat::RGB8_SRGB`; `&formats::RGB8_SRGB` borrows a true `'static` item with zero heap allocation.)*
-- Display P3 has `RGB8_DISPLAY_P3`, `RGB16_DISPLAY_P3`, `RGBA8_DISPLAY_P3`, and `RGBA16_DISPLAY_P3` presets on `ParametricFormat`, `PixelFormat`, and `formats`. They use full-range RGB with the sRGB transfer curve. The RGBA presets use straight alpha.
+- Display P3 has `RGB8_DISPLAY_P3`, `RGB16_DISPLAY_P3`, `RGBA8_DISPLAY_P3`, and `RGBA16_DISPLAY_P3` presets on `PixelFormat` and `formats`. They use full-range RGB with the sRGB transfer curve. The RGBA presets use straight alpha.
 - Note on defaults: `PixelFormat::RGBA8_SRGB` and `BGRA8_SRGB` default to `AlphaMode::Straight`; change alpha, primaries, transfer, or range with the fallible `with_*` methods. `with_white` preserves format compatibility. To build a `PixelFormat` by intentionally assuming default color for a raw `SampleLayout`, use `PixelFormat::from_layout_assuming_color(layout)`.
-- `PixelFormat::new(layout, color)?` checks layout and color compatibility, including any active ICC profile. Use `ParametricFormat::try_new` for custom checked `const` formats. `SampleLayout::try_with_packing` and `PlaneFormat::try_with_packing` check packing against storage and channel count.
+- `PixelFormat::new(layout, color)?` checks layout and color compatibility, including any active ICC profile. Use `PixelFormat::new_const` for statically known layouts and colors without owned profile data. `SampleLayout::try_with_packing` and `PlaneFormat::try_with_packing` check packing against storage and channel count.
 
 **Auxiliary metadata carried on buffers/views:**
 - `Orientation` — EXIF orientation (`Identity`, `Rotate90`, `FlipH`, etc.), carried directly on all image/planar/banded/dual-layer buffers and views.
@@ -178,7 +177,7 @@ assert_eq!(shared[0], 42);
 Primary view constructors take `&'a PixelFormat` so borrowing raw bytes **never allocates**:
 
 ```rust
-use zenpixels::{ParametricFormat, PixelView, PixelViewMut, FormatCow, formats};
+use zenpixels::{PixelFormat, PixelView, PixelViewMut, FormatCow, formats};
 
 # let (w, h, stride_bytes) = (2u32, 2u32, 6usize);
 # let rgb_bytes = &[0u8; 12][..];
@@ -193,7 +192,7 @@ let mut_view = PixelViewMut::new(rgb_bytes_mut, w, h, stride_bytes, &formats::RG
 
 // Advanced escape hatch: owned/shared spec on a view (0-alloc for standard presets, Arc for custom/ICC):
 let cow_view = PixelView::new_with_format_cow(
-    rgb_bytes, w, h, stride_bytes, FormatCow::from_parametric(ParametricFormat::RGB8_SRGB),
+    rgb_bytes, w, h, stride_bytes, FormatCow::from_owned(PixelFormat::RGB8_SRGB),
 )?;
 # let _ = (view, strided, mut_view, cow_view);
 # Ok::<(), Box<dyn std::error::Error>>(())
@@ -236,7 +235,7 @@ assert_eq!(back.as_ptr(), ptr);
 | One-shot conversion into an existing sink | `src.convert_into(&mut dst, &policy)` | Works with `PixelBuf`, `PixelViewMut`, `BandedBuf`; use `convert_into_with_peak` for explicit `PeakSource` |
 | Reusable whole-image converter | `ImagePlan::build(src, dst, &policy, peak)` | `.execute(&src)` or `.execute_into(&src, &mut dst)` |
 | Streaming row-by-row converter (zero heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` | Takes `Option<Nits>` (cannot measure a whole image from one row); `plan.convert_row(src_row, dst_row, width_pixels)` (or `convert_row_at(row_index, ...)` for ordered dithering) |
-| Negotiate + convert + resolve CICP/ICC for an encoder | `OutputPlan::adapt_for_encode_parametric` / `OutputPlan::adapt_for_encode` / `OutputPlan` | Returns `EncodeReady` with pixel and signaling accessors under `OutputSignaling` |
+| Negotiate + convert + resolve CICP/ICC for an encoder | `OutputPlan::adapt_for_encode` | Returns `EncodeReady` with pixel and signaling accessors under `OutputSignaling` |
 
 ### `ConvertPolicy` Presets (Safe by Default)
 
@@ -334,15 +333,15 @@ let out_lcms = src.convert_to(&formats::RGB8_SRGB, &lcms_pol)?;
 
 ```rust
 use zenpixels_convert::{
-    ConvertError, ConvertPolicy, OutputPlan, OutputSignaling, ParametricFormat, PeakSource,
+    ConvertError, ConvertPolicy, OutputPlan, OutputSignaling, PeakSource,
     PixelBuf, PixelCow, PixelFormat, formats,
 };
 
 # let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
-const SUPPORTED: &[ParametricFormat] = &[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB];
+const SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
 
 // Borrows zero-copy (`PixelCow::Borrowed`) when input already matches a supported format:
-let (chosen, ready) = OutputPlan::adapt_for_encode_parametric(
+let (chosen, ready) = OutputPlan::adapt_for_encode(
     buf.as_view(),
     buf.origin(),
     SUPPORTED,

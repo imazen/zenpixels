@@ -47,15 +47,6 @@ impl Cicp {
     }
 }
 
-impl IccColorSpace {
-    /// The data color space from an ICC profile's header (bytes 16 to 19), or
-    /// `None` when the profile is too short or has an unrecognized signature.
-    #[must_use]
-    pub fn from_icc(icc_bytes: &[u8]) -> Option<Self> {
-        profile_color_space(icc_bytes)
-    }
-}
-
 // ── ICC header layout (ITU-T / ISO 15076-1) ──────────────────────────────
 
 /// Minimum valid ICC profile size: 128-byte header + 4-byte tag count.
@@ -750,18 +741,7 @@ pub(crate) fn identify_common_for(
 /// or uses an unrecognized color space.
 #[must_use]
 pub fn profile_color_space(icc_bytes: &[u8]) -> Option<IccColorSpace> {
-    if icc_bytes.len() < 20 {
-        return None;
-    }
-    match &icc_bytes[16..20] {
-        b"RGB " => Some(IccColorSpace::Rgb),
-        b"GRAY" => Some(IccColorSpace::Gray),
-        b"CMYK" => Some(IccColorSpace::Cmyk),
-        b"Lab " => Some(IccColorSpace::Lab),
-        b"XYZ " => Some(IccColorSpace::Xyz),
-        b"YCbr" => Some(IccColorSpace::Ycbcr),
-        _ => None,
-    }
+    IccColorSpace::from_icc(icc_bytes)
 }
 
 mod murmur3;

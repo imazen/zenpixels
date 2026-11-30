@@ -194,12 +194,12 @@ if (!url) throw new Error('Pass the served site URL');
         assert((await teaching.locator('#atlas-svg .node-g').count()) >= 18, 'types.html SVG nodes missing');
         assert((await teaching.locator('#atlas-svg .edge-path').count()) >= 25, 'types.html SVG edges missing');
 
-        // Verify ParametricFormat contains SampleLayout, ParametricColor, and PixelFormat
-        await teaching.locator('#atlas-svg .node-g[data-node="ParametricFormat"]').click();
+        // Verify PixelFormat exposes SampleLayout, ColorSpace, and new_const
+        await teaching.locator('#atlas-svg .node-g[data-node="PixelFormat"]').click();
         const pfText = await teaching.locator('#inspector').innerText();
-        assert.match(pfText, /ParametricColor/, 'ParametricFormat inspector missing ParametricColor');
-        assert.match(pfText, /SampleLayout/, 'ParametricFormat inspector missing SampleLayout');
-        assert.match(pfText, /PixelFormat/, 'ParametricFormat inspector missing PixelFormat');
+        assert.match(pfText, /ColorSpace/, 'PixelFormat inspector missing ColorSpace');
+        assert.match(pfText, /SampleLayout/, 'PixelFormat inspector missing SampleLayout');
+        assert.match(pfText, /new_const/, 'PixelFormat inspector missing new_const');
 
         // Verify Contract(s) and Gotcha(s) are split into separate panels
         assert((await teaching.locator('#inspector .callout.contracts').count()) === 1, 'types.html missing split Contracts panel');
@@ -209,9 +209,9 @@ if (!url) throw new Error('Pass the served site URL');
         assert((await teaching.locator('#inspector pre .tok-kw').count()) >= 1, 'types.html missing Rust keyword highlighting');
         assert((await teaching.locator('#inspector pre .tok-ty').count()) >= 1, 'types.html missing Rust type highlighting');
 
-        // Verify clicking anatomy type link jumps to ParametricColor
-        await teaching.locator('#inspector .anatomy .tref[data-jump="ParametricColor"]').first().click();
-        assert.match(await teaching.locator('#inspector .insp-name').innerText(), /ParametricColor/, 'Clicking anatomy tref did not jump to ParametricColor');
+        // Verify clicking anatomy type link jumps to ColorSpace
+        await teaching.locator('#inspector .anatomy .tref[data-jump="ColorSpace"]').first().click();
+        assert.match(await teaching.locator('#inspector .insp-name').innerText(), /ColorSpace/, 'Clicking anatomy tref did not jump to ColorSpace');
 
         // Verify role filter -> Show all completely clears node & edge dimming!
         await teaching.locator('.role-btn[data-role="cms"]').click();
@@ -221,8 +221,8 @@ if (!url) throw new Error('Pass the served site URL');
         assert.equal(await teaching.locator('#atlas-svg .node-g.dim').count(), 0, 'Show all failed to clear dimmed nodes');
         assert.equal(await teaching.locator('#atlas-svg .edge-path.dim').count(), 0, 'Show all failed to clear dimmed edges');
 
-        await teaching.locator('#dir-q').fill('ParametricColor');
-        assert((await teaching.locator('#dir-grid .tcard').count()) >= 1, 'ParametricColor not searchable in directory');
+        await teaching.locator('#dir-q').fill('ColorSpace');
+        assert((await teaching.locator('#dir-grid .tcard').count()) >= 1, 'ColorSpace not searchable in directory');
         await teaching.locator('#dir-q').fill('');
 
         const atlasExamples = await teaching.evaluate(() => window.TYPE_ATLAS_EXAMPLES.map(x => x.code));
@@ -246,7 +246,7 @@ if (!url) throw new Error('Pass the served site URL');
         assert(!badSyntax, 'One or more Mermaid SVGs failed syntax/layout check');
       }
       if (teachingPath === 'migration-0.2-to-0.5.html') {
-        assert.match(await teaching.locator('body').innerText(), /ParametricFormat/);
+        assert.match(await teaching.locator('body').innerText(), /PixelFormat/);
         assert.match(await teaching.locator('body').innerText(), /ConvertPolicy/);
       }
       if (teachingPath === 'guide.html') {

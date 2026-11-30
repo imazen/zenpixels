@@ -14,15 +14,13 @@ Start with a **struct or enum name** below to see how it fits into the `zenpixel
 
 | Type | Kind | One-line role | Jump to |
 |---|---|---|---|
-| `PixelFormat` | `struct` | Full pixel description: `layout: SampleLayout` + `color: ColorSpace` (can own ICC `Arc<[u8]>`) | [Drilldown 1](#drilldown-1-pixelformat-parametricformat-formatcow-samplelayout-colorspace) |
-| `ParametricFormat` | `struct` (`Copy`) | Drop-free, `const` `SampleLayout` + `ParametricColor` (no ICC) for static codec capability tables | [Drilldown 1](#pixelformat-vs-parametricformat-vs-formatcow-vs-formats) |
-| `FormatCow<'a>` | `enum` | Zero-alloc `Borrowed(&'a PixelFormat)` or `Owned(Arc<PixelFormat>)` stored inside views | [Drilldown 1](#pixelformat-vs-parametricformat-vs-formatcow-vs-formats) |
+| `PixelFormat` | `struct` | Full pixel description: `layout: SampleLayout` + `color: ColorSpace` (can own ICC `Arc<[u8]>`) | [Drilldown 1](#drilldown-1-pixelformat-formatcow-samplelayout-colorspace) |
+| `FormatCow<'a>` | `enum` | Zero-alloc `Borrowed(&'a PixelFormat)` or `Owned(Arc<PixelFormat>)` stored inside views | [Drilldown 1](#pixelformat-formatcow-and-formats) |
 | `SampleLayout` | `struct` (`Copy`) | Physical byte shape: `sample: SampleType`, `order: ChannelOrder`, `packing: BitPacking` | [Drilldown 1](#anatomy-of-pixelformat) |
 | `SampleType` | `enum` (`Copy`) | Scalar element storage: `U8`, `U16`, `U32`, `U64`, `I8`..`I64`, `F16`, `F32`, `F64` | [Drilldown 1](#anatomy-of-pixelformat) |
 | `ChannelOrder` | `enum` (`Copy`) | Interleaved channel sequence: `Rgb`, `Rgba`, `Bgr`, `Bgra`, `Rgbx`, `Bgrx`, `Gray`, `GrayAlpha`, `Cmyk*`, `Oklab*`, `Xyz*`, `Perceptual*`, `Generic(u8)` | [Drilldown 1](#anatomy-of-pixelformat) |
 | `BitPacking` | `enum` (`Copy`) | Coded bit placement inside storage words: `Full`, `Lsb { bits }`, `Msb { bits }`, `Shifted`, `Bitfields` (`U10_LSB`, `P010`, `RGB565`, `RGB10A2`) | [Drilldown 1](#anatomy-of-pixelformat) |
 | `ColorSpace` | `enum` | Algebraic color interpretation: `Rgb`, `Gray`, `Oklab`, `Xyz`, `Perceptual`, `Cmyk`, `Icc`, `Untagged` | [Drilldown 1](#anatomy-of-pixelformat) |
-| `ParametricColor` | `enum` (`Copy`) | `Copy` mirror of `ColorSpace` excluding `Icc` and `Cmyk.icc` | [Drilldown 1](#pixelformat-vs-parametricformat-vs-formatcow-vs-formats) |
 | `Primaries` / `CustomPrimaries` | `enum` / `struct` | RGB chromaticity primaries (`Bt709`, `DisplayP3`, `Bt2020`, `AdobeRgb`, `DciP3`, `Custom(...)`, etc.) | [Drilldown 1](#anatomy-of-pixelformat) |
 | `Transfer` / `Gamma` / `HlgMode` | `enum` / `struct` / `enum` | Electro-optical curve: `Srgb`, `Linear`, `Pq`, `Hlg(Scene \| Display(HlgRendering))`, `Bt709`, `Gamma22`, `Gamma(Gamma)`, etc. | [Drilldown 1](#anatomy-of-pixelformat) |
 | `AlphaMode` | `enum` (`Copy`) | Alpha channel meaning: `None`, `Opaque`, `Straight`, `Premultiplied`, `Undefined` | [Drilldown 1](#anatomy-of-pixelformat) |
@@ -85,7 +83,7 @@ Start with a **struct or enum name** below to see how it fits into the `zenpixel
 | `ImagePlan` | `struct` | Compiled reusable whole-image converter (`PixelSource` → `PixelBuf` or `PixelSink`) | [Drilldown 5](#choosing-a-conversion-entry-point) |
 | `RowPlan` | `struct` | Compiled streaming row-by-row converter with zero per-row heap allocation (`convert_row` / `convert_row_at`) | [Drilldown 5](#choosing-a-conversion-entry-point) |
 | `OutputPlan` / `EncodeReady<'a>` / `OutputSignaling` / `ResolvedSignaling` | `struct` / `struct` / `enum` / `struct` | Encoder adaptation plan that converts pixels and resolves matching CICP + ICC signaling atomically | [Drilldown 5](#outputplan-negotiate-and-encodeready) |
-| `Negotiate` / `NegotiatedFormat` / `FormatCost` / `LossKind` | `struct` / `struct` / `struct` / `enum` | Picks the lowest-loss, lowest-effort encoder format from `&[PixelFormat]` or `&[ParametricFormat]` | [Drilldown 5](#outputplan-negotiate-and-encodeready) |
+| `Negotiate` / `NegotiatedFormat` / `FormatCost` / `LossKind` | `struct` / `struct` / `struct` / `enum` | Picks the lowest-loss, lowest-effort encoder format from `&[PixelFormat]` | [Drilldown 5](#outputplan-negotiate-and-encodeready) |
 | `Accelerators` | `struct` (`Copy`) | `const` SIMD accelerator table (`SCALAR`, `LAYOUT`, `WEB_SDR`, `HDR`, `GAINMAP`, `OKLAB`, `ROW_PIPELINE`, `ALL`) | [Drilldown 5](#convertpolicy-anatomy-and-presets) |
 | `CmsBackend` / `CmsTransform` / `MoxCms` / `Lcms` | `trait` / `struct` | Pluggable ICC/CMYK color management backends (`cms-moxcms`, `cms-lcms` features) | [Drilldown 5](#colorservices-and-named-cms-bindings) |
 | `ColorServices` / `CmsBinding` / `CmsChoice` / `CmsQuote` | `struct` / `enum` | Shared host color-management + tone-mapper bundle (`Inherit` / `StrictNoIcc` / `Use(CmsBinding)`) with versioned cache keys and conservative memory/stack/capability quotes | [Drilldown 5](#colorservices-and-named-cms-bindings) |
@@ -113,7 +111,6 @@ flowchart TD
         DL["DualLayerHdrBuf / DualLayerHdrView (base + gain map)"]
 
         PF["PixelFormat (owned, may hold ICC Arc)"]
-        PMF["ParametricFormat (Copy + const, no ICC)"]
         SL["SampleLayout (SampleType + ChannelOrder + BitPacking)"]
         CS["ColorSpace (Rgb | Gray | Oklab | Xyz | Cmyk | Icc | ...)"]
         PS["PixelStorage (Vec | Aligned64 | External)"]
@@ -130,7 +127,6 @@ flowchart TD
         PLB -->|"ColorSpace + MatrixCoefficients + ChromaSiting"| CS
         PF --> SL
         PF --> CS
-        PMF -.->|"to_pixel_format() / as_parametric()"| PF
     end
 
     subgraph Convert["zenpixels-convert — Conversion Engine (re-exports zenpixels::*)"]
@@ -164,7 +160,7 @@ flowchart TD
 
 ---
 
-## Drilldown 1: `PixelFormat`, `ParametricFormat`, `FormatCow`, `SampleLayout`, `ColorSpace`
+## Drilldown 1: `PixelFormat`, `FormatCow`, `SampleLayout`, `ColorSpace`
 
 ### Anatomy of `PixelFormat`
 
@@ -203,19 +199,16 @@ PixelFormat (Clone, Eq, Hash — NOT Copy because ColorSpace::Icc holds Arc<[u8]
     └── SignalRange── Full (0..=255 / 0..=65535) | Narrow (studio 16..=235 / 4096..=60160)
 ```
 
-### `PixelFormat` vs `ParametricFormat` vs `FormatCow` vs `formats::*`
+### `PixelFormat`, `FormatCow`, and `formats::*`
 
-Why are there four related spellings? Because `ColorSpace::Icc` holds an `Arc<[u8]>`, which gives `PixelFormat` non-trivial `Drop`:
+Encoder capabilities use a slice of `PixelFormat`. A pixel view can borrow a format or share ownership through `FormatCow`.
 
 ```mermaid
 flowchart LR
-    PMF["ParametricFormat (Copy + const, no ICC)"]
     PF["PixelFormat (Clone, owns optional ICC Arc)"]
     STAT["formats::RGB8_SRGB (static PixelFormat ref)"]
     COW["FormatCow (Borrowed ref | Owned Arc)"]
 
-    PMF -->|"to_pixel_format() / from_parametric()"| PF
-    PF -->|"as_parametric() -> Option"| PMF
     STAT -->|"FormatCow::Borrowed (0 heap alloc)"| COW
     PF -->|"FormatCow::from_owned (0 alloc for presets via as_static_ref, else Arc)"| COW
 ```
@@ -224,7 +217,7 @@ flowchart LR
 |---|---|
 | `PixelFormat::RGB8_SRGB` (owned `const`) | Constructing `PixelBuf` or chaining `.with_alpha(...)` / `.with_primaries(...)` |
 | `&formats::RGB8_SRGB` (`&'static PixelFormat`) | Borrowing into `PixelView::from_bytes` / `PixelView::new` or passing endpoints to `convert_to_buf` / `ImagePlan::build` / `RowPlan::build` with **zero heap allocation** |
-| `ParametricFormat::RGB8_SRGB` (`Copy + const`) | `const SUPPORTED: &[ParametricFormat] = &[...];` codec capability tables passed to `Negotiate::select_parametric` / `adapt_for_encode_parametric` |
+| `const SUPPORTED: &[PixelFormat]` | Static encoder capability tables using presets and `PixelFormat::new_const` |
 | `FormatCow<'a>` | Escape hatch for `PixelView::new_with_format_cow` when a view must hold a dynamically built custom/ICC `PixelFormat` |
 
 ### Most-Used `PixelFormat` Examples
@@ -251,7 +244,7 @@ flowchart LR
 ```rust
 use std::sync::Arc;
 use zenpixels::{
-    AlphaMode, BitPacking, ChannelOrder, ColorSpace, DiffuseWhite, ParametricFormat,
+    AlphaMode, BitPacking, ChannelOrder, ColorSpace, DiffuseWhite,
     PixelFormat, Primaries, RenderingIntent, SampleLayout, SampleType, SignalRange, Transfer,
     formats,
 };
@@ -268,32 +261,30 @@ let pq10_narrow = PixelFormat::new(
     ColorSpace::BT2100_PQ.with_range(SignalRange::Narrow).with_white(DiffuseWhite::BT2408),
 )?;
 
-// 4. Static capability table (Copy + const) <-> PixelFormat:
-const ENCODER_FORMATS: &[ParametricFormat] = &[
-    ParametricFormat::RGB8_SRGB,
-    ParametricFormat::RGB8_DISPLAY_P3,
-    ParametricFormat::RGBA8_SRGB,
-    ParametricFormat::GRAY8_SRGB,
+// 4. Static capability table:
+const ENCODER_FORMATS: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGB8_DISPLAY_P3,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::GRAY8_SRGB,
 ];
-let owned: PixelFormat = ENCODER_FORMATS[0].to_pixel_format();
-assert_eq!(owned.as_parametric(), Some(ParametricFormat::RGB8_SRGB));
+
 
 // 5. Static borrowed reference (zero allocation for PixelView / plans):
 let static_ref: &'static PixelFormat = &formats::RGB8_SRGB;
-assert_eq!(&owned, static_ref);
+assert_eq!(&ENCODER_FORMATS[0], static_ref);
 
 // 6. ICC-tagged RGB8:
 # let icc_bytes = zenpixels_convert::icc_profiles::DISPLAY_P3_V4;
 let icc_fmt = PixelFormat::new(
     SampleLayout::RGB8,
-    ColorSpace::Icc {
-        profile: Arc::from(icc_bytes),
-        color_channels: 3,
-        alpha: AlphaMode::None,
-        intent: RenderingIntent::RelativeColorimetric,
-    },
+    ColorSpace::from_icc(
+        Arc::from(icc_bytes),
+        AlphaMode::None,
+        RenderingIntent::RelativeColorimetric,
+    )?,
 )?;
-assert!(icc_fmt.as_parametric().is_none()); // ICC cannot project to Copy ParametricFormat
+assert!(matches!(icc_fmt.color(), ColorSpace::Icc { .. }));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -702,7 +693,7 @@ flowchart LR
     SRC --> ONESHOT["convert_to_buf / convert_into"]
     SRC --> IP["ImagePlan::build -> execute / execute_into"]
     SRC --> RP["RowPlan::build(Option Nits) -> convert_row"]
-    SRC --> OP["OutputPlan::build / adapt_for_encode_parametric"]
+    SRC --> OP["OutputPlan::build / adapt_for_encode"]
 
     POL --> ONESHOT
     POL --> IP
@@ -837,18 +828,18 @@ Encoders combine format selection (`Negotiate`) with pixel conversion and contai
 
 ```rust
 use zenpixels_convert::{
-    ConvertPolicy, OutputSignaling, ParametricFormat, PeakSource, PixelBuf, PixelFormat,
-    adapt_for_encode_parametric,
+    ConvertPolicy, OutputSignaling, PeakSource, PixelBuf, PixelFormat,
+    adapt_for_encode,
 };
 
 # let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
-const SUPPORTED: &[ParametricFormat] = &[
-    ParametricFormat::RGB8_SRGB,
-    ParametricFormat::RGBA8_SRGB,
-    ParametricFormat::GRAY8_SRGB,
+const SUPPORTED: &[PixelFormat] = &[
+    PixelFormat::RGB8_SRGB,
+    PixelFormat::RGBA8_SRGB,
+    PixelFormat::GRAY8_SRGB,
 ];
 
-let (negotiated, ready) = adapt_for_encode_parametric(
+let (negotiated, ready) = adapt_for_encode(
     buf.as_view(),
     buf.origin(),
     SUPPORTED,
@@ -880,7 +871,7 @@ let (negotiated, ready) = adapt_for_encode_parametric(
 | `crop(PixelRect)` / `crop_view(PixelRect)` | Takes `PixelRect::new(x, y, width, height)` in pixels. Crops preserve the parent's `stride_bytes()`. |
 | `RowPlan::convert_row` vs `convert_row_at` | `convert_row(src, dst, width_pixels)` is the common 3-arg call; `convert_row_at(row_index, src, dst, width_pixels)` passes the image row index for deterministic 4×4 Bayer ordered dithering. |
 | `reconstruct_planar_to_buf` vs `reconstruct_planar_into` | Both put `&PlanarReconstructionOptions` **last**: `to_buf(src, dst_layout, options)` and `into(src, dst, options)`. |
-| `with_*` vs `try_with_*` on `ColorSpace`, `ParametricColor`, `PixelFormat`, `ParametricFormat` | `with_*` returns `Self` (no-op if the variant lacks that field); `try_with_*` returns `Option<Self>` (`None` if inapplicable). |
+| `with_*` vs `try_with_*` on `ColorSpace` and `PixelFormat` | `PixelFormat::with_*` checks the revised format and returns a `Result`. The `try_with_*` builders return `None` for inapplicable or invalid changes. |
 | `LightLevelHistogram::quantile_nits(quantile)` | `quantile` is a **fraction in `0.0..=1.0`** (e.g. `0.999`), not `0.0..=100.0`. `LightLevelHistogram::new(method)` is fallible (`Result<Self, At<ConvertError>>`). |
 | `PixelView::as_strided_bytes()` vs `as_contiguous_bytes()` vs `to_contiguous_bytes()` | `as_strided_bytes()` includes row padding bytes; `as_contiguous_bytes()` returns `Option<&[u8]>` (only when tight); `to_contiguous_bytes()` returns `Result<Cow<[u8]>, _>` (copies to strip padding when strided). |
 | `PixelBuf::as_view_mut()` vs `try_cow_view_mut()` | On immutable `External` storage (`Arc<[u8]>`), `as_view_mut()` promotes via CoW and **panics on OOM**; `try_cow_view_mut()` returns `Result<PixelViewMut<'_>, At<BufferError>>`. |

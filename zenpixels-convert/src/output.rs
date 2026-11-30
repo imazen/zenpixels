@@ -9,8 +9,8 @@ use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use whereat::At;
 use zenpixels::{
-    Cicp, ColorOrigin, ColorSpace, HdrMetadata, HlgMode, ParametricFormat, PeakSource, PixelBuf,
-    PixelCow, PixelFormat, PixelView, Primaries, Transfer,
+    Cicp, ColorOrigin, ColorSpace, HdrMetadata, HlgMode, PeakSource, PixelBuf, PixelCow,
+    PixelFormat, PixelView, Primaries, Transfer,
 };
 
 use crate::error::{ConvertError, err_at};
@@ -344,31 +344,6 @@ impl OutputPlan {
         let ready = plan.execute_view(src, origin)?;
         Ok((negotiated, ready))
     }
-
-    /// One-shot encoder preparation selecting from a `Copy`/`const` [`ParametricFormat`] capability table.
-    pub fn adapt_for_encode_parametric<'a>(
-        src: PixelView<'a>,
-        origin: &ColorOrigin,
-        supported: &[ParametricFormat],
-        policy: &ConvertPolicy,
-        peak: PeakSource,
-        signaling: OutputSignaling,
-    ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
-        let mut eff_policy = policy.clone();
-        eff_policy.source_facts = crate::plan::merge_facts(policy.source_facts, src.facts());
-        let negotiated =
-            crate::negotiate::Negotiate::select_parametric(src.format(), supported, &eff_policy)
-                .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-        let plan = Self::build(
-            src.format(),
-            negotiated.format(),
-            &eff_policy,
-            peak,
-            signaling,
-        )?;
-        let ready = plan.execute_view(src, origin)?;
-        Ok((negotiated, ready))
-    }
 }
 
 /// One-shot encoder preparation. See [`OutputPlan::adapt_for_encode`].
@@ -382,20 +357,6 @@ pub fn adapt_for_encode<'a>(
     signaling: OutputSignaling,
 ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
     OutputPlan::adapt_for_encode(src, origin, supported, policy, peak, signaling)
-}
-
-/// One-shot encoder preparation using a const-friendly capability table.
-/// See [`OutputPlan::adapt_for_encode_parametric`].
-#[inline]
-pub fn adapt_for_encode_parametric<'a>(
-    src: PixelView<'a>,
-    origin: &ColorOrigin,
-    supported: &[ParametricFormat],
-    policy: &ConvertPolicy,
-    peak: PeakSource,
-    signaling: OutputSignaling,
-) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
-    OutputPlan::adapt_for_encode_parametric(src, origin, supported, policy, peak, signaling)
 }
 
 fn try_clone_bytes(bytes: &[u8]) -> Result<alloc::vec::Vec<u8>, At<ConvertError>> {

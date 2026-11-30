@@ -9,22 +9,22 @@
 ## summary
 #
 #   pub modules                                15
-#   pub types (struct/enum/trait/alias)       237
-#   pub consts/statics                       1370
+#   pub types (struct/enum/trait/alias)       233
+#   pub consts/statics                       1242
 #   free functions                             28
-#   inherent methods                          954
-#   struct fields                             276
-#   enum variants                             552
+#   inherent methods                          952
+#   struct fields                             238
+#   enum variants                             538
 #   re-exports                                  1
-#   trait roster entries (type × trait)       687
-#   auto-trait-complete types                  93
+#   trait roster entries (type × trait)       673
+#   auto-trait-complete types                  91
 #   auto-trait exceptions                      19
 #
 # per-module pub lines:
-#   (root)                         1545
+#   (root)                         1463
 #   buffer                          762
 #   cicp                            102
-#   color                           528
+#   color                           424
 #   facts                            36
 #   formats                          25
 #   hdr                              31
@@ -35,7 +35,7 @@
 #   sample                           41
 #   storage                          96
 
-## items (2812 lines)
+## items (2655 lines)
 
 pub mod zenpixels
 pub use At
@@ -709,6 +709,7 @@ pub const color::ColorSpace::SRGB_ALPHA: Self
 pub const fn color::ColorSpace::alpha(&self) -> color::AlphaMode [also: (root)]
 pub fn color::ColorSpace::custom_primaries(&self) -> core::option::Option<&color::CustomPrimaries>
 pub fn color::ColorSpace::effective_custom_primaries(&self) -> core::option::Option<color::CustomPrimaries>
+pub fn color::ColorSpace::from_icc(alloc::sync::Arc<[u8]>, color::AlphaMode, color::RenderingIntent) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub fn color::ColorSpace::gamut_matrix_to(&self, &Self) -> core::option::Option<[[f32; 3]; 3]>
 pub const fn color::ColorSpace::is_hdr(&self) -> bool [also: (root)]
 pub const fn color::ColorSpace::is_rgb(&self) -> bool [also: (root)]
@@ -742,7 +743,6 @@ pub color::FormatCow::Owned(alloc::sync::Arc<color::PixelFormat>)
 pub fn color::FormatCow<'a>::as_format(&self) -> &color::PixelFormat
 pub const fn color::FormatCow<'a>::from_arc(alloc::sync::Arc<color::PixelFormat>) -> Self [also: (root)]
 pub fn color::FormatCow<'a>::from_owned(color::PixelFormat) -> Self
-pub fn color::FormatCow<'a>::from_parametric(color::ParametricFormat) -> Self
 pub fn color::FormatCow<'a>::into_owned(self) -> color::PixelFormat
 pub fn color::FormatCow<'a>::to_borrowed(&self) -> color::FormatCow<'_>
 pub color::GainMapChannels::PerChannel([color::GainMapComponent; 3])
@@ -774,55 +774,6 @@ pub color::OriginKind::Cicp
 pub color::OriginKind::GamaChrm
 pub color::OriginKind::Icc
 pub color::OriginKind::IccAndCicp
-pub color::ParametricColor::Cmyk
-pub color::ParametricColor::Cmyk::alpha: color::AlphaMode
-pub color::ParametricColor::Cmyk::inverted: bool
-pub color::ParametricColor::Gray
-pub color::ParametricColor::Gray::alpha: color::AlphaMode
-pub color::ParametricColor::Gray::range: color::SignalRange
-pub color::ParametricColor::Gray::transfer: color::Transfer
-pub color::ParametricColor::Gray::white: core::option::Option<hdr::DiffuseWhite>
-pub color::ParametricColor::Oklab
-pub color::ParametricColor::Oklab::alpha: color::AlphaMode
-pub color::ParametricColor::Perceptual
-pub color::ParametricColor::Perceptual::alpha: color::AlphaMode
-pub color::ParametricColor::Perceptual::space: color::PerceptualSpace
-pub color::ParametricColor::Rgb
-pub color::ParametricColor::Rgb::alpha: color::AlphaMode
-pub color::ParametricColor::Rgb::primaries: color::Primaries
-pub color::ParametricColor::Rgb::range: color::SignalRange
-pub color::ParametricColor::Rgb::transfer: color::Transfer
-pub color::ParametricColor::Rgb::white: core::option::Option<hdr::DiffuseWhite>
-pub color::ParametricColor::Untagged
-pub color::ParametricColor::Untagged::alpha: color::AlphaMode
-pub color::ParametricColor::Untagged::total_channels: u8
-pub color::ParametricColor::Xyz
-pub color::ParametricColor::Xyz::alpha: color::AlphaMode
-pub color::ParametricColor::Xyz::white: core::option::Option<hdr::DiffuseWhite>
-pub color::ParametricColor::Xyz::white_point: color::WhitePoint
-pub const color::ParametricColor::BT2100_HLG_1000: Self
-pub const color::ParametricColor::BT2100_HLG_SCENE: Self
-pub const color::ParametricColor::BT2100_PQ: Self
-pub const color::ParametricColor::GRAY_LINEAR: Self
-pub const color::ParametricColor::GRAY_SRGB: Self
-pub const color::ParametricColor::LINEAR_SRGB: Self
-pub const color::ParametricColor::LINEAR_SRGB_ALPHA: Self
-pub const color::ParametricColor::OKLAB: Self
-pub const color::ParametricColor::OKLABA: Self
-pub const color::ParametricColor::SRGB: Self
-pub const color::ParametricColor::SRGB_ALPHA: Self
-pub const fn color::ParametricColor::alpha(self) -> color::AlphaMode [also: (root)]
-pub const fn color::ParametricColor::from_color_space(&color::ColorSpace) -> core::option::Option<Self> [also: (root)]
-pub const fn color::ParametricColor::to_color_space(self) -> color::ColorSpace [also: (root)]
-pub const fn color::ParametricColor::try_with_primaries(self, color::Primaries) -> core::option::Option<Self> [also: (root)]
-pub const fn color::ParametricColor::try_with_range(self, color::SignalRange) -> core::option::Option<Self> [also: (root)]
-pub const fn color::ParametricColor::try_with_transfer(self, color::Transfer) -> core::option::Option<Self> [also: (root)]
-pub const fn color::ParametricColor::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self> [also: (root)]
-pub const fn color::ParametricColor::with_alpha(self, color::AlphaMode) -> Self [also: (root)]
-pub const fn color::ParametricColor::with_primaries(self, color::Primaries) -> Self [also: (root)]
-pub const fn color::ParametricColor::with_range(self, color::SignalRange) -> Self [also: (root)]
-pub const fn color::ParametricColor::with_transfer(self, color::Transfer) -> Self [also: (root)]
-pub const fn color::ParametricColor::with_white(self, hdr::DiffuseWhite) -> Self [also: (root)]
 pub color::PerceptualSpace::CieLab
 pub color::PerceptualSpace::CieLch
 pub color::PerceptualSpace::Hsl
@@ -981,47 +932,6 @@ pub color::HdrMetadata::content_light_level: core::option::Option<hdr::ContentLi
 pub color::HdrMetadata::mastering: core::option::Option<hdr::MasteringDisplay>
 pub const fn color::HdrMetadata::is_empty(&self) -> bool [also: (root)]
 pub const fn color::HdrMetadata::new(core::option::Option<hdr::ContentLightLevel>, core::option::Option<hdr::MasteringDisplay>) -> Self [also: (root)]
-pub const color::ParametricFormat::BGR8_SRGB: Self
-pub const color::ParametricFormat::BGRA8_SRGB: Self
-pub const color::ParametricFormat::BGRX8_SRGB: Self
-pub const color::ParametricFormat::CMYK8: Self
-pub const color::ParametricFormat::GRAY16_SRGB: Self
-pub const color::ParametricFormat::GRAY8_SRGB: Self
-pub const color::ParametricFormat::GRAYA8_SRGB: Self
-pub const color::ParametricFormat::GRAYF32_LINEAR: Self
-pub const color::ParametricFormat::OKLABA_F32: Self
-pub const color::ParametricFormat::OKLAB_F32: Self
-pub const color::ParametricFormat::RGB16_BT2100_HLG_1000: Self
-pub const color::ParametricFormat::RGB16_BT2100_HLG_SCENE: Self
-pub const color::ParametricFormat::RGB16_BT2100_PQ: Self
-pub const color::ParametricFormat::RGB16_DISPLAY_P3: Self
-pub const color::ParametricFormat::RGB16_SRGB: Self
-pub const color::ParametricFormat::RGB8_DISPLAY_P3: Self
-pub const color::ParametricFormat::RGB8_SRGB: Self
-pub const color::ParametricFormat::RGBA16_DISPLAY_P3: Self
-pub const color::ParametricFormat::RGBA16_SRGB: Self
-pub const color::ParametricFormat::RGBA8_DISPLAY_P3: Self
-pub const color::ParametricFormat::RGBA8_SRGB: Self
-pub const color::ParametricFormat::RGBAF16_LINEAR: Self
-pub const color::ParametricFormat::RGBAF32_LINEAR: Self
-pub const color::ParametricFormat::RGBF16_LINEAR: Self
-pub const color::ParametricFormat::RGBF32_LINEAR: Self
-pub const color::ParametricFormat::RGBX8_SRGB: Self
-pub const fn color::ParametricFormat::color(&self) -> color::ParametricColor [also: (root)]
-pub const fn color::ParametricFormat::layout(&self) -> layout::SampleLayout [also: (root)]
-pub const fn color::ParametricFormat::new(layout::SampleLayout, color::ParametricColor) -> Self [also: (root)]
-pub const fn color::ParametricFormat::to_pixel_format(self) -> color::PixelFormat [also: (root)]
-pub const fn color::ParametricFormat::try_new(layout::SampleLayout, color::ParametricColor) -> core::result::Result<Self, color::ColorError> [also: (root)]
-pub const fn color::ParametricFormat::try_with_primaries(self, color::Primaries) -> core::option::Option<Self> [also: (root)]
-pub const fn color::ParametricFormat::try_with_range(self, color::SignalRange) -> core::option::Option<Self> [also: (root)]
-pub const fn color::ParametricFormat::try_with_transfer(self, color::Transfer) -> core::option::Option<Self> [also: (root)]
-pub const fn color::ParametricFormat::try_with_white(self, hdr::DiffuseWhite) -> core::option::Option<Self> [also: (root)]
-pub fn color::ParametricFormat::validate(self) -> core::result::Result<(), whereat::at::At<color::ColorError>>
-pub const fn color::ParametricFormat::with_alpha(self, color::AlphaMode) -> core::result::Result<Self, color::ColorError> [also: (root)]
-pub const fn color::ParametricFormat::with_primaries(self, color::Primaries) -> core::result::Result<Self, color::ColorError> [also: (root)]
-pub const fn color::ParametricFormat::with_range(self, color::SignalRange) -> core::result::Result<Self, color::ColorError> [also: (root)]
-pub const fn color::ParametricFormat::with_transfer(self, color::Transfer) -> core::result::Result<Self, color::ColorError> [also: (root)]
-pub const fn color::ParametricFormat::with_white(self, hdr::DiffuseWhite) -> Self [also: (root)]
 pub const color::PixelFormat::BGR8_SRGB: Self
 pub const color::PixelFormat::BGRA8_SRGB: Self
 pub const color::PixelFormat::BGRX8_SRGB: Self
@@ -1047,15 +957,14 @@ pub const color::PixelFormat::RGBAF32_LINEAR: Self
 pub const color::PixelFormat::RGBF16_LINEAR: Self
 pub const color::PixelFormat::RGBF32_LINEAR: Self
 pub const color::PixelFormat::RGBX8_SRGB: Self
-pub const fn color::PixelFormat::as_parametric(&self) -> core::option::Option<color::ParametricFormat> [also: (root)]
 pub fn color::PixelFormat::as_static_ref(&self) -> core::option::Option<&'static Self>
 pub fn color::PixelFormat::can_represent_hdr(&self) -> bool
 pub fn color::PixelFormat::cmyk8(core::option::Option<alloc::sync::Arc<[u8]>>) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub const fn color::PixelFormat::color(&self) -> &color::ColorSpace [also: (root)]
 pub fn color::PixelFormat::from_layout_assuming_color(layout::SampleLayout) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
-pub const fn color::PixelFormat::from_parametric(color::ParametricFormat) -> Self [also: (root)]
 pub const fn color::PixelFormat::layout(&self) -> layout::SampleLayout [also: (root)]
 pub fn color::PixelFormat::new(layout::SampleLayout, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
+pub const fn color::PixelFormat::new_const(layout::SampleLayout, color::ColorSpace) -> Self [also: (root)]
 pub fn color::PixelFormat::supports_interop(&self, layout::InteropTarget) -> bool
 pub fn color::PixelFormat::try_with_custom_primaries(self, color::CustomPrimaries) -> core::option::Option<Self>
 pub fn color::PixelFormat::try_with_primaries(self, color::Primaries) -> core::option::Option<Self>
@@ -1819,6 +1728,7 @@ pub const color::ColorSpace::SRGB: Self
 pub const color::ColorSpace::SRGB_ALPHA: Self
 pub fn color::ColorSpace::custom_primaries(&self) -> core::option::Option<&color::CustomPrimaries>
 pub fn color::ColorSpace::effective_custom_primaries(&self) -> core::option::Option<color::CustomPrimaries>
+pub fn color::ColorSpace::from_icc(alloc::sync::Arc<[u8]>, color::AlphaMode, color::RenderingIntent) -> core::result::Result<Self, whereat::at::At<color::ColorError>>
 pub fn color::ColorSpace::gamut_matrix_to(&self, &Self) -> core::option::Option<[[f32; 3]; 3]>
 pub fn color::ColorSpace::project_cicp(&self) -> core::result::Result<cicp::Cicp, cicp::CicpProjectionError>
 pub fn color::ColorSpace::project_cicp_tag(&self) -> core::result::Result<cicp::CicpTag, cicp::CicpProjectionError>
@@ -1851,7 +1761,6 @@ pub FormatCow::Borrowed(&'a color::PixelFormat)
 pub FormatCow::Owned(alloc::sync::Arc<color::PixelFormat>)
 pub fn color::FormatCow<'a>::as_format(&self) -> &color::PixelFormat
 pub fn color::FormatCow<'a>::from_owned(color::PixelFormat) -> Self
-pub fn color::FormatCow<'a>::from_parametric(color::ParametricFormat) -> Self
 pub fn color::FormatCow<'a>::into_owned(self) -> color::PixelFormat
 pub fn color::FormatCow<'a>::to_borrowed(&self) -> color::FormatCow<'_>
 pub enum GainMapChannels [also: color]
@@ -1916,44 +1825,6 @@ pub OriginKind::Cicp
 pub OriginKind::GamaChrm
 pub OriginKind::Icc
 pub OriginKind::IccAndCicp
-#[non_exhaustive] pub enum ParametricColor [also: color]
-pub ParametricColor::Cmyk
-pub ParametricColor::Cmyk::alpha: color::AlphaMode
-pub ParametricColor::Cmyk::inverted: bool
-pub ParametricColor::Gray
-pub ParametricColor::Gray::alpha: color::AlphaMode
-pub ParametricColor::Gray::range: color::SignalRange
-pub ParametricColor::Gray::transfer: color::Transfer
-pub ParametricColor::Gray::white: core::option::Option<hdr::DiffuseWhite>
-pub ParametricColor::Oklab
-pub ParametricColor::Oklab::alpha: color::AlphaMode
-pub ParametricColor::Perceptual
-pub ParametricColor::Perceptual::alpha: color::AlphaMode
-pub ParametricColor::Perceptual::space: color::PerceptualSpace
-pub ParametricColor::Rgb
-pub ParametricColor::Rgb::alpha: color::AlphaMode
-pub ParametricColor::Rgb::primaries: color::Primaries
-pub ParametricColor::Rgb::range: color::SignalRange
-pub ParametricColor::Rgb::transfer: color::Transfer
-pub ParametricColor::Rgb::white: core::option::Option<hdr::DiffuseWhite>
-pub ParametricColor::Untagged
-pub ParametricColor::Untagged::alpha: color::AlphaMode
-pub ParametricColor::Untagged::total_channels: u8
-pub ParametricColor::Xyz
-pub ParametricColor::Xyz::alpha: color::AlphaMode
-pub ParametricColor::Xyz::white: core::option::Option<hdr::DiffuseWhite>
-pub ParametricColor::Xyz::white_point: color::WhitePoint
-pub const color::ParametricColor::BT2100_HLG_1000: Self
-pub const color::ParametricColor::BT2100_HLG_SCENE: Self
-pub const color::ParametricColor::BT2100_PQ: Self
-pub const color::ParametricColor::GRAY_LINEAR: Self
-pub const color::ParametricColor::GRAY_SRGB: Self
-pub const color::ParametricColor::LINEAR_SRGB: Self
-pub const color::ParametricColor::LINEAR_SRGB_ALPHA: Self
-pub const color::ParametricColor::OKLAB: Self
-pub const color::ParametricColor::OKLABA: Self
-pub const color::ParametricColor::SRGB: Self
-pub const color::ParametricColor::SRGB_ALPHA: Self
 #[non_exhaustive] pub enum PeakSource [also: hdr]
 pub PeakSource::Declared
 pub PeakSource::Fixed(hdr::Nits)
@@ -2373,34 +2244,6 @@ pub const cicp::MatrixCoefficients::SMPTE240M: Self
 pub const cicp::MatrixCoefficients::UNSPECIFIED: Self
 pub const cicp::MatrixCoefficients::YCGCO: Self
 pub struct Nits(_) [also: hdr]
-#[non_exhaustive] pub struct ParametricFormat [also: color]
-pub const color::ParametricFormat::BGR8_SRGB: Self
-pub const color::ParametricFormat::BGRA8_SRGB: Self
-pub const color::ParametricFormat::BGRX8_SRGB: Self
-pub const color::ParametricFormat::CMYK8: Self
-pub const color::ParametricFormat::GRAY16_SRGB: Self
-pub const color::ParametricFormat::GRAY8_SRGB: Self
-pub const color::ParametricFormat::GRAYA8_SRGB: Self
-pub const color::ParametricFormat::GRAYF32_LINEAR: Self
-pub const color::ParametricFormat::OKLABA_F32: Self
-pub const color::ParametricFormat::OKLAB_F32: Self
-pub const color::ParametricFormat::RGB16_BT2100_HLG_1000: Self
-pub const color::ParametricFormat::RGB16_BT2100_HLG_SCENE: Self
-pub const color::ParametricFormat::RGB16_BT2100_PQ: Self
-pub const color::ParametricFormat::RGB16_DISPLAY_P3: Self
-pub const color::ParametricFormat::RGB16_SRGB: Self
-pub const color::ParametricFormat::RGB8_DISPLAY_P3: Self
-pub const color::ParametricFormat::RGB8_SRGB: Self
-pub const color::ParametricFormat::RGBA16_DISPLAY_P3: Self
-pub const color::ParametricFormat::RGBA16_SRGB: Self
-pub const color::ParametricFormat::RGBA8_DISPLAY_P3: Self
-pub const color::ParametricFormat::RGBA8_SRGB: Self
-pub const color::ParametricFormat::RGBAF16_LINEAR: Self
-pub const color::ParametricFormat::RGBAF32_LINEAR: Self
-pub const color::ParametricFormat::RGBF16_LINEAR: Self
-pub const color::ParametricFormat::RGBF32_LINEAR: Self
-pub const color::ParametricFormat::RGBX8_SRGB: Self
-pub fn color::ParametricFormat::validate(self) -> core::result::Result<(), whereat::at::At<color::ColorError>>
 pub struct PixelBuf [also: buffer]
 pub fn buffer::PixelBuf::as_contiguous_bytes(&self) -> core::option::Option<&[u8]>
 pub fn buffer::PixelBuf::as_contiguous_samples<S: storage::StorageSample>(&self) -> core::result::Result<&[S], whereat::at::At<buffer::BufferError>>
@@ -2850,7 +2693,7 @@ pub const fn narrow_range_grid_nests(u8, u8) -> bool
 pub const fn transfer_characteristics_name(u8) -> core::option::Option<&'static str>
 pub fn validate_icc_structure(&[u8]) -> core::result::Result<(), color::IccValidationError> [also: color, icc]
 
-## trait impls (137 types)
+## trait impls (135 types)
 
 &[T]: storage::ByteStorage
 &mut [T]: storage::ByteStorage, storage::ByteStorageMut
@@ -2913,7 +2756,7 @@ color::Chromaticity: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::Color: Clone, Copy, Debug, PartialEq
 color::ColorError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 color::ColorOrigin: Clone, Debug, Default, Eq, PartialEq
-color::ColorSpace: Clone, Debug, Eq, From<color::ParametricColor>, Hash, PartialEq
+color::ColorSpace: Clone, Debug, Eq, Hash, PartialEq
 color::CustomPrimaries: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::FormatCow<'_>: AsRef<color::PixelFormat>, Deref, Eq, From<alloc::sync::Arc<color::PixelFormat>>, Hash, PartialEq
 color::FormatCow<'a>: Clone, Debug, From<&'a color::PixelFormat>
@@ -2928,10 +2771,8 @@ color::HlgMode: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 color::IccColorSpace: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::IccValidationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 color::OriginKind: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-color::ParametricColor: Clone, Copy, Debug, Eq, Hash, PartialEq
-color::ParametricFormat: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::PerceptualSpace: Clone, Copy, Debug, Eq, Hash, PartialEq
-color::PixelFormat: AsRef<color::PixelFormat>, Clone, Debug, Eq, From<color::ParametricFormat>, Hash, PartialEq
+color::PixelFormat: AsRef<color::PixelFormat>, Clone, Debug, Eq, Hash, PartialEq
 color::Primaries: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 color::RenderingIntent: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 color::SignalRange: Clone, Copy, Debug, Default, Eq, Hash, PartialEq

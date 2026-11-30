@@ -1078,7 +1078,7 @@ impl<'a> PixelView<'a> {
     }
 
     /// Borrow strided bytes with an explicit [`FormatCow<'a>`] (borrowed `&'a PixelFormat` or
-    /// shared `Arc<PixelFormat>` via [`FormatCow::from_owned`] / [`FormatCow::from_parametric`] /
+    /// shared `Arc<PixelFormat>` via [`FormatCow::from_owned`] /
     /// [`FormatCow::from_arc`]).
     ///
     /// Trims any trailing bytes beyond the active `(height - 1) * stride_bytes + row_bytes` extent.

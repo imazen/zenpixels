@@ -17,6 +17,10 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 - `ColorOrigin::from_icc_cicp` preserves optional raw ICC and CICP declarations
   from a container and returns `None` when both are absent.
 
+- Encoder capability tables use `&[PixelFormat]`. Build custom constant entries
+  with `PixelFormat::new_const`. Use `ColorSpace::from_icc` to validate active ICC
+  framing and infer the profile's channel count.
+
 - **Unified descriptor & buffer model:**
   - `SampleLayout` (`SampleType`, `ChannelOrder`, `BitPacking`), `ColorSpace`
     (`Rgb`, `Gray`, `Oklab`, `Xyz`, `Perceptual`, `Icc`, `Cmyk`, `Untagged`),
@@ -24,7 +28,7 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
     with `const` presets `PixelFormat::RGB8_SRGB`, `RGBA8_SRGB`, `RGB16_BT2100_PQ`,
     `RGBF32_LINEAR`, `'static` borrowed presets in `formats::*`,
     `from_layout_assuming_color`, plus `try_with_*` checked builders), `Copy + const + !Drop`
-    companion `ParametricFormat` / `ParametricColor`, `PlaneFormat`, and
+    `PlaneFormat`, and
     `FormatCow<'a>` for zero-`Arc`-bump borrowed views and crops.
   - Complete lossless ITU-T H.273 CICP: all 11 Table 2 primaries (with projective
     `y == 0` matrix solver for `Primaries::Xyz` and custom primaries, `Chromaticity::C`
@@ -118,7 +122,7 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 - Construct HDR metadata with `HdrMetadata::new` and gain-map configs with
   their builders. Matches on `StorageError` and `BandSizing` need a fallback.
 - Replaces `PixelDescriptor` / layout-only `PixelFormat` / `ColorContext` with `PixelFormat` /
-  `ParametricFormat` / `SampleLayout` / `ColorSpace` / `ColorOrigin`.
+  `SampleLayout` / `ColorSpace` / `ColorOrigin`.
 - Replaces `PixelBuffer<P, S>` / `PixelSlice` / `PixelSliceMut` with type-erased
   `PixelBuf` / `PixelView` / `PixelViewMut` plus `ByteStorage` external ownership.
 - Removes the `planar` Cargo feature (planar, banded, and `CodePlane` types are now
@@ -167,7 +171,7 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
 ### QUEUED BREAKING CHANGES
 
 - Validate layout and color at `PixelFormat::new`. Add checked const
-  constructors for `SampleLayout` and `ParametricFormat` and checked packing
+  constructors for `SampleLayout` and `PixelFormat` and checked packing
   for sample and plane layouts. Format changes that can violate compatibility
   return `Result`. Read descriptor fields and `ColorOrigin` through accessors.
   Raw color declarations remain available through `ColorOrigin` (`bf1d13be`).
@@ -205,8 +209,8 @@ See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the compl
     `convert_row_at`, `source_format()` / `destination_format()`), whole-image
     `ImagePlan`, 3-arg `convert_to_buf`/`convert_into` (plus `*_with_peak`),
     `OutputPlan` (`OutputSignaling`, `ResolvedSignaling`, `source_format()` /
-    `destination_format()`) + `adapt_for_encode` / `adapt_for_encode_parametric`,
-    `Negotiate` (`select_parametric` for `Copy` `ParametricFormat` slices), and
+    `destination_format()`) + `adapt_for_encode`,
+    `Negotiate` (over `&[PixelFormat]` capability tables), and
     ergonomic wrappers (`to_rgb8`, `to_rgba8`, `to_gray8`, `to_bgra8`). Planners
     accept `impl AsRef<PixelFormat>` (zero-clone `&PixelFormat` or owned
     `PixelFormat`) and exact math for all 16 H.273 Table 3 transfer functions with

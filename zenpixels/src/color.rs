@@ -523,7 +523,7 @@ impl CustomPrimaries {
 /// (`Primaries::from_cicp(cp)?.to_cicp() == Some(cp)`), plus Adobe RGB (1998) and `Unknown`.
 /// Arbitrary custom chromaticities (PNG `cHRM`, OpenEXR, JXL custom primaries, ACES AP0/AP1)
 /// live in [`ColorSpace::RgbCustom`] via [`Arc<CustomPrimaries>`] so `Primaries` stays 1 byte,
-/// `ParametricColor` stays 24 B, and `ColorSpace` stays 32 B.
+/// `ColorSpace` stays 32 B.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Primaries {
@@ -1411,6 +1411,27 @@ pub enum IccColorSpace {
     Ycbcr,
 }
 
+impl IccColorSpace {
+    /// Read the data color space from the ICC header, given at least 20 bytes.
+    ///
+    /// Use [`ColorSpace::from_icc`] to validate a complete image profile.
+    #[must_use]
+    pub fn from_icc(icc_bytes: &[u8]) -> Option<Self> {
+        if icc_bytes.len() < 20 {
+            return None;
+        }
+        match &icc_bytes[16..20] {
+            b"RGB " => Some(Self::Rgb),
+            b"GRAY" => Some(Self::Gray),
+            b"CMYK" => Some(Self::Cmyk),
+            b"Lab " => Some(Self::Lab),
+            b"XYZ " => Some(Self::Xyz),
+            b"YCbr" => Some(Self::Ycbcr),
+            _ => None,
+        }
+    }
+}
+
 /// Authoritative color meaning of pixel samples — an algebraic enum with zero
 /// contradictory or impossible combinations.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1545,10 +1566,22 @@ impl ColorSpace {
     };
 
     /// Display P3 with sRGB transfer (no alpha).
-    pub const DISPLAY_P3: Self = ParametricColor::DISPLAY_P3.to_color_space();
+    pub const DISPLAY_P3: Self = Self::Rgb {
+        primaries: Primaries::DisplayP3,
+        transfer: Transfer::Srgb,
+        range: SignalRange::Full,
+        alpha: AlphaMode::None,
+        white: None,
+    };
 
     /// Display P3 with sRGB transfer and straight alpha.
-    pub const DISPLAY_P3_ALPHA: Self = ParametricColor::DISPLAY_P3_ALPHA.to_color_space();
+    pub const DISPLAY_P3_ALPHA: Self = Self::Rgb {
+        primaries: Primaries::DisplayP3,
+        transfer: Transfer::Srgb,
+        range: SignalRange::Full,
+        alpha: AlphaMode::Straight,
+        white: None,
+    };
 
     /// BT.2100 PQ HDR (BT.2020 primaries, ST 2084 PQ, full range, no alpha).
     pub const BT2100_PQ: Self = Self::Rgb {
@@ -1639,6 +1672,38 @@ impl ColorSpace {
             alpha,
             white,
         }
+    }
+
+    /// Construct an active image color space from a structurally valid ICC profile.
+    ///
+    /// RGB, Gray, CMYK, Lab, XYZ and YCbCr channel counts come from the profile
+    /// header. The caller supplies alpha interpretation and rendering intent.
+    /// [`PixelFormat::new`] checks compatibility with the sample layout. For
+    /// CMYK, the layout's channel order declares the ink polarity.
+    /// Use [`ColorOrigin::from_icc`] to retain raw profile bytes as metadata.
+    pub fn from_icc(
+        profile: Arc<[u8]>,
+        alpha: AlphaMode,
+        intent: RenderingIntent,
+    ) -> Result<Self, At<ColorError>> {
+        if validate_icc_structure(&profile).is_err() {
+            return Err(whereat::at!(ColorError::InvalidIccProfile));
+        }
+
+        let color_channels = match IccColorSpace::from_icc(&profile) {
+            Some(IccColorSpace::Gray) => 1,
+            Some(IccColorSpace::Cmyk) => 4,
+            Some(
+                IccColorSpace::Rgb | IccColorSpace::Lab | IccColorSpace::Xyz | IccColorSpace::Ycbcr,
+            ) => 3,
+            None => return Err(whereat::at!(ColorError::InvalidIccProfile)),
+        };
+        Ok(Self::Icc {
+            profile,
+            color_channels,
+            alpha,
+            intent,
+        })
     }
 
     /// Return the alpha mode of this color space.
@@ -2233,422 +2298,6 @@ pub fn validate_icc_structure(bytes: &[u8]) -> Result<(), IccValidationError> {
     Ok(())
 }
 
-/// `Copy`, `const`, drop-free color model for every non-ICC [`ColorSpace`] variant.
-///
-/// Paired with [`SampleLayout`] inside [`ParametricFormat`] so codec capability tables,
-/// format presets, and config structs stay `Copy`, `!Drop`, and statically promotable
-/// (`&[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB]`) while converting losslessly
-/// into [`ColorSpace`] / [`PixelFormat`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum ParametricColor {
-    /// Standard tristimulus RGB color space.
-    Rgb {
-        /// Chromaticity primaries.
-        primaries: Primaries,
-        /// Non-linear or linear transfer function.
-        transfer: Transfer,
-        /// Full or narrow studio signal range.
-        range: SignalRange,
-        /// Alpha or padding interpretation.
-        alpha: AlphaMode,
-        /// Luminance of relative-linear `1.0` in cd/m².
-        white: Option<DiffuseWhite>,
-    },
-    /// Achromatic single-channel luminance / luma.
-    Gray {
-        /// Transfer function.
-        transfer: Transfer,
-        /// Full or narrow range.
-        range: SignalRange,
-        /// Alpha interpretation.
-        alpha: AlphaMode,
-        /// Luminance of relative-linear `1.0` in cd/m².
-        white: Option<DiffuseWhite>,
-    },
-    /// CIE 1931 linear XYZ tristimulus space.
-    Xyz {
-        /// Reference white point.
-        white_point: WhitePoint,
-        /// Alpha interpretation.
-        alpha: AlphaMode,
-        /// Luminance of `Y = 1.0` in cd/m², if known.
-        white: Option<DiffuseWhite>,
-    },
-    /// Björn Ottosson's Oklab (CIE XYZ D65-anchored).
-    Oklab {
-        /// Alpha interpretation.
-        alpha: AlphaMode,
-    },
-    /// Additional perceptual or cylindrical color space.
-    Perceptual {
-        /// Perceptual/cylindrical model.
-        space: PerceptualSpace,
-        /// Alpha interpretation.
-        alpha: AlphaMode,
-    },
-    /// Unprofiled subtractive printer ink (`CMYK` without attached ICC bytes).
-    Cmyk {
-        /// Whether ink polarity is inverted (`max = no ink`, Adobe JPEG/JXL convention).
-        inverted: bool,
-        /// Alpha interpretation.
-        alpha: AlphaMode,
-    },
-    /// Non-color numeric data (depth maps, normals, gain maps, masks).
-    Untagged {
-        /// Total channel count **including** any alpha slot.
-        total_channels: u8,
-        /// Alpha interpretation.
-        alpha: AlphaMode,
-    },
-}
-
-impl ParametricColor {
-    const DISPLAY_P3: Self = Self::SRGB.with_primaries(Primaries::DisplayP3);
-    const DISPLAY_P3_ALPHA: Self = Self::DISPLAY_P3.with_alpha(AlphaMode::Straight);
-
-    /// Standard full-range sRGB (no alpha).
-    pub const SRGB: Self = Self::Rgb {
-        primaries: Primaries::Bt709,
-        transfer: Transfer::Srgb,
-        range: SignalRange::Full,
-        alpha: AlphaMode::None,
-        white: None,
-    };
-    /// Standard full-range sRGB with straight alpha.
-    pub const SRGB_ALPHA: Self = Self::Rgb {
-        primaries: Primaries::Bt709,
-        transfer: Transfer::Srgb,
-        range: SignalRange::Full,
-        alpha: AlphaMode::Straight,
-        white: None,
-    };
-    /// Linear-light BT.709 / sRGB (no alpha).
-    pub const LINEAR_SRGB: Self = Self::Rgb {
-        primaries: Primaries::Bt709,
-        transfer: Transfer::Linear,
-        range: SignalRange::Full,
-        alpha: AlphaMode::None,
-        white: None,
-    };
-    /// Linear-light BT.709 / sRGB with straight alpha.
-    pub const LINEAR_SRGB_ALPHA: Self = Self::Rgb {
-        primaries: Primaries::Bt709,
-        transfer: Transfer::Linear,
-        range: SignalRange::Full,
-        alpha: AlphaMode::Straight,
-        white: None,
-    };
-    /// Grayscale with sRGB transfer (no alpha).
-    pub const GRAY_SRGB: Self = Self::Gray {
-        transfer: Transfer::Srgb,
-        range: SignalRange::Full,
-        alpha: AlphaMode::None,
-        white: None,
-    };
-    /// Linear grayscale (no alpha).
-    pub const GRAY_LINEAR: Self = Self::Gray {
-        transfer: Transfer::Linear,
-        range: SignalRange::Full,
-        alpha: AlphaMode::None,
-        white: None,
-    };
-    /// BT.2100 PQ HDR (BT.2020 primaries, ST 2084 PQ, full range, no alpha).
-    pub const BT2100_PQ: Self = Self::Rgb {
-        primaries: Primaries::Bt2020,
-        transfer: Transfer::Pq,
-        range: SignalRange::Full,
-        alpha: AlphaMode::None,
-        white: None,
-    };
-    /// BT.2100 HLG HDR scene-referred.
-    pub const BT2100_HLG_SCENE: Self = Self::Rgb {
-        primaries: Primaries::Bt2020,
-        transfer: Transfer::Hlg(HlgMode::Scene),
-        range: SignalRange::Full,
-        alpha: AlphaMode::None,
-        white: None,
-    };
-    /// BT.2100 HLG HDR with explicit 1000-nit reference display rendering.
-    pub const BT2100_HLG_1000: Self = Self::Rgb {
-        primaries: Primaries::Bt2020,
-        transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
-        range: SignalRange::Full,
-        alpha: AlphaMode::None,
-        white: None,
-    };
-    /// Oklab (no alpha).
-    pub const OKLAB: Self = Self::Oklab {
-        alpha: AlphaMode::None,
-    };
-    /// Oklab + straight alpha.
-    pub const OKLABA: Self = Self::Oklab {
-        alpha: AlphaMode::Straight,
-    };
-
-    /// Convert losslessly into a full [`ColorSpace`] in `const` context.
-    #[inline]
-    #[must_use]
-    pub const fn to_color_space(self) -> ColorSpace {
-        match self {
-            Self::Rgb {
-                primaries,
-                transfer,
-                range,
-                alpha,
-                white,
-            } => ColorSpace::Rgb {
-                primaries,
-                transfer,
-                range,
-                alpha,
-                white,
-            },
-            Self::Gray {
-                transfer,
-                range,
-                alpha,
-                white,
-            } => ColorSpace::Gray {
-                transfer,
-                range,
-                alpha,
-                white,
-            },
-            Self::Xyz {
-                white_point,
-                alpha,
-                white,
-            } => ColorSpace::Xyz {
-                white_point,
-                alpha,
-                white,
-            },
-            Self::Oklab { alpha } => ColorSpace::Oklab { alpha },
-            Self::Perceptual { space, alpha } => ColorSpace::Perceptual { space, alpha },
-            Self::Cmyk { inverted, alpha } => ColorSpace::Cmyk {
-                inverted,
-                alpha,
-                icc: None,
-            },
-            Self::Untagged {
-                total_channels,
-                alpha,
-            } => ColorSpace::Untagged {
-                total_channels,
-                alpha,
-            },
-        }
-    }
-
-    /// Borrow-free projection from a [`ColorSpace`]; returns `None` if `color` owns an ICC profile.
-    #[inline]
-    #[must_use]
-    pub const fn from_color_space(color: &ColorSpace) -> Option<Self> {
-        match *color {
-            ColorSpace::Rgb {
-                primaries,
-                transfer,
-                range,
-                alpha,
-                white,
-            } => Some(Self::Rgb {
-                primaries,
-                transfer,
-                range,
-                alpha,
-                white,
-            }),
-            ColorSpace::Gray {
-                transfer,
-                range,
-                alpha,
-                white,
-            } => Some(Self::Gray {
-                transfer,
-                range,
-                alpha,
-                white,
-            }),
-            ColorSpace::Xyz {
-                white_point,
-                alpha,
-                white,
-            } => Some(Self::Xyz {
-                white_point,
-                alpha,
-                white,
-            }),
-            ColorSpace::Oklab { alpha } => Some(Self::Oklab { alpha }),
-            ColorSpace::Perceptual { space, alpha } => Some(Self::Perceptual { space, alpha }),
-            ColorSpace::Cmyk {
-                inverted,
-                alpha,
-                icc: None,
-            } => Some(Self::Cmyk { inverted, alpha }),
-            ColorSpace::Cmyk { icc: Some(_), .. }
-            | ColorSpace::Icc { .. }
-            | ColorSpace::RgbCustom { .. } => None,
-            ColorSpace::Untagged {
-                total_channels,
-                alpha,
-            } => Some(Self::Untagged {
-                total_channels,
-                alpha,
-            }),
-        }
-    }
-
-    /// Return the alpha mode.
-    #[inline]
-    #[must_use]
-    pub const fn alpha(self) -> AlphaMode {
-        match self {
-            Self::Rgb { alpha, .. }
-            | Self::Gray { alpha, .. }
-            | Self::Xyz { alpha, .. }
-            | Self::Oklab { alpha }
-            | Self::Perceptual { alpha, .. }
-            | Self::Cmyk { alpha, .. }
-            | Self::Untagged { alpha, .. } => alpha,
-        }
-    }
-
-    /// Replace the alpha mode.
-    #[inline]
-    #[must_use]
-    pub const fn with_alpha(mut self, alpha: AlphaMode) -> Self {
-        match &mut self {
-            Self::Rgb { alpha: a, .. }
-            | Self::Gray { alpha: a, .. }
-            | Self::Xyz { alpha: a, .. }
-            | Self::Oklab { alpha: a }
-            | Self::Perceptual { alpha: a, .. }
-            | Self::Cmyk { alpha: a, .. }
-            | Self::Untagged { alpha: a, .. } => *a = alpha,
-        }
-        self
-    }
-
-    /// Replace primaries on an RGB color (no-op on non-RGB variants).
-    ///
-    /// Prefer [`try_with_primaries`](Self::try_with_primaries) when applying to an unknown variant
-    /// should be detected rather than silently ignored.
-    #[inline]
-    #[must_use]
-    pub const fn with_primaries(mut self, primaries: Primaries) -> Self {
-        if let Self::Rgb { primaries: p, .. } = &mut self {
-            *p = primaries;
-        }
-        self
-    }
-
-    /// Replace primaries on an RGB color (returns `None` on non-RGB variants).
-    #[inline]
-    #[must_use]
-    pub const fn try_with_primaries(mut self, primaries: Primaries) -> Option<Self> {
-        match &mut self {
-            Self::Rgb { primaries: p, .. } => {
-                *p = primaries;
-                Some(self)
-            }
-            _ => None,
-        }
-    }
-
-    /// Replace transfer on an RGB or Gray color (no-op on other variants).
-    ///
-    /// Prefer [`try_with_transfer`](Self::try_with_transfer) when applying to an incompatible
-    /// variant should be detected rather than silently ignored.
-    #[inline]
-    #[must_use]
-    pub const fn with_transfer(mut self, transfer: Transfer) -> Self {
-        match &mut self {
-            Self::Rgb { transfer: t, .. } | Self::Gray { transfer: t, .. } => *t = transfer,
-            _ => {}
-        }
-        self
-    }
-
-    /// Replace transfer on an RGB or Gray color (returns `None` on other variants).
-    #[inline]
-    #[must_use]
-    pub const fn try_with_transfer(mut self, transfer: Transfer) -> Option<Self> {
-        match &mut self {
-            Self::Rgb { transfer: t, .. } | Self::Gray { transfer: t, .. } => {
-                *t = transfer;
-                Some(self)
-            }
-            _ => None,
-        }
-    }
-
-    /// Replace signal range on an RGB or Gray color (no-op on other variants).
-    ///
-    /// Prefer [`try_with_range`](Self::try_with_range) when applying to an incompatible
-    /// variant should be detected rather than silently ignored.
-    #[inline]
-    #[must_use]
-    pub const fn with_range(mut self, range: SignalRange) -> Self {
-        match &mut self {
-            Self::Rgb { range: r, .. } | Self::Gray { range: r, .. } => *r = range,
-            _ => {}
-        }
-        self
-    }
-
-    /// Replace signal range on an RGB or Gray color (returns `None` on other variants).
-    #[inline]
-    #[must_use]
-    pub const fn try_with_range(mut self, range: SignalRange) -> Option<Self> {
-        match &mut self {
-            Self::Rgb { range: r, .. } | Self::Gray { range: r, .. } => {
-                *r = range;
-                Some(self)
-            }
-            _ => None,
-        }
-    }
-
-    /// Attach a [`DiffuseWhite`] anchor on RGB, Gray, or XYZ (no-op on other variants).
-    ///
-    /// Prefer [`try_with_white`](Self::try_with_white) when applying to an incompatible
-    /// variant should be detected rather than silently ignored.
-    #[inline]
-    #[must_use]
-    pub const fn with_white(mut self, white: DiffuseWhite) -> Self {
-        match &mut self {
-            Self::Rgb { white: w, .. }
-            | Self::Gray { white: w, .. }
-            | Self::Xyz { white: w, .. } => *w = Some(white),
-            _ => {}
-        }
-        self
-    }
-
-    /// Attach a [`DiffuseWhite`] anchor on RGB, Gray, or XYZ (returns `None` on other variants).
-    #[inline]
-    #[must_use]
-    pub const fn try_with_white(mut self, white: DiffuseWhite) -> Option<Self> {
-        match &mut self {
-            Self::Rgb { white: w, .. }
-            | Self::Gray { white: w, .. }
-            | Self::Xyz { white: w, .. } => {
-                *w = Some(white);
-                Some(self)
-            }
-            _ => None,
-        }
-    }
-}
-
-impl From<ParametricColor> for ColorSpace {
-    #[inline]
-    fn from(c: ParametricColor) -> Self {
-        c.to_color_space()
-    }
-}
-
 const fn validate_alpha_order(order: ChannelOrder, alpha: AlphaMode) -> Result<(), ColorError> {
     // Alpha / padding consistency with layout slots.
     if order.has_padding_slot() {
@@ -2694,18 +2343,15 @@ const fn validate_rgb_samples(layout: SampleLayout, range: SignalRange) -> Resul
     Ok(())
 }
 
-const fn validate_parametric(
-    layout: SampleLayout,
-    color: ParametricColor,
-) -> Result<(), ColorError> {
+const fn validate_color_layout(layout: SampleLayout, color: &ColorSpace) -> Result<(), ColorError> {
     let order = layout.order();
     let sample = layout.sample();
     if let Err(error) = validate_alpha_order(order, color.alpha()) {
         return Err(error);
     }
 
-    match color {
-        ParametricColor::Rgb {
+    match *color {
+        ColorSpace::Rgb {
             primaries,
             transfer,
             range,
@@ -2720,7 +2366,17 @@ const fn validate_parametric(
                 return Err(ColorError::HlgDisplayRequiresBt2020Full);
             }
         }
-        ParametricColor::Gray {
+        ColorSpace::RgbCustom {
+            transfer, range, ..
+        } => {
+            if let Err(error) = validate_rgb_samples(layout, range) {
+                return Err(error);
+            }
+            if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
+                return Err(ColorError::HlgDisplayRequiresBt2020Full);
+            }
+        }
+        ColorSpace::Gray {
             transfer, range, ..
         } => {
             if !order.is_gray_family() {
@@ -2735,273 +2391,38 @@ const fn validate_parametric(
                 return Err(ColorError::HlgDisplayRequiresBt2020Full);
             }
         }
-        ParametricColor::Xyz { .. } => {
+        ColorSpace::Xyz { .. } => {
             if !order.is_xyz_family() || !matches!(sample, SampleType::F16 | SampleType::F32) {
                 return Err(ColorError::ColorLayoutMismatch);
             }
         }
-        ParametricColor::Oklab { .. } => {
+        ColorSpace::Oklab { .. } => {
             if !order.is_oklab_family() || !matches!(sample, SampleType::F32) {
                 return Err(ColorError::ColorLayoutMismatch);
             }
         }
-        ParametricColor::Perceptual { .. } => {
+        ColorSpace::Perceptual { .. } => {
             if !matches!(order, ChannelOrder::Perceptual3 | ChannelOrder::Perceptual4)
                 || !matches!(sample, SampleType::F32)
             {
                 return Err(ColorError::ColorLayoutMismatch);
             }
         }
-        ParametricColor::Cmyk { inverted, alpha } => {
+        ColorSpace::Cmyk {
+            inverted, alpha, ..
+        } => {
             if let Err(error) = validate_cmyk_order(order, inverted, alpha) {
                 return Err(error);
             }
         }
-        ParametricColor::Untagged { total_channels, .. } => {
+        ColorSpace::Untagged { total_channels, .. } => {
             if order.channels() != total_channels as usize {
                 return Err(ColorError::ColorLayoutMismatch);
             }
         }
+        ColorSpace::Icc { .. } => {}
     }
     Ok(())
-}
-
-/// `Copy`, `const`, drop-free companion to [`PixelFormat`] covering every non-ICC pixel format.
-///
-/// Ideal for static codec capability tables (`&[ParametricFormat::RGB8_SRGB, ParametricFormat::RGBA8_SRGB]`),
-/// `#[derive(Copy)]` decoder/encoder configuration structs, and const-context format helpers.
-/// Converts losslessly into [`PixelFormat`] via [`to_pixel_format`](Self::to_pixel_format) or `From<ParametricFormat>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub struct ParametricFormat {
-    /// Physical byte/bit layout.
-    layout: SampleLayout,
-    /// Non-ICC algebraic color meaning.
-    color: ParametricColor,
-}
-
-impl ParametricFormat {
-    /// Physical storage and channel layout.
-    #[inline]
-    #[must_use]
-    pub const fn layout(&self) -> SampleLayout {
-        self.layout
-    }
-
-    /// Authoritative interpretation of the samples.
-    #[inline]
-    #[must_use]
-    pub const fn color(&self) -> ParametricColor {
-        self.color
-    }
-
-    /// 8-bit sRGB RGB (`RGB8`).
-    pub const RGB8_SRGB: Self = Self::new(SampleLayout::RGB8, ParametricColor::SRGB);
-    /// 8-bit sRGB RGBA straight alpha (`RGBA8`).
-    pub const RGBA8_SRGB: Self = Self::new(SampleLayout::RGBA8, ParametricColor::SRGB_ALPHA);
-    /// 8-bit sRGB BGR (`BGR8`).
-    pub const BGR8_SRGB: Self = Self::new(SampleLayout::BGR8, ParametricColor::SRGB);
-    /// 8-bit sRGB BGRA straight alpha (`BGRA8`).
-    pub const BGRA8_SRGB: Self = Self::new(SampleLayout::BGRA8, ParametricColor::SRGB_ALPHA);
-    /// 8-bit sRGB RGBx (4th byte undefined padding).
-    pub const RGBX8_SRGB: Self = Self::new(
-        SampleLayout::RGBX8,
-        ParametricColor::SRGB.with_alpha(AlphaMode::Undefined),
-    );
-    /// 8-bit sRGB BGRx (4th byte undefined padding).
-    pub const BGRX8_SRGB: Self = Self::new(
-        SampleLayout::BGRX8,
-        ParametricColor::SRGB.with_alpha(AlphaMode::Undefined),
-    );
-    /// 16-bit sRGB RGB (`RGB16`).
-    pub const RGB16_SRGB: Self = Self::new(SampleLayout::RGB16, ParametricColor::SRGB);
-    /// 16-bit sRGB RGBA straight alpha (`RGBA16`).
-    pub const RGBA16_SRGB: Self = Self::new(SampleLayout::RGBA16, ParametricColor::SRGB_ALPHA);
-    /// 8-bit full-range Display P3 RGB with the sRGB transfer curve.
-    pub const RGB8_DISPLAY_P3: Self = Self::new(SampleLayout::RGB8, ParametricColor::DISPLAY_P3);
-    /// 16-bit full-range Display P3 RGB with the sRGB transfer curve.
-    pub const RGB16_DISPLAY_P3: Self = Self::new(SampleLayout::RGB16, ParametricColor::DISPLAY_P3);
-    /// 8-bit full-range Display P3 RGBA with the sRGB transfer curve and straight alpha.
-    pub const RGBA8_DISPLAY_P3: Self =
-        Self::new(SampleLayout::RGBA8, ParametricColor::DISPLAY_P3_ALPHA);
-    /// 16-bit full-range Display P3 RGBA with the sRGB transfer curve and straight alpha.
-    pub const RGBA16_DISPLAY_P3: Self =
-        Self::new(SampleLayout::RGBA16, ParametricColor::DISPLAY_P3_ALPHA);
-    /// 32-bit float linear RGB (`RGBF32`).
-    pub const RGBF32_LINEAR: Self = Self::new(SampleLayout::RGBF32, ParametricColor::LINEAR_SRGB);
-    /// 32-bit float linear RGBA straight alpha (`RGBAF32`).
-    pub const RGBAF32_LINEAR: Self =
-        Self::new(SampleLayout::RGBAF32, ParametricColor::LINEAR_SRGB_ALPHA);
-    /// 16-bit half-float linear RGB (`RGBF16`).
-    pub const RGBF16_LINEAR: Self = Self::new(SampleLayout::RGBF16, ParametricColor::LINEAR_SRGB);
-    /// 16-bit half-float linear RGBA straight alpha (`RGBAF16`).
-    pub const RGBAF16_LINEAR: Self =
-        Self::new(SampleLayout::RGBAF16, ParametricColor::LINEAR_SRGB_ALPHA);
-    /// 8-bit sRGB grayscale (`GRAY8`).
-    pub const GRAY8_SRGB: Self = Self::new(SampleLayout::GRAY8, ParametricColor::GRAY_SRGB);
-    /// 8-bit sRGB grayscale + straight alpha (`GRAYA8`).
-    pub const GRAYA8_SRGB: Self = Self::new(
-        SampleLayout::GRAYA8,
-        ParametricColor::GRAY_SRGB.with_alpha(AlphaMode::Straight),
-    );
-    /// 16-bit sRGB grayscale (`GRAY16`).
-    pub const GRAY16_SRGB: Self = Self::new(SampleLayout::GRAY16, ParametricColor::GRAY_SRGB);
-    /// 32-bit float linear grayscale (`GRAYF32`).
-    pub const GRAYF32_LINEAR: Self = Self::new(SampleLayout::GRAYF32, ParametricColor::GRAY_LINEAR);
-    /// 16-bit BT.2100 PQ HDR RGB (`RGB16`, BT.2020, ST 2084).
-    pub const RGB16_BT2100_PQ: Self = Self::new(SampleLayout::RGB16, ParametricColor::BT2100_PQ);
-    /// 16-bit BT.2100 HLG HDR RGB, scene-referred.
-    pub const RGB16_BT2100_HLG_SCENE: Self =
-        Self::new(SampleLayout::RGB16, ParametricColor::BT2100_HLG_SCENE);
-    /// 16-bit BT.2100 HLG HDR RGB with explicit 1000-nit reference rendering.
-    pub const RGB16_BT2100_HLG_1000: Self =
-        Self::new(SampleLayout::RGB16, ParametricColor::BT2100_HLG_1000);
-    /// 32-bit float Oklab (no alpha).
-    pub const OKLAB_F32: Self = Self::new(SampleLayout::OKLABF32, ParametricColor::OKLAB);
-    /// 32-bit float Oklab + straight alpha.
-    pub const OKLABA_F32: Self = Self::new(SampleLayout::OKLABAF32, ParametricColor::OKLABA);
-    /// 8-bit unprofiled CMYK (`0` = no ink).
-    pub const CMYK8: Self = Self::new(
-        SampleLayout::CMYK8,
-        ParametricColor::Cmyk {
-            inverted: false,
-            alpha: AlphaMode::None,
-        },
-    );
-
-    /// Construct a known-compatible parametric format, including in a constant.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the layout and color disagree. Use [`try_new`](Self::try_new) for
-    /// dynamically supplied layouts or colors.
-    #[inline]
-    #[must_use]
-    pub const fn new(layout: SampleLayout, color: ParametricColor) -> Self {
-        match Self::try_new(layout, color) {
-            Ok(format) => format,
-            Err(_) => panic!("incompatible sample layout and parametric color"),
-        }
-    }
-
-    /// Construct a format after checking that its layout and parametric color agree.
-    pub const fn try_new(layout: SampleLayout, color: ParametricColor) -> Result<Self, ColorError> {
-        match validate_parametric(layout, color) {
-            Ok(()) => Ok(Self { layout, color }),
-            Err(error) => Err(error),
-        }
-    }
-
-    /// Convert losslessly into an [`PixelFormat`] in `const` context.
-    #[inline]
-    #[must_use]
-    pub const fn to_pixel_format(self) -> PixelFormat {
-        PixelFormat {
-            layout: self.layout,
-            color: self.color.to_color_space(),
-        }
-    }
-
-    /// Validate that `layout` and `color` agree on channels, alpha/padding, range, and sample types.
-    #[inline]
-    pub fn validate(self) -> Result<(), At<ColorError>> {
-        validate_parametric(self.layout, self.color).map_err(|e| whereat::at!(e))
-    }
-
-    /// Replace primaries on an RGB format (no-op on non-RGB; use
-    /// [`try_with_primaries`](Self::try_with_primaries) to detect unsupported variants).
-    #[inline]
-    pub const fn with_primaries(self, primaries: Primaries) -> Result<Self, ColorError> {
-        Self::try_new(self.layout, self.color.with_primaries(primaries))
-    }
-
-    /// Replace primaries on an RGB format, returning `None` on non-RGB.
-    #[inline]
-    #[must_use]
-    pub const fn try_with_primaries(self, primaries: Primaries) -> Option<Self> {
-        match self.color.try_with_primaries(primaries) {
-            Some(color) => match Self::try_new(self.layout, color) {
-                Ok(format) => Some(format),
-                Err(_) => None,
-            },
-            None => None,
-        }
-    }
-
-    /// Replace transfer on an RGB or Gray format (no-op on other variants; use
-    /// [`try_with_transfer`](Self::try_with_transfer) to detect unsupported variants).
-    #[inline]
-    pub const fn with_transfer(self, transfer: Transfer) -> Result<Self, ColorError> {
-        Self::try_new(self.layout, self.color.with_transfer(transfer))
-    }
-
-    /// Replace transfer on an RGB or Gray format, returning `None` on other variants.
-    #[inline]
-    #[must_use]
-    pub const fn try_with_transfer(self, transfer: Transfer) -> Option<Self> {
-        match self.color.try_with_transfer(transfer) {
-            Some(color) => match Self::try_new(self.layout, color) {
-                Ok(format) => Some(format),
-                Err(_) => None,
-            },
-            None => None,
-        }
-    }
-
-    /// Replace signal range on an RGB or Gray format (no-op on other variants; use
-    /// [`try_with_range`](Self::try_with_range) to detect unsupported variants).
-    #[inline]
-    pub const fn with_range(self, range: SignalRange) -> Result<Self, ColorError> {
-        Self::try_new(self.layout, self.color.with_range(range))
-    }
-
-    /// Replace signal range on an RGB or Gray format, returning `None` on other variants.
-    #[inline]
-    #[must_use]
-    pub const fn try_with_range(self, range: SignalRange) -> Option<Self> {
-        match self.color.try_with_range(range) {
-            Some(color) => match Self::try_new(self.layout, color) {
-                Ok(format) => Some(format),
-                Err(_) => None,
-            },
-            None => None,
-        }
-    }
-
-    /// Replace alpha mode, returning an error if it disagrees with the layout.
-    #[inline]
-    pub const fn with_alpha(self, alpha: AlphaMode) -> Result<Self, ColorError> {
-        Self::try_new(self.layout, self.color.with_alpha(alpha))
-    }
-
-    /// Attach a [`DiffuseWhite`] anchor (no-op on non-RGB/Gray/XYZ variants; use
-    /// [`try_with_white`](Self::try_with_white) to detect unsupported variants).
-    #[inline]
-    #[must_use]
-    pub const fn with_white(mut self, white: DiffuseWhite) -> Self {
-        self.color = self.color.with_white(white);
-        self
-    }
-
-    /// Attach a [`DiffuseWhite`] anchor, returning `None` on non-RGB/Gray/XYZ variants.
-    #[inline]
-    #[must_use]
-    pub const fn try_with_white(mut self, white: DiffuseWhite) -> Option<Self> {
-        match self.color.try_with_white(white) {
-            Some(c) => {
-                self.color = c;
-                Some(self)
-            }
-            None => None,
-        }
-    }
-}
-
-impl From<ParametricFormat> for PixelFormat {
-    #[inline]
-    fn from(fmt: ParametricFormat) -> Self {
-        fmt.to_pixel_format()
-    }
 }
 
 /// Borrowed-or-owned [`PixelFormat`] carried inside [`PixelView<'a>`](crate::PixelView) and
@@ -3016,7 +2437,7 @@ impl From<ParametricFormat> for PixelFormat {
 /// zero heap allocation — pass [`&formats::RGB8_SRGB`](crate::formats::RGB8_SRGB) or `&local_spec`). When a view
 /// genuinely needs to own a dynamically constructed [`PixelFormat`], pass an explicit [`FormatCow`]
 /// via [`PixelView::new_with_format_cow`](crate::PixelView::new_with_format_cow) using
-/// [`FormatCow::from_owned`], [`FormatCow::from_parametric`], or [`FormatCow::from_arc`].
+/// [`FormatCow::from_owned`] or [`FormatCow::from_arc`].
 #[derive(Clone, Debug)]
 pub enum FormatCow<'a> {
     /// Zero-clone reference to an [`PixelFormat`] owned by a buffer, caller, or static preset.
@@ -3036,14 +2457,6 @@ impl<'a> FormatCow<'a> {
         } else {
             Self::Owned(Arc::new(format))
         }
-    }
-
-    /// Wrap a `Copy` [`ParametricFormat`], borrowing a zero-allocation `&'static PixelFormat` for all
-    /// built-in presets, or allocating an [`Arc<PixelFormat>`] for custom parametric formats.
-    #[inline]
-    #[must_use]
-    pub fn from_parametric(format: ParametricFormat) -> Self {
-        Self::from_owned(format.to_pixel_format())
     }
 
     /// Wrap an existing [`Arc<PixelFormat>`] with zero additional allocation.
@@ -3209,20 +2622,27 @@ pub mod formats {
     pub static OKLABA_F32: PixelFormat = PixelFormat::OKLABA_F32;
 }
 
-static STATIC_GRAYA16_SRGB: PixelFormat = ParametricFormat::new(
-    SampleLayout::GRAYA16,
-    ParametricColor::Gray {
-        transfer: Transfer::Srgb,
-        range: SignalRange::Full,
-        alpha: AlphaMode::Straight,
-        white: None,
-    },
-)
-.to_pixel_format();
+const GRAY_SRGB_ALPHA: ColorSpace = ColorSpace::Gray {
+    transfer: Transfer::Srgb,
+    range: SignalRange::Full,
+    alpha: AlphaMode::Straight,
+    white: None,
+};
+
+const SRGB_PADDING: ColorSpace = ColorSpace::Rgb {
+    primaries: Primaries::Bt709,
+    transfer: Transfer::Srgb,
+    range: SignalRange::Full,
+    alpha: AlphaMode::Undefined,
+    white: None,
+};
+
+static STATIC_GRAYA16_SRGB: PixelFormat =
+    PixelFormat::new_const(SampleLayout::GRAYA16, GRAY_SRGB_ALPHA);
 static STATIC_RGBF32_SRGB: PixelFormat =
-    ParametricFormat::new(SampleLayout::RGBF32, ParametricColor::SRGB).to_pixel_format();
+    PixelFormat::new_const(SampleLayout::RGBF32, ColorSpace::SRGB);
 static STATIC_RGBAF32_SRGB: PixelFormat =
-    ParametricFormat::new(SampleLayout::RGBAF32, ParametricColor::SRGB_ALPHA).to_pixel_format();
+    PixelFormat::new_const(SampleLayout::RGBAF32, ColorSpace::SRGB_ALPHA);
 
 impl PixelFormat {
     /// Physical storage and channel layout.
@@ -3243,59 +2663,64 @@ impl PixelFormat {
     ///
     /// For a `'static` borrowed reference (`&'static PixelFormat`) in [`PixelView::new`](crate::PixelView::new),
     /// borrow [`&formats::RGB8_SRGB`](crate::formats::RGB8_SRGB).
-    pub const RGB8_SRGB: Self = ParametricFormat::RGB8_SRGB.to_pixel_format();
+    pub const RGB8_SRGB: Self = Self::new_const(SampleLayout::RGB8, ColorSpace::SRGB);
     /// 8-bit sRGB RGBA straight alpha (`RGBA8`). Borrow [`&formats::RGBA8_SRGB`](crate::formats::RGBA8_SRGB) for views.
-    pub const RGBA8_SRGB: Self = ParametricFormat::RGBA8_SRGB.to_pixel_format();
+    pub const RGBA8_SRGB: Self = Self::new_const(SampleLayout::RGBA8, ColorSpace::SRGB_ALPHA);
     /// 8-bit sRGB BGR (`BGR8`). Borrow [`&formats::BGR8_SRGB`](crate::formats::BGR8_SRGB) for views.
-    pub const BGR8_SRGB: Self = ParametricFormat::BGR8_SRGB.to_pixel_format();
+    pub const BGR8_SRGB: Self = Self::new_const(SampleLayout::BGR8, ColorSpace::SRGB);
     /// 8-bit sRGB BGRA straight alpha (`BGRA8`). Borrow [`&formats::BGRA8_SRGB`](crate::formats::BGRA8_SRGB) for views.
-    pub const BGRA8_SRGB: Self = ParametricFormat::BGRA8_SRGB.to_pixel_format();
+    pub const BGRA8_SRGB: Self = Self::new_const(SampleLayout::BGRA8, ColorSpace::SRGB_ALPHA);
     /// 8-bit sRGB RGBx (4th byte undefined padding). Borrow [`&formats::RGBX8_SRGB`](crate::formats::RGBX8_SRGB) for views.
-    pub const RGBX8_SRGB: Self = ParametricFormat::RGBX8_SRGB.to_pixel_format();
+    pub const RGBX8_SRGB: Self = Self::new_const(SampleLayout::RGBX8, SRGB_PADDING);
     /// 8-bit sRGB BGRx (4th byte undefined padding). Borrow [`&formats::BGRX8_SRGB`](crate::formats::BGRX8_SRGB) for views.
-    pub const BGRX8_SRGB: Self = ParametricFormat::BGRX8_SRGB.to_pixel_format();
+    pub const BGRX8_SRGB: Self = Self::new_const(SampleLayout::BGRX8, SRGB_PADDING);
     /// 16-bit sRGB RGB (`RGB16`). Borrow [`&formats::RGB16_SRGB`](crate::formats::RGB16_SRGB) for views.
-    pub const RGB16_SRGB: Self = ParametricFormat::RGB16_SRGB.to_pixel_format();
+    pub const RGB16_SRGB: Self = Self::new_const(SampleLayout::RGB16, ColorSpace::SRGB);
     /// 16-bit sRGB RGBA straight alpha (`RGBA16`). Borrow [`&formats::RGBA16_SRGB`](crate::formats::RGBA16_SRGB) for views.
-    pub const RGBA16_SRGB: Self = ParametricFormat::RGBA16_SRGB.to_pixel_format();
+    pub const RGBA16_SRGB: Self = Self::new_const(SampleLayout::RGBA16, ColorSpace::SRGB_ALPHA);
     /// 8-bit full-range Display P3 RGB with the sRGB transfer curve. Borrow [`&formats::RGB8_DISPLAY_P3`](crate::formats::RGB8_DISPLAY_P3) for views.
-    pub const RGB8_DISPLAY_P3: Self = ParametricFormat::RGB8_DISPLAY_P3.to_pixel_format();
+    pub const RGB8_DISPLAY_P3: Self = Self::new_const(SampleLayout::RGB8, ColorSpace::DISPLAY_P3);
     /// 16-bit full-range Display P3 RGB with the sRGB transfer curve. Borrow [`&formats::RGB16_DISPLAY_P3`](crate::formats::RGB16_DISPLAY_P3) for views.
-    pub const RGB16_DISPLAY_P3: Self = ParametricFormat::RGB16_DISPLAY_P3.to_pixel_format();
+    pub const RGB16_DISPLAY_P3: Self = Self::new_const(SampleLayout::RGB16, ColorSpace::DISPLAY_P3);
     /// 8-bit full-range Display P3 RGBA with straight alpha and the sRGB transfer curve.
     /// Borrow [`&formats::RGBA8_DISPLAY_P3`](crate::formats::RGBA8_DISPLAY_P3) for views.
-    pub const RGBA8_DISPLAY_P3: Self = ParametricFormat::RGBA8_DISPLAY_P3.to_pixel_format();
+    pub const RGBA8_DISPLAY_P3: Self =
+        Self::new_const(SampleLayout::RGBA8, ColorSpace::DISPLAY_P3_ALPHA);
     /// 16-bit full-range Display P3 RGBA with straight alpha and the sRGB transfer curve.
     /// Borrow [`&formats::RGBA16_DISPLAY_P3`](crate::formats::RGBA16_DISPLAY_P3) for views.
-    pub const RGBA16_DISPLAY_P3: Self = ParametricFormat::RGBA16_DISPLAY_P3.to_pixel_format();
+    pub const RGBA16_DISPLAY_P3: Self =
+        Self::new_const(SampleLayout::RGBA16, ColorSpace::DISPLAY_P3_ALPHA);
     /// 32-bit float linear RGB (`RGBF32`). Borrow [`&formats::RGBF32_LINEAR`](crate::formats::RGBF32_LINEAR) for views.
-    pub const RGBF32_LINEAR: Self = ParametricFormat::RGBF32_LINEAR.to_pixel_format();
+    pub const RGBF32_LINEAR: Self = Self::new_const(SampleLayout::RGBF32, ColorSpace::LINEAR_SRGB);
     /// 32-bit float linear RGBA straight alpha (`RGBAF32`). Borrow [`&formats::RGBAF32_LINEAR`](crate::formats::RGBAF32_LINEAR) for views.
-    pub const RGBAF32_LINEAR: Self = ParametricFormat::RGBAF32_LINEAR.to_pixel_format();
+    pub const RGBAF32_LINEAR: Self =
+        Self::new_const(SampleLayout::RGBAF32, ColorSpace::LINEAR_SRGB_ALPHA);
     /// 16-bit half-float linear RGB (`RGBF16`). Borrow [`&formats::RGBF16_LINEAR`](crate::formats::RGBF16_LINEAR) for views.
-    pub const RGBF16_LINEAR: Self = ParametricFormat::RGBF16_LINEAR.to_pixel_format();
+    pub const RGBF16_LINEAR: Self = Self::new_const(SampleLayout::RGBF16, ColorSpace::LINEAR_SRGB);
     /// 16-bit half-float linear RGBA straight alpha (`RGBAF16`). Borrow [`&formats::RGBAF16_LINEAR`](crate::formats::RGBAF16_LINEAR) for views.
-    pub const RGBAF16_LINEAR: Self = ParametricFormat::RGBAF16_LINEAR.to_pixel_format();
+    pub const RGBAF16_LINEAR: Self =
+        Self::new_const(SampleLayout::RGBAF16, ColorSpace::LINEAR_SRGB_ALPHA);
     /// 8-bit sRGB grayscale (`GRAY8`). Borrow [`&formats::GRAY8_SRGB`](crate::formats::GRAY8_SRGB) for views.
-    pub const GRAY8_SRGB: Self = ParametricFormat::GRAY8_SRGB.to_pixel_format();
+    pub const GRAY8_SRGB: Self = Self::new_const(SampleLayout::GRAY8, ColorSpace::GRAY_SRGB);
     /// 8-bit sRGB grayscale + straight alpha (`GRAYA8`). Borrow [`&formats::GRAYA8_SRGB`](crate::formats::GRAYA8_SRGB) for views.
-    pub const GRAYA8_SRGB: Self = ParametricFormat::GRAYA8_SRGB.to_pixel_format();
+    pub const GRAYA8_SRGB: Self = Self::new_const(SampleLayout::GRAYA8, GRAY_SRGB_ALPHA);
     /// 16-bit sRGB grayscale (`GRAY16`). Borrow [`&formats::GRAY16_SRGB`](crate::formats::GRAY16_SRGB) for views.
-    pub const GRAY16_SRGB: Self = ParametricFormat::GRAY16_SRGB.to_pixel_format();
+    pub const GRAY16_SRGB: Self = Self::new_const(SampleLayout::GRAY16, ColorSpace::GRAY_SRGB);
     /// 32-bit float linear grayscale (`GRAYF32`). Borrow [`&formats::GRAYF32_LINEAR`](crate::formats::GRAYF32_LINEAR) for views.
-    pub const GRAYF32_LINEAR: Self = ParametricFormat::GRAYF32_LINEAR.to_pixel_format();
+    pub const GRAYF32_LINEAR: Self =
+        Self::new_const(SampleLayout::GRAYF32, ColorSpace::GRAY_LINEAR);
     /// 16-bit BT.2100 PQ HDR RGB (`RGB16`, BT.2020, ST 2084). Borrow [`&formats::RGB16_BT2100_PQ`](crate::formats::RGB16_BT2100_PQ) for views.
-    pub const RGB16_BT2100_PQ: Self = ParametricFormat::RGB16_BT2100_PQ.to_pixel_format();
+    pub const RGB16_BT2100_PQ: Self = Self::new_const(SampleLayout::RGB16, ColorSpace::BT2100_PQ);
     /// 16-bit BT.2100 HLG HDR RGB, scene-referred. Borrow [`&formats::RGB16_BT2100_HLG_SCENE`](crate::formats::RGB16_BT2100_HLG_SCENE) for views.
     pub const RGB16_BT2100_HLG_SCENE: Self =
-        ParametricFormat::RGB16_BT2100_HLG_SCENE.to_pixel_format();
+        Self::new_const(SampleLayout::RGB16, ColorSpace::BT2100_HLG_SCENE);
     /// 16-bit BT.2100 HLG HDR RGB with explicit 1000-nit reference rendering. Borrow [`&formats::RGB16_BT2100_HLG_1000`](crate::formats::RGB16_BT2100_HLG_1000) for views.
     pub const RGB16_BT2100_HLG_1000: Self =
-        ParametricFormat::RGB16_BT2100_HLG_1000.to_pixel_format();
+        Self::new_const(SampleLayout::RGB16, ColorSpace::BT2100_HLG_1000);
     /// 32-bit float Oklab (no alpha). Borrow [`&formats::OKLAB_F32`](crate::formats::OKLAB_F32) for views.
-    pub const OKLAB_F32: Self = ParametricFormat::OKLAB_F32.to_pixel_format();
+    pub const OKLAB_F32: Self = Self::new_const(SampleLayout::OKLABF32, ColorSpace::OKLAB);
     /// 32-bit float Oklab + straight alpha. Borrow [`&formats::OKLABA_F32`](crate::formats::OKLABA_F32) for views.
-    pub const OKLABA_F32: Self = ParametricFormat::OKLABA_F32.to_pixel_format();
+    pub const OKLABA_F32: Self = Self::new_const(SampleLayout::OKLABAF32, ColorSpace::OKLABA);
 
     /// Return a `'static` preset reference if `self` equals one of the built-in common specs.
     ///
@@ -3383,21 +2808,40 @@ impl PixelFormat {
         Ok(format)
     }
 
-    /// Construct an [`PixelFormat`] from a drop-free `Copy` [`ParametricFormat`].
-    #[inline]
+    /// Construct a checked format in a constant.
+    ///
+    /// Use [`Self::new`] for runtime input, ICC profiles, and owned custom RGB primaries.
+    /// For encoder capability tables, declare a `const` slice or borrow an array
+    /// in an inline `const` block.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the layout and color are incompatible, or if the color
+    /// contains an ICC profile or owned custom RGB primaries.
+    ///
+    /// ```
+    /// use zenpixels::{ColorSpace, PixelFormat, SampleLayout};
+    ///
+    /// const CAPS: &[PixelFormat] = &[
+    ///     PixelFormat::RGB8_DISPLAY_P3,
+    ///     PixelFormat::new_const(SampleLayout::RGB16, ColorSpace::LINEAR_SRGB),
+    /// ];
+    /// assert_eq!(CAPS[1].layout(), SampleLayout::RGB16);
+    /// ```
     #[must_use]
-    pub const fn from_parametric(format: ParametricFormat) -> Self {
-        format.to_pixel_format()
-    }
-
-    /// Project this format into a `Copy` [`ParametricFormat`]. ICC and custom RGB formats return `None`.
-    #[inline]
-    #[must_use]
-    pub const fn as_parametric(&self) -> Option<ParametricFormat> {
-        match ParametricColor::from_color_space(&self.color) {
-            Some(color) => Some(ParametricFormat::new(self.layout, color)),
-            None => None,
+    pub const fn new_const(layout: SampleLayout, color: ColorSpace) -> Self {
+        if matches!(
+            color,
+            ColorSpace::Icc { .. }
+                | ColorSpace::RgbCustom { .. }
+                | ColorSpace::Cmyk { icc: Some(_), .. }
+        ) {
+            panic!("ICC profiles and custom RGB primaries require PixelFormat::new");
         }
+        if validate_color_layout(layout, &color).is_err() {
+            panic!("incompatible sample layout and color");
+        }
+        Self { layout, color }
     }
 
     /// 8-bit CMYK (`0` = no ink), checking any supplied CMYK ICC profile.
@@ -3597,34 +3041,15 @@ impl PixelFormat {
 
     /// Validate that `layout` and `color` agree on channels, alpha/padding, range, and sample types.
     pub fn validate(&self) -> Result<(), At<ColorError>> {
-        if let Some(color) = ParametricColor::from_color_space(&self.color) {
-            return validate_parametric(self.layout, color).map_err(|e| whereat::at!(e));
-        }
+        validate_color_layout(self.layout, &self.color).map_err(|error| whereat::at!(error))?;
 
         let order = self.layout.order();
-        validate_alpha_order(order, self.color.alpha()).map_err(|e| whereat::at!(e))?;
         match &self.color {
-            ColorSpace::RgbCustom {
-                transfer, range, ..
-            } => {
-                validate_rgb_samples(self.layout, *range).map_err(|e| whereat::at!(e))?;
-                if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
-                    return Err(whereat::at!(ColorError::HlgDisplayRequiresBt2020Full));
-                }
-            }
             ColorSpace::Cmyk {
-                inverted,
-                alpha,
-                icc,
+                icc: Some(profile), ..
             } => {
-                validate_cmyk_order(order, *inverted, *alpha).map_err(|e| whereat::at!(e))?;
-                if let Some(profile) = icc {
-                    if validate_icc_structure(profile).is_err() {
-                        return Err(whereat::at!(ColorError::InvalidIccProfile));
-                    }
-                    if &profile[16..20] != b"CMYK" {
-                        return Err(whereat::at!(ColorError::InvalidIccProfile));
-                    }
+                if validate_icc_structure(profile).is_err() || &profile[16..20] != b"CMYK" {
+                    return Err(whereat::at!(ColorError::InvalidIccProfile));
                 }
             }
             ColorSpace::Icc {
@@ -3687,7 +3112,7 @@ impl PixelFormat {
                     _ => {}
                 }
             }
-            _ => unreachable!("handled by the parametric projection"),
+            _ => {}
         }
         Ok(())
     }
@@ -4601,7 +4026,7 @@ impl fmt::Display for ColorError {
                 f.write_str("HLG display rendering requires full-range BT.2020 RGB/RGBA")
             }
             Self::InvalidIccProfile => {
-                f.write_str("ICC profile is empty, unsupported class, or mismatches color space")
+                f.write_str("ICC profile is malformed, unsupported, or mismatches color space")
             }
         }
     }
