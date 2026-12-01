@@ -2859,6 +2859,15 @@ impl PixelFormat {
     /// ];
     /// assert_eq!(CAPS[1].layout(), SampleLayout::RGB16);
     /// ```
+    ///
+    /// An incompatible layout and color fail constant evaluation.
+    ///
+    /// ```compile_fail,E0080
+    /// use zenpixels::{ColorSpace, PixelFormat, SampleLayout};
+    ///
+    /// const INVALID: PixelFormat =
+    ///     PixelFormat::new_const(SampleLayout::RGBX8, ColorSpace::SRGB_ALPHA);
+    /// ```
     #[must_use]
     pub const fn new_const(layout: SampleLayout, color: ColorSpace) -> Self {
         if matches!(

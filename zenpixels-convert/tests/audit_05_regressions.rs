@@ -1735,6 +1735,7 @@ fn exhaustive_p3_srgb_option_a_exact_and_option_b_1lsb_parity() {
         let mut out_b_sca = vec![0u8; 256 * 256 * 3];
 
         let mut max_err = 0u8;
+        let mut worst = ([0u8; 3], [0u8; 3], [0u8; 3]);
         let mut diff_count = 0u64;
         let mut tested = 0u64;
 
@@ -1783,6 +1784,12 @@ fn exhaustive_p3_srgb_option_a_exact_and_option_b_1lsb_parity() {
                     diff_count += 1;
                     if d > max_err {
                         max_err = d;
+                        let pixel = (i / 3) * 3;
+                        worst = (
+                            row_src[pixel..pixel + 3].try_into().unwrap(),
+                            out_a_all[pixel..pixel + 3].try_into().unwrap(),
+                            out_b_all[pixel..pixel + 3].try_into().unwrap(),
+                        );
                     }
                 }
             }
@@ -1796,7 +1803,7 @@ fn exhaustive_p3_srgb_option_a_exact_and_option_b_1lsb_parity() {
         );
         assert!(
             max_err <= 1,
-            "{label}: Option B Q14 max error {max_err} exceeded 1 LSB over {tested} RGB8 triplets!"
+            "{label}: Option B Q14 max error {max_err} exceeded 1 LSB over {tested} RGB8 triplets (input, exact, Q14 = {worst:?})"
         );
     }
 

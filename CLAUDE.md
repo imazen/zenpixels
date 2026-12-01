@@ -156,6 +156,18 @@ See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated b
 
 ## Known Bugs
 
+- The 0.5 portability matrix uses QEMU 10.2.1 for s390x user-mode
+  tests. The same debug executable produced 0 instead of 237 for the
+  blue channel of P3 input `[28, 44, 228]` under the cross image's QEMU
+  5.1. QEMU 10.2.1 produced 237 using the same cross image compiler and
+  sysroot. The dense parity gate retains the same 1-code bound.
+- The WASI harness uses panic-abort. Descriptor invariants cover typed
+  constructor errors on WASI, invalid const construction at compile
+  time, and runtime panic assertions on unwind targets.
+- The LCMS backend pins the upstream revision that caches the x86 SIMD
+  environment check. The Windows x64 F32 CMYK test continues to require
+  zero heap allocations per row.
+
 - Fixed in the adversarial sample audit. Packed white and opaque-alpha fills
   formerly copied the leading bytes of a native-endian `u32`, which wrote
   zero alpha for P010 on s390x. The fills now encode the actual carrier width.
