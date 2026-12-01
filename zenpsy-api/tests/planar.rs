@@ -41,7 +41,7 @@ fn color() -> ColorSpace {
         transfer: Transfer::Linear,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     }
 }
 
@@ -119,7 +119,7 @@ impl PreparePlanarReference for MetricFactory {
 }
 fn sum(p: &PlanarView<'_>) -> f64 {
     let red = p.planes()[0];
-    assert_eq!(red.format().sample, SampleType::F32);
+    assert_eq!(red.format().sample(), SampleType::F32);
     (0..red.height())
         .flat_map(|y| bytemuck::cast_slice::<u8, f32>(red.row(y)).iter().copied())
         .map(f64::from)
@@ -177,7 +177,7 @@ fn owned_preparation_survives_factory_drop_and_erasure_lends_views() {
                 view.visit_maps(|m| {
                     map_count += 1;
                     assert_eq!(m.spec.key(), "error");
-                    assert_eq!(m.values.format().sample, SampleType::F32);
+                    assert_eq!(m.values.format().sample(), SampleType::F32);
                     assert_eq!(bytemuck::cast_slice::<u8, f32>(m.values.row(0)), [0.0, 0.0]);
                 });
                 assert_eq!(map_count, 1);
@@ -192,7 +192,7 @@ fn owned_preparation_survives_factory_drop_and_erasure_lends_views() {
         transfer: Transfer::Linear,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
     let changed = PlanarView::new(2, 2, &planes)
         .unwrap()
@@ -439,4 +439,232 @@ fn packed_and_planar_operation_admission_share_request_classification() {
         );
     }
     assert_eq!(metric.preparations.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn prepared_planar_binds_plane_extent_and_subsampling_phase_while_allowing_strides_and_equivalent_origins()
+ {
+    struct U8Score(f64);
+    impl Evaluation for U8Score {
+        fn scores(&self) -> impl Iterator<Item = Score<'_>> {
+            std::iter::once(Score::new(&SCORE, self.0))
+        }
+    }
+    struct U8Prepared(f64);
+    struct U8Metric;
+
+    fn sum_u8_planes(p: &PlanarView<'_>) -> f64 {
+        p.planes()
+            .iter()
+            .flat_map(|pl| (0..pl.height()).flat_map(move |y| pl.row(y).iter().copied()))
+            .map(f64::from)
+            .sum()
+    }
+
+    impl Metric for U8Metric {
+        type Output = U8Score;
+        fn id(&self) -> MetricId {
+            MetricId::new("u8-planar", Implementation::new("u8-planar-test", "1", 1))
+        }
+        fn evaluate(
+            &mut self,
+            _: &PixelView<'_>,
+            _: &PixelView<'_>,
+            _: EvalOpts<'_>,
+        ) -> MetricResult<U8Score> {
+            fail(MetricError::new(ErrorKind::UnsupportedInput))
+        }
+    }
+    impl PlanarMetric for U8Metric {
+        fn evaluate_planar(
+            &mut self,
+            r: &PlanarView<'_>,
+            c: &PlanarView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<U8Score> {
+            self.warm_planar_reference(r, opts)?
+                .evaluate_planar(c, opts)
+        }
+    }
+    impl PreparePlanarReference for U8Metric {
+        type PlanarPrepared = U8Prepared;
+        fn warm_planar_reference(
+            &mut self,
+            r: &PlanarView<'_>,
+            _: EvalOpts<'_>,
+        ) -> MetricResult<U8Prepared> {
+            Ok(U8Prepared(sum_u8_planes(r)))
+        }
+    }
+    impl PlanarWarmReference for U8Prepared {
+        type Output = U8Score;
+        fn evaluate_planar(
+            &mut self,
+            c: &PlanarView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<U8Score> {
+            opts.checkpoint()?;
+            Ok(U8Score(sum_u8_planes(c) - self.0))
+        }
+    }
+
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+    let cb_fmt = PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2);
+    let cr_fmt = PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2);
+
+    // 6x4 4:2:0 parent frame (chroma 3x2) with stride 6/3, and an independently strided 6x4 frame (stride 8/4).
+    let y_a = vec![10u8; 6 * 4];
+    let cb_a = vec![128u8; 3 * 2];
+    let cr_a = vec![128u8; 3 * 2];
+    let planes_a = [
+        PlaneView::new(&y_a, 6, 4, 6, y_fmt).unwrap(),
+        PlaneView::new(&cb_a, 3, 2, 3, cb_fmt).unwrap(),
+        PlaneView::new(&cr_a, 3, 2, 3, cr_fmt).unwrap(),
+    ];
+    let frame_a = PlanarView::new(6, 4, &planes_a)
+        .unwrap()
+        .with_chroma_siting(ChromaSiting::Left)
+        .with_matrix_coefficients(MatrixCoefficients::BT709);
+
+    let y_b = vec![10u8; 8 * 4];
+    let cb_b = vec![128u8; 4 * 2];
+    let cr_b = vec![128u8; 4 * 2];
+    let planes_b = [
+        PlaneView::new(&y_b, 6, 4, 8, y_fmt).unwrap(),
+        PlaneView::new(&cb_b, 3, 2, 4, cb_fmt).unwrap(),
+        PlaneView::new(&cr_b, 3, 2, 4, cr_fmt).unwrap(),
+    ];
+    let frame_b = PlanarView::new(6, 4, &planes_b)
+        .unwrap()
+        .with_chroma_siting(ChromaSiting::Left)
+        .with_matrix_coefficients(MatrixCoefficients::BT709);
+
+    // 1. 2x2 crops at (0,0) vs (1,0): chroma extent changes (1x1 vs 2x1) -> DimensionMismatch on BOTH entry points.
+    let crop2_even = frame_a.crop(PixelRect::new(0, 0, 2, 2)).unwrap();
+    let crop2_odd = frame_a.crop(PixelRect::new(1, 0, 2, 2)).unwrap();
+    let crop2_equiv_strided = frame_b.crop(PixelRect::new(2, 0, 2, 2)).unwrap();
+    assert_eq!(crop2_even.planes()[1].width(), 1);
+    assert_eq!(crop2_odd.planes()[1].width(), 2);
+
+    let mut m = U8Metric;
+    let mut prep2 = prepare_planar_reference(&mut m, &crop2_even, EvalOpts::new()).unwrap();
+    assert_eq!(
+        prep2
+            .score(&crop2_odd, EvalOpts::new())
+            .err()
+            .unwrap()
+            .error()
+            .kind(),
+        ErrorKind::DimensionMismatch
+    );
+    assert_eq!(
+        prep2
+            .with_evaluation::<()>(&crop2_odd, EvalOpts::new(), |_| {
+                panic!("mismatched plane extent reached consumer")
+            })
+            .unwrap_err()
+            .error()
+            .kind(),
+        ErrorKind::DimensionMismatch
+    );
+    // Phase-equivalent origin (2,0) with different stride succeeds on BOTH entry points!
+    assert_eq!(
+        prep2
+            .score(&crop2_equiv_strided, EvalOpts::new())
+            .unwrap()
+            .0,
+        0.0
+    );
+    let via_lend = prep2
+        .with_evaluation(&crop2_equiv_strided, EvalOpts::new(), |v| {
+            let mut sum = None;
+            v.visit_scores(|s| sum = Some(s.value));
+            Ok(sum.unwrap())
+        })
+        .unwrap();
+    assert_eq!(via_lend, 0.0);
+
+    // 2. 3x2 crops at (0,0) vs (1,0): SAME chroma extent (2x1), OPPOSITE phase ((0,0) vs (1,0)) -> UnsupportedInput!
+    let crop3_even = frame_a.crop(PixelRect::new(0, 0, 3, 2)).unwrap();
+    let crop3_odd = frame_a.crop(PixelRect::new(1, 0, 3, 2)).unwrap();
+    let crop3_equiv_strided = frame_b.crop(PixelRect::new(2, 0, 3, 2)).unwrap();
+    assert_eq!(crop3_even.planes()[1].width(), 2);
+    assert_eq!(crop3_odd.planes()[1].width(), 2);
+    assert_eq!(crop3_even.crop_origin(), (0, 0));
+    assert_eq!(crop3_odd.crop_origin(), (1, 0));
+
+    let mut prep3 = prepare_planar_reference(&mut m, &crop3_even, EvalOpts::new()).unwrap();
+    assert_eq!(
+        prep3
+            .score(&crop3_odd, EvalOpts::new())
+            .err()
+            .unwrap()
+            .error()
+            .kind(),
+        ErrorKind::UnsupportedInput
+    );
+    assert_eq!(
+        prep3
+            .with_evaluation::<()>(&crop3_odd, EvalOpts::new(), |_| {
+                panic!("mismatched subsampling phase reached consumer")
+            })
+            .unwrap_err()
+            .error()
+            .kind(),
+        ErrorKind::UnsupportedInput
+    );
+    // Phase-equivalent origin (2,0) with different stride succeeds on BOTH entry points!
+    assert_eq!(
+        prep3
+            .score(&crop3_equiv_strided, EvalOpts::new())
+            .unwrap()
+            .0,
+        0.0
+    );
+    assert_eq!(
+        prep3
+            .with_evaluation(&crop3_equiv_strided, EvalOpts::new(), |v| {
+                let mut sum = None;
+                v.visit_scores(|s| sum = Some(s.value));
+                Ok(sum.unwrap())
+            })
+            .unwrap(),
+        0.0
+    );
+
+    // 3. Auxiliary plane extent mismatch (same full-frame 4x4, Auxiliary plane 4x4 vs 2x2) -> DimensionMismatch!
+    let aux_fmt = PlaneFormat::new(PlaneRole::extra(0), SampleType::U8);
+    let y4 = vec![5u8; 16];
+    let aux4 = vec![7u8; 16];
+    let aux2 = vec![7u8; 4];
+    let ref_aux_planes = [
+        PlaneView::new(&y4, 4, 4, 4, y_fmt).unwrap(),
+        PlaneView::new(&aux4, 4, 4, 4, aux_fmt).unwrap(),
+    ];
+    let cand_aux_planes = [
+        PlaneView::new(&y4, 4, 4, 4, y_fmt).unwrap(),
+        PlaneView::new(&aux2, 2, 2, 2, aux_fmt).unwrap(),
+    ];
+    let ref_aux = PlanarView::new(4, 4, &ref_aux_planes).unwrap();
+    let cand_aux = PlanarView::new(4, 4, &cand_aux_planes).unwrap();
+    let mut prep_aux = prepare_planar_reference(&mut m, &ref_aux, EvalOpts::new()).unwrap();
+    assert_eq!(
+        prep_aux
+            .score(&cand_aux, EvalOpts::new())
+            .err()
+            .unwrap()
+            .error()
+            .kind(),
+        ErrorKind::DimensionMismatch
+    );
+    assert_eq!(
+        prep_aux
+            .with_evaluation::<()>(&cand_aux, EvalOpts::new(), |_| {
+                panic!("mismatched auxiliary plane extent reached consumer")
+            })
+            .unwrap_err()
+            .error()
+            .kind(),
+        ErrorKind::DimensionMismatch
+    );
 }

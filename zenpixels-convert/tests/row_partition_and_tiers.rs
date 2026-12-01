@@ -163,7 +163,7 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             transfer: Transfer::Srgb,
             range: SignalRange::Narrow,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -174,7 +174,7 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -185,7 +185,7 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::Straight,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -198,7 +198,7 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -429,7 +429,7 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
                 transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: Some(DiffuseWhite::BT2408),
+                diffuse_white: Some(DiffuseWhite::BT2408),
             },
         )
         .unwrap();

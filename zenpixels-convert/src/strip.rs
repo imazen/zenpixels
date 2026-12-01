@@ -184,6 +184,10 @@ pub(crate) enum ByteFastPath {
     FillAlpha2B2(u16),
     /// 4-byte/channel (`F32`) `GrayAlpha`: set 2nd channel (alpha) to `1.0f32`.
     FillAlpha2B4,
+    /// Bit-preserving copy of active pixels with canonical maximum written to the alpha lane
+    /// for any supported alpha-bearing [`SampleLayout`] (`F64`, `U32`/`U64`/`I*`, `CMYKA`,
+    /// packed-word, `Lsb`/`Msb`/`Shifted`, `Icc`, `Untagged`, etc.).
+    CopyFillOpaqueAlpha(SampleLayout),
     /// Lossless integer bit-packing repacking at identical effective bit depth
     /// (e.g. `U32 Shifted { bits: 25, shift: 0 } -> shift: 1`, `U16 Lsb(10) <-> Msb(10)`).
     RepackIntSameDepth {
@@ -877,6 +881,9 @@ impl ByteFastPath {
                     }
                 }
             }
+            Self::CopyFillOpaqueAlpha(layout) => {
+                copy_fill_opaque_alpha_row(layout, src, dst, width);
+            }
             Self::RepackIntSameDepth {
                 src_sample,
                 dst_sample,
@@ -1080,16 +1087,16 @@ pub(crate) fn detect_fast_row(
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha,
-            white,
+            diffuse_white,
             ..
         }
         | ColorSpace::RgbCustom {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha,
-            white,
+            diffuse_white,
             ..
-        } => Some((*alpha, *white)),
+        } => Some((*alpha, *diffuse_white)),
         _ => None,
     };
     if src.layout().sample() == SampleType::U8
@@ -1158,28 +1165,28 @@ pub(crate) fn detect_fast_row(
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
                 ..
             },
             ColorSpace::Rgb {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
                 ..
             },
         ) => {
@@ -1205,13 +1212,13 @@ pub(crate) fn detect_fast_row(
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
             },
             ColorSpace::Gray {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
             },
         ) => {
             if sr != dr
@@ -3198,7 +3205,91 @@ fn alpha_compatible_for_byte_fast_path(
 /// Detect whether a pair of `(src, dst)` specs can execute via a byte-only [`ByteFastPath`].
 ///
 /// `src_stored_alpha_max` must be `true` ONLY when stored alpha bytes are proven to equal channel
-/// maximum (i.e. `SampleFacts::all_opaque`), NOT merely because `AlphaMode::Opaque` is declared.
+/// maximum (i.e. `SampleClaims::all_opaque`), NOT merely because `AlphaMode::Opaque` is declared.
+/// Whether [`ByteFastPath::CopyFillOpaqueAlpha`] can canonicalize the alpha lane of `layout`
+/// without altering any color bits or row padding.
+pub(crate) fn can_fill_opaque_alpha(layout: SampleLayout) -> bool {
+    if !layout.order().has_alpha_slot() {
+        return false;
+    }
+    let sample = layout.sample();
+    let packing = layout.packing();
+    if packing.is_packed_word() {
+        matches!(sample, SampleType::U8 | SampleType::U16 | SampleType::U32)
+    } else if packing.is_full() {
+        true
+    } else {
+        matches!(sample, SampleType::U8 | SampleType::U16 | SampleType::U32)
+            && matches!(
+                packing,
+                BitPacking::Lsb { .. } | BitPacking::Msb { .. } | BitPacking::Shifted { .. }
+            )
+    }
+}
+
+/// Bit-preserving copy of `width` active pixels followed by canonical maximum fill in the
+/// alpha lane (never touches color bits or row padding beyond `width * bpp`).
+fn copy_fill_opaque_alpha_row(layout: SampleLayout, src: &[u8], dst: &mut [u8], width: usize) {
+    let bpp = layout.bytes_per_pixel();
+    let active = width * bpp;
+    let out = &mut dst[..active];
+    out.copy_from_slice(&src[..active]);
+
+    let alpha_idx = layout.channels() - 1;
+    let sample = layout.sample();
+    let packing = layout.packing();
+
+    if packing.is_packed_word() {
+        let word_bytes = sample.byte_size();
+        let alpha_bits = packing.pack_code(sample, alpha_idx, packing.max_code(sample, alpha_idx));
+        for px in out.chunks_exact_mut(word_bytes) {
+            let w = read_word_u32(sample, px) | alpha_bits;
+            write_word_u32(sample, px, w);
+        }
+        return;
+    }
+
+    let sz = sample.byte_size();
+    let alpha_off = alpha_idx * sz;
+    let mut max_bytes = [0u8; 8];
+    match (sample, packing) {
+        (SampleType::U8, BitPacking::Full) => max_bytes[0] = u8::MAX,
+        (SampleType::U16, BitPacking::Full) => {
+            max_bytes[..2].copy_from_slice(&u16::MAX.to_ne_bytes())
+        }
+        (SampleType::U32, BitPacking::Full) => {
+            max_bytes[..4].copy_from_slice(&u32::MAX.to_ne_bytes())
+        }
+        (SampleType::U64, BitPacking::Full) => max_bytes.copy_from_slice(&u64::MAX.to_ne_bytes()),
+        (SampleType::I8, BitPacking::Full) => max_bytes[0] = i8::MAX as u8,
+        (SampleType::I16, BitPacking::Full) => {
+            max_bytes[..2].copy_from_slice(&i16::MAX.to_ne_bytes())
+        }
+        (SampleType::I32, BitPacking::Full) => {
+            max_bytes[..4].copy_from_slice(&i32::MAX.to_ne_bytes())
+        }
+        (SampleType::I64, BitPacking::Full) => max_bytes.copy_from_slice(&i64::MAX.to_ne_bytes()),
+        (SampleType::F16, BitPacking::Full) => {
+            max_bytes[..2].copy_from_slice(&0x3C00u16.to_ne_bytes())
+        }
+        (SampleType::F32, BitPacking::Full) => {
+            max_bytes[..4].copy_from_slice(&1.0f32.to_ne_bytes())
+        }
+        (SampleType::F64, BitPacking::Full) => max_bytes.copy_from_slice(&1.0f64.to_ne_bytes()),
+        (
+            SampleType::U8 | SampleType::U16 | SampleType::U32,
+            BitPacking::Lsb { .. } | BitPacking::Msb { .. } | BitPacking::Shifted { .. },
+        ) => {
+            let packed = packing.pack_code(sample, alpha_idx, packing.max_code(sample, alpha_idx));
+            write_word_u32(sample, &mut max_bytes[..sz], packed);
+        }
+        _ => return,
+    }
+    for px in out.chunks_exact_mut(bpp) {
+        px[alpha_off..alpha_off + sz].copy_from_slice(&max_bytes[..sz]);
+    }
+}
+
 pub(crate) fn detect_byte_fast_path(
     src: &PixelFormat,
     dst: &PixelFormat,
@@ -3217,8 +3308,41 @@ pub(crate) fn detect_byte_fast_path(
     let needs_same_spec_opaque_fill = src.color().alpha() == AlphaMode::Opaque
         && src.layout().order().has_alpha_slot()
         && !src_proven_opaque;
-    if src == dst && !needs_same_spec_opaque_fill {
-        return Some(ByteFastPath::Memcpy);
+    if src == dst {
+        if !needs_same_spec_opaque_fill {
+            return Some(ByteFastPath::Memcpy);
+        }
+        if src.layout().packing().is_full() {
+            match (src.layout().sample(), src.layout().order()) {
+                (SampleType::U8, ChannelOrder::Rgba | ChannelOrder::Bgra) => {
+                    return Some(ByteFastPath::FillAlpha4U8);
+                }
+                (SampleType::U8, ChannelOrder::GrayAlpha) => {
+                    return Some(ByteFastPath::FillAlpha2U8);
+                }
+                (SampleType::U16, ChannelOrder::Rgba | ChannelOrder::Bgra) => {
+                    return Some(ByteFastPath::FillAlpha4B2(u16::MAX));
+                }
+                (SampleType::F16, ChannelOrder::Rgba | ChannelOrder::Bgra) => {
+                    return Some(ByteFastPath::FillAlpha4B2(0x3C00));
+                }
+                (SampleType::U16, ChannelOrder::GrayAlpha) => {
+                    return Some(ByteFastPath::FillAlpha2B2(u16::MAX));
+                }
+                (SampleType::F16, ChannelOrder::GrayAlpha) => {
+                    return Some(ByteFastPath::FillAlpha2B2(0x3C00));
+                }
+                (SampleType::F32, ChannelOrder::Rgba | ChannelOrder::Bgra) => {
+                    return Some(ByteFastPath::FillAlpha4B4);
+                }
+                (SampleType::F32, ChannelOrder::GrayAlpha) => {
+                    return Some(ByteFastPath::FillAlpha2B4);
+                }
+                _ => {}
+            }
+        }
+        return can_fill_opaque_alpha(src.layout())
+            .then_some(ByteFastPath::CopyFillOpaqueAlpha(src.layout()));
     }
 
     // Check that color meaning agrees (ignoring alpha presence changes handled by layout).
@@ -3228,28 +3352,28 @@ pub(crate) fn detect_byte_fast_path(
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
                 ..
             },
             ColorSpace::Rgb {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
                 ..
             },
         ) => {
@@ -3264,20 +3388,20 @@ pub(crate) fn detect_byte_fast_path(
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
             },
             ColorSpace::Rgb {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
                 ..
             },
         ) => {
@@ -3298,13 +3422,13 @@ pub(crate) fn detect_byte_fast_path(
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
             },
             ColorSpace::Gray {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
             },
         ) => {
             st.same_curve(*dt)
@@ -3316,12 +3440,12 @@ pub(crate) fn detect_byte_fast_path(
             ColorSpace::Xyz {
                 white_point: wa,
                 alpha: sa,
-                white: wwa,
+                diffuse_white: wwa,
             },
             ColorSpace::Xyz {
                 white_point: wb,
                 alpha: da,
-                white: wwb,
+                diffuse_white: wwb,
             },
         ) => {
             wa == wb
@@ -3466,28 +3590,28 @@ pub(crate) fn detect_byte_fast_path(
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
                 ..
             },
             ColorSpace::Rgb {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: dt,
                 range: dr,
                 alpha: da,
-                white: dw,
+                diffuse_white: dw,
                 ..
             },
         ) = (&src.color(), &dst.color())
@@ -3526,13 +3650,13 @@ pub(crate) fn detect_byte_fast_path(
                 transfer: st,
                 range: sr,
                 alpha: sa,
-                white: sw,
+                diffuse_white: sw,
             },
             ColorSpace::Gray {
                 transfer: dt,
                 range: dr,
                 alpha: AlphaMode::None,
-                white: dw,
+                diffuse_white: dw,
             },
         ) = (&src.color(), &dst.color())
         && st.same_curve(*dt)

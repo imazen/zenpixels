@@ -7,15 +7,15 @@
 //! - [`ImagePlan::build`] accepts **`peak: PeakSource`** (`Measured`, `Declared`,
 //!   or `Fixed(Nits)`), streams HDR peak measurement in O(1) row memory, runs
 //!   uniformly over any [`PixelSource`] → [`PixelSink`] (`PixelView`, `PixelBuf`,
-//!   `BandedBuf`), caches invariant row plans, and propagates proven [`SampleFacts`].
+//!   `BandedBuf`), caches invariant row plans, and propagates proven [`SampleClaims`].
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use whereat::At;
 use zenpixels::{
-    AlphaMode, ColorSpace, DiffuseWhite, ExactDepth, FloatFacts, HdrMetadata, HlgMode,
-    HlgRendering, Nits, PeakSource, PixelBuf, PixelFormat, PixelSink, PixelSource, PixelView,
-    Primaries, SampleFacts, SampleType, SignalRange, Transfer, full_range_grid_nests,
+    AlphaMode, ColorSpace, DiffuseWhite, ExactDepth, FloatClaims, HdrMetadata, HlgMode,
+    HlgRendering, Nits, PeakSource, PixelBuf, PixelFormat, PixelSink, PixelSource, Primaries,
+    SampleClaims, SampleType, SignalRange, Transfer, full_range_grid_nests,
     narrow_range_grid_nests,
 };
 
@@ -81,7 +81,7 @@ pub struct RowPlan {
     exec: RowExec,
     depth_policy: DepthPolicy,
     accel: Accelerators,
-    output_facts: SampleFacts,
+    output_claims: SampleClaims,
 }
 
 impl core::fmt::Debug for RowPlan {
@@ -128,7 +128,7 @@ impl RowPlan {
         // 1. Byte-exact identity (supports all 11 sample types).
         if pre.is_identity {
             return Ok(Self {
-                output_facts: policy.source_facts,
+                output_claims: policy.source_claims,
                 src: src.clone(),
                 dst: dst.clone(),
                 exec: RowExec::Byte(ByteFastPath::Memcpy),
@@ -143,7 +143,7 @@ impl RowPlan {
         // 2. Fast byte-only path (also handles same-profile opaque ICC / CMYK layout, widening,
         //    opaque alpha fill, same-depth integer repacking, and BT.2100 narrow bit shifts
         //    without requiring a CMS backend!).
-        //    Pass `policy.source_facts.all_opaque` (proven stored max alpha, NOT merely logical
+        //    Pass `policy.source_claims.all_opaque` (proven stored max alpha, NOT merely logical
         //    `AlphaMode::Opaque`) so unverified `Opaque` junk alpha bytes are canonicalized!
         if let Some(bp) = strip::detect_byte_fast_path(
             src,
@@ -152,16 +152,16 @@ impl RowPlan {
             policy.luma,
             policy.luma_domain,
             matte_color.is_some(),
-            policy.source_facts.all_opaque,
+            policy.source_claims.all_opaque,
         ) {
-            let output_facts = derive_output_facts_byte(src, dst, policy.source_facts, bp);
+            let output_claims = derive_output_facts_byte(src, dst, policy.source_claims, bp);
             return Ok(Self {
                 src: src.clone(),
                 dst: dst.clone(),
                 exec: RowExec::Byte(bp),
                 depth_policy: policy.depth,
                 accel,
-                output_facts,
+                output_claims,
             });
         }
 
@@ -231,18 +231,18 @@ impl RowPlan {
         let white = if src_is_pq && !dst_is_pq {
             dst.color()
                 .diffuse_white()
-                .or(policy.sdr_white)
+                .or(policy.diffuse_white)
                 .ok_or_else(|| err_at(ConvertError::MissingHdrAnchor))?
         } else if !src_is_pq && dst_is_pq {
             src.color()
                 .diffuse_white()
-                .or(policy.sdr_white)
+                .or(policy.diffuse_white)
                 .ok_or_else(|| err_at(ConvertError::MissingHdrAnchor))?
         } else {
             src.color()
                 .diffuse_white()
                 .or_else(|| dst.color().diffuse_white())
-                .or(policy.sdr_white)
+                .or(policy.diffuse_white)
                 .unwrap_or(DiffuseWhite::BT2408)
         };
         let white_nits = white.nits();
@@ -255,7 +255,7 @@ impl RowPlan {
             src.color()
                 .diffuse_white()
                 .or_else(|| dst.color().diffuse_white())
-                .or(policy.sdr_white)
+                .or(policy.diffuse_white)
                 .unwrap_or(DiffuseWhite::BT2408)
                 .nits()
         };
@@ -265,7 +265,7 @@ impl RowPlan {
             dst.color()
                 .diffuse_white()
                 .or_else(|| src.color().diffuse_white())
-                .or(policy.sdr_white)
+                .or(policy.diffuse_white)
                 .unwrap_or(DiffuseWhite::BT2408)
                 .nits()
         };
@@ -348,10 +348,10 @@ impl RowPlan {
                 fr,
                 FastRow::SrgbU8ToLinF32 { .. } | FastRow::U8ToF32 { .. } | FastRow::U16ToF32 { .. }
             );
-            let output_facts = derive_output_facts_math(
+            let output_claims = derive_output_facts_math(
                 src,
                 dst,
-                policy.source_facts,
+                policy.source_claims,
                 clamped_color,
                 alpha_filled_opaque,
                 false,
@@ -364,7 +364,7 @@ impl RowPlan {
                 exec: RowExec::FastRow(fr),
                 depth_policy: policy.depth,
                 accel,
-                output_facts,
+                output_claims,
             });
         }
 
@@ -744,10 +744,10 @@ impl RowPlan {
                     | (Transfer::Linear, Transfer::Linear)
                     | (Transfer::Srgb, Transfer::Srgb)
             );
-        let output_facts = derive_output_facts_math(
+        let output_claims = derive_output_facts_math(
             src,
             dst,
-            policy.source_facts,
+            policy.source_claims,
             clamped_color,
             alpha_filled_opaque,
             matte_color.is_some(),
@@ -764,7 +764,7 @@ impl RowPlan {
             },
             depth_policy: policy.depth,
             accel,
-            output_facts,
+            output_claims,
         })
     }
 
@@ -799,7 +799,7 @@ impl RowPlan {
             dst.color().alpha(),
             AlphaMode::None | AlphaMode::Opaque | AlphaMode::Undefined
         );
-        let output_facts = SampleFacts::NONE
+        let output_claims = SampleClaims::NONE
             .with_depth(depth)
             .with_all_opaque(all_opaque)
             .with_all_grayscale(matches!(dst.color(), ColorSpace::Gray { .. }))
@@ -814,7 +814,7 @@ impl RowPlan {
                 _ => false,
             };
         Ok(Self {
-            output_facts,
+            output_claims,
             src,
             dst,
             exec: RowExec::Cms {
@@ -840,11 +840,11 @@ impl RowPlan {
         &self.dst
     }
 
-    /// Proven [`SampleFacts`] guaranteed on pixels emitted by this plan.
+    /// Proven [`SampleClaims`] guaranteed on pixels emitted by this plan.
     #[inline]
     #[must_use]
-    pub const fn output_facts(&self) -> SampleFacts {
-        self.output_facts
+    pub const fn output_claims(&self) -> SampleClaims {
+        self.output_claims
     }
 
     /// Whether this plan executes as a direct byte-copy (`Memcpy`) route with no per-sample work.
@@ -992,8 +992,8 @@ impl<S: PixelSource + ?Sized> PixelSource for RefSource<'_, S> {
         self.0.source_format()
     }
     #[inline]
-    fn source_facts(&self) -> SampleFacts {
-        self.0.source_facts()
+    fn source_claims(&self) -> SampleClaims {
+        self.0.source_claims()
     }
     #[inline]
     fn source_hdr(&self) -> HdrMetadata {
@@ -1032,12 +1032,12 @@ impl<D: PixelSink + ?Sized> PixelSink for RefSink<'_, D> {
         self.0.sink_format()
     }
     #[inline]
-    fn sink_row_mut(&mut self, y: u32) -> &mut [u8] {
+    fn sink_row_mut(&mut self, y: u32) -> Result<&mut [u8], At<zenpixels::BufferError>> {
         self.0.sink_row_mut(y)
     }
     #[inline]
-    fn sink_finish(&mut self, facts: SampleFacts, hdr: HdrMetadata) {
-        self.0.sink_finish(facts, hdr);
+    fn sink_finish(&mut self, claims: SampleClaims, hdr: HdrMetadata) {
+        self.0.sink_finish(claims, hdr);
     }
     #[inline]
     fn sink_set_origin(&mut self, origin: zenpixels::ColorOrigin) {
@@ -1051,7 +1051,7 @@ impl<D: PixelSink + ?Sized> PixelSink for RefSink<'_, D> {
 
 /// Whole-image conversion plan supporting streaming HDR peak measurement
 /// ([`PeakSource::Measured`]), container metadata peaks ([`PeakSource::Declared`]),
-/// and uniform execution across [`PixelView`], [`PixelBuf`], and [`BandedBuf`](zenpixels::BandedBuf).
+/// and uniform execution across [`PixelView`](zenpixels::PixelView), [`PixelBuf`], and [`BandedBuf`](zenpixels::BandedBuf).
 #[derive(Clone, Debug)]
 pub struct ImagePlan {
     src: PixelFormat,
@@ -1059,7 +1059,7 @@ pub struct ImagePlan {
     policy: ConvertPolicy,
     peak: PeakSource,
     /// Cached compiled [`RowPlan`] when the route does not depend on per-image
-    /// measured/declared HDR peaks or runtime buffer [`SampleFacts`].
+    /// measured/declared HDR peaks or runtime buffer [`SampleClaims`].
     cached_row_plan: Option<RowPlan>,
 }
 
@@ -1100,7 +1100,7 @@ impl ImagePlan {
             && !dst.layout().sample().is_float()
             && color_range(src.color()) == color_range(dst.color())
             && same_color_meaning(src.color(), dst.color())
-            && is_depth_reducing(src, dst, policy.source_facts);
+            && is_depth_reducing(src, dst, policy.source_claims);
 
         let reassociates_alpha = matches!(
             (src.color().alpha(), dst.color().alpha()),
@@ -1108,28 +1108,32 @@ impl ImagePlan {
                 | (AlphaMode::Premultiplied, AlphaMode::Straight)
         );
 
-        let needs_runtime_facts = (policy.alpha == AlphaPolicy::DiscardIfOpaque
-            && matches!(
-                src.color().alpha(),
-                AlphaMode::Straight | AlphaMode::Premultiplied
-            )
-            && matches!(
-                dst.color().alpha(),
-                AlphaMode::None | AlphaMode::Undefined | AlphaMode::Opaque
-            )
-            && !policy.source_facts.all_opaque)
+        let needs_runtime_facts = (src == dst
+            && src.color().alpha() == AlphaMode::Opaque
+            && src.layout().order().has_alpha_slot()
+            && !policy.source_claims.all_opaque)
+            || (policy.alpha == AlphaPolicy::DiscardIfOpaque
+                && matches!(
+                    src.color().alpha(),
+                    AlphaMode::Straight | AlphaMode::Premultiplied
+                )
+                && matches!(
+                    dst.color().alpha(),
+                    AlphaMode::None | AlphaMode::Undefined | AlphaMode::Opaque
+                )
+                && !policy.source_claims.all_opaque)
             || (policy.depth == DepthPolicy::Forbid
                 && reassociates_alpha
-                && !policy.source_facts.all_opaque)
+                && !policy.source_claims.all_opaque)
             || (policy.depth == DepthPolicy::Forbid && u16_narrowable)
             || ((policy.depth == DepthPolicy::Forbid || policy.gamut == GamutPolicy::Forbid)
                 && !matches!(src.color(), ColorSpace::Gray { .. })
                 && matches!(dst.color(), ColorSpace::Gray { .. })
-                && !policy.source_facts.all_grayscale)
+                && !policy.source_claims.all_grayscale)
             || (policy.gamut == GamutPolicy::Forbid
                 && src.layout().sample().is_float()
                 && !dst.layout().sample().is_float()
-                && !policy.source_facts.float.is_unit_interval());
+                && !policy.source_claims.float.is_unit_interval());
 
         let is_hdr_tonemap = color_transfer(src.color()).is_hdr()
             && !color_transfer(dst.color()).is_hdr()
@@ -1177,8 +1181,9 @@ impl ImagePlan {
 
         // Validate structural/policy compatibility without needlessly invoking CMS/mapper twice.
         let mut probe_policy = policy.clone();
-        if probe_policy.alpha == AlphaPolicy::DiscardIfOpaque || reassociates_alpha {
-            probe_policy.source_facts.all_opaque = true;
+        if src != dst && (probe_policy.alpha == AlphaPolicy::DiscardIfOpaque || reassociates_alpha)
+        {
+            probe_policy.source_claims.all_opaque = true;
         }
         if probe_policy.depth == DepthPolicy::Forbid && u16_narrowable {
             let sr = color_range(src.color());
@@ -1188,20 +1193,20 @@ impl ImagePlan {
             } else {
                 16
             };
-            probe_policy.source_facts.depth =
+            probe_policy.source_claims.depth =
                 ExactDepth::new(SampleType::U16, sr, min_c.min(16), min_a.max(1)).ok();
         }
         if (probe_policy.depth == DepthPolicy::Forbid || probe_policy.gamut == GamutPolicy::Forbid)
             && !matches!(src.color(), ColorSpace::Gray { .. })
             && matches!(dst.color(), ColorSpace::Gray { .. })
         {
-            probe_policy.source_facts.all_grayscale = true;
+            probe_policy.source_claims.all_grayscale = true;
         }
         if probe_policy.gamut == GamutPolicy::Forbid
             && src.layout().sample().is_float()
             && !dst.layout().sample().is_float()
         {
-            probe_policy.source_facts.float = FloatFacts::UNIT_INTERVAL;
+            probe_policy.source_claims.float = FloatClaims::UNIT_INTERVAL;
         }
         let pre = preflight_and_classify(src, dst, &probe_policy)?;
         if !pre.uses_cms {
@@ -1247,20 +1252,23 @@ impl ImagePlan {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
 
-        let merged_src_facts = merge_facts(self.policy.source_facts, src.source_facts());
+        let merged_src_facts = merge_facts(self.policy.source_claims, src.source_claims());
         let built_plan: RowPlan;
         let row_plan: &RowPlan = if let Some(cached) = &self.cached_row_plan {
             cached
         } else {
             let mut eff_policy = self.policy.clone();
-            eff_policy.source_facts = merged_src_facts;
+            eff_policy.source_claims = merged_src_facts;
             let resolved_peak = self.resolve_peak_dyn(src, &eff_policy)?;
             built_plan = RowPlan::build_inner(&self.src, &self.dst, &eff_policy, resolved_peak)?;
             &built_plan
         };
 
         for y in 0..h {
-            row_plan.convert_row_at(y, src.source_row(y), dst.sink_row_mut(y), w)?;
+            let dst_row = dst
+                .sink_row_mut(y)
+                .map_err(|e| err_at((*e.error()).into()))?;
+            row_plan.convert_row_at(y, src.source_row(y), dst_row, w)?;
         }
         let preserves_icc_hdr = matches!(self.dst.color(), ColorSpace::Icc { .. })
             && !(self.src.layout().sample().is_float() && !self.dst.layout().sample().is_float());
@@ -1275,7 +1283,7 @@ impl ImagePlan {
             RowExec::Byte(bp) => {
                 derive_output_facts_byte(&self.src, &self.dst, merged_src_facts, *bp)
             }
-            _ => row_plan.output_facts(),
+            _ => row_plan.output_claims(),
         };
         if same_color_meaning(self.src.color(), self.dst.color())
             && let Some(orig) = src.source_origin()
@@ -1308,7 +1316,7 @@ impl ImagePlan {
         Ok(out)
     }
 
-    /// One-shot conversion from any [`PixelSource`] ([`PixelBuf`], [`PixelView`],
+    /// One-shot conversion from any [`PixelSource`] ([`PixelBuf`], [`PixelView`](zenpixels::PixelView),
     /// [`BandedBuf`](zenpixels::BandedBuf), or `dyn PixelSource`) into a newly allocated
     /// tightly packed [`PixelBuf`].
     ///
@@ -1399,9 +1407,9 @@ impl ImagePlan {
     /// `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
     ///
     /// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
-    /// `AlphaMode::Undefined`, or `src.source_facts().all_opaque == true`) — it does **not** scan
+    /// `AlphaMode::Undefined`, or `src.source_claims().all_opaque == true`) — it does **not** scan
     /// pixels. For straight-alpha buffers whose pixels happen to be opaque, run
-    /// [`PixelFactsExt::measure_facts`](crate::PixelFactsExt::measure_facts) first (or pass [`AlphaPolicy::CompositeOnto`] /
+    /// [`PixelScanExt::measure_claims`](crate::PixelScanExt::measure_claims) first (or pass [`AlphaPolicy::CompositeOnto`] /
     /// [`AlphaPolicy::DiscardUnchecked`] to [`ImagePlan::convert`]).
     #[doc(alias = "to_rgb8")]
     #[inline]
@@ -1443,9 +1451,9 @@ impl ImagePlan {
     /// by default) under `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
     ///
     /// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
-    /// `AlphaMode::Undefined`, or `src.source_facts().all_opaque == true`) — it does **not** scan
+    /// `AlphaMode::Undefined`, or `src.source_claims().all_opaque == true`) — it does **not** scan
     /// pixels. For straight-alpha buffers whose pixels happen to be opaque, run
-    /// [`PixelFactsExt::measure_facts`](crate::PixelFactsExt::measure_facts) first (or pass [`AlphaPolicy::CompositeOnto`] /
+    /// [`PixelScanExt::measure_claims`](crate::PixelScanExt::measure_claims) first (or pass [`AlphaPolicy::CompositeOnto`] /
     /// [`AlphaPolicy::DiscardUnchecked`] to [`ImagePlan::convert`]).
     #[doc(alias = "to_gray8")]
     #[inline]
@@ -1529,7 +1537,7 @@ impl ImagePlan {
                     Ok(None)
                 }
                 PeakSource::Measured => {
-                    if policy.source_facts.float.is_unit_interval() {
+                    if policy.source_claims.float.is_unit_interval() {
                         return Ok(None);
                     }
                     let white = self
@@ -1537,7 +1545,7 @@ impl ImagePlan {
                         .color()
                         .diffuse_white()
                         .or_else(|| self.dst.color().diffuse_white())
-                        .or(policy.sdr_white)
+                        .or(policy.diffuse_white)
                         .unwrap_or(DiffuseWhite::BT2408);
                     let measured = crate::measure::measure_max_nits_streaming_dyn(
                         src,
@@ -1582,7 +1590,7 @@ impl ImagePlan {
                     .color()
                     .diffuse_white()
                     .or_else(|| self.dst.color().diffuse_white())
-                    .or(policy.sdr_white)
+                    .or(policy.diffuse_white)
                     .unwrap_or(DiffuseWhite::BT2408);
                 let measured = crate::measure::measure_max_nits_streaming_dyn(
                     src,
@@ -1600,7 +1608,7 @@ impl ImagePlan {
 }
 
 /// Ergonomic one-shot conversion methods directly on any [`PixelSource`]
-/// ([`PixelBuf`], [`PixelView`], [`BandedBuf`](zenpixels::BandedBuf), or `dyn PixelSource`).
+/// ([`PixelBuf`], [`PixelView`](zenpixels::PixelView), [`BandedBuf`](zenpixels::BandedBuf), or `dyn PixelSource`).
 ///
 /// Every method is a 1-line `#[inline]` shim over [`ImagePlan`]'s type-erased execution core,
 /// so calling `src.convert_to(...)` or `src.convert_into(&mut dst, ...)` across any combination
@@ -1691,119 +1699,6 @@ pub trait PixelConvertExt: PixelSource {
 
 impl<S: PixelSource + ?Sized> PixelConvertExt for S {}
 
-/// One-shot convenience helper: convert a borrowed [`PixelView`] into a newly allocated [`PixelBuf`].
-///
-/// Equivalent to [`ImagePlan::convert`] (which works uniformly on [`PixelBuf`], [`PixelView`],
-/// and [`BandedBuf`](zenpixels::BandedBuf) without `.as_view()`). Accepts either borrowed
-/// `&PixelFormat` or owned `PixelFormat` at the call site.
-#[inline]
-#[doc(hidden)]
-#[deprecated(note = "use ImagePlan::convert")]
-pub fn convert_to_buf(
-    src: &PixelView<'_>,
-    destination_format: impl AsRef<PixelFormat>,
-    policy: &ConvertPolicy,
-) -> Result<PixelBuf, At<ConvertError>> {
-    ImagePlan::convert_with_peak_dyn(
-        src,
-        destination_format.as_ref(),
-        policy,
-        PeakSource::Measured,
-    )
-}
-
-/// One-shot convenience helper with an explicit [`PeakSource`] (`Measured`, `Declared`, or `Fixed`).
-///
-/// Equivalent to [`ImagePlan::convert_with_peak`] specialized for [`PixelView`].
-#[inline]
-#[doc(hidden)]
-#[deprecated(note = "use ImagePlan::convert_with_peak")]
-pub fn convert_to_buf_with_peak(
-    src: &PixelView<'_>,
-    destination_format: impl AsRef<PixelFormat>,
-    policy: &ConvertPolicy,
-    peak: PeakSource,
-) -> Result<PixelBuf, At<ConvertError>> {
-    ImagePlan::convert_with_peak_dyn(src, destination_format.as_ref(), policy, peak)
-}
-
-/// One-shot convenience helper: convert from any [`PixelSource`] into any [`PixelSink`].
-///
-/// Equivalent to [`ImagePlan::convert_into`]. Resolves HDR source peak via [`PeakSource::Measured`]
-/// **only when HDR→SDR tone mapping actually requires it**; for explicit peak control, use
-/// [`convert_into_with_peak`].
-#[inline]
-#[doc(hidden)]
-#[deprecated(note = "use ImagePlan::convert_into")]
-pub fn convert_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
-    src: &S,
-    dst: &mut D,
-    policy: &ConvertPolicy,
-) -> Result<(), At<ConvertError>> {
-    ImagePlan::convert_into(src, dst, policy)
-}
-
-/// One-shot convenience helper into a [`PixelSink`] with an explicit [`PeakSource`].
-///
-/// Equivalent to [`ImagePlan::convert_into_with_peak`].
-#[inline]
-#[doc(hidden)]
-#[deprecated(note = "use ImagePlan::convert_into_with_peak")]
-pub fn convert_into_with_peak<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
-    src: &S,
-    dst: &mut D,
-    policy: &ConvertPolicy,
-    peak: PeakSource,
-) -> Result<(), At<ConvertError>> {
-    ImagePlan::convert_into_with_peak(src, dst, policy, peak)
-}
-
-/// One-shot convenience helper: convert `src` to full-range sRGB `RGB8` under
-/// `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
-///
-/// Equivalent to [`ImagePlan::to_rgb8_if_opaque`] specialized for [`PixelView`].
-#[doc(alias = "to_rgb8")]
-#[inline]
-#[doc(hidden)]
-#[deprecated(note = "use ImagePlan::to_rgb8_if_opaque")]
-pub fn to_rgb8_if_opaque(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
-    ImagePlan::to_rgb8_if_opaque_dyn(src)
-}
-
-/// One-shot convenience helper: convert `src` to full-range sRGB straight-alpha `RGBA8`
-/// under [`ConvertPolicy::permissive`].
-///
-/// Equivalent to [`ImagePlan::to_rgba8`] specialized for [`PixelView`].
-#[inline]
-#[doc(hidden)]
-#[deprecated(note = "use ImagePlan::to_rgba8")]
-pub fn to_rgba8(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
-    ImagePlan::to_rgba8_dyn(src)
-}
-
-/// One-shot convenience helper: convert `src` to full-range sRGB `GRAY8` (encoded Y' luma
-/// by default) under `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
-///
-/// Equivalent to [`ImagePlan::to_gray8_if_opaque`] specialized for [`PixelView`].
-#[doc(alias = "to_gray8")]
-#[inline]
-#[doc(hidden)]
-#[deprecated(note = "use ImagePlan::to_gray8_if_opaque")]
-pub fn to_gray8_if_opaque(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
-    ImagePlan::to_gray8_if_opaque_dyn(src)
-}
-
-/// One-shot convenience helper: convert `src` to full-range sRGB straight-alpha `BGRA8`
-/// under [`ConvertPolicy::permissive`].
-///
-/// Equivalent to [`ImagePlan::to_bgra8`] specialized for [`PixelView`].
-#[inline]
-#[doc(hidden)]
-#[deprecated(note = "use ImagePlan::to_bgra8")]
-pub fn to_bgra8(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
-    ImagePlan::to_bgra8_dyn(src)
-}
-
 // ---------------------------------------------------------------------------
 // Internal validation, preflight, and planning helpers
 // ---------------------------------------------------------------------------
@@ -1817,32 +1712,15 @@ pub(crate) fn preflight_and_classify(
     if src == dst {
         let needs_opaque_canon = src.color().alpha() == AlphaMode::Opaque
             && src.layout().order().has_alpha_slot()
-            && !policy.source_facts.all_opaque;
-        let can_canon_fast = needs_opaque_canon
-            && strip::detect_byte_fast_path(
-                src,
-                dst,
-                policy.depth,
-                policy.luma,
-                policy.luma_domain,
-                false,
-                false,
-            )
-            .is_some();
-        let can_canon_strip = needs_opaque_canon
-            && !can_canon_fast
-            && (src.layout().sample().is_standard_color()
-                || src.layout().packing().is_packed_word())
-            && !matches!(
-                src.color(),
-                ColorSpace::Icc { .. } | ColorSpace::Cmyk { .. } | ColorSpace::Untagged { .. }
-            )
-            && (!color_transfer(src.color()).is_hdr() || cfg!(feature = "hdr-transfers"));
+            && !policy.source_claims.all_opaque;
+        if needs_opaque_canon && !strip::can_fill_opaque_alpha(src.layout()) {
+            return Err(err_at(ConvertError::UnsupportedRoute));
+        }
         return Ok(PreflightOutcome {
             matte_color: None,
             range_change: false,
             uses_cms: false,
-            is_identity: !(can_canon_fast || can_canon_strip),
+            is_identity: !needs_opaque_canon,
             drops_alpha: false,
             alpha_proven_opaque: true,
             drops_chroma: false,
@@ -1875,12 +1753,12 @@ pub(crate) fn preflight_and_classify(
         AlphaMode::None | AlphaMode::Undefined | AlphaMode::Opaque
     );
     let drops_alpha = src_has_meaningful_alpha && dst_drops_alpha;
-    let alpha_proven_opaque = !drops_alpha || policy.source_facts.all_opaque;
+    let alpha_proven_opaque = !drops_alpha || policy.source_claims.all_opaque;
     let matte_color = if drops_alpha {
         match policy.alpha {
             AlphaPolicy::Forbid => return Err(err_at(ConvertError::AlphaLossForbidden)),
             AlphaPolicy::DiscardIfOpaque => {
-                if policy.source_facts.all_opaque {
+                if policy.source_claims.all_opaque {
                     None
                 } else {
                     return Err(err_at(ConvertError::AlphaLossForbidden));
@@ -1893,7 +1771,7 @@ pub(crate) fn preflight_and_classify(
         None
     };
 
-    let src_proven_opaque = is_src_proven_opaque(src, policy.source_facts);
+    let src_proven_opaque = is_src_proven_opaque(src, policy.source_claims);
     let byte_fast_path_available = strip::detect_byte_fast_path(
         src,
         dst,
@@ -1901,7 +1779,7 @@ pub(crate) fn preflight_and_classify(
         policy.luma,
         policy.luma_domain,
         matte_color.is_some(),
-        policy.source_facts.all_opaque,
+        policy.source_claims.all_opaque,
     )
     .is_some();
 
@@ -1931,7 +1809,7 @@ pub(crate) fn preflight_and_classify(
 
     let range_change = check_range_policy(src, dst, policy)?;
 
-    let depth_reduces = is_depth_reducing(src, dst, policy.source_facts)
+    let depth_reduces = is_depth_reducing(src, dst, policy.source_claims)
         || lossy_reassociation
         || (cross_profile_cms && !dst.layout().sample().is_float());
     if depth_reduces && policy.depth == DepthPolicy::Forbid {
@@ -1940,7 +1818,7 @@ pub(crate) fn preflight_and_classify(
 
     let drops_chroma = !matches!(src.color(), ColorSpace::Gray { .. })
         && matches!(dst.color(), ColorSpace::Gray { .. });
-    let chroma_proven_gray = !drops_chroma || policy.source_facts.all_grayscale;
+    let chroma_proven_gray = !drops_chroma || policy.source_claims.all_grayscale;
     if drops_chroma
         && !chroma_proven_gray
         && (policy.depth == DepthPolicy::Forbid || policy.gamut == GamutPolicy::Forbid)
@@ -1962,7 +1840,7 @@ pub(crate) fn preflight_and_classify(
             || cross_profile_cms;
     let unproven_float_to_int = src.layout().sample().is_float()
         && !dst.layout().sample().is_float()
-        && !policy.source_facts.float.is_unit_interval();
+        && !policy.source_claims.float.is_unit_interval();
     if policy.gamut == GamutPolicy::Forbid
         && (gamut_narrows
             || (is_hdr_to_sdr && !dst.layout().sample().is_float())
@@ -2019,25 +1897,25 @@ pub(crate) fn same_color_meaning(a: &ColorSpace, b: &ColorSpace) -> bool {
             ColorSpace::Rgb {
                 transfer: ta,
                 range: ra,
-                white: wa,
+                diffuse_white: wa,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: ta,
                 range: ra,
-                white: wa,
+                diffuse_white: wa,
                 ..
             },
             ColorSpace::Rgb {
                 transfer: tb,
                 range: rb,
-                white: wb,
+                diffuse_white: wb,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: tb,
                 range: rb,
-                white: wb,
+                diffuse_white: wb,
                 ..
             },
         ) => a.same_rgb_chromaticity(b) && ta.same_curve(*tb) && ra == rb && wa == wb,
@@ -2045,25 +1923,25 @@ pub(crate) fn same_color_meaning(a: &ColorSpace, b: &ColorSpace) -> bool {
             ColorSpace::Gray {
                 transfer: ta,
                 range: ra,
-                white: wa,
+                diffuse_white: wa,
                 ..
             },
             ColorSpace::Gray {
                 transfer: tb,
                 range: rb,
-                white: wb,
+                diffuse_white: wb,
                 ..
             },
         ) => ta.same_curve(*tb) && ra == rb && wa == wb,
         (
             ColorSpace::Xyz {
                 white_point: wa,
-                white: wwa,
+                diffuse_white: wwa,
                 ..
             },
             ColorSpace::Xyz {
                 white_point: wb,
-                white: wwb,
+                diffuse_white: wwb,
                 ..
             },
         ) => wa == wb && wwa == wwb,
@@ -2121,34 +1999,34 @@ pub(crate) fn same_photometry(a: &ColorSpace, b: &ColorSpace) -> bool {
         (
             ColorSpace::Rgb {
                 transfer: ta,
-                white: wa,
+                diffuse_white: wa,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: ta,
-                white: wa,
+                diffuse_white: wa,
                 ..
             },
             ColorSpace::Rgb {
                 transfer: tb,
-                white: wb,
+                diffuse_white: wb,
                 ..
             }
             | ColorSpace::RgbCustom {
                 transfer: tb,
-                white: wb,
+                diffuse_white: wb,
                 ..
             },
         ) => a.same_rgb_chromaticity(b) && ta.same_curve(*tb) && wa == wb,
         (
             ColorSpace::Gray {
                 transfer: ta,
-                white: wa,
+                diffuse_white: wa,
                 ..
             },
             ColorSpace::Gray {
                 transfer: tb,
-                white: wb,
+                diffuse_white: wb,
                 ..
             },
         ) => ta.same_curve(*tb) && wa == wb,
@@ -2156,7 +2034,7 @@ pub(crate) fn same_photometry(a: &ColorSpace, b: &ColorSpace) -> bool {
     }
 }
 
-fn is_src_proven_opaque(src: &PixelFormat, facts: SampleFacts) -> bool {
+fn is_src_proven_opaque(src: &PixelFormat, facts: SampleClaims) -> bool {
     matches!(
         src.color().alpha(),
         AlphaMode::None | AlphaMode::Undefined | AlphaMode::Opaque
@@ -2178,12 +2056,12 @@ fn linear_sdr_ceiling_nits(src: &PixelFormat, dst: &PixelFormat, policy: &Conver
     src.color()
         .diffuse_white()
         .or_else(|| dst.color().diffuse_white())
-        .or(policy.sdr_white)
+        .or(policy.diffuse_white)
         .unwrap_or(DiffuseWhite::BT2408)
         .nits()
 }
 
-pub(crate) fn merge_facts(policy_facts: SampleFacts, buf_facts: SampleFacts) -> SampleFacts {
+pub(crate) fn merge_facts(policy_facts: SampleClaims, buf_facts: SampleClaims) -> SampleClaims {
     let depth = match (policy_facts.depth, buf_facts.depth) {
         (Some(a), Some(b)) => ExactDepth::intersect_same_buffer(a, b).or(Some(a)),
         (Some(a), None) => Some(a),
@@ -2191,7 +2069,7 @@ pub(crate) fn merge_facts(policy_facts: SampleFacts, buf_facts: SampleFacts) -> 
         (None, None) => None,
     };
     let all_opaque = policy_facts.all_opaque || buf_facts.all_opaque;
-    SampleFacts::NONE
+    SampleClaims::NONE
         .with_float(policy_facts.float | buf_facts.float)
         .with_depth(depth)
         .with_all_opaque(all_opaque)
@@ -2237,7 +2115,7 @@ pub(crate) fn try_substitute_icc(
                     transfer: id.transfer(),
                     range: SignalRange::Full,
                     alpha: *alpha,
-                    white: None,
+                    diffuse_white: None,
                 }
             } else if *color_channels == 3 {
                 ColorSpace::Rgb {
@@ -2245,7 +2123,7 @@ pub(crate) fn try_substitute_icc(
                     transfer: id.transfer(),
                     range: SignalRange::Full,
                     alpha: *alpha,
-                    white: None,
+                    diffuse_white: None,
                 }
             } else {
                 return None;
@@ -2305,7 +2183,7 @@ fn min_color_bits(spec: &PixelFormat) -> u8 {
 ///   where `dst_bits % src_bits == 0`, or `narrow_range_grid_nests` where `dst >= src >= 8`)
 ///   and checks color and alpha grids independently, consulting validated [`ExactDepth`]
 ///   evidence when the nominal grid does not nest (B02).
-fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleFacts) -> bool {
+fn is_depth_reducing(src: &PixelFormat, dst: &PixelFormat, facts: SampleClaims) -> bool {
     let src_is_float = src.layout().sample().is_float();
     let dst_is_float = dst.layout().sample().is_float();
 
@@ -2567,7 +2445,7 @@ impl RgbPrimaries {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white: white,
             },
             Self::Custom(primaries) => {
                 ColorSpace::rgb_custom(primaries, transfer, range, alpha, white)
@@ -2737,13 +2615,13 @@ pub(crate) fn is_gamut_narrowing(src: RgbPrimaries, dst: RgbPrimaries) -> bool {
 fn derive_output_facts_byte(
     src: &PixelFormat,
     dst: &PixelFormat,
-    src_facts: SampleFacts,
+    src_facts: SampleClaims,
     bp: ByteFastPath,
-) -> SampleFacts {
+) -> SampleClaims {
     let float = if dst.layout().sample().is_float() {
         src_facts.float
     } else {
-        FloatFacts::NONE
+        FloatClaims::NONE
     };
     let dst_range = color_range(dst.color());
     let valid_src_depth = src_facts.depth.filter(|d| d.validate_format(src).is_ok());
@@ -2767,6 +2645,7 @@ fn derive_output_facts_byte(
             | ByteFastPath::FillAlpha2U8
             | ByteFastPath::FillAlpha2B2(_)
             | ByteFastPath::FillAlpha2B4
+            | ByteFastPath::CopyFillOpaqueAlpha(_)
             | ByteFastPath::RepackIntSameDepth {
                 fill_opaque_alpha: true,
                 ..
@@ -2814,6 +2693,7 @@ fn derive_output_facts_byte(
         | ByteFastPath::FillAlpha2U8
         | ByteFastPath::FillAlpha2B2(_)
         | ByteFastPath::FillAlpha2B4
+        | ByteFastPath::CopyFillOpaqueAlpha(_)
         | ByteFastPath::RepackIntSameDepth { .. }
         | ByteFastPath::NarrowBitShift { .. } => true,
         ByteFastPath::U16ToU8Round
@@ -2912,7 +2792,7 @@ fn derive_output_facts_byte(
     let all_grayscale = matches!(dst.color(), ColorSpace::Gray { .. })
         || matches!(src.color(), ColorSpace::Gray { .. })
         || src_facts.all_grayscale;
-    SampleFacts::NONE
+    SampleClaims::NONE
         .with_float(float)
         .with_depth(depth)
         .with_all_opaque(all_opaque)
@@ -2924,13 +2804,13 @@ fn derive_output_facts_byte(
 fn derive_output_facts_math(
     src: &PixelFormat,
     dst: &PixelFormat,
-    src_facts: SampleFacts,
+    src_facts: SampleClaims,
     clamped_color: bool,
     alpha_filled_opaque: bool,
     matte_applied: bool,
     is_f16_cast_only: bool,
     safe_no_subnormals: bool,
-) -> SampleFacts {
+) -> SampleClaims {
     let dst_is_rgb_or_gray = matches!(
         dst.color(),
         ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
@@ -2940,9 +2820,9 @@ fn derive_output_facts_math(
             // F32 -> F16 overflows > 65504 to +/-inf and preserves NaN/Inf; only UNIT_INTERVAL
             // survives safely as UNIT_INTERVAL (subnormals can arise in F16!).
             if src_facts.float.is_unit_interval() {
-                FloatFacts::UNIT_INTERVAL
+                FloatClaims::UNIT_INTERVAL
             } else {
-                FloatFacts::NONE
+                FloatClaims::NONE
             }
         } else if clamped_color {
             let alpha_unit = !dst.layout().order().has_alpha_slot()
@@ -2951,19 +2831,19 @@ fn derive_output_facts_math(
                 || src_facts.float.is_unit_interval();
             if alpha_unit {
                 if safe_no_subnormals {
-                    FloatFacts::NORMAL_UNIT_INTERVAL
+                    FloatClaims::NORMAL_UNIT_INTERVAL
                 } else {
                     // Clamping guarantees [0, 1] finite, NOT absence of subnormals.
-                    FloatFacts::UNIT_INTERVAL
+                    FloatClaims::UNIT_INTERVAL
                 }
             } else {
-                FloatFacts::NONE
+                FloatClaims::NONE
             }
         } else {
-            FloatFacts::NONE
+            FloatClaims::NONE
         }
     } else {
-        FloatFacts::NONE
+        FloatClaims::NONE
     };
 
     let all_opaque = matches!(
@@ -2986,7 +2866,7 @@ fn derive_output_facts_math(
         None
     };
     let all_grayscale = matches!(dst.color(), ColorSpace::Gray { .. });
-    SampleFacts::NONE
+    SampleClaims::NONE
         .with_float(float)
         .with_depth(depth)
         .with_all_opaque(all_opaque)

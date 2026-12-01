@@ -2,7 +2,7 @@
 //! gamut, signal range, HDR white anchor, HLG rendering, tone mapping, CMS, and SIMD.
 
 use alloc::sync::Arc;
-use zenpixels::{Color, DiffuseWhite, HlgRendering, Nits, SampleFacts};
+use zenpixels::{Color, DiffuseWhite, HlgRendering, Nits, SampleClaims};
 
 use crate::accelerators::Accelerators;
 use crate::cms::{CmsBackend, CmsChoice, ColorServices};
@@ -30,7 +30,7 @@ pub enum AlphaPolicy {
     /// Refuse dropping any alpha channel unless destination also carries alpha (`ConvertError::AlphaLossForbidden`).
     #[default]
     Forbid,
-    /// Allow dropping alpha only when proven opaque (`AlphaMode::Opaque` or `SampleFacts::exact.all_opaque`).
+    /// Allow dropping alpha only when proven opaque (`AlphaMode::Opaque` or `SampleClaims::exact.all_opaque`).
     DiscardIfOpaque,
     /// Unconditionally drop the alpha channel without compositing.
     DiscardUnchecked,
@@ -108,7 +108,7 @@ pub enum LumaDomain {
 /// | `alpha` | `Forbid` | `DiscardIfOpaque` | `DiscardUnchecked` | `CompositeOnto(BLACK)` |
 /// | `gamut` | `PreserveExtended` | `PreserveExtended` | `Clip` | `Clip` |
 /// | `range` | `Forbid` | `Convert` | `Convert` | `Convert` |
-/// | `sdr_white` | `None` | `Some(BT2408)` | `None` | `Some(white)` |
+/// | `diffuse_white` | `None` | `Some(BT2408)` | `None` | `Some(white)` |
 /// | `hlg_rendering` | `None` | `None` | `None` | `Some(REFERENCE_1000_NIT)` |
 /// | `tone_map_hdr_to_sdr` | `false` | `false` | `false` | `true` |
 /// | `allow_icc_substitution` | `false` | `true` | `true` | `true` |
@@ -129,7 +129,7 @@ pub struct ConvertPolicy {
     /// Domain in which `RGB → Gray` weights are evaluated (`Encoded` Y' default vs `LinearLight` Y).
     pub luma_domain: LumaDomain,
     /// Relative-linear `1.0` diffuse white anchor (required when crossing PQ ↔ relative light unless carried on `ColorSpace`).
-    pub sdr_white: Option<DiffuseWhite>,
+    pub diffuse_white: Option<DiffuseWhite>,
     /// Target SDR peak luminance in cd/m² for HDR → SDR tone mapping (default `100.0` cd/m²).
     pub sdr_peak: Nits,
     /// Explicit HLG display rendering override when source/dest carries `HlgMode::Scene`.
@@ -141,7 +141,7 @@ pub struct ConvertPolicy {
     /// Optional hermetic accelerator table override (when `None`, consults the process registry / `fast` feature default).
     pub accelerators: Option<Accelerators>,
     /// Caller-asserted source sample facts (merged with buffer facts in `ImagePlan`).
-    pub source_facts: SampleFacts,
+    pub source_claims: SampleClaims,
     /// Whether to apply tone mapping when converting HDR → SDR (`true` in `display_sdr()`, `false` in `lossless()`/`working_linear()`).
     pub tone_map_hdr_to_sdr: bool,
     /// Whether recognized matrix+TRC ICC profiles may substitute directly into native math
@@ -184,13 +184,13 @@ impl ConvertPolicy {
             range: RangePolicy::Forbid,
             luma: LumaCoefficients::FromSourcePrimaries,
             luma_domain: LumaDomain::Encoded,
-            sdr_white: None,
+            diffuse_white: None,
             sdr_peak: Nits::new_positive_or_panic(100.0),
             hlg_rendering: None,
             tone_mapper: None,
             cms: None,
             accelerators: None,
-            source_facts: SampleFacts::NONE,
+            source_claims: SampleClaims::NONE,
             tone_map_hdr_to_sdr: false,
             allow_icc_substitution: false,
             allow_approximate: false,
@@ -198,7 +198,7 @@ impl ConvertPolicy {
     }
 
     /// Linear-light working-space policy: preserves extended values, defaults diffuse white
-    /// to ITU-R BT.2408 (`203 cd/m²`, override via `.with_sdr_white(...)`), and disables tone mapping.
+    /// to ITU-R BT.2408 (`203 cd/m²`, override via `.with_diffuse_white(...)`), and disables tone mapping.
     ///
     /// Use [`ConvertPolicy::permissive`] or [`ConvertPolicy::lossless`] when unanchored
     /// PQ ↔ relative routes must fail with [`ConvertError::MissingHdrAnchor`](crate::ConvertError::MissingHdrAnchor)
@@ -213,13 +213,13 @@ impl ConvertPolicy {
             range: RangePolicy::Convert,
             luma: LumaCoefficients::FromSourcePrimaries,
             luma_domain: LumaDomain::Encoded,
-            sdr_white: Some(DiffuseWhite::BT2408),
+            diffuse_white: Some(DiffuseWhite::BT2408),
             sdr_peak: Nits::new_positive_or_panic(100.0),
             hlg_rendering: None,
             tone_mapper: None,
             cms: None,
             accelerators: None,
-            source_facts: SampleFacts::NONE,
+            source_claims: SampleClaims::NONE,
             tone_map_hdr_to_sdr: false,
             allow_icc_substitution: true,
             allow_approximate: false,
@@ -236,13 +236,13 @@ impl ConvertPolicy {
             range: RangePolicy::Convert,
             luma: LumaCoefficients::FromSourcePrimaries,
             luma_domain: LumaDomain::Encoded,
-            sdr_white: Some(white),
+            diffuse_white: Some(white),
             sdr_peak,
             hlg_rendering: Some(HlgRendering::REFERENCE_1000_NIT),
             tone_mapper: None,
             cms: None,
             accelerators: None,
-            source_facts: SampleFacts::NONE,
+            source_claims: SampleClaims::NONE,
             tone_map_hdr_to_sdr: true,
             allow_icc_substitution: true,
             allow_approximate: false,
@@ -259,13 +259,13 @@ impl ConvertPolicy {
             range: RangePolicy::Convert,
             luma: LumaCoefficients::FromSourcePrimaries,
             luma_domain: LumaDomain::Encoded,
-            sdr_white: None,
+            diffuse_white: None,
             sdr_peak: Nits::new_positive_or_panic(100.0),
             hlg_rendering: None,
             tone_mapper: None,
             cms: None,
             accelerators: None,
-            source_facts: SampleFacts::NONE,
+            source_claims: SampleClaims::NONE,
             tone_map_hdr_to_sdr: false,
             allow_icc_substitution: true,
             allow_approximate: false,
@@ -323,8 +323,8 @@ impl ConvertPolicy {
     /// Set relative-linear `1.0` diffuse white anchor (e.g. `DiffuseWhite::BT2408` = 203 nits).
     #[inline]
     #[must_use]
-    pub fn with_sdr_white(mut self, white: DiffuseWhite) -> Self {
-        self.sdr_white = Some(white);
+    pub fn with_diffuse_white(mut self, white: DiffuseWhite) -> Self {
+        self.diffuse_white = Some(white);
         self
     }
 
@@ -409,12 +409,12 @@ impl ConvertPolicy {
         self
     }
 
-    /// Supply proven source [`SampleFacts`] for row-level plans without buffer headers
+    /// Supply proven source [`SampleClaims`] for row-level plans without buffer headers
     /// (merged with runtime buffer facts in [`ImagePlan`](crate::ImagePlan)).
     #[inline]
     #[must_use]
-    pub fn with_source_facts(mut self, facts: SampleFacts) -> Self {
-        self.source_facts = facts;
+    pub fn with_source_claims(mut self, facts: SampleClaims) -> Self {
+        self.source_claims = facts;
         self
     }
 

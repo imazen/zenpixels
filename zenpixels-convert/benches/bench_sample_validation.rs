@@ -1,7 +1,7 @@
 use std::{hint::black_box, sync::Arc, time::Duration};
 use zenbench::Suite;
 use zenpixels_convert::{
-    AlphaMode, PixelBuf, PixelFactsExt as _, PixelFormat, SampleBounds, SampleFacts,
+    AlphaMode, PixelBuf, PixelFormat, PixelScanExt as _, SampleBounds, SampleClaims,
 };
 
 const WIDTH: u32 = 1920;
@@ -68,11 +68,11 @@ fn main() {
             PixelFormat::RGBA16_SRGB,
         )
         .unwrap();
-        assert_eq!(ramp16.measure_facts().depth.unwrap().color_bits(), 10);
+        assert_eq!(ramp16.measure_claims().depth.unwrap().color_bits(), 10);
         bench(
             suite,
-            "1080p_10bit_rgba16/measure_facts".into(),
-            move || black_box(&ramp16).measure_facts(),
+            "1080p_10bit_rgba16/measure_claims".into(),
+            move || black_box(&ramp16).measure_claims(),
         );
 
         let gray = Arc::new(
@@ -85,19 +85,19 @@ fn main() {
             .unwrap(),
         );
         for (operation, expected) in [
-            ("verify_opaque", SampleFacts::NONE.with_all_opaque(true)),
+            ("verify_opaque", SampleClaims::NONE.with_all_opaque(true)),
             (
                 "verify_grayscale",
-                SampleFacts::NONE.with_all_grayscale(true),
+                SampleClaims::NONE.with_all_grayscale(true),
             ),
         ] {
             let gray = gray.clone();
             bench(suite, format!("1080p_gray_rgba8/{operation}"), move || {
-                black_box(black_box(gray.as_ref()).verify_facts(expected)).unwrap()
+                black_box(black_box(gray.as_ref()).verify_claims(expected)).unwrap()
             });
         }
-        bench(suite, "1080p_gray_rgba8/measure_facts".into(), move || {
-            black_box(gray.as_ref()).measure_facts()
+        bench(suite, "1080p_gray_rgba8/measure_claims".into(), move || {
+            black_box(gray.as_ref()).measure_claims()
         });
 
         for (name, pixels) in [
@@ -108,11 +108,11 @@ fn main() {
             let pixels = Arc::new(pixels);
             let cached = pixels.clone();
             bench(suite, format!("{name}/cached_facts"), move || {
-                black_box(cached.as_ref()).attached_facts()
+                black_box(cached.as_ref()).attached_claims()
             });
             let measured = pixels.clone();
-            bench(suite, format!("{name}/measure_facts"), move || {
-                black_box(measured.as_ref()).measure_facts()
+            bench(suite, format!("{name}/measure_claims"), move || {
+                black_box(measured.as_ref()).measure_claims()
             });
             for (operation, bounds) in [
                 ("validate_format", SampleBounds::Format),
@@ -120,11 +120,11 @@ fn main() {
             ] {
                 let pixels = pixels.clone();
                 bench(suite, format!("{name}/{operation}"), move || {
-                    black_box(black_box(pixels.as_ref()).validate_samples(bounds)).unwrap()
+                    black_box(black_box(pixels.as_ref()).check_samples(bounds)).unwrap()
                 });
             }
-            bench(suite, format!("{name}/check_pixels_nominal"), move || {
-                black_box(black_box(pixels.as_ref()).check_pixels_nominal()).unwrap()
+            bench(suite, format!("{name}/check_nominal_samples"), move || {
+                black_box(black_box(pixels.as_ref()).check_nominal_samples()).unwrap()
             });
         }
     });

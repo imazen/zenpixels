@@ -2,7 +2,7 @@
 //! - C1: `LumaDomain::{Encoded, LinearLight}` (`(255,0,0)` -> 54 Encoded vs 127 LinearLight,
 //!   12-variant `garb` SIMD vs scalar 0-bit parity, Display P3 deferred encoded OETF, Unknown transfer)
 //! - G03: `OutputPlan` `AlphaMode::Opaque` canonicalization vs proven-opaque zero-copy
-//! - G04: `OutputSignaling::CustomIcc` / `SameAsOrigin` rejects `MetadataOnly` ICC profiles
+//! - G04: `OutputSignaling::ExplicitIcc` / `SameAsOrigin` rejects `MetadataOnly` ICC profiles
 //! - G14: `Negotiate::select` scene-linear HDR precheck without tone mapper
 //! - G02: `MoxCms` float MPE (`D2B*`/`B2D*`) refusal, unequal adjacent RGB TRC refusal, extended F32
 //! - T2-3/G05: `apply_orientation_banded` / `apply_orientation_banded_into` across all 8 orientations & seams
@@ -14,11 +14,11 @@ use alloc::sync::Arc;
 use zenpixels::icc::{IccIdentification, IdentificationUse};
 use zenpixels::{
     AlphaMode, BandSizing, BandedBuf, ChannelOrder, ColorOrigin, ColorSpace, DiffuseWhite,
-    FloatFacts, Orientation, PeakSource, PixelBuf, PixelCow, PixelFormat, PlanarBuf, PlaneBuf,
-    PlaneFormat, PlaneRole, Primaries, RenderingIntent, SampleFacts, SampleLayout, SampleType,
+    FloatClaims, Orientation, PeakSource, PixelBuf, PixelCow, PixelFormat, PlanarBuf, PlaneBuf,
+    PlaneFormat, PlaneRole, Primaries, RenderingIntent, SampleClaims, SampleLayout, SampleType,
     SignalRange, Transfer,
 };
-use zenpixels_convert::PixelFactsExt as _;
+use zenpixels_convert::PixelScanExt as _;
 use zenpixels_convert::{
     Accelerators, ConvertError, ConvertPolicy, DepthPolicy, LightLevelHistogram, LightLevelMethod,
     LumaCoefficients, LumaDomain, Negotiate, OutputPlan, OutputSignaling,
@@ -89,7 +89,7 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
                 transfer: Transfer::Srgb,
                 range: SignalRange::Full,
                 alpha,
-                white: None,
+                diffuse_white: None,
             },
         )
         .unwrap();
@@ -136,7 +136,7 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
             transfer: Transfer::Unknown,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -146,7 +146,7 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
             transfer: Transfer::Unknown,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -209,7 +209,7 @@ fn g03_output_plan_canonicalizes_unverified_opaque_alpha_and_stays_zero_copy_whe
 
     // Unverified poisoned Opaque alpha [9, 13, 17, 0] -> MUST canonicalize to [9, 13, 17, 255]!
     let mut poisoned = PixelBuf::from_typed(vec![9u8, 13, 17, 0], 1, 1, spec.clone()).unwrap();
-    poisoned.assume_facts(SampleFacts::NONE);
+    poisoned.assume_claims(SampleClaims::NONE);
 
     let plan = OutputPlan::build(
         spec.clone(),
@@ -235,7 +235,7 @@ fn g03_output_plan_canonicalizes_unverified_opaque_alpha_and_stays_zero_copy_whe
 
     // Proven all_opaque on runtime view -> zero-copy Borrowed even from the same plan!
     let mut proven = PixelBuf::from_typed(vec![9u8, 13, 17, 255], 1, 1, spec.clone()).unwrap();
-    proven.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    proven.assume_claims(SampleClaims::NONE.with_all_opaque(true));
     let ready_zc = plan
         .execute_view(proven.as_view(), &ColorOrigin::assumed())
         .unwrap();
@@ -248,7 +248,7 @@ fn g03_output_plan_canonicalizes_unverified_opaque_alpha_and_stays_zero_copy_whe
     let plan_proven = OutputPlan::build(
         spec.clone(),
         spec,
-        &ConvertPolicy::permissive().with_source_facts(SampleFacts::NONE.with_all_opaque(true)),
+        &ConvertPolicy::permissive().with_source_claims(SampleClaims::NONE.with_all_opaque(true)),
         PeakSource::Measured,
         OutputSignaling::Auto,
     )
@@ -293,7 +293,7 @@ fn g04_output_plan_rejects_metadata_only_icc_for_structured_dst() {
         gray.clone(),
         &ConvertPolicy::permissive(),
         PeakSource::Measured,
-        OutputSignaling::CustomIcc(Arc::from(c_white_icc.as_slice())),
+        OutputSignaling::ExplicitIcc(Arc::from(c_white_icc.as_slice())),
     )
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::OutputSignalingMismatch);
@@ -304,7 +304,7 @@ fn g04_output_plan_rejects_metadata_only_icc_for_structured_dst() {
         gray.clone(),
         &ConvertPolicy::permissive(),
         PeakSource::Measured,
-        OutputSignaling::SameAsOrigin,
+        OutputSignaling::PreserveOrigin,
     )
     .unwrap();
     let buf = PixelBuf::new(2, 2, gray).unwrap();
@@ -331,7 +331,7 @@ fn g04_output_plan_rejects_metadata_only_icc_for_structured_dst() {
             icc_gray,
             &ConvertPolicy::permissive(),
             PeakSource::Measured,
-            OutputSignaling::CustomIcc(Arc::from(c_white_icc.as_slice())),
+            OutputSignaling::ExplicitIcc(Arc::from(c_white_icc.as_slice())),
         )
         .is_ok()
     );
@@ -357,7 +357,7 @@ fn g14_negotiate_scene_linear_hdr_precheck() {
 
     // When UNIT_INTERVAL is proven, tone mapping won't fire -> SDR candidate IS feasible!
     let pol_unit =
-        pol_tm.with_source_facts(SampleFacts::NONE.with_float(FloatFacts::UNIT_INTERVAL));
+        pol_tm.with_source_claims(SampleClaims::NONE.with_float(FloatClaims::UNIT_INTERVAL));
     assert!(
         Negotiate::select(&lin_src, core::slice::from_ref(&sdr_dst), &pol_unit).is_some(),
         "unit-interval proven linear F32 must allow SDR candidate even without tone mapper"
@@ -699,8 +699,8 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
     assert_eq!(bg.as_view().row(0), &[30, 20, 10, 255]);
     // Once opacity is proven (scan_facts or into_opaque_verified), to_rgb8_if_opaque and to_gray8_if_opaque succeed:
     let mut proven_buf = buf.clone();
-    let facts = proven_buf.measure_facts();
-    proven_buf.assume_facts(facts);
+    let facts = proven_buf.measure_claims();
+    proven_buf.assume_claims(facts);
     let r = zenpixels_convert::ImagePlan::to_rgb8_if_opaque(&proven_buf.as_view()).unwrap();
     assert_eq!(r.as_view().row(0), &[10, 20, 30]);
     let gr = zenpixels_convert::ImagePlan::to_gray8_if_opaque(&proven_buf.as_view()).unwrap();
@@ -762,7 +762,7 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
             transfer: Transfer::Bt709,
             range: SignalRange::Narrow,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         })
         .with_matrix_coefficients(zenpixels_convert::MatrixCoefficients::BT709);
     let from_meta =

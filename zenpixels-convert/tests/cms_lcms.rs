@@ -236,7 +236,7 @@ fn lcms_p3_icc_to_srgb_rgb8_rgb16_rgbf32_zero_alloc() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -321,7 +321,7 @@ fn lcms_preserves_alpha_exact_on_matrix_and_clut_profiles_including_f32() {
                 transfer: Transfer::Srgb,
                 range: SignalRange::Full,
                 alpha: AlphaMode::Straight,
-                white: None,
+                diffuse_white: None,
             },
         )
         .unwrap();
@@ -418,7 +418,7 @@ fn lcms_cmyk_u8_u16_f32_standard_and_inverted_zero_alloc() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();

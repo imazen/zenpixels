@@ -332,7 +332,7 @@ impl PixelBuf {
         let spec = ImgrefImageSpec::new(P::LAYOUT, color)
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         let (buf, _, _) = img.into_contiguous_buf();
-        Self::from_pod_bytes_unchecked(buf, w, h, spec)
+        Self::from_pod_bytes(buf, w, h, spec)
     }
 
     /// Move into an [`imgref::ImgVec<P>`] **strictly zero-copy** without copying or allocating.
@@ -599,7 +599,7 @@ fn color_space_to_image_cicp(cs: &ColorSpace) -> Option<image::metadata::Cicp> {
             primaries,
             transfer,
             range: SignalRange::Full,
-            white: None,
+            diffuse_white: None,
             ..
         } => Some(ImgCicp {
             primaries: map_primaries(*primaries)?,
@@ -610,7 +610,7 @@ fn color_space_to_image_cicp(cs: &ColorSpace) -> Option<image::metadata::Cicp> {
         ColorSpace::Gray {
             transfer,
             range: SignalRange::Full,
-            white: None,
+            diffuse_white: None,
             ..
         } => Some(ImgCicp {
             primaries: ImgP::SRgb,
@@ -656,7 +656,7 @@ impl PixelBuf {
     /// Move into an `image::ImageBuffer<P, Vec<P::Subpixel>>` zero-copy when layout and color match,
     /// propagating CICP color-space metadata onto the resulting `ImageBuffer`.
     ///
-    /// When `self.format().color.alpha() == AlphaMode::Opaque` and cached facts do not already prove
+    /// When `self.format().color.alpha() == AlphaMode::Opaque` and attached claims do not already assert
     /// `all_opaque`, canonicalizes the stored alpha channel to full opacity so `image`'s straight-alpha
     /// `Rgba`/`LumaA` buffer never receives non-opaque alpha samples.
     pub fn into_image_buffer<P>(
@@ -696,8 +696,8 @@ impl PixelBuf {
         }
         let w = self.width();
         let h = self.height();
-        let needs_opaque_fix =
-            self.format().color().alpha() == AlphaMode::Opaque && !self.attached_facts().all_opaque;
+        let needs_opaque_fix = self.format().color().alpha() == AlphaMode::Opaque
+            && !self.attached_claims().all_opaque;
         let channels = self.format().layout().order().channels();
         let mut samples = self.into_vec::<P::Subpixel>()?;
         if needs_opaque_fix {
@@ -739,7 +739,7 @@ fn image_cicp_to_color_space(
             transfer,
             range: SignalRange::Full,
             alpha,
-            white: None,
+            diffuse_white: None,
         });
     }
     let primaries = match cicp.primaries {
@@ -754,7 +754,7 @@ fn image_cicp_to_color_space(
         transfer,
         range: SignalRange::Full,
         alpha,
-        white: None,
+        diffuse_white: None,
     })
 }
 
@@ -1064,14 +1064,14 @@ impl PixelBuf {
                 transfer: Transfer::Srgb,
                 range: SignalRange::Full,
                 alpha: AlphaMode::Straight,
-                white: None,
+                diffuse_white: None,
             }),
             ChannelOrder::Rgb | ChannelOrder::Bgr => Some(ColorSpace::Rgb {
                 primaries: Primaries::Bt709,
                 transfer: Transfer::Srgb,
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: None,
+                diffuse_white: None,
             }),
             ChannelOrder::Rgba | ChannelOrder::Bgra => Some(ColorSpace::SRGB_ALPHA),
             ChannelOrder::Rgbx | ChannelOrder::Bgrx => Some(ColorSpace::Rgb {
@@ -1079,7 +1079,7 @@ impl PixelBuf {
                 transfer: Transfer::Srgb,
                 range: SignalRange::Full,
                 alpha: AlphaMode::Undefined,
-                white: None,
+                diffuse_white: None,
             }),
             ChannelOrder::Cmyk | ChannelOrder::Generic(_) => None,
             _ => None,

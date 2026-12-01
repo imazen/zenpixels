@@ -1,13 +1,13 @@
 //! Core 0.5 tests covering algebraic `ColorSpace`, `PixelFormat` validation,
 //! `Primaries::gamut_matrix_to`, `Cicp`, `BitPacking` (P010 / U10_LSB / RGB565 / RGB10A2),
-//! `PixelView<'a>` chained lifetimes, `SampleFacts` invalidation, `BandedBuf`,
+//! `PixelView<'a>` chained lifetimes, `SampleClaims` invalidation, `BandedBuf`,
 //! `PlanarBuf`, and `DualLayerHdrBuf`.
 
 use zenpixels::{
     AlphaMode, BandSizing, BandedBuf, BitPacking, ChannelOrder, Cicp, CicpError, ColorError,
-    ColorSpace, DiffuseWhite, DualLayerHdrBuf, FloatFacts, GainMapMetadata, HlgMode, HlgRendering,
+    ColorSpace, DiffuseWhite, DualLayerHdrBuf, FloatClaims, GainMapMetadata, HlgMode, HlgRendering,
     HlgRenderingParams, InteropTarget, Nits, PixelBuf, PixelFormat, PixelRect, PixelSink,
-    PixelSource, PlanarBuf, PlaneFormat, PlaneRole, Primaries, SampleFacts, SampleLayout,
+    PixelSource, PlanarBuf, PlaneFormat, PlaneRole, Primaries, SampleClaims, SampleLayout,
     SampleType, SignalRange, Transfer,
 };
 
@@ -190,19 +190,19 @@ fn bit_packing_p010_u10_lsb_rgb565_and_rgb10a2() {
 }
 
 #[test]
-fn view_chained_lifetimes_and_sample_facts_invalidation() {
+fn view_chained_lifetimes_and_sample_claims_invalidation() {
     let mut buf = PixelBuf::new(8, 6, PixelFormat::RGBF32_LINEAR).unwrap();
-    // Newly zeroed F32 buffer automatically carries UNIT_INTERVAL + FINITE + NON_NEGATIVE facts!
-    assert!(buf.attached_facts().float.is_finite());
-    assert!(buf.attached_facts().float.is_unit_interval());
-    assert!(buf.attached_facts().all_grayscale);
+    // Newly zeroed F32 buffer automatically carries UNIT_INTERVAL + FINITE + NON_NEGATIVE claims!
+    assert!(buf.attached_claims().float.is_finite());
+    assert!(buf.attached_claims().float.is_unit_interval());
+    assert!(buf.attached_claims().all_grayscale);
 
-    // Taking mutable view MUST invalidate cached SampleFacts.
+    // Taking mutable view MUST invalidate cached SampleClaims.
     {
         let mut mv = buf.as_view_mut();
         mv.row_as_mut::<f32>(3).unwrap()[6] = 1.75; // pixel (2, 3) R channel
     }
-    assert_eq!(buf.attached_facts(), SampleFacts::NONE);
+    assert_eq!(buf.attached_claims(), SampleClaims::NONE);
 
     // Chained crop/sub_rows return slices tied to `'a` (not temporary view!).
     let row_slice: &[u8] = buf
@@ -215,10 +215,10 @@ fn view_chained_lifetimes_and_sample_facts_invalidation() {
     let floats: &[f32] = bytemuck::cast_slice(row_slice);
     assert_eq!(floats[0], 1.75);
 
-    // Re-measuring float facts detects >1.0 HDR values accurately.
-    let measured = buf.as_view().measure_float_facts();
+    // Re-measuring float claims detects >1.0 HDR values accurately.
+    let measured = buf.as_view().measure_float_claims();
     assert!(measured.is_finite());
-    assert!(measured.contains(FloatFacts::NON_NEGATIVE));
+    assert!(measured.contains(FloatClaims::NON_NEGATIVE));
     assert!(!measured.is_unit_interval());
 }
 
@@ -230,7 +230,7 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
     assert!(banded.band_count() >= 5);
     assert_eq!(banded.source_width(), 8);
     assert_eq!(banded.source_height(), 10);
-    banded.sink_row_mut(7)[0..4].copy_from_slice(&[11, 22, 33, 255]);
+    banded.sink_row_mut(7).unwrap()[0..4].copy_from_slice(&[11, 22, 33, 255]);
     assert_eq!(&banded.source_row(7)[0..4], &[11, 22, 33, 255]);
 
     // PlanarBuf P010 (Y 10-bit MSB + semi-planar CbCr 4:2:0 10-bit MSB)

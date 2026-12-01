@@ -220,7 +220,7 @@ fn rgb_spec(
             transfer,
             range: SignalRange::Full,
             alpha,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap()

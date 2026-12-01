@@ -1,7 +1,7 @@
 //! Unparameterized pixel buffers, zero-copy strided views, bands, planes, and dual-layer HDR.
 //!
 //! - [`PixelBuf`] owns an alignment-exact [`PixelStorage`], optional [`HdrMetadata`],
-//!   [`ColorOrigin`], and cached [`SampleFacts`] (cleared automatically on `&mut`).
+//!   [`ColorOrigin`], and cached [`SampleClaims`] (cleared automatically on `&mut`).
 //! - [`PixelView<'a>`] and [`PixelViewMut<'a>`] borrow rectangular (possibly strided
 //!   or cropped) subimages with lifetimes tied directly to `'a` backing storage.
 //! - Zero-copy typed pixel access is provided by methods (`row_as::<Rgb<u8>>`,
@@ -20,11 +20,11 @@ use core::num::NonZeroU32;
 use whereat::At;
 
 use crate::cicp::MatrixCoefficients;
+use crate::claims::{FloatClaims, SampleClaims};
 use crate::color::{
     AlphaMode, ColorError, ColorOrigin, ColorSpace, FormatCow, GainMapMetadata, HdrMetadata,
     PixelFormat, SignalRange,
 };
-use crate::facts::{FloatFacts, SampleFacts};
 use crate::layout::{
     BitPacking, ChannelOrder, InteropTarget, LayoutError, PixelRect, PlaneFormat, PlaneRole,
     RowAlign, SampleLayout, SampleStride, SampleType,
@@ -105,7 +105,7 @@ impl<Norm> BitPackingRead<Norm> {
 #[derive(Clone, Copy, Debug)]
 pub enum BitPackingTransform<Pre, Post> {
     /// Refuse non-[`BitPacking::Full`] layouts with [`BufferError::IncompatibleLayout`] before
-    /// copy-on-write promotion or clearing [`SampleFacts`].
+    /// copy-on-write promotion or clearing [`SampleClaims`].
     Fail,
     /// Hand raw container words to the mutator as-is (still enforcing `S::SAMPLE_TYPE`).
     PassThrough,
@@ -388,17 +388,17 @@ pub struct Bgrx {
 }
 
 /// Initial pixel fill color for freshly allocated [`PixelBuf`]s
-/// ([`PixelBuf::new_with_fill`], [`PixelBuf::new_white`]).
+/// ([`PixelBuf::new_with_fill`], [`PixelBuf::new_signal_white`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BufFill {
     /// Zeroed black pixels (alpha slot filled to channel maximum when `AlphaMode::Opaque`).
     #[default]
     Black,
-    /// Opaque white fill in the format's sample encoding. RGB and gray use
+    /// Opaque signal-white fill in the format's sample encoding. RGB and gray use
     /// nominal signal white (`MAX` / `1.0` for full range, `235 << shift` for narrow
-    /// integer range). See [`PixelBuf::new_white`] for its HDR meaning.
-    White,
+    /// integer range). See [`PixelBuf::new_signal_white`] for its HDR meaning.
+    SignalWhite,
 }
 
 /// Errors returned by pixel buffer, view, band, and plane operations.
@@ -1060,7 +1060,7 @@ pub struct PixelView<'a> {
     height: NonZeroU32,
     stride_bytes: usize,
     meta: FormatAndHdr<'a>,
-    facts: SampleFacts,
+    claims: SampleClaims,
     origin: Option<&'a ColorOrigin>,
     orientation: Orientation,
 }
@@ -1117,7 +1117,7 @@ impl<'a> PixelView<'a> {
             height: h,
             stride_bytes,
             meta: FormatAndHdr::from_format_cow(format),
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             origin: None,
             orientation: Orientation::Identity,
         })
@@ -1140,7 +1140,7 @@ impl<'a> PixelView<'a> {
     ///
     /// Validates that `P` is structurally compatible with `format.layout` (rejecting
     /// e.g. `&[i32]` as `RGBF32`). For intentional raw byte reinterpretation, use
-    /// [`from_pod_bytes_unchecked`](Self::from_pod_bytes_unchecked).
+    /// [`from_pod_bytes`](Self::from_pod_bytes).
     pub fn from_typed<P: TypedElement>(
         pixels: &'a [P],
         width: u32,
@@ -1150,7 +1150,7 @@ impl<'a> PixelView<'a> {
         if !P::matches_layout(format.layout()) {
             return Err(err_at(BufferError::IncompatibleLayout).at_string(|| {
                 alloc::format!(
-                    "element `{}` does not match {:?} layout (annotate integer literals e.g. `0u8`, or use `from_pod_bytes_unchecked`)",
+                    "element `{}` does not match {:?} layout (annotate integer literals e.g. `0u8`, or use `from_pod_bytes`)",
                     core::any::type_name::<P>(),
                     format.layout()
                 )
@@ -1209,7 +1209,7 @@ impl<'a> PixelView<'a> {
     /// Explicitly reinterpret any tightly packed `bytemuck::Pod` slice in native endianness
     /// as raw pixel bytes matching `format` without checking element-to-layout compatibility
     /// (**zero allocation**).
-    pub fn from_pod_bytes_unchecked<P: bytemuck::Pod>(
+    pub fn from_pod_bytes<P: bytemuck::Pod>(
         pixels: &'a [P],
         width: u32,
         height: u32,
@@ -1253,11 +1253,11 @@ impl<'a> PixelView<'a> {
         self.meta.format()
     }
 
-    /// Read the sample facts already attached to this view in constant time.
+    /// Read the sample claims already attached to this view in constant time.
     #[inline]
     #[must_use]
-    pub const fn attached_facts(&self) -> SampleFacts {
-        self.facts
+    pub const fn attached_claims(&self) -> SampleClaims {
+        self.claims
     }
 
     /// Descriptive HDR container metadata attached to this view.
@@ -1296,11 +1296,11 @@ impl<'a> PixelView<'a> {
             .output_dimensions(self.width.get(), self.height.get())
     }
 
-    /// Attach caller-asserted [`SampleFacts`] to this view (caller assumes responsibility for validity).
+    /// Attach caller-asserted [`SampleClaims`] to this view (caller assumes responsibility for validity).
     #[inline]
     #[must_use]
-    pub fn with_assumed_facts(mut self, facts: SampleFacts) -> Self {
-        self.facts = facts;
+    pub fn with_assumed_claims(mut self, claims: SampleClaims) -> Self {
+        self.claims = claims;
         self
     }
 
@@ -1601,7 +1601,7 @@ impl<'a> PixelView<'a> {
             height: h,
             stride_bytes: self.stride_bytes,
             meta: self.meta.clone(),
-            facts: self.facts,
+            claims: self.claims,
             origin: self.origin,
             orientation: self.orientation,
         })
@@ -1632,41 +1632,41 @@ impl<'a> PixelView<'a> {
             height: self.height,
             stride: rb,
             spec: self.meta.format().clone(),
-            facts: self.facts,
+            claims: self.claims,
             hdr: self.meta.to_hdr_arc(),
             origin: self.origin.cloned().and_then(box_origin),
             orientation: self.orientation,
         })
     }
 
-    /// Measure exact [`FloatFacts`] across all active floating-point samples.
-    /// RGBX/BGRX padding is ignored. Integer sample types return [`FloatFacts::NONE`].
+    /// Measure exact [`FloatClaims`] across all active floating-point samples.
+    /// RGBX/BGRX padding is ignored. Integer sample types return [`FloatClaims::NONE`].
     #[must_use]
-    pub fn measure_float_facts(&self) -> FloatFacts {
+    pub fn measure_float_claims(&self) -> FloatClaims {
         let h = self.height.get();
         let layout = self.format().layout();
         let has_padding = layout.order().has_padding_slot();
         match layout.sample() {
             SampleType::F32 => {
-                let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
+                let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
                 for y in 0..h {
                     let row = self.row(y);
                     if let Ok(floats) = bytemuck::try_cast_slice::<u8, f32>(row) {
                         if has_padding {
                             for pixel in floats.chunks_exact(4) {
-                                acc = acc & FloatFacts::measure_f32_slice(&pixel[..3]);
+                                acc = acc & FloatClaims::measure_f32_slice(&pixel[..3]);
                             }
                         } else {
-                            acc = acc & FloatFacts::measure_f32_slice(floats);
+                            acc = acc & FloatClaims::measure_f32_slice(floats);
                         }
                     } else {
-                        return FloatFacts::NONE;
+                        return FloatClaims::NONE;
                     }
                 }
                 acc
             }
             SampleType::F16 => {
-                let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
+                let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
                 for y in 0..h {
                     let row = self.row(y);
                     if let Ok(halves) =
@@ -1674,34 +1674,34 @@ impl<'a> PixelView<'a> {
                     {
                         if has_padding {
                             for pixel in halves.chunks_exact(4) {
-                                acc = acc & FloatFacts::measure_f16_slice(&pixel[..3]);
+                                acc = acc & FloatClaims::measure_f16_slice(&pixel[..3]);
                             }
                         } else {
-                            acc = acc & FloatFacts::measure_f16_slice(halves);
+                            acc = acc & FloatClaims::measure_f16_slice(halves);
                         }
                     } else {
-                        return FloatFacts::NONE;
+                        return FloatClaims::NONE;
                     }
                 }
                 acc
             }
             SampleType::F64 => {
-                let mut acc = FloatFacts::NORMAL_UNIT_INTERVAL | FloatFacts::POSITIVE;
+                let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
                 for y in 0..h {
                     let Ok(floats) = bytemuck::try_cast_slice::<u8, f64>(self.row(y)) else {
-                        return FloatFacts::NONE;
+                        return FloatClaims::NONE;
                     };
                     if has_padding {
                         for pixel in floats.chunks_exact(4) {
-                            acc = acc & FloatFacts::measure_f64_slice(&pixel[..3]);
+                            acc = acc & FloatClaims::measure_f64_slice(&pixel[..3]);
                         }
                     } else {
-                        acc = acc & FloatFacts::measure_f64_slice(floats);
+                        acc = acc & FloatClaims::measure_f64_slice(floats);
                     }
                 }
                 acc
             }
-            _ => FloatFacts::NONE,
+            _ => FloatClaims::NONE,
         }
     }
 }
@@ -2093,7 +2093,7 @@ impl<'a> PixelViewMut<'a> {
             height: self.height,
             stride_bytes: self.stride_bytes,
             meta: self.meta.to_borrowed(),
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             origin: None,
             orientation: self.orientation,
         }
@@ -2109,7 +2109,7 @@ impl<'a> PixelViewMut<'a> {
             height: self.height,
             stride_bytes: self.stride_bytes,
             meta: self.meta,
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             origin: None,
             orientation: self.orientation,
         }
@@ -2219,8 +2219,8 @@ pub struct InPlaceTransformInput<'a> {
     pub format: &'a PixelFormat,
     /// Current container color provenance.
     pub origin: &'a ColorOrigin,
-    /// Proven sample facts present before the in-place transform begins.
-    pub facts: SampleFacts,
+    /// Attached sample claims present before the in-place transform begins.
+    pub claims: SampleClaims,
 }
 
 /// Replacement stride and metadata returned by the closure in [`PixelBuf::transform_in_place`].
@@ -2232,20 +2232,25 @@ pub struct InPlaceTransformOutput {
     pub format: PixelFormat,
     /// New container color provenance.
     pub origin: ColorOrigin,
-    /// New proven sample facts for the transformed pixels.
-    pub facts: SampleFacts,
+    /// New sample claims for the transformed pixels.
+    pub claims: SampleClaims,
 }
 
 /// Outcome returned by the closure passed to [`PixelBuf::transform_in_place`].
 #[derive(Clone, Debug)]
 pub enum InPlaceTransformDecision {
-    /// Leave the buffer's format, stride, origin, and cached facts unchanged.
+    /// Leave the buffer's format, stride, origin, and attached claims unchanged.
     Unchanged,
-    /// Atomically validate and adopt the new stride, format, origin, and sample facts.
+    /// Atomically validate and adopt the new stride, format, origin, and sample claims.
     Updated(InPlaceTransformOutput),
 }
 
 /// Decomposed parts returned by [`PixelBuf::into_parts`].
+///
+/// Carries owned backing storage, geometry, and descriptive metadata without
+/// attached [`SampleClaims`]. Reconstructing a [`PixelBuf`] via
+/// [`PixelBuf::from_parts`] or [`PixelBuf::from_parts_recover`] starts with
+/// [`SampleClaims::NONE`]; re-verify or re-attach claims explicitly if needed.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct PixelBufParts {
@@ -2261,8 +2266,6 @@ pub struct PixelBufParts {
     pub stride_bytes: usize,
     /// Pixel format (layout + color space).
     pub format: PixelFormat,
-    /// Cached sample facts.
-    pub facts: SampleFacts,
     /// Descriptive HDR metadata.
     pub hdr: HdrMetadata,
     /// Container provenance.
@@ -2274,7 +2277,7 @@ pub struct PixelBufParts {
 /// Owned, unparameterized, alignment-exact pixel image buffer.
 ///
 /// Every allocating constructor is fallible and returns `Result<Self, At<BufferError>>`.
-/// Mutable access automatically invalidates cached [`SampleFacts`].
+/// Mutable access automatically invalidates attached [`SampleClaims`].
 #[derive(Debug)]
 pub struct PixelBuf {
     storage: PixelStorage,
@@ -2283,14 +2286,14 @@ pub struct PixelBuf {
     height: NonZeroU32,
     stride: usize,
     spec: PixelFormat,
-    facts: SampleFacts,
+    claims: SampleClaims,
     hdr: Option<Arc<HdrMetadata>>,
     origin: Option<Arc<ColorOrigin>>,
     orientation: Orientation,
 }
 
 impl Clone for PixelBuf {
-    /// Clone this buffer, preserving alignment, metadata, facts, origin, and orientation.
+    /// Clone this buffer, preserving alignment, metadata, claims, origin, and orientation.
     ///
     /// # Panics
     ///
@@ -2326,7 +2329,7 @@ impl Clone for PixelBuf {
             height: self.height,
             stride,
             spec: self.spec.clone(),
-            facts: self.facts,
+            claims: self.claims,
             hdr: self.hdr.clone(),
             origin: self.origin.clone(),
             orientation: self.orientation,
@@ -2335,7 +2338,7 @@ impl Clone for PixelBuf {
 }
 
 impl PixelBuf {
-    /// Fallibly clone this buffer, preserving alignment, metadata, facts, origin, and orientation.
+    /// Fallibly clone this buffer, preserving alignment, metadata, claims, origin, and orientation.
     pub fn try_clone(&self) -> Result<Self, At<BufferError>> {
         let align = self.spec.layout().min_alignment();
         let cloned_storage = self.storage.try_clone().map_err(|e| err_at(e.into()))?;
@@ -2366,7 +2369,7 @@ impl PixelBuf {
             height: self.height,
             stride,
             spec: self.spec.clone(),
-            facts: self.facts,
+            claims: self.claims,
             hdr: self.hdr.clone(),
             origin: self.origin.clone(),
             orientation: self.orientation,
@@ -2379,7 +2382,8 @@ impl PixelBuf {
     /// canonical full opacity (`255`, `65535`, `1.0`, or packed max code) so stored pixels
     /// honor the [`AlphaMode::Opaque`] invariant immediately.
     ///
-    /// For solid opaque white initialization, use [`new_white`](Self::new_white) or
+    /// For solid opaque signal-white initialization, use
+    /// [`new_signal_white`](Self::new_signal_white) or
     /// [`new_with_fill`](Self::new_with_fill). To skip the alpha-fill pass when you will
     /// overwrite every pixel, allocate via [`new_raw_zeroed`](Self::new_raw_zeroed) with
     /// [`AlphaMode::Straight`], fill all pixels, and retag zero-copy with
@@ -2392,8 +2396,8 @@ impl PixelBuf {
         Self::new_with_fill(width, height, format, RowAlign::Tight, BufFill::Black)
     }
 
-    /// Fallibly allocate a tightly packed buffer filled with the format's white sample pattern
-    /// and canonical maximum on any alpha slot.
+    /// Fallibly allocate a tightly packed buffer filled with the format's nominal signal-white
+    /// sample pattern and canonical maximum on any alpha slot.
     ///
     /// RGB and gray use the code for nominal signal white (`1.0` after range
     /// normalization). On PQ that code represents 10,000 cd/m². On
@@ -2404,12 +2408,12 @@ impl PixelBuf {
     /// uses `[1, 0, 0]` and non-inverted CMYK uses zero ink. For a
     /// luminance-calibrated fill, convert from linear samples with an explicit
     /// [`DiffuseWhite`](crate::DiffuseWhite) anchor.
-    pub fn new_white(
+    pub fn new_signal_white(
         width: u32,
         height: u32,
         format: impl Into<PixelFormat>,
     ) -> Result<Self, At<BufferError>> {
-        Self::new_with_fill(width, height, format, RowAlign::Tight, BufFill::White)
+        Self::new_with_fill(width, height, format, RowAlign::Tight, BufFill::SignalWhite)
     }
 
     /// Fallibly allocate a black-filled buffer with explicit row alignment
@@ -2429,7 +2433,7 @@ impl PixelBuf {
     }
 
     /// Fallibly allocate a buffer with explicit row alignment and initial [`BufFill`]
-    /// (`Black` or `White`).
+    /// (`Black` or `SignalWhite`).
     pub fn new_with_fill(
         width: u32,
         height: u32,
@@ -2462,16 +2466,16 @@ impl PixelBuf {
             _ => PixelStorage::zeroed_bytes(spec.layout().sample(), total),
         }
         .map_err(|e| err_at(e.into()))?;
-        let facts = match fill {
+        let claims = match fill {
             BufFill::Black => {
                 if spec.color().alpha() == AlphaMode::Opaque {
                     fill_opaque_alpha(storage.as_bytes_mut(), width, height, stride, &spec);
                 }
-                SampleFacts::for_black_format(&spec)
+                SampleClaims::for_black_format(&spec)
             }
-            BufFill::White => {
+            BufFill::SignalWhite => {
                 fill_white_pixels(storage.as_bytes_mut(), width, height, stride, &spec);
-                SampleFacts::for_white_format(&spec)
+                SampleClaims::for_signal_white_format(&spec)
             }
         };
         Ok(Self {
@@ -2481,7 +2485,7 @@ impl PixelBuf {
             height: height_nz,
             stride,
             spec,
-            facts,
+            claims,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -2543,7 +2547,7 @@ impl PixelBuf {
             _ => PixelStorage::zeroed_bytes(spec.layout().sample(), total),
         }
         .map_err(|e| err_at(e.into()))?;
-        let facts = SampleFacts::for_black_format(&spec);
+        let claims = SampleClaims::for_black_format(&spec);
         Ok(Self {
             storage,
             offset: 0,
@@ -2551,7 +2555,7 @@ impl PixelBuf {
             height: height_nz,
             stride,
             spec,
-            facts,
+            claims,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -2635,7 +2639,7 @@ impl PixelBuf {
             height: height_nz,
             stride: row_bytes,
             spec,
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -2649,7 +2653,7 @@ impl PixelBuf {
     /// reinterpretation such as `Vec<i32>` as `RGBF32`). Note that untyped integer literals
     /// (`vec![255, 0, 0]`) default to `Vec<i32>` in Rust and will be rejected for `U8` layouts;
     /// annotate the first element (e.g. `vec![255u8, 0, 0]`) or use [`from_bytes`](Self::from_bytes).
-    /// For intentional raw byte reinterpretation, use [`from_pod_bytes_unchecked`](Self::from_pod_bytes_unchecked).
+    /// For intentional raw byte reinterpretation, use [`from_pod_bytes`](Self::from_pod_bytes).
     ///
     /// **Zero-copy** whenever `align_of::<P>() == format.layout.min_alignment()` and
     /// `bytemuck::allocation::try_cast_vec` succeeds (preserving exact deallocation alignment!).
@@ -2679,7 +2683,7 @@ impl PixelBuf {
             return Err((
                 err_at(BufferError::IncompatibleLayout).at_string(|| {
                     alloc::format!(
-                        "element `{}` does not match {:?} layout (annotate integer literals e.g. `0u8`, or use `from_pod_bytes_unchecked`)",
+                        "element `{}` does not match {:?} layout (annotate integer literals e.g. `0u8`, or use `from_pod_bytes`)",
                         core::any::type_name::<P>(),
                         spec.layout()
                     )
@@ -2729,7 +2733,7 @@ impl PixelBuf {
             height: height_nz,
             stride: row_bytes,
             spec,
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -2754,7 +2758,7 @@ impl PixelBuf {
                 )
             }));
         }
-        Self::from_pod_bytes_unchecked(samples, width, height, spec)
+        Self::from_pod_bytes(samples, width, height, spec)
     }
 
     /// Adopt a tightly packed `rgb` pixel `Vec<P>` (`Vec<rgb::Rgb<u8>>`, etc.) with an explicit
@@ -2766,7 +2770,7 @@ impl PixelBuf {
         height: u32,
         color: crate::ColorSpace,
     ) -> Result<Self, At<BufferError>> {
-        Self::from_pod_bytes_unchecked(
+        Self::from_pod_bytes(
             pixels,
             width,
             height,
@@ -2777,7 +2781,7 @@ impl PixelBuf {
 
     /// Explicitly reinterpret any tightly packed `Vec<P: bytemuck::Pod>` in native endianness
     /// as raw pixel bytes matching `format` without checking element-to-layout compatibility.
-    pub fn from_pod_bytes_unchecked<P: bytemuck::Pod>(
+    pub fn from_pod_bytes<P: bytemuck::Pod>(
         pixels: Vec<P>,
         width: u32,
         height: u32,
@@ -2815,7 +2819,7 @@ impl PixelBuf {
             height: height_nz,
             stride: row_bytes,
             spec,
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -2823,10 +2827,10 @@ impl PixelBuf {
     }
 
     /// Checked construction from owned [`PixelStorage`], byte offset, dimensions, byte stride, and
-    /// format with fresh default metadata (`facts = NONE`, `hdr = empty`, `origin = assumed`,
+    /// format with fresh default metadata (`claims = NONE`, `hdr = empty`, `origin = assumed`,
     /// `orientation = Identity`).
     ///
-    /// To restore full decomposed metadata from [`PixelBuf::into_parts`], use
+    /// To restore descriptive metadata from [`PixelBuf::into_parts`], use
     /// [`from_parts`](Self::from_parts) or [`from_parts_recover`](Self::from_parts_recover).
     pub fn from_storage_parts(
         storage: PixelStorage,
@@ -2856,7 +2860,7 @@ impl PixelBuf {
             height: h,
             stride: stride_bytes,
             spec,
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -2864,7 +2868,10 @@ impl PixelBuf {
     }
 
     /// Checked reconstruction from a [`PixelBufParts`] struct (preserving `hdr`, `origin`,
-    /// `orientation`, and `parts.facts`).
+    /// and `orientation`, starting with [`SampleClaims::NONE`]).
+    ///
+    /// Because detached storage can be mutated while outside [`PixelBuf`], reconstructed
+    /// buffers never inherit pre-decomposition sample claims.
     ///
     /// On validation failure, `parts` is dropped; use
     /// [`from_parts_recover`](Self::from_parts_recover) to recover the allocation intact.
@@ -2874,6 +2881,8 @@ impl PixelBuf {
 
     /// Checked reconstruction from [`PixelBufParts`], returning `Err((err, parts))` with the
     /// original allocation and metadata intact on validation failure.
+    ///
+    /// Starts with [`SampleClaims::NONE`] because detached storage may have been edited.
     #[allow(clippy::result_large_err)]
     pub fn from_parts_recover(
         parts: PixelBufParts,
@@ -2900,7 +2909,7 @@ impl PixelBuf {
             height: h,
             stride: parts.stride_bytes,
             spec: parts.format,
-            facts: parts.facts,
+            claims: SampleClaims::NONE,
             hdr: box_hdr(parts.hdr),
             origin: box_origin(parts.origin),
             orientation: parts.orientation,
@@ -2966,7 +2975,7 @@ impl PixelBuf {
             height: h,
             stride: stride_bytes,
             spec,
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -3028,7 +3037,7 @@ impl PixelBuf {
             height: h,
             stride: stride_bytes,
             spec,
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -3054,16 +3063,6 @@ impl PixelBuf {
     #[must_use]
     pub fn external_ref<S: 'static>(&self) -> Option<&S> {
         self.storage.external_ref::<S>()
-    }
-
-    /// Mutably borrow the external owner if backed by `from_external_mut` of concrete type `S`,
-    /// automatically clearing cached [`SampleFacts`].
-    #[inline]
-    pub fn external_mut<S: 'static>(&mut self) -> Option<&mut S> {
-        if self.storage.external_ref::<S>().is_some() {
-            self.facts = SampleFacts::NONE;
-        }
-        self.storage.external_mut::<S>()
     }
 
     /// Recover an immutable external owner `S` zero-copy; returns `Err(self)` untouched otherwise.
@@ -3177,7 +3176,7 @@ impl PixelBuf {
     ///
     /// Rejects changes to `sample` type or `packing` (use
     /// [`reinterpret_bytes`](Self::reinterpret_bytes) for deliberate raw-byte reinterpretation
-    /// across sample types). Clears cached [`SampleFacts`] and resets [`ColorOrigin`] to
+    /// across sample types). Clears cached [`SampleClaims`] and resets [`ColorOrigin`] to
     /// [`ColorOrigin::assumed`] whenever `format.color` changes.
     pub fn relabel_format(
         mut self,
@@ -3201,7 +3200,7 @@ impl PixelBuf {
         )?;
         let color_changed = spec.color() != self.spec.color();
         self.spec = spec;
-        self.facts = SampleFacts::NONE;
+        self.claims = SampleClaims::NONE;
         if color_changed {
             self.origin = None;
         }
@@ -3213,18 +3212,18 @@ impl PixelBuf {
     ///
     /// Does **not** convert pixel values (use `zenpixels-convert` to convert colors). Resets
     /// [`ColorOrigin`] to [`ColorOrigin::assumed`] when `color` changes and clears cached
-    /// [`SampleFacts`] when signal range, alpha mode, or color model changes.
+    /// [`SampleClaims`] when signal range, alpha mode, or color model changes.
     pub fn relabel_color(mut self, color: crate::ColorSpace) -> Result<Self, At<BufferError>> {
         let new_spec = PixelFormat::new(self.spec.layout(), color)
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         let color_changed = new_spec.color() != self.spec.color();
-        let same_facts_domain = new_spec.color().range() == self.spec.color().range()
+        let same_claims_domain = new_spec.color().range() == self.spec.color().range()
             && new_spec.color().alpha() == self.spec.color().alpha()
             && core::mem::discriminant(new_spec.color())
                 == core::mem::discriminant(self.spec.color());
         self.spec = new_spec;
-        if !same_facts_domain {
-            self.facts = SampleFacts::NONE;
+        if !same_claims_domain {
+            self.claims = SampleClaims::NONE;
         }
         if color_changed {
             self.origin = None;
@@ -3236,7 +3235,7 @@ impl PixelBuf {
     /// `bytes_per_pixel` and satisfied sample alignment (permits changing `sample` type and
     /// `packing`, e.g. `U8` ↔ `I8` or `U16` ↔ `F16`).
     ///
-    /// Does **not** convert pixel values. Always clears cached [`SampleFacts`], [`ColorOrigin`],
+    /// Does **not** convert pixel values. Always clears cached [`SampleClaims`], [`ColorOrigin`],
     /// and [`HdrMetadata`].
     pub fn reinterpret_bytes(
         mut self,
@@ -3256,16 +3255,16 @@ impl PixelBuf {
             &spec,
         )?;
         self.spec = spec;
-        self.facts = SampleFacts::NONE;
+        self.claims = SampleClaims::NONE;
         self.origin = None;
         self.hdr = None;
         Ok(self)
     }
 
     /// Scan every active pixel to verify its alpha slot equals its canonical maximum value, then
-    /// retag this buffer as [`AlphaMode::Opaque`] with `facts.all_opaque = true` (zero copy).
+    /// retag this buffer as [`AlphaMode::Opaque`] with `claims.all_opaque = true` (zero copy).
     ///
-    /// Performs the full-pixel scan itself — no prior [`assume_facts`](Self::assume_facts) call is
+    /// Performs the full-pixel scan itself — no prior [`assume_claims`](Self::assume_claims) call is
     /// required. Returns [`BufferError::IncompatibleLayout`] if the layout has no alpha slot, or
     /// [`BufferError::UnverifiedOpaqueAlpha`] if any alpha sample is not at channel maximum.
     #[doc(alias = "verify_opaque")]
@@ -3290,13 +3289,13 @@ impl PixelBuf {
             return Err(err_at(BufferError::UnverifiedOpaqueAlpha));
         }
         self.spec = new_spec;
-        self.facts.all_opaque = true;
-        self.facts.binary_alpha = true;
+        self.claims.all_opaque = true;
+        self.claims.binary_alpha = true;
         Ok(self)
     }
 
     /// Fill every active pixel's alpha slot to its canonical maximum value and retag this buffer
-    /// as [`AlphaMode::Opaque`] with `facts.all_opaque = true` (in place, promoting immutable
+    /// as [`AlphaMode::Opaque`] with `claims.all_opaque = true` (in place, promoting immutable
     /// external storage via copy-on-write if needed).
     pub fn into_opaque_filled(mut self) -> Result<Self, At<BufferError>> {
         if !self.spec.layout().order().has_alpha_slot() {
@@ -3321,8 +3320,8 @@ impl PixelBuf {
             layout,
         );
         self.spec = new_spec;
-        self.facts.all_opaque = true;
-        self.facts.binary_alpha = true;
+        self.claims.all_opaque = true;
+        self.claims.binary_alpha = true;
         Ok(self)
     }
 
@@ -3342,23 +3341,23 @@ impl PixelBuf {
             .with_alpha(AlphaMode::Opaque)
             .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
         self.spec = new_spec;
-        self.facts.all_opaque = true;
-        self.facts.binary_alpha = true;
+        self.claims.all_opaque = true;
+        self.claims.binary_alpha = true;
         Ok(self)
     }
 
     /// Read the sample claims attached to the buffer in constant time.
     #[inline]
     #[must_use]
-    pub const fn attached_facts(&self) -> SampleFacts {
-        self.facts
+    pub const fn attached_claims(&self) -> SampleClaims {
+        self.claims
     }
 
-    /// Attach caller-asserted [`SampleFacts`] (caller assumes responsibility for validity;
+    /// Attach caller-asserted [`SampleClaims`] (caller assumes responsibility for validity;
     /// cleared on next mutable pixel access).
     #[inline]
-    pub fn assume_facts(&mut self, facts: SampleFacts) {
-        self.facts = facts;
+    pub fn assume_claims(&mut self, claims: SampleClaims) {
+        self.claims = claims;
     }
 
     /// Descriptive HDR container metadata.
@@ -3586,7 +3585,7 @@ impl PixelBuf {
     /// (e.g. `&mut [rgb::Rgb<u16>]`, `&mut [[f32; 3]]`, `&mut [u16]`).
     ///
     /// Rejects mismatched layouts and non-`Full` [`BitPacking`] before triggering CoW promotion
-    /// or clearing [`SampleFacts`].
+    /// or clearing [`SampleClaims`].
     pub fn try_cow_row_as_mut<P: TypedElement>(
         &mut self,
         y: u32,
@@ -3608,7 +3607,7 @@ impl PixelBuf {
     /// Fallibly borrow a sample-checked native-endian mutable slice of row `y` (e.g. `&mut [u16]`).
     ///
     /// Rejects non-`Full` [`BitPacking`] and mismatched sample types before triggering CoW
-    /// promotion or clearing [`SampleFacts`].
+    /// promotion or clearing [`SampleClaims`].
     pub fn try_cow_row_samples_mut<S: StorageSample>(
         &mut self,
         y: u32,
@@ -3628,7 +3627,7 @@ impl PixelBuf {
     }
 
     /// Fallibly borrow a safe raw-POD mutable reinterpretation of row `y`, copy-on-write promoting
-    /// immutable external storage and clearing cached [`SampleFacts`] only once bounds,
+    /// immutable external storage and clearing cached [`SampleClaims`] only once bounds,
     /// divisibility, and alignment checks pass.
     pub fn try_cow_row_transmute_mut<P: bytemuck::Pod>(
         &mut self,
@@ -3652,7 +3651,7 @@ impl PixelBuf {
         if ptr_addr % core::mem::align_of::<P>() != 0 {
             return Err(err_at(BufferError::AlignmentViolation));
         }
-        self.facts = SampleFacts::NONE;
+        self.claims = SampleClaims::NONE;
         let slice = &mut self.storage.as_bytes_mut()[start..start + rb];
         bytemuck::try_cast_slice_mut(slice).map_err(|e| cast_slice_err::<P>(e, rb, "row"))
     }
@@ -3661,7 +3660,7 @@ impl PixelBuf {
     /// (e.g. `&mut [rgb::Rgba<f32>]`, `&mut [[u16; 3]]`, `&mut [u16]`).
     ///
     /// Rejects padded rows, mismatched layouts, and non-`Full` [`BitPacking`] before triggering
-    /// CoW promotion or clearing [`SampleFacts`].
+    /// CoW promotion or clearing [`SampleClaims`].
     pub fn try_cow_contiguous_typed_mut<P: TypedElement>(
         &mut self,
     ) -> Result<&mut [P], At<BufferError>> {
@@ -3682,7 +3681,7 @@ impl PixelBuf {
     /// (e.g. `&mut [u16]`).
     ///
     /// Rejects padded rows, non-`Full` [`BitPacking`], and mismatched sample types before
-    /// triggering CoW promotion or clearing [`SampleFacts`].
+    /// triggering CoW promotion or clearing [`SampleClaims`].
     pub fn try_cow_contiguous_samples_mut<S: StorageSample>(
         &mut self,
     ) -> Result<&mut [S], At<BufferError>> {
@@ -3700,7 +3699,7 @@ impl PixelBuf {
     }
 
     /// Fallibly borrow a safe raw-POD mutable reinterpretation across contiguous rows,
-    /// copy-on-write promoting immutable external storage and clearing cached [`SampleFacts`]
+    /// copy-on-write promoting immutable external storage and clearing cached [`SampleClaims`]
     /// only once contiguity, divisibility, and alignment checks pass.
     pub fn try_cow_contiguous_transmute_mut<P: bytemuck::Pod>(
         &mut self,
@@ -3723,7 +3722,7 @@ impl PixelBuf {
         if ptr_addr % core::mem::align_of::<P>() != 0 {
             return Err(err_at(BufferError::AlignmentViolation));
         }
-        self.facts = SampleFacts::NONE;
+        self.claims = SampleClaims::NONE;
         let slice = &mut self.storage.as_bytes_mut()[start..start + total];
         bytemuck::try_cast_slice_mut(slice).map_err(|e| cast_slice_err::<P>(e, total, "contiguous"))
     }
@@ -3732,7 +3731,7 @@ impl PixelBuf {
     /// (`Fail`, `PassThrough`, or `PrePost { norm, denorm }`).
     ///
     /// Validates `S::SAMPLE_TYPE` and `Fail` packing **before** copy-on-write promotion or
-    /// clearing [`SampleFacts`]. For `PrePost`, `denorm(packing, row)` is guaranteed to run on
+    /// clearing [`SampleClaims`]. For `PrePost`, `denorm(packing, row)` is guaranteed to run on
     /// every normalized row even if `f` returns `Err` or unwinds.
     pub fn mutate_rows_with_packing<S, Pre, Post, F>(
         &mut self,
@@ -3757,7 +3756,7 @@ impl PixelBuf {
     }
 
     /// Mutably borrow active pixel bytes for row `y` (`len == row_bytes()`), clearing cached
-    /// [`SampleFacts`] and copy-on-write promoting immutable external storage if needed.
+    /// [`SampleClaims`] and copy-on-write promoting immutable external storage if needed.
     ///
     /// For fallible external-storage CoW without panicking on OOM, use
     /// `buf.try_cow_view_mut()?.row_mut(y)`.
@@ -3769,14 +3768,8 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        let h = self.height.get();
-        assert!(y < h, "row index {y} out of bounds ({h})");
-        self.make_mut()
-            .expect("copy-on-write promotion of external PixelBuf failed");
-        self.facts = SampleFacts::NONE;
-        let rb = self.row_bytes();
-        let start = self.offset + (y as usize) * self.stride;
-        &mut self.storage.as_bytes_mut()[start..start + rb]
+        <Self as PixelSink>::sink_row_mut(self, y)
+            .expect("copy-on-write promotion of external PixelBuf failed")
     }
 
     /// Borrow an immutable [`PixelView`] of the whole image (zero `Arc` refcount bump).
@@ -3792,13 +3785,13 @@ impl PixelBuf {
             height: self.height,
             stride_bytes: self.stride,
             meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
-            facts: self.facts,
+            claims: self.claims,
             origin: Some(origin_ref(&self.origin)),
             orientation: self.orientation,
         }
     }
 
-    /// Fallibly borrow a mutable [`PixelViewMut`], clearing cached [`SampleFacts`] and
+    /// Fallibly borrow a mutable [`PixelViewMut`], clearing cached [`SampleClaims`] and
     /// performing **copy-on-write** promotion of immutable external storage without panicking on OOM
     /// (zero `Arc` refcount bump).
     ///
@@ -3811,7 +3804,7 @@ impl PixelBuf {
     #[doc(alias = "copy_on_write")]
     pub fn try_cow_view_mut(&mut self) -> Result<PixelViewMut<'_>, At<BufferError>> {
         self.make_mut()?;
-        self.facts = SampleFacts::NONE;
+        self.claims = SampleClaims::NONE;
         let rb = self.row_bytes();
         let end = self.offset + required_bytes(self.height.get(), self.stride, rb).unwrap_or(0);
         let bytes = self.storage.as_bytes_mut();
@@ -3825,7 +3818,7 @@ impl PixelBuf {
         })
     }
 
-    /// Borrow a mutable [`PixelViewMut`], automatically clearing cached [`SampleFacts`].
+    /// Borrow a mutable [`PixelViewMut`], automatically clearing cached [`SampleClaims`].
     ///
     /// If backed by immutable external storage (`from_external`), promotes via copy-on-write;
     /// use [`try_cow_view_mut`](Self::try_cow_view_mut) for fallible OOM handling.
@@ -3843,7 +3836,7 @@ impl PixelBuf {
     }
 
     /// Borrow a mutable full-width horizontal strip of `row_count` rows starting at `start_y`,
-    /// automatically clearing cached [`SampleFacts`] and fallibly copy-on-write promoting
+    /// automatically clearing cached [`SampleClaims`] and fallibly copy-on-write promoting
     /// immutable external storage if needed.
     #[inline]
     pub fn sub_rows_mut(
@@ -3870,7 +3863,7 @@ impl PixelBuf {
     }
 
     /// Borrow a mutable rectangular cropped subimage view without copying pixels,
-    /// automatically clearing cached [`SampleFacts`] and fallibly copy-on-write promoting
+    /// automatically clearing cached [`SampleClaims`] and fallibly copy-on-write promoting
     /// immutable external storage if needed.
     #[inline]
     pub fn crop_view_mut(&mut self, rect: PixelRect) -> Result<PixelViewMut<'_>, At<BufferError>> {
@@ -3895,7 +3888,7 @@ impl PixelBuf {
     ///
     /// Keeps the underlying [`PixelStorage`] and row `stride_bytes` intact while advancing the active
     /// byte offset and narrowing `(width, height)`. Preserves sample alignment, cached
-    /// [`SampleFacts`], [`HdrMetadata`], [`ColorOrigin`], and [`Orientation`]. Chain
+    /// [`SampleClaims`], [`HdrMetadata`], [`ColorOrigin`], and [`Orientation`]. Chain
     /// [`into_tight_rows`](Self::into_tight_rows) afterwards to compact the cropped region into
     /// tightly packed rows if desired.
     #[inline]
@@ -3922,25 +3915,25 @@ impl PixelBuf {
         Ok(self)
     }
 
-    /// Mutate pixels in place with access to the starting [`SampleFacts`], atomically committing
-    /// the resulting [`SampleFacts`] returned by `f`.
+    /// Mutate pixels in place with access to the starting [`SampleClaims`], atomically committing
+    /// the resulting [`SampleClaims`] returned by `f`.
     ///
-    /// Unlike [`try_cow_view_mut`](Self::try_cow_view_mut) (which clears [`SampleFacts`] eagerly
-    /// before returning `&mut`), this scoped helper hands `(PixelViewMut<'_>, old_facts)` to the
+    /// Unlike [`try_cow_view_mut`](Self::try_cow_view_mut) (which clears [`SampleClaims`] eagerly
+    /// before returning `&mut`), this scoped helper hands `(PixelViewMut<'_>, old_claims)` to the
     /// closure so in-place algorithms can skip unnecessary work (e.g. skipping alpha normalization
-    /// when `old_facts.all_opaque` is already `true`) and propagate proven output facts without
+    /// when `old_claims.all_opaque` is already `true`) and propagate output claims without
     /// rescanning.
     ///
-    /// **Panic & error safety:** `self.facts` is cleared to [`SampleFacts::NONE`] before invoking
-    /// `f`. If `f` returns `Err(_)` or panics, cached facts remain cleared rather than stale. If
+    /// **Panic & error safety:** `self.claims` is cleared to [`SampleClaims::NONE`] before invoking
+    /// `f`. If `f` returns `Err(_)` or panics, cached claims remain cleared rather than stale. If
     /// copy-on-write promotion fails (`BufferError::AllocationFailed`), pixels are untouched and
-    /// existing facts remain intact.
-    pub fn mutate_with_facts<F>(&mut self, f: F) -> Result<(), At<BufferError>>
+    /// existing claims remain intact.
+    pub fn mutate_with_claims<F>(&mut self, f: F) -> Result<(), At<BufferError>>
     where
-        F: FnOnce(PixelViewMut<'_>, SampleFacts) -> Result<SampleFacts, At<BufferError>>,
+        F: FnOnce(PixelViewMut<'_>, SampleClaims) -> Result<SampleClaims, At<BufferError>>,
     {
         self.make_mut()?;
-        let old_facts = core::mem::replace(&mut self.facts, SampleFacts::NONE);
+        let old_claims = core::mem::replace(&mut self.claims, SampleClaims::NONE);
         let rb = self.row_bytes();
         let end = self.offset + required_bytes(self.height.get(), self.stride, rb).unwrap_or(0);
         let view = PixelViewMut {
@@ -3951,28 +3944,28 @@ impl PixelBuf {
             meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
             orientation: self.orientation,
         };
-        let new_facts = f(view, old_facts)?;
-        self.facts = new_facts;
+        let new_claims = f(view, old_claims)?;
+        self.claims = new_claims;
         Ok(())
     }
 
     /// Atomically transform this buffer's bytes and metadata in place with zero reallocation.
     ///
     /// The closure receives `(active_bytes, input)` where `active_bytes` starts at pixel `(0, 0)`
-    /// and `input.facts` carries the buffer's starting [`SampleFacts`]. Return
+    /// and `input.claims` carries the buffer's starting [`SampleClaims`]. Return
     /// [`InPlaceTransformDecision::Updated`] to validate and atomically adopt the new
-    /// stride/format/origin/facts against existing storage, or
+    /// stride/format/origin/claims against existing storage, or
     /// [`InPlaceTransformDecision::Unchanged`] (asserting pixel bytes were not modified) to keep
-    /// existing metadata and facts intact.
+    /// existing metadata and claims intact.
     ///
-    /// **Panic & error safety:** `self.facts` is cleared to [`SampleFacts::NONE`] before invoking
-    /// `f` so a panic or post-transform metadata validation error never leaves stale facts behind.
+    /// **Panic & error safety:** `self.claims` is cleared to [`SampleClaims::NONE`] before invoking
+    /// `f` so a panic or post-transform metadata validation error never leaves stale claims behind.
     pub fn transform_in_place<F>(&mut self, f: F) -> Result<(), At<BufferError>>
     where
         F: FnOnce(&mut [u8], InPlaceTransformInput<'_>) -> InPlaceTransformDecision,
     {
         self.make_mut()?;
-        let old_facts = core::mem::replace(&mut self.facts, SampleFacts::NONE);
+        let old_claims = core::mem::replace(&mut self.claims, SampleClaims::NONE);
         let active = &mut self.storage.as_bytes_mut()[self.offset..];
         let input = InPlaceTransformInput {
             width: self.width.get(),
@@ -3980,11 +3973,11 @@ impl PixelBuf {
             stride_bytes: self.stride,
             format: &self.spec,
             origin: origin_ref(&self.origin),
-            facts: old_facts,
+            claims: old_claims,
         };
         let output = match f(active, input) {
             InPlaceTransformDecision::Unchanged => {
-                self.facts = old_facts;
+                self.claims = old_claims;
                 return Ok(());
             }
             InPlaceTransformDecision::Updated(out) => out,
@@ -3993,7 +3986,7 @@ impl PixelBuf {
             stride_bytes: new_stride,
             format: new_spec,
             origin: new_origin,
-            facts: new_facts,
+            claims: new_claims,
         } = output;
         let active_slice = &self.storage.as_bytes()[self.offset..];
         validate_geometry(
@@ -4007,7 +4000,7 @@ impl PixelBuf {
         self.stride = new_stride;
         self.spec = new_spec;
         self.origin = box_origin(new_origin);
-        self.facts = new_facts;
+        self.claims = new_claims;
         Ok(())
     }
 
@@ -4055,7 +4048,7 @@ impl PixelBuf {
     /// storage via `make_mut()`).
     ///
     /// Works for any unpacked sample type (`U8`, `U16`, `F16`, `F32`, etc.), preserving
-    /// `stride_bytes()`, [`SampleFacts`], and [`ColorSpace`].
+    /// `stride_bytes()`, [`SampleClaims`], and [`ColorSpace`].
     ///
     /// For lossless 4→3 padding or opaque-alpha lane drops (`Rgbx`/`Bgrx`/`Opaque Rgba`/`Opaque Bgra`
     /// → `Rgb`/`Bgr`), use [`drop_unused_lane_in_place`](Self::drop_unused_lane_in_place).
@@ -4118,7 +4111,7 @@ impl PixelBuf {
     ///
     /// Keeps existing `stride_bytes()` unchanged (leaving trailing inter-row slack so multi-row
     /// buffers do not shift across rows; chain [`into_tight_rows`](Self::into_tight_rows) afterwards
-    /// if tight `stride_bytes() == row_bytes()` packing is required), clears cached [`SampleFacts`],
+    /// if tight `stride_bytes() == row_bytes()` packing is required), clears cached [`SampleClaims`],
     /// and updates `AlphaMode::Opaque` / `AlphaMode::Undefined` to `AlphaMode::None`.
     /// Refuses live alpha (`Straight`/`Premultiplied`), packed-word layouts, and unsupported
     /// source/target orders with [`BufferError::IncompatibleLayout`].
@@ -4178,7 +4171,7 @@ impl PixelBuf {
                     }
                 }
                 self.spec = new_spec;
-                self.facts = SampleFacts::NONE;
+                self.claims = SampleClaims::NONE;
                 Ok(())
             }
             _ => Err(err_at(BufferError::IncompatibleLayout)),
@@ -4270,7 +4263,7 @@ impl PixelBuf {
         }
     }
 
-    /// Decompose into owned backing storage and metadata.
+    /// Decompose into owned backing storage and descriptive metadata (drops attached [`SampleClaims`]).
     #[inline]
     #[must_use]
     pub fn into_parts(self) -> PixelBufParts {
@@ -4281,7 +4274,6 @@ impl PixelBuf {
             height: self.height.get(),
             stride_bytes: self.stride,
             format: self.spec,
-            facts: self.facts,
             hdr: unbox_hdr(&self.hdr),
             origin: unbox_origin(self.origin),
             orientation: self.orientation,
@@ -4317,7 +4309,7 @@ impl<'a> PixelCow<'a> {
                 height: v.height,
                 stride_bytes: v.stride_bytes,
                 meta: v.meta.to_borrowed(),
-                facts: v.facts,
+                claims: v.claims,
                 origin: v.origin,
                 orientation: v.orientation,
             },
@@ -4394,7 +4386,7 @@ pub struct BandRowLocation {
     pub local_y: u32,
 }
 
-/// Compact backing storage + geometry + per-band [`SampleFacts`] for one horizontal band
+/// Compact backing storage + geometry + per-band [`SampleClaims`] for one horizontal band
 /// inside [`BandedBuf`] (~64 B vs ~136 B for a full [`PixelBuf`], zero per-band `Arc` clones).
 #[derive(Debug)]
 struct BandChunk {
@@ -4402,7 +4394,7 @@ struct BandChunk {
     offset: usize,
     height: NonZeroU32,
     stride: usize,
-    facts: SampleFacts,
+    claims: SampleClaims,
 }
 
 impl BandChunk {
@@ -4433,7 +4425,7 @@ impl BandChunk {
             offset,
             height: self.height,
             stride,
-            facts: self.facts,
+            claims: self.claims,
         })
     }
 
@@ -4486,7 +4478,7 @@ impl BandChunk {
 ///
 /// Each yielded [`PixelView`] borrows the parent buffer's [`PixelFormat`], [`HdrMetadata`],
 /// and [`ColorOrigin`] directly with **zero atomic refcount bumps**, while carrying that
-/// specific band's proven [`SampleFacts`].
+/// specific band's attached [`SampleClaims`].
 #[derive(Clone, Debug)]
 pub struct BandViews<'a> {
     buf: &'a BandedBuf,
@@ -4530,17 +4522,17 @@ impl core::iter::FusedIterator for BandViews<'_> {}
 ///
 /// `BandMut` is `Send`, so `&mut [BandMut<'_>]` can be mutated in parallel across worker threads
 /// (e.g. via `rayon::par_iter_mut`) with zero locks or atomic metadata contention. Each band
-/// starts with its previous [`SampleFacts`] available via [`starting_facts`](Self::starting_facts);
-/// call [`commit_facts`](Self::commit_facts) (or [`keep_starting_facts`](Self::keep_starting_facts))
-/// to record the band's post-mutation facts. Any band that is not explicitly committed (or that
-/// panics mid-mutation) remains conservatively at [`SampleFacts::NONE`].
+/// starts with its previous [`SampleClaims`] available via [`starting_claims`](Self::starting_claims);
+/// call [`commit_claims`](Self::commit_claims) (or [`keep_starting_claims`](Self::keep_starting_claims))
+/// to record the band's post-mutation claims. Any band that is not explicitly committed (or that
+/// panics mid-mutation) remains conservatively at [`SampleClaims::NONE`].
 #[derive(Debug)]
 pub struct BandMut<'a> {
     index: usize,
     start_y: u32,
     view: PixelViewMut<'a>,
-    starting_facts: SampleFacts,
-    facts_slot: &'a mut SampleFacts,
+    starting_claims: SampleClaims,
+    claims_slot: &'a mut SampleClaims,
 }
 
 impl<'a> BandMut<'a> {
@@ -4558,11 +4550,11 @@ impl<'a> BandMut<'a> {
         self.start_y
     }
 
-    /// Proven [`SampleFacts`] that held on this band before [`BandedBuf::with_bands_mut`] began.
+    /// Attached [`SampleClaims`] that held on this band before [`BandedBuf::with_bands_mut`] began.
     #[inline]
     #[must_use]
-    pub const fn starting_facts(&self) -> SampleFacts {
-        self.starting_facts
+    pub const fn starting_claims(&self) -> SampleClaims {
+        self.starting_claims
     }
 
     /// Borrow this band immutably as a [`PixelView`] (zero `Arc` refcount bump).
@@ -4578,19 +4570,19 @@ impl<'a> BandMut<'a> {
         &mut self.view
     }
 
-    /// Commit proven post-mutation [`SampleFacts`] for this band.
+    /// Commit post-mutation [`SampleClaims`] for this band.
     ///
-    /// When [`BandedBuf::with_bands_mut`] returns, whole-image [`BandedBuf::attached_facts`] is
+    /// When [`BandedBuf::with_bands_mut`] returns, whole-image [`BandedBuf::attached_claims`] is
     /// automatically recomputed as the disjoint-region union across all bands.
     #[inline]
-    pub fn commit_facts(&mut self, facts: SampleFacts) {
-        *self.facts_slot = facts;
+    pub fn commit_claims(&mut self, claims: SampleClaims) {
+        *self.claims_slot = claims;
     }
 
-    /// Preserve [`starting_facts`](Self::starting_facts) for a band whose pixels were left unchanged.
+    /// Preserve [`starting_claims`](Self::starting_claims) for a band whose pixels were left unchanged.
     #[inline]
-    pub fn keep_starting_facts(&mut self) {
-        *self.facts_slot = self.starting_facts;
+    pub fn keep_starting_claims(&mut self) {
+        *self.claims_slot = self.starting_claims;
     }
 }
 
@@ -4598,7 +4590,7 @@ impl<'a> BandMut<'a> {
 ///
 /// Shares a single authoritative [`PixelFormat`], [`HdrMetadata`], [`ColorOrigin`], and
 /// [`Orientation`] across all bands (zero per-band `Arc` clones or duplicated format headers)
-/// while tracking independent per-band [`SampleFacts`] for localized mutation and parallel
+/// while tracking independent per-band [`SampleClaims`] for localized mutation and parallel
 /// band processing. Implements both [`PixelSource`] and [`PixelSink`].
 #[derive(Debug)]
 pub struct BandedBuf {
@@ -4607,14 +4599,14 @@ pub struct BandedBuf {
     band_rows: NonZeroU32,
     bands: Vec<BandChunk>,
     spec: PixelFormat,
-    facts: SampleFacts,
+    claims: SampleClaims,
     hdr: Option<Arc<HdrMetadata>>,
     origin: Option<Arc<ColorOrigin>>,
     orientation: Orientation,
 }
 
 impl Clone for BandedBuf {
-    /// Clone this banded buffer, preserving alignment, per-band facts, metadata, origin, and
+    /// Clone this banded buffer, preserving alignment, per-band claims, metadata, origin, and
     /// orientation even under odd-byte allocators.
     ///
     /// # Panics
@@ -4627,7 +4619,7 @@ impl Clone for BandedBuf {
 }
 
 impl BandedBuf {
-    /// Fallibly clone this banded buffer, preserving sample alignment, per-band [`SampleFacts`],
+    /// Fallibly clone this banded buffer, preserving sample alignment, per-band [`SampleClaims`],
     /// metadata, origin, and orientation even under odd-byte allocators.
     pub fn try_clone(&self) -> Result<Self, At<BufferError>> {
         let rb = self.row_bytes();
@@ -4645,27 +4637,27 @@ impl BandedBuf {
             band_rows: self.band_rows,
             bands,
             spec: self.spec.clone(),
-            facts: self.facts,
+            claims: self.claims,
             hdr: self.hdr.clone(),
             origin: self.origin.clone(),
             orientation: self.orientation,
         })
     }
 
-    /// Recompute cached whole-image [`SampleFacts`] from per-band facts via
-    /// [`SampleFacts::union_disjoint_regions`].
+    /// Recompute cached whole-image [`SampleClaims`] from per-band claims via
+    /// [`SampleClaims::union_disjoint_regions`].
     #[inline]
-    fn recompute_facts(&mut self) {
+    fn recompute_claims(&mut self) {
         let mut iter = self.bands.iter();
         let Some(first) = iter.next() else {
-            self.facts = SampleFacts::NONE;
+            self.claims = SampleClaims::NONE;
             return;
         };
-        let mut acc = first.facts;
+        let mut acc = first.claims;
         for band in iter {
-            acc = SampleFacts::union_disjoint_regions(acc, band.facts);
+            acc = SampleClaims::union_disjoint_regions(acc, band.claims);
         }
-        self.facts = acc;
+        self.claims = acc;
     }
 
     #[inline]
@@ -4715,7 +4707,7 @@ impl BandedBuf {
         bands
             .try_reserve_exact(band_count)
             .map_err(|_| err_at(BufferError::AllocationFailed))?;
-        let facts = SampleFacts::for_black_format(&spec);
+        let claims = SampleClaims::for_black_format(&spec);
         let mut y = 0u32;
         while y < height {
             let h = (height - y).min(rows_per_band);
@@ -4741,7 +4733,7 @@ impl BandedBuf {
                 offset: 0,
                 height: h_nz,
                 stride,
-                facts,
+                claims,
             });
             y += h;
         }
@@ -4751,7 +4743,7 @@ impl BandedBuf {
             band_rows: band_rows_nz,
             bands,
             spec,
-            facts,
+            claims,
             hdr: None,
             origin: None,
             orientation: Orientation::Identity,
@@ -4777,7 +4769,7 @@ impl BandedBuf {
                 offset: buf.offset,
                 height: height_nz,
                 stride: buf.stride,
-                facts: buf.facts,
+                claims: buf.claims,
             });
             return Ok(Self {
                 width: width_nz,
@@ -4785,7 +4777,7 @@ impl BandedBuf {
                 band_rows: height_nz,
                 bands,
                 spec: buf.spec,
-                facts: buf.facts,
+                claims: buf.claims,
                 hdr: buf.hdr,
                 origin: buf.origin,
                 orientation: buf.orientation,
@@ -4795,7 +4787,7 @@ impl BandedBuf {
     }
 
     /// Copy a borrowed [`PixelView`] into a newly allocated [`BandedBuf`], preserving
-    /// `facts`, `hdr`, `origin`, and `orientation`.
+    /// `claims`, `hdr`, `origin`, and `orientation`.
     pub fn from_view(view: &PixelView<'_>, sizing: BandSizing) -> Result<Self, At<BufferError>> {
         let width = view.width();
         let height = view.height();
@@ -4807,7 +4799,7 @@ impl BandedBuf {
             NonZeroU32::new(rows_per_band).ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
         let band_count = height.div_ceil(rows_per_band) as usize;
         let sample = view.format().layout().sample();
-        let facts = view.attached_facts();
+        let claims = view.attached_claims();
         let mut bands = Vec::new();
         bands
             .try_reserve_exact(band_count)
@@ -4826,7 +4818,7 @@ impl BandedBuf {
                 offset: 0,
                 height: h_nz,
                 stride: row_bytes,
-                facts,
+                claims,
             });
             y += h;
         }
@@ -4837,7 +4829,7 @@ impl BandedBuf {
             band_rows: band_rows_nz,
             bands,
             spec: view.format().clone(),
-            facts,
+            claims,
             hdr: view.meta.to_hdr_arc(),
             origin,
             orientation: view.orientation(),
@@ -4848,7 +4840,7 @@ impl BandedBuf {
     ///
     /// Moves the single band **zero-copy** when `self.band_count() == 1`; otherwise
     /// fallibly gathers active rows into native-aligned storage while preserving
-    /// `facts`, `hdr`, `origin`, and `orientation`.
+    /// `claims`, `hdr`, `origin`, and `orientation`.
     pub fn into_buf(mut self) -> Result<PixelBuf, At<BufferError>> {
         if self.bands.len() == 1 {
             let single = self.bands.pop().expect("len == 1");
@@ -4859,7 +4851,7 @@ impl BandedBuf {
                 height: single.height,
                 stride: single.stride,
                 spec: self.spec,
-                facts: single.facts,
+                claims: single.claims,
                 hdr: self.hdr,
                 origin: self.origin,
                 orientation: self.orientation,
@@ -4886,7 +4878,7 @@ impl BandedBuf {
             height: self.height,
             stride: rb,
             spec: self.spec,
-            facts: self.facts,
+            claims: self.claims,
             hdr: self.hdr,
             origin: self.origin,
             orientation: self.orientation,
@@ -4901,7 +4893,7 @@ impl BandedBuf {
     }
 
     /// Borrow band `index` immutably as a [`PixelView`] (zero `Arc` refcount bump),
-    /// carrying that band's individual [`SampleFacts`].
+    /// carrying that band's individual [`SampleClaims`].
     #[inline]
     #[must_use]
     pub fn band_view(&self, index: usize) -> Option<PixelView<'_>> {
@@ -4915,7 +4907,7 @@ impl BandedBuf {
             height: band.height,
             stride_bytes: band.stride,
             meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
-            facts: band.facts,
+            claims: band.claims,
             origin: Some(origin_ref(&self.origin)),
             orientation: self.orientation,
         })
@@ -4946,11 +4938,11 @@ impl BandedBuf {
         self.bands.get(index).map(|b| b.stride)
     }
 
-    /// Proven [`SampleFacts`] cached specifically for band `index`, or `None` if out of bounds.
+    /// Attached [`SampleClaims`] cached specifically for band `index`, or `None` if out of bounds.
     #[inline]
     #[must_use]
-    pub fn band_facts(&self, index: usize) -> Option<SampleFacts> {
-        self.bands.get(index).map(|b| b.facts)
+    pub fn band_claims(&self, index: usize) -> Option<SampleClaims> {
+        self.bands.get(index).map(|b| b.claims)
     }
 
     /// Map global row `y` to its band index and band-local row offset, or `None` if out of bounds.
@@ -5021,8 +5013,8 @@ impl BandedBuf {
     }
 
     /// Borrow band `index` mutably as a [`PixelViewMut`] without allowing structural
-    /// band replacement, clearing cached [`SampleFacts`] on band `index` and the outer
-    /// [`BandedBuf`] while leaving all other bands' proven facts intact (zero `Arc` refcount bump).
+    /// band replacement, clearing cached [`SampleClaims`] on band `index` and the outer
+    /// [`BandedBuf`] while leaving all other bands' attached claims intact (zero `Arc` refcount bump).
     ///
     /// Copy-on-write promotes immutable external storage if needed; use
     /// [`try_cow_band_view_mut`](Self::try_cow_band_view_mut) for fallible OOM handling.
@@ -5038,7 +5030,7 @@ impl BandedBuf {
     }
 
     /// Fallibly borrow band `index` mutably as a [`PixelViewMut`], copy-on-write promoting
-    /// immutable external storage without panicking on OOM and clearing cached [`SampleFacts`]
+    /// immutable external storage without panicking on OOM and clearing cached [`SampleClaims`]
     /// only on band `index` and the whole-image summary (other bands remain intact).
     #[doc(alias = "cow")]
     #[doc(alias = "copy_on_write")]
@@ -5055,8 +5047,8 @@ impl BandedBuf {
             .get_mut(index)
             .ok_or_else(|| err_at(BufferError::OutOfBounds))?;
         band.make_mut(layout, rb)?;
-        band.facts = SampleFacts::NONE;
-        self.facts = SampleFacts::NONE;
+        band.claims = SampleClaims::NONE;
+        self.claims = SampleClaims::NONE;
         let bh = band.height.get();
         let end = band.offset + required_bytes(bh, band.stride, rb).unwrap_or(0);
         let bytes = band.storage.as_bytes_mut();
@@ -5070,16 +5062,16 @@ impl BandedBuf {
         })
     }
 
-    /// Mutate band `index` in place with access to that band's starting [`SampleFacts`],
-    /// atomically committing its updated [`SampleFacts`] and recomputing whole-image
-    /// [`attached_facts`](Self::attached_facts) via [`SampleFacts::union_disjoint_regions`].
+    /// Mutate band `index` in place with access to that band's starting [`SampleClaims`],
+    /// atomically committing its updated [`SampleClaims`] and recomputing whole-image
+    /// [`attached_claims`](Self::attached_claims) via [`SampleClaims::union_disjoint_regions`].
     ///
-    /// **Localized & panic/error safe:** Clears only band `index`'s facts (and the whole-image
-    /// summary) before invoking `f`; all untouched bands preserve their proven [`SampleFacts`].
-    /// If `f` panics or returns `Err(_)`, band `index` stays at [`SampleFacts::NONE`].
-    pub fn mutate_band_with_facts<F>(&mut self, index: usize, f: F) -> Result<(), At<BufferError>>
+    /// **Localized & panic/error safe:** Clears only band `index`'s claims (and the whole-image
+    /// summary) before invoking `f`; all untouched bands preserve their attached [`SampleClaims`].
+    /// If `f` panics or returns `Err(_)`, band `index` stays at [`SampleClaims::NONE`].
+    pub fn mutate_band_with_claims<F>(&mut self, index: usize, f: F) -> Result<(), At<BufferError>>
     where
-        F: FnOnce(PixelViewMut<'_>, SampleFacts) -> Result<SampleFacts, At<BufferError>>,
+        F: FnOnce(PixelViewMut<'_>, SampleClaims) -> Result<SampleClaims, At<BufferError>>,
     {
         let rb = self.row_bytes();
         let layout = self.spec.layout();
@@ -5090,8 +5082,8 @@ impl BandedBuf {
             .get_mut(index)
             .ok_or_else(|| err_at(BufferError::OutOfBounds))?;
         band.make_mut(layout, rb)?;
-        let old_band_facts = core::mem::replace(&mut band.facts, SampleFacts::NONE);
-        self.facts = SampleFacts::NONE;
+        let old_band_claims = core::mem::replace(&mut band.claims, SampleClaims::NONE);
+        self.claims = SampleClaims::NONE;
         let bh = band.height.get();
         let end = band.offset + required_bytes(bh, band.stride, rb).unwrap_or(0);
         let view = PixelViewMut {
@@ -5102,20 +5094,20 @@ impl BandedBuf {
             meta: FormatAndHdr::borrowed(&self.spec, self.hdr.as_deref()),
             orientation,
         };
-        let new_band_facts = f(view, old_band_facts)?;
-        self.bands[index].facts = new_band_facts;
-        self.recompute_facts();
+        let new_band_claims = f(view, old_band_claims)?;
+        self.bands[index].claims = new_band_claims;
+        self.recompute_claims();
         Ok(())
     }
 
     /// Borrow all bands simultaneously as disjoint `Send` [`BandMut`] handles for sequential or
-    /// parallel (e.g. `rayon`) in-place mutation with contention-free per-band [`SampleFacts`].
+    /// parallel (e.g. `rayon`) in-place mutation with contention-free per-band [`SampleClaims`].
     ///
-    /// Fallibly copy-on-write promotes any immutable external bands upfront before clearing facts.
-    /// Each [`BandMut`] exposes its band's [`starting_facts`](BandMut::starting_facts) and lets
-    /// the worker commit updated facts via [`BandMut::commit_facts`] or
-    /// [`BandMut::keep_starting_facts`]. When `f` returns, whole-image [`attached_facts`](Self::attached_facts) is
-    /// recomputed across all bands via [`SampleFacts::union_disjoint_regions`].
+    /// Fallibly copy-on-write promotes any immutable external bands upfront before clearing claims.
+    /// Each [`BandMut`] exposes its band's [`starting_claims`](BandMut::starting_claims) and lets
+    /// the worker commit updated claims via [`BandMut::commit_claims`] or
+    /// [`BandMut::keep_starting_claims`]. When `f` returns, whole-image [`attached_claims`](Self::attached_claims) is
+    /// recomputed across all bands via [`SampleClaims::union_disjoint_regions`].
     pub fn with_bands_mut<R, F>(&mut self, f: F) -> Result<R, At<BufferError>>
     where
         F: FnOnce(&mut [BandMut<'_>]) -> R,
@@ -5125,7 +5117,7 @@ impl BandedBuf {
         for band in &mut self.bands {
             band.make_mut(layout, rb)?;
         }
-        self.facts = SampleFacts::NONE;
+        self.claims = SampleClaims::NONE;
         let width = self.width;
         let orientation = self.orientation;
         let spec_ref = &self.spec;
@@ -5136,7 +5128,7 @@ impl BandedBuf {
             .map_err(|_| err_at(BufferError::AllocationFailed))?;
         let mut y = 0u32;
         for (index, band) in self.bands.iter_mut().enumerate() {
-            let starting_facts = core::mem::replace(&mut band.facts, SampleFacts::NONE);
+            let starting_claims = core::mem::replace(&mut band.claims, SampleClaims::NONE);
             let band_h = band.height.get();
             let end = band.offset + required_bytes(band_h, band.stride, rb).unwrap_or(0);
             let band_stride = band.stride;
@@ -5152,14 +5144,14 @@ impl BandedBuf {
                 index,
                 start_y: y,
                 view,
-                starting_facts,
-                facts_slot: &mut band.facts,
+                starting_claims,
+                claims_slot: &mut band.claims,
             });
             y += band_h;
         }
         let result = f(&mut handles);
         drop(handles);
-        self.recompute_facts();
+        self.recompute_claims();
         Ok(result)
     }
 
@@ -5170,36 +5162,36 @@ impl BandedBuf {
         &self.spec
     }
 
-    /// Cached whole-image sample facts (lattice meet across all bands).
+    /// Cached whole-image sample claims (lattice meet across all bands).
     #[inline]
     #[must_use]
-    pub const fn attached_facts(&self) -> SampleFacts {
-        self.facts
+    pub const fn attached_claims(&self) -> SampleClaims {
+        self.claims
     }
 
-    /// Attach caller-asserted [`SampleFacts`] uniformly across the whole image and every band.
+    /// Attach caller-asserted [`SampleClaims`] uniformly across the whole image and every band.
     #[inline]
-    pub fn assume_facts(&mut self, facts: SampleFacts) {
-        self.facts = facts;
+    pub fn assume_claims(&mut self, claims: SampleClaims) {
+        self.claims = claims;
         for band in &mut self.bands {
-            band.facts = facts;
+            band.claims = claims;
         }
     }
 
-    /// Attach caller-asserted [`SampleFacts`] for band `index` and recompute whole-image
-    /// [`attached_facts`](Self::attached_facts) via [`SampleFacts::union_disjoint_regions`].
+    /// Attach caller-asserted [`SampleClaims`] for band `index` and recompute whole-image
+    /// [`attached_claims`](Self::attached_claims) via [`SampleClaims::union_disjoint_regions`].
     #[inline]
-    pub fn assume_band_facts(
+    pub fn assume_band_claims(
         &mut self,
         index: usize,
-        facts: SampleFacts,
+        claims: SampleClaims,
     ) -> Result<(), At<BufferError>> {
         let band = self
             .bands
             .get_mut(index)
             .ok_or_else(|| err_at(BufferError::OutOfBounds))?;
-        band.facts = facts;
-        self.recompute_facts();
+        band.claims = claims;
+        self.recompute_claims();
         Ok(())
     }
 
@@ -5289,26 +5281,17 @@ impl BandedBuf {
         self.bands[b].row(ly, self.row_bytes())
     }
 
-    /// Mutable active bytes of global row `y`, clearing cached [`SampleFacts`] only on the
-    /// containing band and outer summary (untouched bands retain their proven facts).
+    /// Mutable active bytes of global row `y`, clearing cached [`SampleClaims`] only on the
+    /// containing band and outer summary (untouched bands retain their attached claims).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `y >= self.height()`, or if copy-on-write promotion of immutable external storage
+    /// fails to allocate.
     #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        let h = self.height.get();
-        assert!(y < h, "row {y} out of bounds ({h})");
-        let rb = self.row_bytes();
-        let layout = self.spec.layout();
-        let br = self.band_rows.get();
-        let b = (y / br) as usize;
-        let ly = y % br;
-        self.bands[b]
-            .make_mut(layout, rb)
-            .expect("copy-on-write promotion of external BandedBuf failed");
-        self.facts = SampleFacts::NONE;
-        self.bands[b].facts = SampleFacts::NONE;
-        let stride = self.bands[b].stride;
-        let off = self.bands[b].offset;
-        let start = off + (ly as usize) * stride;
-        &mut self.bands[b].storage.as_bytes_mut()[start..start + rb]
+        <Self as PixelSink>::sink_row_mut(self, y)
+            .expect("copy-on-write promotion of external BandedBuf failed")
     }
 }
 
@@ -8800,8 +8783,8 @@ pub trait PixelSource {
     fn source_height(&self) -> u32;
     /// Authoritative image specification.
     fn source_format(&self) -> &PixelFormat;
-    /// Proven sample facts.
-    fn source_facts(&self) -> SampleFacts;
+    /// Attached sample claims.
+    fn source_claims(&self) -> SampleClaims;
     /// Descriptive HDR metadata.
     fn source_hdr(&self) -> HdrMetadata;
     /// Original container color provenance, if attached.
@@ -8824,10 +8807,20 @@ pub trait PixelSink {
     fn sink_height(&self) -> u32;
     /// Authoritative destination specification.
     fn sink_format(&self) -> &PixelFormat;
-    /// Mutable active bytes of row `y`.
-    fn sink_row_mut(&mut self, y: u32) -> &mut [u8];
-    /// Propagate proven output facts & HDR metadata on owned sinks (no-op on borrowed views).
-    fn sink_finish(&mut self, _facts: SampleFacts, _hdr: HdrMetadata) {}
+    /// Fallibly borrow mutable active bytes of row `y`.
+    ///
+    /// Owned sinks backed by immutable external storage perform copy-on-write
+    /// promotion fallibly, returning [`BufferError::AllocationFailed`] on OOM
+    /// without mutating backing storage or metadata.
+    ///
+    /// # Panics
+    ///
+    /// Out-of-range row indices (`y >= self.sink_height()`) remain a caller-contract panic;
+    /// `Err` is reserved for runtime write or copy-on-write failures such as
+    /// [`BufferError::AllocationFailed`].
+    fn sink_row_mut(&mut self, y: u32) -> Result<&mut [u8], At<BufferError>>;
+    /// Propagate output claims & HDR metadata on owned sinks (no-op on borrowed views).
+    fn sink_finish(&mut self, _claims: SampleClaims, _hdr: HdrMetadata) {}
     /// Propagate original container color provenance onto owned sinks (no-op on borrowed views).
     fn sink_set_origin(&mut self, _origin: ColorOrigin) {}
     /// Propagate pending EXIF display orientation onto sinks.
@@ -8848,8 +8841,8 @@ impl PixelSource for PixelView<'_> {
         self.meta.format()
     }
     #[inline]
-    fn source_facts(&self) -> SampleFacts {
-        self.facts
+    fn source_claims(&self) -> SampleClaims {
+        self.claims
     }
     #[inline]
     fn source_hdr(&self) -> HdrMetadata {
@@ -8883,8 +8876,8 @@ impl PixelSource for PixelBuf {
         &self.spec
     }
     #[inline]
-    fn source_facts(&self) -> SampleFacts {
-        self.facts
+    fn source_claims(&self) -> SampleClaims {
+        self.claims
     }
     #[inline]
     fn source_hdr(&self) -> HdrMetadata {
@@ -8921,8 +8914,8 @@ impl PixelSource for BandedBuf {
         &self.spec
     }
     #[inline]
-    fn source_facts(&self) -> SampleFacts {
-        self.facts
+    fn source_claims(&self) -> SampleClaims {
+        self.claims
     }
     #[inline]
     fn source_hdr(&self) -> HdrMetadata {
@@ -8956,8 +8949,8 @@ impl PixelSink for PixelViewMut<'_> {
         self.meta.format()
     }
     #[inline]
-    fn sink_row_mut(&mut self, y: u32) -> &mut [u8] {
-        self.row_mut(y)
+    fn sink_row_mut(&mut self, y: u32) -> Result<&mut [u8], At<BufferError>> {
+        Ok(self.row_mut(y))
     }
     #[inline]
     fn sink_set_orientation(&mut self, orientation: Orientation) {
@@ -8979,19 +8972,18 @@ impl PixelSink for PixelBuf {
         &self.spec
     }
     #[inline]
-    fn sink_row_mut(&mut self, y: u32) -> &mut [u8] {
+    fn sink_row_mut(&mut self, y: u32) -> Result<&mut [u8], At<BufferError>> {
         let h = self.height.get();
-        assert!(y < h, "row {y} out of bounds ({h})");
-        self.make_mut()
-            .expect("copy-on-write promotion of external PixelBuf failed");
-        self.facts = SampleFacts::NONE;
+        assert!(y < h, "row index {y} out of bounds ({h})");
+        self.make_mut()?;
+        self.claims = SampleClaims::NONE;
         let rb = self.row_bytes();
         let start = self.offset + (y as usize) * self.stride;
-        &mut self.storage.as_bytes_mut()[start..start + rb]
+        Ok(&mut self.storage.as_bytes_mut()[start..start + rb])
     }
     #[inline]
-    fn sink_finish(&mut self, facts: SampleFacts, hdr: HdrMetadata) {
-        self.facts = facts;
+    fn sink_finish(&mut self, claims: SampleClaims, hdr: HdrMetadata) {
+        self.claims = claims;
         self.hdr = box_hdr(hdr);
     }
     #[inline]
@@ -9018,15 +9010,28 @@ impl PixelSink for BandedBuf {
         &self.spec
     }
     #[inline]
-    fn sink_row_mut(&mut self, y: u32) -> &mut [u8] {
-        self.row_mut(y)
+    fn sink_row_mut(&mut self, y: u32) -> Result<&mut [u8], At<BufferError>> {
+        let h = self.height.get();
+        assert!(y < h, "row {y} out of bounds ({h})");
+        let rb = self.row_bytes();
+        let layout = self.spec.layout();
+        let br = self.band_rows.get();
+        let b = (y / br) as usize;
+        let ly = y % br;
+        self.bands[b].make_mut(layout, rb)?;
+        self.claims = SampleClaims::NONE;
+        self.bands[b].claims = SampleClaims::NONE;
+        let stride = self.bands[b].stride;
+        let off = self.bands[b].offset;
+        let start = off + (ly as usize) * stride;
+        Ok(&mut self.bands[b].storage.as_bytes_mut()[start..start + rb])
     }
     #[inline]
-    fn sink_finish(&mut self, facts: SampleFacts, hdr: HdrMetadata) {
-        self.facts = facts;
+    fn sink_finish(&mut self, claims: SampleClaims, hdr: HdrMetadata) {
+        self.claims = claims;
         self.hdr = box_hdr(hdr);
         for b in &mut self.bands {
-            b.facts = facts;
+            b.claims = claims;
         }
     }
     #[inline]

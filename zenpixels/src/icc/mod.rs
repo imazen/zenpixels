@@ -35,9 +35,11 @@
 //! }
 //! ```
 
+#[cfg(test)]
+use crate::IccColorSpace;
 pub use crate::cicp::CicpTag;
 pub use crate::color::{IccValidationError, validate_icc_structure};
-use crate::{Cicp, HlgMode, IccColorSpace, Primaries, Transfer};
+use crate::{Cicp, HlgMode, Primaries, Transfer};
 
 impl Cicp {
     /// Read the `cicp` tag of an ICC profile (ICC v4.4+), or `None` when absent.
@@ -732,18 +734,6 @@ pub(crate) fn identify_common_for(
     }
 
     None
-}
-
-/// Read the ICC profile's data color space from the header (bytes 16–19).
-///
-/// Returns the [`IccColorSpace`] corresponding to the four-byte signature
-/// at offset 16 in the ICC header, or `None` if the profile is too short
-/// or uses an unrecognized color space.
-#[doc(hidden)]
-#[deprecated(note = "use IccColorSpace::from_icc")]
-#[must_use]
-pub fn profile_color_space(icc_bytes: &[u8]) -> Option<IccColorSpace> {
-    IccColorSpace::from_icc(icc_bytes)
 }
 
 mod murmur3;

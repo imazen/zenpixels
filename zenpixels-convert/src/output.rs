@@ -25,27 +25,34 @@ use crate::policy::ConvertPolicy;
 ///
 /// | Mode | CICP emitted | ICC emitted | Behavior on non-CICP / display-HLG / mismatch |
 /// |---|---|---|---|
-/// | `Auto` (default) | Standardized (`sRGB`, `DisplayP3`, `BT.2100`, etc.) | Bundled/synthesized when no CICP exists (e.g. Adobe RGB) | Refuses `HlgMode::Display` (no standard CICP) |
-/// | `SameAsOrigin` | Origin CICP if compatible | Origin ICC if compatible | Errors if destination color semantics differ from origin |
-/// | `CicpOnly` | Explicit CICP | `None` | Errors if destination has no standard CICP (e.g. Adobe RGB, custom ICC, display-HLG) |
-/// | `EmbedIcc` | `None` | Synthesized / bundled / origin ICC (`None` for sRGB default) | Errors on unsupported ICC synthesis (e.g. HLG, XYZ) |
-/// | `CustomIcc(bytes)` | `None` | Exact caller bytes | Validates basic ICC header structure |
+/// | `Auto` (default) | Standardized RGB CICP when available | Companion ICC on non-sRGB full-range RGB when available; ICC-only for Adobe RGB, non-sRGB Gray, `ColorSpace::Icc`, `Cmyk(Some)`; `(None, None)` for sRGB Gray and untagged CMYK | Refuses `HlgMode::Display` (no standard CICP/ICC) |
+/// | `PreserveOrigin` | Origin CICP if compatible | Origin ICC if compatible | Errors if destination color semantics differ from origin |
+/// | `CicpOnly` | Explicit CICP | `None` | Errors if destination has no standard CICP (e.g. Adobe RGB, Gray, custom ICC, display-HLG) |
+/// | `IccOnly` | `None` | Synthesized / bundled / embedded ICC | Errors if no ICC profile is available (e.g. default sRGB without explicit ICC, narrow range, HLG, XYZ) |
+/// | `CicpAndIcc` | Explicit CICP | Synthesized / bundled ICC | Errors unless **both** standard CICP and a matching ICC profile are available |
+/// | `ExplicitIcc(bytes)` | `None` | Exact caller bytes | Validates ICC structure and destination color/transform compatibility |
 /// | `Strip` | `None` | `None` | Emits no tags without modifying pixels |
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OutputSignaling {
-    /// Emit CICP when standardized (`sRGB`, `DisplayP3`, `BT.2100 PQ/HLG`), and fall back to bundled ICC otherwise (e.g. Adobe RGB).
+    /// Automatic container signaling: emits CICP for standardized RGB (plus a companion ICC
+    /// on non-sRGB full-range RGB when available), ICC-only for Adobe RGB / non-sRGB Gray /
+    /// active `ColorSpace::Icc` / `ColorSpace::Cmyk(Some)`, and `(None, None)` for full-range
+    /// sRGB Gray and untagged CMYK.
     #[default]
     Auto,
-    /// Preserve the original file's [`ColorOrigin`] signaling when compatible.
-    SameAsOrigin,
-    /// Emit explicit CICP codes only.
+    /// Preserve the original file's [`ColorOrigin`] signaling when compatible with `dst`.
+    PreserveOrigin,
+    /// Emit explicit CICP codes only (`cicp = Some`, `icc = None`).
     CicpOnly,
-    /// Embed an ICC profile (synthesized/bundled for known spaces, or original ICC).
-    EmbedIcc,
-    /// Embed an explicit caller-provided ICC profile.
-    CustomIcc(Arc<[u8]>),
-    /// Strip color metadata (assume sRGB / untagged; does not alter pixel values).
+    /// Emit an ICC profile only (`cicp = None`, `icc = Some`).
+    IccOnly,
+    /// Require and emit both explicit CICP codes and a matching ICC profile (`cicp = Some`, `icc = Some`).
+    CicpAndIcc,
+    /// Embed an explicit caller-provided ICC profile (`cicp = None`, `icc = Some`) after
+    /// verifying destination compatibility.
+    ExplicitIcc(Arc<[u8]>),
+    /// Strip color metadata (`cicp = None`, `icc = None`; does not alter pixel values).
     Strip,
 }
 
@@ -165,12 +172,12 @@ impl OutputPlan {
         let same_spec = src == dst;
         let src_opaque_slot = src.color().alpha() == zenpixels::AlphaMode::Opaque
             && src.layout().order().has_alpha_slot();
-        let policy_all_opaque = policy.source_facts.all_opaque;
+        let policy_all_opaque = policy.source_claims.all_opaque;
         let is_identity = same_spec && (!src_opaque_slot || policy_all_opaque);
         let image_plan = ImagePlan::build(src, dst, policy, peak)?;
         // Eagerly validate signaling rules that don't depend on runtime `ColorOrigin`.
         match &signaling {
-            OutputSignaling::SameAsOrigin => {
+            OutputSignaling::PreserveOrigin => {
                 if !same_color_meaning(src.color(), dst.color()) {
                     return Err(err_at(ConvertError::OutputSignalingMismatch));
                 }
@@ -226,7 +233,7 @@ impl OutputPlan {
         } else {
             HdrMetadata::default()
         };
-        let runtime_opaque = self.policy_all_opaque || view.attached_facts().all_opaque;
+        let runtime_opaque = self.policy_all_opaque || view.attached_claims().all_opaque;
         if self.same_spec && (!self.src_opaque_slot || runtime_opaque) {
             return Ok(EncodeReady {
                 pixels: PixelCow::Borrowed(view),
@@ -260,7 +267,7 @@ impl OutputPlan {
         } else {
             HdrMetadata::default()
         };
-        let runtime_opaque = self.policy_all_opaque || buf.attached_facts().all_opaque;
+        let runtime_opaque = self.policy_all_opaque || buf.attached_claims().all_opaque;
         if self.same_spec && (!self.src_opaque_slot || runtime_opaque) {
             return Ok(EncodeReady {
                 pixels: PixelCow::Owned(buf),
@@ -320,7 +327,7 @@ impl OutputPlan {
     ///
     /// Thin wrapper combining [`Negotiate::select`](crate::Negotiate::select),
     /// [`OutputPlan::build`], and [`OutputPlan::execute_view`], automatically merging
-    /// `src.attached_facts()` into `policy.source_facts` before negotiation. Returns
+    /// `src.attached_claims()` into `policy.source_claims` before negotiation. Returns
     /// [`ConvertError::UnsupportedRoute`] if no candidate in `supported` satisfies `policy`.
     pub fn adapt_for_encode<'a>(
         src: PixelView<'a>,
@@ -331,8 +338,8 @@ impl OutputPlan {
         signaling: OutputSignaling,
     ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
         let mut eff_policy = policy.clone();
-        eff_policy.source_facts =
-            crate::plan::merge_facts(policy.source_facts, src.attached_facts());
+        eff_policy.source_claims =
+            crate::plan::merge_facts(policy.source_claims, src.attached_claims());
         let negotiated = crate::negotiate::Negotiate::select(src.format(), supported, &eff_policy)
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         let plan = Self::build(
@@ -345,21 +352,6 @@ impl OutputPlan {
         let ready = plan.execute_view(src, origin)?;
         Ok((negotiated, ready))
     }
-}
-
-/// One-shot encoder preparation. See [`OutputPlan::adapt_for_encode`].
-#[doc(hidden)]
-#[deprecated(note = "use OutputPlan::adapt_for_encode")]
-#[inline]
-pub fn adapt_for_encode<'a>(
-    src: PixelView<'a>,
-    origin: &ColorOrigin,
-    supported: &[PixelFormat],
-    policy: &ConvertPolicy,
-    peak: PeakSource,
-    signaling: OutputSignaling,
-) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
-    OutputPlan::adapt_for_encode(src, origin, supported, policy, peak, signaling)
 }
 
 fn try_clone_bytes(bytes: &[u8]) -> Result<alloc::vec::Vec<u8>, At<ConvertError>> {
@@ -396,18 +388,9 @@ fn validate_custom_icc_for_dst(
         ColorSpace::Cmyk { icc: Some(p), .. } => {
             sig == zenpixels::IccColorSpace::Cmyk && zenpixels::icc::normalized_eq(p, bytes)
         }
-        ColorSpace::Icc {
-            profile,
-            color_channels,
-            ..
-        } => {
-            let expected_sig = match *color_channels {
-                1 => Some(zenpixels::IccColorSpace::Gray),
-                3 => Some(zenpixels::IccColorSpace::Rgb),
-                4 => Some(zenpixels::IccColorSpace::Cmyk),
-                _ => None,
-            };
-            expected_sig == Some(sig) && zenpixels::icc::normalized_eq(profile, bytes)
+        ColorSpace::Icc { profile, .. } => {
+            zenpixels::IccColorSpace::from_icc(profile) == Some(sig)
+                && zenpixels::icc::normalized_eq(profile, bytes)
         }
         _ => false,
     };
@@ -440,14 +423,6 @@ fn validate_custom_icc_for_dst(
             transfer,
             ..
         } => {
-            if let Some(tag) = zenpixels::CicpTag::from_icc(bytes)
-                && let Some(tag_cp) = tag.effective_custom_primaries()
-                && tag_cp.same_chromaticity(**primaries)
-                && Transfer::from_cicp(tag.cicp().transfer_characteristics)
-                    .is_some_and(|t| t.same_curve(*transfer))
-            {
-                return Ok(());
-            }
             if let Some(id) = zenpixels::icc::IccIdentification::from_icc(bytes)
                 && id.valid_use() == zenpixels::icc::IdentificationUse::MatrixTrcSubstitution
                 && id
@@ -531,6 +506,63 @@ fn origin_cicp_agrees(orig_cicp: Cicp, dst_color: &ColorSpace) -> bool {
     false
 }
 
+fn resolve_cicp_for_dst(dst_color: &ColorSpace) -> Result<Cicp, At<ConvertError>> {
+    if matches!(
+        dst_color,
+        ColorSpace::Rgb {
+            transfer: Transfer::Hlg(HlgMode::Display(_)),
+            ..
+        } | ColorSpace::RgbCustom {
+            transfer: Transfer::Hlg(HlgMode::Display(_)),
+            ..
+        }
+    ) {
+        return Err(err_at(ConvertError::OutputSignalingUnavailable));
+    }
+    dst_color
+        .to_cicp_lossy()
+        .ok_or_else(|| err_at(ConvertError::OutputSignalingUnavailable))
+}
+
+fn resolve_icc_for_dst(dst_color: &ColorSpace) -> Result<Cow<'static, [u8]>, At<ConvertError>> {
+    let icc = match dst_color {
+        ColorSpace::Icc { profile, .. } => {
+            validate_custom_icc_for_dst(profile, dst_color)?;
+            Some(Cow::Owned(try_clone_bytes(profile)?))
+        }
+        ColorSpace::Cmyk { icc: Some(b), .. } => {
+            validate_custom_icc_for_dst(b, dst_color)?;
+            Some(Cow::Owned(try_clone_bytes(b)?))
+        }
+        ColorSpace::Rgb {
+            primaries,
+            transfer,
+            range: zenpixels::SignalRange::Full,
+            ..
+        } => bundled_icc_for(*primaries, *transfer).or_else(|| {
+            dst_color
+                .to_cicp_lossy()
+                .and_then(|c| match SynthesizedIcc::for_cicp(c) {
+                    SynthesizedIcc::Profile(b) => Some(b),
+                    _ => None,
+                })
+        }),
+        ColorSpace::Gray {
+            transfer,
+            range: zenpixels::SignalRange::Full,
+            ..
+        } => transfer.to_cicp().and_then(|tc| {
+            let gray_cicp = Cicp::new(1, tc, 0, true);
+            match SynthesizedIcc::for_gray_cicp(gray_cicp) {
+                SynthesizedIcc::Profile(b) => Some(b),
+                _ => None,
+            }
+        }),
+        _ => None,
+    };
+    icc.ok_or_else(|| err_at(ConvertError::OutputSignalingUnavailable))
+}
+
 fn resolve_output_signaling(
     src_color: &ColorSpace,
     dst_color: &ColorSpace,
@@ -542,36 +574,22 @@ fn resolve_output_signaling(
             cicp: None,
             icc: None,
         }),
-        OutputSignaling::CustomIcc(bytes) => {
+        OutputSignaling::ExplicitIcc(bytes) => {
             validate_custom_icc_for_dst(bytes, dst_color)?;
-            // Do not synthesize a potentially contradicting CICP alongside an arbitrary custom ICC.
+            // Do not synthesize a potentially contradicting CICP alongside an explicit ICC.
             Ok(ResolvedSignaling {
                 cicp: None,
                 icc: Some(Cow::Owned(try_clone_bytes(bytes)?)),
             })
         }
         OutputSignaling::CicpOnly => {
-            if matches!(
-                dst_color,
-                ColorSpace::Rgb {
-                    transfer: Transfer::Hlg(HlgMode::Display(_)),
-                    ..
-                } | ColorSpace::RgbCustom {
-                    transfer: Transfer::Hlg(HlgMode::Display(_)),
-                    ..
-                }
-            ) {
-                return Err(err_at(ConvertError::OutputSignalingUnavailable));
-            }
-            let cicp = dst_color
-                .to_cicp_lossy()
-                .ok_or_else(|| err_at(ConvertError::OutputSignalingUnavailable))?;
+            let cicp = resolve_cicp_for_dst(dst_color)?;
             Ok(ResolvedSignaling {
                 cicp: Some(cicp),
                 icc: None,
             })
         }
-        OutputSignaling::SameAsOrigin => {
+        OutputSignaling::PreserveOrigin => {
             if !same_color_meaning(src_color, dst_color) {
                 return Err(err_at(ConvertError::OutputSignalingMismatch));
             }
@@ -605,51 +623,18 @@ fn resolve_output_signaling(
             };
             Ok(ResolvedSignaling { cicp, icc })
         }
-        OutputSignaling::EmbedIcc => {
-            let icc = match dst_color {
-                ColorSpace::Icc { profile, .. } => {
-                    validate_custom_icc_for_dst(profile, dst_color)?;
-                    Some(Cow::Owned(try_clone_bytes(profile)?))
-                }
-                ColorSpace::Cmyk { icc: Some(b), .. } => {
-                    validate_custom_icc_for_dst(b, dst_color)?;
-                    Some(Cow::Owned(try_clone_bytes(b)?))
-                }
-                ColorSpace::Rgb {
-                    primaries,
-                    transfer,
-                    range: zenpixels::SignalRange::Full,
-                    ..
-                } => bundled_icc_for(*primaries, *transfer).or_else(|| {
-                    dst_color
-                        .to_cicp_lossy()
-                        .and_then(|c| match SynthesizedIcc::for_cicp(c) {
-                            SynthesizedIcc::Profile(b) => Some(b),
-                            _ => None,
-                        })
-                }),
-                ColorSpace::Gray {
-                    transfer,
-                    range: zenpixels::SignalRange::Full,
-                    ..
-                } => transfer.to_cicp().and_then(|tc| {
-                    let gray_cicp = Cicp::new(1, tc, 0, true);
-                    match SynthesizedIcc::for_gray_cicp(gray_cicp) {
-                        SynthesizedIcc::Profile(b) => Some(b),
-                        _ => None,
-                    }
-                }),
-                _ => None,
-            };
-            let Some(icc_bytes) = icc else {
-                return Err(err_at(ConvertError::OutputSignalingUnavailable));
-            };
-            let cicp = match dst_color {
-                ColorSpace::Icc { .. } | ColorSpace::Cmyk { .. } => None,
-                _ => dst_color.to_cicp_lossy(),
-            };
+        OutputSignaling::IccOnly => {
+            let icc_bytes = resolve_icc_for_dst(dst_color)?;
             Ok(ResolvedSignaling {
-                cicp,
+                cicp: None,
+                icc: Some(icc_bytes),
+            })
+        }
+        OutputSignaling::CicpAndIcc => {
+            let cicp = resolve_cicp_for_dst(dst_color)?;
+            let icc_bytes = resolve_icc_for_dst(dst_color)?;
+            Ok(ResolvedSignaling {
+                cicp: Some(cicp),
                 icc: Some(icc_bytes),
             })
         }

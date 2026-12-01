@@ -3,11 +3,11 @@
 
 #[cfg(any(feature = "hdr-transfers", feature = "perceptual"))]
 use zenpixels_convert::AlphaMode;
-use zenpixels_convert::PixelFactsExt as _;
+use zenpixels_convert::PixelScanExt as _;
 use zenpixels_convert::{
     AlphaPolicy, Color, ColorSpace, ConvertError, ConvertPolicy, DepthPolicy, ExactDepth,
-    GamutPolicy, PixelBuf, PixelFormat, Primaries, RangePolicy, RowPlan, SampleFacts, SampleLayout,
-    SignalRange,
+    GamutPolicy, PixelBuf, PixelFormat, Primaries, RangePolicy, RowPlan, SampleClaims,
+    SampleLayout, SignalRange,
 };
 #[cfg(feature = "hdr-transfers")]
 use zenpixels_convert::{DiffuseWhite, HlgMode, HlgRendering, Nits, Transfer};
@@ -182,8 +182,8 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::DepthReductionForbidden);
 
-    // ...but succeeds when SampleFacts proves exact 8-bit full-range values!
-    let facts_8 = SampleFacts::from_depth(
+    // ...but succeeds when SampleClaims proves exact 8-bit full-range values!
+    let facts_8 = SampleClaims::from_depth(
         ExactDepth::new(zenpixels_convert::SampleType::U16, SignalRange::Full, 8, 8).unwrap(),
     )
     .with_all_opaque(true);
@@ -191,7 +191,7 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
         RowPlan::build(
             PixelFormat::RGB16_SRGB,
             PixelFormat::RGB8_SRGB,
-            &ConvertPolicy::lossless().with_source_facts(facts_8),
+            &ConvertPolicy::lossless().with_source_claims(facts_8),
             None
         )
         .is_ok()
@@ -222,9 +222,9 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::AlphaLossForbidden);
 
-    let scanned = rgba_buf.measure_facts();
+    let scanned = rgba_buf.measure_claims();
     assert!(scanned.all_opaque);
-    rgba_buf.assume_facts(scanned);
+    rgba_buf.assume_claims(scanned);
     let out = zenpixels_convert::ImagePlan::convert(
         &rgba_buf.as_view(),
         PixelFormat::RGB8_SRGB,

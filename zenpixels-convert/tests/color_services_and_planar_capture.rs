@@ -620,7 +620,7 @@ fn subsampled_420_nv12_p010_odd_crop_and_padded_strides_zero_alloc_borrowed_scra
             transfer: Transfer::Srgb,
             range: SignalRange::Narrow,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         })
         .with_matrix_coefficients(Cicp::new(1, 13, 1, false).matrix())
         .with_range_override(SignalRange::Narrow);
@@ -916,7 +916,7 @@ fn gamut_widening_allowed_under_forbid_and_narrow_f32_refused() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -1125,7 +1125,7 @@ fn monochrome_planar_rgb_f32_hdr_pq_hlg_and_hdr_metadata_clearing() {
         let pq_plan = PlanarCapturePlan::build(
             lin_white.format(),
             pq_spec,
-            &ConvertPolicy::working_linear().with_sdr_white(DiffuseWhite::BT2408),
+            &ConvertPolicy::working_linear().with_diffuse_white(DiffuseWhite::BT2408),
         )
         .unwrap();
         let pq_buf = pq_plan
@@ -1185,7 +1185,7 @@ fn monochrome_planar_rgb_f32_hdr_pq_hlg_and_hdr_metadata_clearing() {
             hlg_spec,
             &ConvertPolicy::working_linear()
                 .with_hlg_rendering(HlgRendering::REFERENCE_1000_NIT)
-                .with_sdr_white(DiffuseWhite::BT2408),
+                .with_diffuse_white(DiffuseWhite::BT2408),
         )
         .unwrap();
         let hlg_buf = hlg_plan
@@ -1256,7 +1256,7 @@ fn color_services_strict_no_icc_and_provider_swaps() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();

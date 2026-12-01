@@ -4,7 +4,7 @@
 //! chroma upsampling, zero-alloc U8/U16/F32/BGR/Gray/PlanarRgb reconstruction, and
 //! decoupled GainMapRowExtractor 3-ch + Shared metadata.
 
-use zenpixels_convert::PixelFactsExt as _;
+use zenpixels_convert::PixelScanExt as _;
 #[cfg(feature = "gainmap")]
 use zenpixels_convert::gainmap::{
     GainMapApplyConfig, GainMapOrientation, GainMapRowExtractor, LinearInputChannels,
@@ -54,7 +54,7 @@ fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
                 transfer: tf,
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: Some(DiffuseWhite::BT2408),
+                diffuse_white: Some(DiffuseWhite::BT2408),
             },
         )
         .unwrap();
@@ -229,7 +229,7 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
     let g = 256u32;
     let b = 1023u32;
     let poisoned_word: u32 = r | (g << 10) | (b << 20); // alpha = 0!
-    let src = PixelBuf::from_pod_bytes_unchecked(vec![poisoned_word; 4], 4, 1, spec.clone())
+    let src = PixelBuf::from_pod_bytes(vec![poisoned_word; 4], 4, 1, spec.clone())
         .unwrap()
         .with_orientation(Orientation::Rotate90);
 
@@ -249,7 +249,7 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
     .execute(&src)
     .unwrap();
     assert_eq!(out.orientation(), Orientation::Rotate90);
-    assert!(out.attached_facts().all_opaque);
+    assert!(out.attached_claims().all_opaque);
     let expected_word = poisoned_word | (3u32 << 30);
     let out_words: &[u32] = out
         .as_view()
@@ -718,7 +718,7 @@ fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
         },
     )
     .unwrap();
-    let base_buf = PixelBuf::new_white(4, 2, PixelFormat::RGB8_SRGB).unwrap();
+    let base_buf = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB).unwrap();
     let gm_buf = PixelBuf::new(4, 2, gm_spec).unwrap();
     let dual = zenpixels_convert::DualLayerHdrBuf::new(base_buf, gm_buf, shared_meta)
         .unwrap()
@@ -1134,8 +1134,8 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
             .error(),
         ConvertError::AlphaLossForbidden
     );
-    let facts = opaque_rgba.measure_facts();
-    opaque_rgba.assume_facts(facts);
+    let facts = opaque_rgba.measure_claims();
+    opaque_rgba.assume_claims(facts);
     assert_eq!(
         ImagePlan::to_rgb8_if_opaque(&opaque_rgba.as_view())
             .unwrap()

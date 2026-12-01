@@ -12,7 +12,7 @@ use zenpixels::{
     AlphaMode, BandRowLocation, BandSizing, BandedBuf, BufferError, ByteStorage, ByteStorageMut,
     ChannelOrder, ChromaSiting, CodePlaneError, CodePlaneMut, ColorSpace, PixelBuf, PixelFormat,
     PixelRect, PixelSink, PlanarBuf, PlanarViewMut, PlaneBuf, PlaneFormat, PlaneRole, PlaneViewMut,
-    Primaries, SampleEncoding, SampleFacts, SampleLayout, SampleType, SignalRange, Transfer,
+    Primaries, SampleClaims, SampleEncoding, SampleLayout, SampleType, SignalRange, Transfer,
 };
 #[cfg(any(feature = "imgref", feature = "image"))]
 use zenpixels::{PixelView, PixelViewMut};
@@ -96,15 +96,15 @@ fn external_immutable_zero_copy_cow_and_recovery() {
     assert_eq!(arc_buf.as_view().row(1)[2], 99);
     assert_eq!(raw[14], 14);
 
-    // Direct `PixelBuf::row` / `row_mut` CoW-promotes external storage and clears cached facts!
+    // Direct `PixelBuf::row` / `row_mut` CoW-promotes external storage and clears cached claims!
     let mut row_buf = PixelBuf::from_external(Arc::clone(&raw), 4, 3, 12, spec).unwrap();
     assert_eq!(row_buf.row(1)[2], 14);
-    row_buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
-    assert!(row_buf.attached_facts().all_opaque);
+    row_buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
+    assert!(row_buf.attached_claims().all_opaque);
     row_buf.row_mut(1)[2] = 99;
     assert!(!row_buf.is_external());
     assert!(row_buf.is_mutable_in_place());
-    assert!(!row_buf.attached_facts().all_opaque);
+    assert!(!row_buf.attached_claims().all_opaque);
     assert_eq!(row_buf.row(1)[2], 99);
     assert_eq!(raw[14], 14);
 }
@@ -165,23 +165,28 @@ fn external_mutable_zero_copy_in_place_write_and_recovery() {
         assert_eq!(vm.as_strided_bytes_mut().as_ptr(), ptr);
         vm.row_mut(0)[0..4].copy_from_slice(&[10, 20, 30, 255]);
     }
-    buf.sink_row_mut(2)[0..4].copy_from_slice(&[90, 80, 70, 128]);
+    buf.sink_row_mut(2).unwrap()[0..4].copy_from_slice(&[90, 80, 70, 128]);
     assert!(buf.is_external());
 
-    // `external_mut` clears cached facts.
-    buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
-    assert!(buf.attached_facts().all_opaque);
+    // `external_ref` inspects the external owner read-only without invalidating claims;
+    // fixed-size pixel mutation invalidates claims while keeping backing in place.
+    buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
+    assert!(buf.attached_claims().all_opaque);
     assert_eq!(
-        buf.external_mut::<MutablePoolLease>().unwrap().lease_id,
+        buf.external_ref::<MutablePoolLease>().unwrap().lease_id,
         777
     );
-    assert!(!buf.attached_facts().all_opaque);
+    assert!(buf.attached_claims().all_opaque);
+    buf.try_cow_view_mut().unwrap().row_mut(1)[0] = 55;
+    assert!(!buf.attached_claims().all_opaque);
+    assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
 
     // Recover exact original lease zero-copy and verify in-place mutations persisted!
     let lease_out = buf.into_external_mut::<MutablePoolLease>().unwrap();
     assert_eq!(lease_out.lease_id, 777);
     assert_eq!(lease_out.bytes.as_ptr(), ptr);
     assert_eq!(&lease_out.bytes[0..4], &[10, 20, 30, 255]);
+    assert_eq!(lease_out.bytes[16], 55);
     assert_eq!(&lease_out.bytes[32..36], &[90, 80, 70, 128]);
 
     // `Box<[f32]>` zero-copy mutable F32 image!
@@ -256,13 +261,13 @@ fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
     )
     .unwrap();
     let ptr = buf.as_view().as_strided_bytes().as_ptr();
-    buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
 
     buf.swizzle_in_place(ChannelOrder::Bgra).unwrap();
     assert_eq!(buf.format().layout().order(), ChannelOrder::Bgra);
     assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
     assert_eq!(buf.as_view().row(0), &[30, 20, 10, 255, 60, 50, 40, 255]);
-    assert!(buf.attached_facts().all_opaque);
+    assert!(buf.attached_claims().all_opaque);
 
     // `swizzle_in_place` only handles equal-width channel swaps (refuses 4->3).
     assert_eq!(
@@ -360,7 +365,7 @@ fn banded_buf_helpers_and_planar_color_and_mut_views() {
             transfer: Transfer::Bt709,
             range: SignalRange::Narrow,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         })
         .with_matrix_coefficients(zenpixels::MatrixCoefficients::BT709)
         .with_range_override(SignalRange::Narrow);
@@ -554,7 +559,7 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
             }
         }
     }
-    let h_tight = tight.hash_with(HashInclusions::PixelsColorAndFacts);
+    let h_tight = tight.hash_with(HashInclusions::PixelsColorAndClaims);
 
     // 64-byte aligned padded stride hashes IDENTICALLY.
     let mut padded =
@@ -566,20 +571,20 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
             .copy_from_slice(tight.as_view().row(y));
     }
     assert_eq!(
-        padded.hash_with(HashInclusions::PixelsColorAndFacts),
+        padded.hash_with(HashInclusions::PixelsColorAndClaims),
         h_tight
     );
 
     // External storage hashes IDENTICALLY.
     let ext_arc: Arc<[u8]> = Arc::from(tight.as_view().as_contiguous_bytes().unwrap());
     let ext = PixelBuf::from_external(ext_arc, 5, 4, 15, PixelFormat::RGB8_SRGB).unwrap();
-    assert_eq!(ext.hash_with(HashInclusions::PixelsColorAndFacts), h_tight);
+    assert_eq!(ext.hash_with(HashInclusions::PixelsColorAndClaims), h_tight);
 
     // BandedBuf hashes IDENTICALLY across band sizes!
     let banded = BandedBuf::from_view(&tight.as_view(), BandSizing::MaxBandBytes(15)).unwrap();
     assert_eq!(banded.band_count(), 4);
     assert_eq!(
-        banded.hash_with(HashInclusions::PixelsColorAndFacts),
+        banded.hash_with(HashInclusions::PixelsColorAndClaims),
         h_tight
     );
 

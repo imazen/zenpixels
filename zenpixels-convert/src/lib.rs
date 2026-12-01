@@ -18,9 +18,11 @@
 //!   without `.as_view()` and with zero monomorphization bloat across carrier combinations.
 //!   Defaults to [`PeakSource::Measured`] only when HDR tone mapping needs a peak; use
 //!   `*_with_peak` for explicit [`PeakSource`].
-//! - **Sample evidence:** [`PixelFactsExt::measure_facts`] scans a buffer or view. The
-//!   carrier's `attached_facts()` accessor reads the evidence already attached to it.
-//!   [`PixelFactsExt::measure_and_attach_facts`] refreshes that evidence in place.
+//! - **Sample claims & checks:** [`PixelScanExt::measure_claims`] scans a buffer or view. The
+//!   carrier's `attached_claims()` accessor reads the claims already attached to it.
+//!   [`PixelScanExt::measure_and_attach_claims`] refreshes those claims in place;
+//!   [`PixelScanExt::check_nominal_samples`] and [`PixelScanExt::check_samples`] locate
+//!   out-of-bounds samples.
 //! - **Reusable image plan:** [`ImagePlan::build`] (accepts [`PeakSource`], works on
 //!   [`PixelView`], [`PixelBuf`], and [`BandedBuf`]).
 //! - **Streaming row loop (zero heap scratch):** [`RowPlan::build`] (accepts
@@ -107,8 +109,6 @@ pub use cms::{CmsBackend, CmsBinding, CmsChoice, CmsQuote, CmsTransform, ColorSe
 #[cfg(feature = "cms-lcms")]
 pub use cms::{Lcms, LcmsUnoptimized};
 pub use codes::{CodeMap, CodeMapError, CodeRole, CodesError, unpack_code_planes_into};
-#[allow(deprecated)]
-pub use compact::analyze_compaction;
 pub use compact::{
     AlphaCompaction, CompactOutcome, CompactionReport, compact_in_place, compact_to_buf,
 };
@@ -125,15 +125,8 @@ pub use orient::{
     apply_orientation_into, apply_orientation_owned, bake_orientation, bake_orientation_banded,
     bake_orientation_owned,
 };
-#[allow(deprecated)]
-pub use output::adapt_for_encode;
 pub use output::{EncodeReady, OutputPlan, OutputSignaling, ResolvedSignaling};
 pub use plan::{ImagePlan, PixelConvertExt, RowPlan};
-#[allow(deprecated)]
-pub use plan::{
-    convert_into, convert_into_with_peak, convert_to_buf, convert_to_buf_with_peak, to_bgra8,
-    to_gray8_if_opaque, to_rgb8_if_opaque, to_rgba8,
-};
 pub use planar::{
     ChromaUpsample, PlanarConvertExt, PlanarReconstructionOptions, reconstruct_planar_f32,
     reconstruct_planar_into, reconstruct_planar_to_buf,
@@ -144,10 +137,8 @@ pub use planar_capture::{
 pub use policy::{
     AlphaPolicy, ConvertPolicy, DepthPolicy, GamutPolicy, LumaCoefficients, LumaDomain, RangePolicy,
 };
-#[allow(deprecated)]
-pub use scan::scan_facts;
 pub use scan::{
-    FactVerificationError, PixelCheckError, PixelFactsExt, SampleBounds, SampleValidationError,
+    ClaimVerificationError, PixelCheckError, PixelScanExt, SampleBounds, SampleValidationError,
 };
 #[cfg(feature = "oklab")]
 pub use tonemap::SoftCompress;

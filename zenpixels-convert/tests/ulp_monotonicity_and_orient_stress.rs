@@ -30,7 +30,7 @@ fn transfer_spec_u16(tf: Transfer) -> PixelFormat {
             transfer: tf,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white,
+            diffuse_white: white,
         },
     )
     .unwrap()
@@ -43,7 +43,7 @@ fn linear_gray_f32() -> PixelFormat {
             transfer: Transfer::Linear,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: Some(DiffuseWhite::BT2408),
+            diffuse_white: Some(DiffuseWhite::BT2408),
         },
     )
     .unwrap()
@@ -152,7 +152,7 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
                 transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: Some(DiffuseWhite::BT2408),
+                diffuse_white: Some(DiffuseWhite::BT2408),
             },
         )
         .unwrap();
@@ -163,7 +163,7 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
                 transfer: Transfer::Linear,
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: Some(DiffuseWhite::BT2408),
+                diffuse_white: Some(DiffuseWhite::BT2408),
             },
         )
         .unwrap();
@@ -218,7 +218,7 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
             transfer: Transfer::DciCinema,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: Some(DiffuseWhite::BT2408),
+            diffuse_white: Some(DiffuseWhite::BT2408),
         },
     )
     .unwrap();
@@ -229,7 +229,7 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
             transfer: Transfer::Linear,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: Some(DiffuseWhite::BT2408),
+            diffuse_white: Some(DiffuseWhite::BT2408),
         },
     )
     .unwrap();
@@ -391,7 +391,7 @@ fn orientation_dense_dimensions_misaligned_strides_and_group_closure() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::Premultiplied,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();

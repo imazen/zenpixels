@@ -313,7 +313,7 @@ impl ExactDepth {
     /// U16 value `64` lies on both the 10-bit and 12-bit grids, but not on the 2-bit grid).
     ///
     /// This is for merging independent evidence about the same buffer (e.g., caller policy
-    /// facts plus buffer facts). To merge evidence from **disjoint** strips or regions of
+    /// claims plus buffer claims). To merge evidence from **disjoint** strips or regions of
     /// an image into a common containing grid, use [`ExactDepth::union_disjoint_regions`].
     #[must_use]
     pub const fn intersect_same_buffer(a: Self, b: Self) -> Option<Self> {

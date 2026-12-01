@@ -8,11 +8,11 @@ extern crate alloc;
 use alloc::sync::Arc;
 
 use zenpixels::{
-    AlignedSamples, AlphaMode, BandSizing, BandedBuf, BitPacking, ColorSpace, DualLayerHdrBuf,
-    ExactDepth, F16Sample, FloatFacts, GainMapMetadata, HdrMetadata, HlgMode, PixelBuf,
-    PixelFormat, PixelSink, PixelSource, PixelStorage, PlanarBuf, PlanarView, PlaneBuf,
-    PlaneFormat, PlaneRole, PlaneView, SampleFacts, SampleLayout, SampleType, SignalRange,
-    Transfer,
+    AlignedSamples, AlphaMode, BandSizing, BandedBuf, BitPacking, BufferError, ChannelOrder,
+    ColorSpace, DualLayerHdrBuf, ExactDepth, F16Sample, FloatClaims, GainMapMetadata, HdrMetadata,
+    HlgMode, PixelBuf, PixelFormat, PixelSink, PixelSource, PixelStorage, PlanarBuf, PlanarView,
+    PlaneBuf, PlaneFormat, PlaneRole, PlaneView, SampleClaims, SampleLayout, SampleType,
+    SignalRange, Transfer,
 };
 #[cfg(feature = "icc")]
 use zenpixels::{IccColorSpace, RenderingIntent};
@@ -174,29 +174,29 @@ fn banded_buf_rejects_zero_band_bytes_and_tracks_facts_across_child_bands() {
     assert_eq!(fixed_rows.rows_per_band(), 2);
     assert_eq!(fixed_rows.band_count(), 3);
 
-    // Attach facts via sink_finish -> propagates to parent AND child bands.
-    let facts = SampleFacts::NONE.with_all_opaque(true);
-    banded.sink_finish(facts, HdrMetadata::default());
-    assert!(banded.attached_facts().all_opaque);
-    assert!(banded.band_views().all(|b| b.attached_facts().all_opaque));
+    // Attach claims via sink_finish -> propagates to parent AND child bands.
+    let claims = SampleClaims::NONE.with_all_opaque(true);
+    banded.sink_finish(claims, HdrMetadata::default());
+    assert!(banded.attached_claims().all_opaque);
+    assert!(banded.band_views().all(|b| b.attached_claims().all_opaque));
 
-    // Mutating row 2 via PixelSink::sink_row_mut must clear parent and mutated child band facts
-    // while leaving untouched bands' proven facts intact!
-    let r = PixelSink::sink_row_mut(&mut banded, 2);
+    // Mutating row 2 via PixelSink::sink_row_mut must clear parent and mutated child band claims
+    // while leaving untouched bands' attached claims intact!
+    let r = PixelSink::sink_row_mut(&mut banded, 2).unwrap();
     r[3] = 0;
-    assert!(!banded.attached_facts().all_opaque);
+    assert!(!banded.attached_claims().all_opaque);
     let mut y_acc = 0u32;
     for b in banded.band_views() {
         let bh = b.height();
         if 2 >= y_acc && 2 < y_acc + bh {
             assert!(
-                !b.attached_facts().all_opaque,
-                "child band containing mutated row 2 must have cleared facts"
+                !b.attached_claims().all_opaque,
+                "child band containing mutated row 2 must have cleared claims"
             );
         } else {
             assert!(
-                b.attached_facts().all_opaque,
-                "untouched child band must preserve its proven facts"
+                b.attached_claims().all_opaque,
+                "untouched child band must preserve its attached claims"
             );
         }
         y_acc += bh;
@@ -239,7 +239,7 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
             )),
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     );
     assert!(
@@ -397,12 +397,12 @@ fn stage_d_api_clarity_regressions() {
             )
             .unwrap(),
             origin: ColorOrigin::assumed(),
-            facts: SampleFacts::NONE.with_all_opaque(true),
+            claims: SampleClaims::NONE.with_all_opaque(true),
         })
     })
     .unwrap();
     assert_eq!(buf.format().color().alpha(), AlphaMode::Opaque);
-    assert!(buf.attached_facts().all_opaque);
+    assert!(buf.attached_claims().all_opaque);
 
     // `Chromaticity::new_unbounded_primary` accepts imaginary AP0 primaries while `new` rejects them.
     assert!(Chromaticity::new(0.0001, -0.0770).is_none());
@@ -591,7 +591,7 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
         ColorSpace::Xyz {
             white_point: WhitePoint::E,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -704,49 +704,49 @@ fn f32_fact_reduction_matches_scalar_classification() {
     for witness in witnesses {
         let mut row = [0.5; 129];
         row[97] = witness;
-        let facts = FloatFacts::measure_f32_slice(&row);
+        let claims = FloatClaims::measure_f32_slice(&row);
         assert_eq!(
-            facts.contains(FloatFacts::NO_NAN),
+            claims.contains(FloatClaims::NO_NAN),
             row.iter().all(|x| !x.is_nan())
         );
         assert_eq!(
-            facts.contains(FloatFacts::NO_INFINITE),
+            claims.contains(FloatClaims::NO_INFINITE),
             row.iter().all(|x| !x.is_infinite())
         );
         assert_eq!(
-            facts.contains(FloatFacts::NO_SUBNORMALS),
+            claims.contains(FloatClaims::NO_SUBNORMALS),
             row.iter().all(|x| !x.is_subnormal())
         );
         assert_eq!(
-            facts.contains(FloatFacts::NON_NEGATIVE),
+            claims.contains(FloatClaims::NON_NEGATIVE),
             row.iter().all(|&x| x >= 0.0)
         );
         assert_eq!(
-            facts.contains(FloatFacts::POSITIVE),
+            claims.contains(FloatClaims::POSITIVE),
             row.iter().all(|&x| x > 0.0)
         );
         assert_eq!(
-            facts.contains(FloatFacts::AT_MOST_ONE),
+            claims.contains(FloatClaims::AT_MOST_ONE),
             row.iter().all(|&x| x <= 1.0)
         );
     }
 }
 
 #[test]
-fn stage_c_float_facts_f16_and_exact_depth_helpers() {
+fn stage_c_float_claims_f16_and_exact_depth_helpers() {
     // Subnormal f32 in [0, 1] satisfies UNIT_INTERVAL, NOT NORMAL_UNIT_INTERVAL.
     let subnormal_f32 = f32::from_bits(1);
-    let ff = FloatFacts::measure_f32_slice(&[0.0, subnormal_f32, 0.5, 1.0]);
+    let ff = FloatClaims::measure_f32_slice(&[0.0, subnormal_f32, 0.5, 1.0]);
     assert!(ff.is_unit_interval());
     assert!(!ff.is_normal_unit_interval());
-    assert!(!ff.contains(FloatFacts::NO_SUBNORMALS));
+    assert!(!ff.contains(FloatClaims::NO_SUBNORMALS));
 
     // Normal f32 in [0, 1] satisfies BOTH UNIT_INTERVAL and NORMAL_UNIT_INTERVAL.
-    let ff_norm = FloatFacts::measure_f32_slice(&[0.0, 0.5, 1.0]);
+    let ff_norm = FloatClaims::measure_f32_slice(&[0.0, 0.5, 1.0]);
     assert!(ff_norm.is_unit_interval());
     assert!(ff_norm.is_normal_unit_interval());
 
-    // F16 measure_float_facts classifies normal, subnormal, >1.0, and NaN accurately.
+    // F16 measure_float_claims classifies normal, subnormal, >1.0, and NaN accurately.
     let f16_sub = F16Sample::from_bits(0x0001); // smallest positive f16 subnormal
     let f16_buf_sub = PixelBuf::from_typed(
         vec![F16Sample::ZERO, f16_sub, F16Sample::ONE],
@@ -755,9 +755,9 @@ fn stage_c_float_facts_f16_and_exact_depth_helpers() {
         PixelFormat::RGBF16_LINEAR,
     )
     .unwrap();
-    let f16_sub_facts = f16_buf_sub.as_view().measure_float_facts();
-    assert!(f16_sub_facts.is_unit_interval());
-    assert!(!f16_sub_facts.is_normal_unit_interval());
+    let f16_sub_claims = f16_buf_sub.as_view().measure_float_claims();
+    assert!(f16_sub_claims.is_unit_interval());
+    assert!(!f16_sub_claims.is_normal_unit_interval());
 
     let f16_buf_norm = PixelBuf::from_typed(
         vec![F16Sample::ZERO, F16Sample::from_f32(0.5), F16Sample::ONE],
@@ -769,7 +769,7 @@ fn stage_c_float_facts_f16_and_exact_depth_helpers() {
     assert!(
         f16_buf_norm
             .as_view()
-            .measure_float_facts()
+            .measure_float_claims()
             .is_normal_unit_interval()
     );
 
@@ -784,27 +784,27 @@ fn stage_c_float_facts_f16_and_exact_depth_helpers() {
         PixelFormat::RGBF16_LINEAR,
     )
     .unwrap();
-    assert!(!f16_nan.as_view().measure_float_facts().is_finite());
+    assert!(!f16_nan.as_view().measure_float_claims().is_finite());
 
-    // ExactDepth::new_opaque + SampleFacts::is_color_exact_at
+    // ExactDepth::new_opaque + SampleClaims::is_color_exact_at
     let d8 = ExactDepth::new_opaque(SampleType::U16, SignalRange::Full, 8).unwrap();
     assert_eq!(d8.color_bits(), 8);
     assert_eq!(d8.alpha_bits(), 16); // matches ExactDepth::measure on alpha-free U16 formats
-    let sf = SampleFacts::NONE.with_depth(Some(d8));
+    let sf = SampleClaims::NONE.with_depth(Some(d8));
     assert!(sf.is_color_exact_at(8));
     assert!(!sf.is_color_exact_at(4));
-    assert!(!SampleFacts::NONE.is_color_exact_at(8));
+    assert!(!SampleClaims::NONE.is_color_exact_at(8));
 }
 
 #[test]
-fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
+fn in_place_claims_and_mutate_with_claims_are_atomic_and_panic_safe() {
     use alloc::sync::Arc;
     use zenpixels::{
         AlphaMode, BufferError, ColorOrigin, ColorSpace, InPlaceTransformDecision,
-        InPlaceTransformOutput, PixelBuf, PixelFormat, SampleFacts, SampleLayout,
+        InPlaceTransformOutput, PixelBuf, PixelFormat, SampleClaims, SampleLayout,
     };
 
-    // 4.1: InPlaceTransformInput carries starting facts; Unchanged restores facts; Updated commits new facts.
+    // 4.1: InPlaceTransformInput carries starting claims; Unchanged restores claims; Updated commits new claims.
     let mut buf = PixelBuf::from_typed(
         vec![10u8, 20, 30, 255, 40, 50, 60, 255],
         2,
@@ -812,29 +812,29 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
         PixelFormat::RGBA8_SRGB,
     )
     .unwrap();
-    buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
 
     buf.transform_in_place(|_bytes, input| {
         assert!(
-            input.facts.all_opaque,
-            "starting facts must be passed into transform_in_place"
+            input.claims.all_opaque,
+            "starting claims must be passed into transform_in_place"
         );
         InPlaceTransformDecision::Unchanged
     })
     .unwrap();
     assert!(
-        buf.attached_facts().all_opaque,
-        "Unchanged must preserve starting facts"
+        buf.attached_claims().all_opaque,
+        "Unchanged must preserve starting claims"
     );
 
-    // Validation failure after mutating bytes MUST clear facts (never leave stale facts behind).
+    // Validation failure after mutating bytes MUST clear claims (never leave stale claims behind).
     let bad = buf.transform_in_place(|bytes, input| {
         bytes[3] = 0; // mutated!
         InPlaceTransformDecision::Updated(InPlaceTransformOutput {
             stride_bytes: 1, // too small -> fails validation
             format: input.format.clone(),
             origin: input.origin.clone(),
-            facts: input.facts,
+            claims: input.claims,
         })
     });
     assert!(matches!(
@@ -842,83 +842,83 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
         BufferError::StrideTooSmall
     ));
     assert_eq!(
-        buf.attached_facts(),
-        SampleFacts::NONE,
-        "failed transform_in_place must not leave stale facts"
+        buf.attached_claims(),
+        SampleClaims::NONE,
+        "failed transform_in_place must not leave stale claims"
     );
 
     #[cfg(panic = "unwind")]
     {
-        // Panic inside transform_in_place MUST clear facts (never leave stale facts behind).
-        buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+        // Panic inside transform_in_place MUST clear claims (never leave stale claims behind).
+        buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = buf.transform_in_place(|bytes, input| {
-                assert!(input.facts.all_opaque);
+                assert!(input.claims.all_opaque);
                 bytes[3] = 128;
                 panic!("boom mid-transform");
             });
         }));
         assert!(panicked.is_err());
         assert_eq!(
-            buf.attached_facts(),
-            SampleFacts::NONE,
-            "panicking transform_in_place must clear facts"
+            buf.attached_claims(),
+            SampleClaims::NONE,
+            "panicking transform_in_place must clear claims"
         );
     }
 
-    // 4.2: mutate_with_facts receives (PixelViewMut, old_facts), works over External CoW, and commits returned facts.
+    // 4.2: mutate_with_claims receives (PixelViewMut, old_claims), works over External CoW, and commits returned claims.
     let ext_bytes: Arc<[u8]> = Arc::from([10u8, 20, 30, 128, 40, 50, 60, 200]);
     let mut ext_buf = PixelBuf::from_external(ext_bytes, 2, 1, 8, PixelFormat::RGBA8_SRGB).unwrap();
-    ext_buf.assume_facts(SampleFacts::NONE.with_all_grayscale(false));
+    ext_buf.assume_claims(SampleClaims::NONE.with_all_grayscale(false));
 
     ext_buf
-        .mutate_with_facts(|mut view, old_facts| {
-            assert!(!old_facts.all_opaque);
+        .mutate_with_claims(|mut view, old_claims| {
+            assert!(!old_claims.all_opaque);
             for px in view.row_as_mut::<[u8; 4]>(0)? {
                 px[3] = 255;
             }
-            Ok(old_facts.with_all_opaque(true).with_binary_alpha(true))
+            Ok(old_claims.with_all_opaque(true).with_binary_alpha(true))
         })
         .unwrap();
-    assert!(ext_buf.attached_facts().all_opaque);
-    assert!(ext_buf.attached_facts().binary_alpha);
+    assert!(ext_buf.attached_claims().all_opaque);
+    assert!(ext_buf.attached_claims().binary_alpha);
     assert_eq!(ext_buf.row_as::<[u8; 4]>(0).unwrap()[0][3], 255);
 
-    // Returning Err from mutate_with_facts clears facts safely.
-    let err = ext_buf.mutate_with_facts(|mut view, old_facts| {
-        assert!(old_facts.all_opaque);
+    // Returning Err from mutate_with_claims clears claims safely.
+    let err = ext_buf.mutate_with_claims(|mut view, old_claims| {
+        assert!(old_claims.all_opaque);
         view.row_mut(0)[3] = 0;
         let _ = view.row_samples_mut::<u16>(0)?; // triggers IncompatibleLayout
-        Ok(old_facts)
+        Ok(old_claims)
     });
     assert!(matches!(
         err.unwrap_err().error(),
         BufferError::IncompatibleLayout
     ));
-    assert_eq!(ext_buf.attached_facts(), SampleFacts::NONE);
+    assert_eq!(ext_buf.attached_claims(), SampleClaims::NONE);
 
     #[cfg(panic = "unwind")]
     {
-        // Panicking inside mutate_with_facts clears facts safely.
-        ext_buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+        // Panicking inside mutate_with_claims clears claims safely.
+        ext_buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = ext_buf.mutate_with_facts(|mut view, old_facts| {
-                assert!(old_facts.all_opaque);
+            let _ = ext_buf.mutate_with_claims(|mut view, old_claims| {
+                assert!(old_claims.all_opaque);
                 view.row_mut(0)[3] = 42;
                 panic!("boom mid-mutate");
             });
         }));
         assert!(panicked.is_err());
-        assert_eq!(ext_buf.attached_facts(), SampleFacts::NONE);
+        assert_eq!(ext_buf.attached_claims(), SampleClaims::NONE);
     }
 
-    // Successful Updated commit preserves caller-proven facts & origin.
+    // Successful Updated commit preserves caller-provided claims & origin.
     let mut ok_buf =
         PixelBuf::from_typed(vec![1u8, 2, 3, 255], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
-    ok_buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    ok_buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
     ok_buf
         .transform_in_place(|_bytes, input| {
-            assert!(input.facts.all_opaque);
+            assert!(input.claims.all_opaque);
             InPlaceTransformDecision::Updated(InPlaceTransformOutput {
                 stride_bytes: input.stride_bytes,
                 format: PixelFormat::new(
@@ -927,12 +927,12 @@ fn in_place_facts_and_mutate_with_facts_are_atomic_and_panic_safe() {
                 )
                 .unwrap(),
                 origin: ColorOrigin::assumed(),
-                facts: input.facts.with_binary_alpha(true),
+                claims: input.claims.with_binary_alpha(true),
             })
         })
         .unwrap();
-    assert!(ok_buf.attached_facts().all_opaque);
-    assert!(ok_buf.attached_facts().binary_alpha);
+    assert!(ok_buf.attached_claims().all_opaque);
+    assert!(ok_buf.attached_claims().binary_alpha);
 }
 
 #[test]
@@ -940,7 +940,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
     use alloc::sync::Arc;
     use zenpixels::{
         AlphaMode, BitPacking, BitPackingAccess, BitPackingRead, BitPackingTransform, BufferError,
-        ChannelOrder, ColorSpace, F16Sample, PixelBuf, PixelFormat, RowAlign, SampleFacts,
+        ChannelOrder, ColorSpace, F16Sample, PixelBuf, PixelFormat, RowAlign, SampleClaims,
         SampleLayout, SampleType,
     };
 
@@ -954,7 +954,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         PixelFormat::RGB16_SRGB,
     )
     .unwrap();
-    buf.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
 
     assert!(buf.is_contiguous());
     assert_eq!(
@@ -973,7 +973,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
     assert_eq!(buf.as_contiguous_typed::<[u16; 3]>().unwrap().len(), 4);
     assert_eq!(buf.as_contiguous_typed::<u16>().unwrap().len(), 12);
 
-    // Mismatched layout rejection MUST NOT clear cached SampleFacts!
+    // Mismatched layout rejection MUST NOT clear cached SampleClaims!
     assert!(matches!(
         buf.try_cow_row_samples_mut::<u8>(0).unwrap_err().error(),
         BufferError::IncompatibleLayout
@@ -983,8 +983,8 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         BufferError::IncompatibleLayout
     ));
     assert!(
-        buf.attached_facts().all_opaque,
-        "rejected mutable borrow must preserve facts"
+        buf.attached_claims().all_opaque,
+        "rejected mutable borrow must preserve claims"
     );
 
     // Explicit safe POD transmute allows viewing RGB16 as raw &[u8] or &[u32] when aligned.
@@ -993,7 +993,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
 
     // Mutate via PixelBuf::try_cow_contiguous_samples_mut and PixelViewMut::as_contiguous_typed_mut
     buf.try_cow_contiguous_samples_mut::<u16>().unwrap()[0] = 777;
-    assert_eq!(buf.attached_facts(), SampleFacts::NONE);
+    assert_eq!(buf.attached_claims(), SampleClaims::NONE);
     assert_eq!(buf.row_samples::<u16>(0).unwrap()[0], 777);
 
     {
@@ -1058,9 +1058,9 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
     // 10-bit code 100 << 6 = 6400, 200 << 6 = 12800, 300 << 6 = 19200
     let mut p010 =
         PixelBuf::from_samples(vec![100u16 << 6, 200 << 6, 300 << 6], 1, 1, p010_fmt).unwrap();
-    p010.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    p010.assume_claims(SampleClaims::NONE.with_all_opaque(true));
 
-    // Default row_samples & row_as FAIL on P010 without clearing facts.
+    // Default row_samples & row_as FAIL on P010 without clearing claims.
     assert!(matches!(
         p010.row_samples::<u16>(0).unwrap_err().error(),
         BufferError::IncompatibleLayout
@@ -1069,7 +1069,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         p010.row_as::<[u16; 3]>(0).unwrap_err().error(),
         BufferError::IncompatibleLayout
     ));
-    assert!(p010.attached_facts().all_opaque);
+    assert!(p010.attached_claims().all_opaque);
 
     // Explicit PassThrough reads raw P010 words as-is.
     assert_eq!(
@@ -1108,7 +1108,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
             .error(),
         BufferError::IncompatibleLayout
     ));
-    assert!(p010.attached_facts().all_opaque);
+    assert!(p010.attached_claims().all_opaque);
 
     p010.mutate_rows_with_packing::<u16, _, _, _>(
         BitPackingTransform::pre_post(
@@ -1177,7 +1177,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         RowAlign::from_bytes(64, SampleType::U16).unwrap(),
     )
     .unwrap();
-    padded.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    padded.assume_claims(SampleClaims::NONE.with_all_opaque(true));
     assert!(!padded.is_contiguous());
     assert!(matches!(
         padded.as_contiguous_samples::<u16>().unwrap_err().error(),
@@ -1190,7 +1190,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
             .error(),
         BufferError::StrideNotPixelAligned
     ));
-    assert!(padded.attached_facts().all_opaque);
+    assert!(padded.attached_claims().all_opaque);
     padded.try_cow_row_samples_mut::<u16>(1).unwrap()[0] = 42;
     assert_eq!(padded.row_samples::<u16>(1).unwrap()[0], 42);
 
@@ -1199,9 +1199,9 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         10u16, 20, 30, 40, 50, 60,
     ]));
     let mut ext = PixelBuf::from_external(raw, 2, 1, 12, PixelFormat::RGB16_SRGB).unwrap();
-    ext.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+    ext.assume_claims(SampleClaims::NONE.with_all_opaque(true));
     assert!(ext.try_cow_row_samples_mut::<f32>(0).is_err());
-    assert!(ext.attached_facts().all_opaque);
+    assert!(ext.attached_claims().all_opaque);
     ext.try_cow_row_as_mut::<u16>(0).unwrap()[1] = 99;
     assert_eq!(ext.row_samples::<u16>(0).unwrap()[1], 99);
 
@@ -1476,27 +1476,27 @@ fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
 }
 
 #[test]
-fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
+fn banded_buf_bandwise_sample_claims_localized_mutation_parallel_send_and_cow() {
     use std::sync::Arc;
-    use zenpixels::{ExactDepth, FloatFacts, SignalRange};
+    use zenpixels::{ExactDepth, FloatClaims, SignalRange};
 
-    // 1. Localized band mutation preserves untouched bands' proven SampleFacts
+    // 1. Localized band mutation preserves untouched bands' attached SampleClaims
     let mut banded =
         BandedBuf::new(4, 6, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(2)).unwrap();
     assert_eq!(banded.band_count(), 3);
-    let opaque_gray_8 = SampleFacts::NONE
+    let opaque_gray_8 = SampleClaims::NONE
         .with_all_opaque(true)
         .with_all_grayscale(true)
         .with_depth(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 1).unwrap());
-    banded.assume_facts(opaque_gray_8);
-    assert_eq!(banded.attached_facts(), opaque_gray_8);
+    banded.assume_claims(opaque_gray_8);
+    assert_eq!(banded.attached_claims(), opaque_gray_8);
 
-    // Mutate band 1 with facts: make pixel translucent + non-gray, return updated band facts
+    // Mutate band 1 with claims: make pixel translucent + non-gray, return updated band claims
     banded
-        .mutate_band_with_facts(1, |mut view, old| {
+        .mutate_band_with_claims(1, |mut view, old| {
             assert_eq!(old, opaque_gray_8);
             view.row_mut(0)[0..4].copy_from_slice(&[200, 10, 50, 128]);
-            Ok(SampleFacts::NONE
+            Ok(SampleClaims::NONE
                 .with_all_opaque(false)
                 .with_all_grayscale(false)
                 .with_depth(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 8).unwrap()))
@@ -1504,62 +1504,62 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
         .unwrap();
 
     // Untouched bands 0 & 2 retain opaque_gray_8; band 1 & whole-image reflect the update!
-    assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
-    assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
-    assert!(!banded.band_facts(1).unwrap().all_opaque);
-    assert!(!banded.attached_facts().all_opaque);
-    assert!(!banded.attached_facts().all_grayscale);
+    assert_eq!(banded.band_claims(0), Some(opaque_gray_8));
+    assert_eq!(banded.band_claims(2), Some(opaque_gray_8));
+    assert!(!banded.band_claims(1).unwrap().all_opaque);
+    assert!(!banded.attached_claims().all_opaque);
+    assert!(!banded.attached_claims().all_grayscale);
     assert_eq!(
-        banded.attached_facts().depth,
+        banded.attached_claims().depth,
         Some(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 8).unwrap())
     );
 
-    // Restore band 1 back to opaque gray -> whole-image facts recover automatically!
+    // Restore band 1 back to opaque gray -> whole-image claims recover automatically!
     banded
-        .mutate_band_with_facts(1, |mut view, old| {
+        .mutate_band_with_claims(1, |mut view, old| {
             assert!(!old.all_opaque);
             view.row_mut(0)[0..4].copy_from_slice(&[100, 100, 100, 255]);
             Ok(opaque_gray_8)
         })
         .unwrap();
-    assert_eq!(banded.attached_facts(), opaque_gray_8);
+    assert_eq!(banded.attached_claims(), opaque_gray_8);
 
-    // Error safety: failing closure leaves ONLY band 1 cleared; bands 0 & 2 keep their facts!
+    // Error safety: failing closure leaves ONLY band 1 cleared; bands 0 & 2 keep their claims!
     let err = banded
-        .mutate_band_with_facts(1, |mut view, _old| {
+        .mutate_band_with_claims(1, |mut view, _old| {
             let _ = view.row_as_mut::<u16>(0)?; // RGBA8 -> IncompatibleLayout
             Ok(opaque_gray_8)
         })
         .unwrap_err();
     assert_eq!(*err.error(), zenpixels::BufferError::IncompatibleLayout);
-    assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
-    assert_eq!(banded.band_facts(1), Some(SampleFacts::NONE));
-    assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
-    assert_eq!(banded.attached_facts(), SampleFacts::NONE);
+    assert_eq!(banded.band_claims(0), Some(opaque_gray_8));
+    assert_eq!(banded.band_claims(1), Some(SampleClaims::NONE));
+    assert_eq!(banded.band_claims(2), Some(opaque_gray_8));
+    assert_eq!(banded.attached_claims(), SampleClaims::NONE);
 
-    // Restore band 1 via assume_band_facts -> whole-image facts immediately restored!
-    banded.assume_band_facts(1, opaque_gray_8).unwrap();
-    assert_eq!(banded.attached_facts(), opaque_gray_8);
+    // Restore band 1 via assume_band_claims -> whole-image claims immediately restored!
+    banded.assume_band_claims(1, opaque_gray_8).unwrap();
+    assert_eq!(banded.attached_claims(), opaque_gray_8);
 
     #[cfg(panic = "unwind")]
     {
-        // Panic safety: panic inside mutate_band_with_facts clears band 1 + summary, keeps bands 0 & 2!
+        // Panic safety: panic inside mutate_band_with_claims clears band 1 + summary, keeps bands 0 & 2!
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = banded.mutate_band_with_facts(1, |_view, _old| -> Result<SampleFacts, _> {
+            let _ = banded.mutate_band_with_claims(1, |_view, _old| -> Result<SampleClaims, _> {
                 panic!("simulated band failure");
             });
         }));
         assert!(panicked.is_err());
-        assert_eq!(banded.band_facts(0), Some(opaque_gray_8));
-        assert_eq!(banded.band_facts(1), Some(SampleFacts::NONE));
-        assert_eq!(banded.band_facts(2), Some(opaque_gray_8));
-        assert_eq!(banded.attached_facts(), SampleFacts::NONE);
+        assert_eq!(banded.band_claims(0), Some(opaque_gray_8));
+        assert_eq!(banded.band_claims(1), Some(SampleClaims::NONE));
+        assert_eq!(banded.band_claims(2), Some(opaque_gray_8));
+        assert_eq!(banded.attached_claims(), SampleClaims::NONE);
     }
 
     // 2. Parallel multi-threaded mutation via with_bands_mut (proves BandMut<'_>: Send!)
     let mut f32_banded =
         BandedBuf::new(4, 6, PixelFormat::RGBF32_LINEAR, BandSizing::RowsPerBand(2)).unwrap();
-    f32_banded.assume_facts(SampleFacts::from_float(FloatFacts::NORMAL_UNIT_INTERVAL));
+    f32_banded.assume_claims(SampleClaims::from_float(FloatClaims::NORMAL_UNIT_INTERVAL));
 
     f32_banded
         .with_bands_mut(|bands| {
@@ -1567,7 +1567,7 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
             let update_band = |band: &mut zenpixels::BandMut<'_>| {
                 let idx = band.index();
                 assert_eq!(band.start_y(), (idx as u32) * 2);
-                assert!(band.starting_facts().float.is_normal_unit_interval());
+                assert!(band.starting_claims().float.is_normal_unit_interval());
                 if idx == 2 {
                     // Band 2 writes extended HDR (>1.0) -> FINITE | NON_NEGATIVE (not AT_MOST_ONE)
                     for y in 0..band.view_mut().height() {
@@ -1575,15 +1575,15 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
                             *v = 2.5;
                         }
                     }
-                    band.commit_facts(SampleFacts::from_float(
-                        FloatFacts::FINITE
-                            | FloatFacts::NO_SUBNORMALS
-                            | FloatFacts::NON_NEGATIVE
-                            | FloatFacts::POSITIVE,
+                    band.commit_claims(SampleClaims::from_float(
+                        FloatClaims::FINITE
+                            | FloatClaims::NO_SUBNORMALS
+                            | FloatClaims::NON_NEGATIVE
+                            | FloatClaims::POSITIVE,
                     ));
                 } else {
-                    // Bands 0 & 1 left untouched -> keep starting facts!
-                    band.keep_starting_facts();
+                    // Bands 0 & 1 left untouched -> keep starting claims!
+                    band.keep_starting_claims();
                 }
             };
             #[cfg(not(target_arch = "wasm32"))]
@@ -1601,17 +1601,17 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
 
     // Band 0 & 1 stayed UNIT_INTERVAL; band 2 is FINITE | NON_NEGATIVE | POSITIVE;
     // whole-image meet is FINITE | NO_SUBNORMALS | NON_NEGATIVE (NOT AT_MOST_ONE)!
-    assert!(f32_banded.band_facts(0).unwrap().float.is_unit_interval());
-    assert!(f32_banded.band_facts(1).unwrap().float.is_unit_interval());
-    assert!(!f32_banded.band_facts(2).unwrap().float.is_unit_interval());
-    assert!(f32_banded.attached_facts().float.is_finite());
+    assert!(f32_banded.band_claims(0).unwrap().float.is_unit_interval());
+    assert!(f32_banded.band_claims(1).unwrap().float.is_unit_interval());
+    assert!(!f32_banded.band_claims(2).unwrap().float.is_unit_interval());
+    assert!(f32_banded.attached_claims().float.is_finite());
     assert!(
         f32_banded
-            .attached_facts()
+            .attached_claims()
             .float
-            .contains(FloatFacts::NON_NEGATIVE)
+            .contains(FloatClaims::NON_NEGATIVE)
     );
-    assert!(!f32_banded.attached_facts().float.is_unit_interval());
+    assert!(!f32_banded.attached_claims().float.is_unit_interval());
 
     // 3. External read-only PixelBuf moved zero-copy into 1-band BandedBuf properly CoW-promotes!
     let shared: Arc<[u8]> = Arc::from(vec![77u8; 4 * 2 * 3]);
@@ -1628,7 +1628,151 @@ fn banded_buf_bandwise_sample_facts_localized_mutation_parallel_send_and_cow() {
     assert_eq!(ext_banded.row(0)[0], 222);
     assert_eq!(shared[0], 77, "CoW must never mutate shared external Arc");
 
-    // Single-band into_buf preserves updated pixels and facts zero-copy!
+    // Single-band into_buf preserves updated pixels and claims zero-copy!
     let back_buf = ext_banded.into_buf().unwrap();
     assert_eq!(back_buf.row(0)[0], 222);
+}
+
+#[test]
+fn pixel_buf_parts_drops_claims_and_recovers_untouched_on_error() {
+    use zenpixels::{
+        ByteStorage, ByteStorageMut, Cicp, ColorOrigin, ContentLightLevel, Orientation,
+    };
+
+    let hdr = HdrMetadata::new(Some(ContentLightLevel::new(800, 200)), None);
+    let origin = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
+    let mut buf = PixelBuf::from_bytes(vec![10, 20, 30, 255], 1, 1, PixelFormat::RGBA8_SRGB)
+        .unwrap()
+        .with_hdr(hdr)
+        .with_origin(origin.clone())
+        .with_orientation(Orientation::Rotate90);
+    buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
+    assert!(buf.attached_claims().all_opaque);
+
+    // Mutate backing storage after into_parts -> reconstructed PixelBuf must start with SampleClaims::NONE
+    // while preserving descriptive metadata.
+    let mut parts = buf.into_parts();
+    parts.storage.as_bytes_mut()[3] = 0;
+    let ptr_before = parts.storage.as_bytes().as_ptr();
+
+    // Validation failure recovers allocation and metadata intact.
+    parts.stride_bytes = 1;
+    let (err, mut recovered) = PixelBuf::from_parts_recover(parts).unwrap_err();
+    assert_eq!(*err.error(), BufferError::StrideTooSmall);
+    assert_eq!(recovered.storage.as_bytes().as_ptr(), ptr_before);
+    assert_eq!(recovered.hdr, hdr);
+    assert_eq!(recovered.origin, origin);
+    assert_eq!(recovered.orientation, Orientation::Rotate90);
+
+    // Valid reconstruction drops pre-decomposition claims and keeps descriptive metadata.
+    recovered.stride_bytes = 4;
+    let rebuilt = PixelBuf::from_parts(recovered).unwrap();
+    assert_eq!(rebuilt.attached_claims(), SampleClaims::NONE);
+    assert_eq!(rebuilt.row(0), &[10, 20, 30, 0]);
+    assert_eq!(rebuilt.hdr(), hdr);
+    assert_eq!(rebuilt.origin(), &origin);
+    assert_eq!(rebuilt.orientation(), Orientation::Rotate90);
+}
+
+#[test]
+fn active_icc_validation_enforces_signature_and_channel_role_agreement() {
+    use alloc::sync::Arc;
+    use zenpixels::{ColorError, RenderingIntent};
+
+    let make_minimal_icc = |sig: &[u8; 4]| -> Arc<[u8]> {
+        let mut icc = vec![0u8; 132];
+        let len = icc.len() as u32;
+        icc[0..4].copy_from_slice(&len.to_be_bytes());
+        icc[12..16].copy_from_slice(b"spac");
+        icc[16..20].copy_from_slice(sig);
+        icc[20..24].copy_from_slice(b"XYZ ");
+        icc[36..40].copy_from_slice(b"acsp");
+        Arc::from(icc)
+    };
+
+    // Explicitly constructed 1-channel YCbr ICC must be rejected!
+    let ycbr_icc = make_minimal_icc(b"YCbr");
+    let bad_ycbr_1ch = ColorSpace::Icc {
+        profile: ycbr_icc.clone(),
+        color_channels: 1,
+        alpha: AlphaMode::None,
+        intent: RenderingIntent::Perceptual,
+    };
+    assert_eq!(
+        *PixelFormat::new(SampleLayout::GRAY8, bad_ycbr_1ch.clone())
+            .unwrap_err()
+            .error(),
+        ColorError::ColorLayoutMismatch
+    );
+    assert_eq!(
+        *PixelFormat::new(
+            SampleLayout::new(SampleType::U8, ChannelOrder::Generic(1)),
+            bad_ycbr_1ch
+        )
+        .unwrap_err()
+        .error(),
+        ColorError::ColorLayoutMismatch
+    );
+
+    // Valid 3-channel YCbr ICC via ColorSpace::from_icc with Generic(3) is accepted.
+    let valid_ycbr =
+        ColorSpace::from_icc(ycbr_icc, AlphaMode::None, RenderingIntent::Perceptual).unwrap();
+    assert!(
+        PixelFormat::new(
+            SampleLayout::new(SampleType::U8, ChannelOrder::Generic(3)),
+            valid_ycbr
+        )
+        .is_ok()
+    );
+
+    // Unknown active ICC signatures (e.g. 5CLR) must be rejected by both ColorSpace::from_icc
+    // and explicit PixelFormat::new!
+    let unknown_icc = make_minimal_icc(b"5CLR");
+    assert_eq!(
+        *ColorSpace::from_icc(
+            unknown_icc.clone(),
+            AlphaMode::None,
+            RenderingIntent::Perceptual
+        )
+        .unwrap_err()
+        .error(),
+        ColorError::InvalidIccProfile
+    );
+    let explicit_unknown = ColorSpace::Icc {
+        profile: unknown_icc,
+        color_channels: 5,
+        alpha: AlphaMode::None,
+        intent: RenderingIntent::Perceptual,
+    };
+    assert_eq!(
+        *PixelFormat::new(
+            SampleLayout::new(SampleType::U8, ChannelOrder::Generic(5)),
+            explicit_unknown
+        )
+        .unwrap_err()
+        .error(),
+        ColorError::InvalidIccProfile
+    );
+
+    // Valid XYZ and Lab active ICC profiles remain accepted.
+    let xyz_icc = make_minimal_icc(b"XYZ ");
+    let valid_xyz =
+        ColorSpace::from_icc(xyz_icc, AlphaMode::None, RenderingIntent::Perceptual).unwrap();
+    assert!(
+        PixelFormat::new(
+            SampleLayout::new(SampleType::F32, ChannelOrder::Xyz),
+            valid_xyz
+        )
+        .is_ok()
+    );
+    let lab_icc = make_minimal_icc(b"Lab ");
+    let valid_lab =
+        ColorSpace::from_icc(lab_icc, AlphaMode::None, RenderingIntent::Perceptual).unwrap();
+    assert!(
+        PixelFormat::new(
+            SampleLayout::new(SampleType::F32, ChannelOrder::Perceptual3),
+            valid_lab
+        )
+        .is_ok()
+    );
 }

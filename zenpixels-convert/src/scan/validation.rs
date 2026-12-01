@@ -4,8 +4,8 @@ use super::{
 };
 use core::fmt;
 use zenpixels::{
-    AlphaMode, ChannelOrder, ColorSpace, ExactDepth, ExactDepthError, F16Sample, FloatFacts,
-    PixelRect, PixelView, SampleFacts, SampleLayout, SampleType, SignalRange,
+    AlphaMode, ChannelOrder, ColorSpace, ExactDepth, ExactDepthError, F16Sample, FloatClaims,
+    PixelRect, PixelView, SampleClaims, SampleLayout, SampleType, SignalRange,
 };
 
 /// Choose the numeric bounds to check on stored pixels.
@@ -87,7 +87,7 @@ impl core::error::Error for PixelCheckError {}
 /// A requested fact failed verification against the current samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum FactVerificationError {
+pub enum ClaimVerificationError {
     /// Some samples do not round trip at the required code grid.
     ExactDepthMismatch(ExactDepth),
     /// The requested depth cannot be checked on this format.
@@ -99,15 +99,15 @@ pub enum FactVerificationError {
     /// At least one required floating-point property could not be established.
     Float {
         /// The properties the caller asked to verify.
-        required: FloatFacts,
+        required: FloatClaims,
         /// The properties measured on the active samples.
-        observed: FloatFacts,
+        observed: FloatClaims,
     },
     /// The samples could not be proven grayscale.
     NotGrayscale,
 }
 
-impl fmt::Display for FactVerificationError {
+impl fmt::Display for ClaimVerificationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ExactDepthMismatch(depth) => write!(
@@ -128,12 +128,12 @@ impl fmt::Display for FactVerificationError {
                 f.write_str("unproven float properties")?;
                 let mut separator = ": ";
                 for (fact, label) in [
-                    (FloatFacts::NO_NAN, "no NaN"),
-                    (FloatFacts::NO_INFINITE, "no infinity"),
-                    (FloatFacts::NO_SUBNORMALS, "no subnormals"),
-                    (FloatFacts::NON_NEGATIVE, "non-negative"),
-                    (FloatFacts::POSITIVE, "positive"),
-                    (FloatFacts::AT_MOST_ONE, "at most one"),
+                    (FloatClaims::NO_NAN, "no NaN"),
+                    (FloatClaims::NO_INFINITE, "no infinity"),
+                    (FloatClaims::NO_SUBNORMALS, "no subnormals"),
+                    (FloatClaims::NON_NEGATIVE, "non-negative"),
+                    (FloatClaims::POSITIVE, "positive"),
+                    (FloatClaims::AT_MOST_ONE, "at most one"),
                 ] {
                     if required.contains(fact) && !observed.contains(fact) {
                         write!(f, "{separator}{label}")?;
@@ -147,7 +147,7 @@ impl fmt::Display for FactVerificationError {
     }
 }
 
-impl core::error::Error for FactVerificationError {
+impl core::error::Error for ClaimVerificationError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::ExactDepthIncompatible(cause) => Some(cause),
@@ -188,7 +188,7 @@ fn locate_error(
     }
 }
 
-pub(super) fn validate_samples(
+pub(super) fn check_samples(
     view: &PixelView<'_>,
     bounds: SampleBounds,
 ) -> Result<(), PixelCheckError> {
@@ -411,37 +411,37 @@ fn read_word(bytes: &[u8]) -> u64 {
     }
 }
 
-pub(super) fn verify_facts(
+pub(super) fn verify_claims(
     view: &PixelView<'_>,
-    required: SampleFacts,
-) -> Result<(), FactVerificationError> {
+    required: SampleClaims,
+) -> Result<(), ClaimVerificationError> {
     if let Some(depth) = required.depth {
         match depth.holds_for(view) {
             Ok(true) => {}
-            Ok(false) => return Err(FactVerificationError::ExactDepthMismatch(depth)),
-            Err(error) => return Err(FactVerificationError::ExactDepthIncompatible(error)),
+            Ok(false) => return Err(ClaimVerificationError::ExactDepthMismatch(depth)),
+            Err(error) => return Err(ClaimVerificationError::ExactDepthIncompatible(error)),
         }
     }
     if required.all_opaque || required.binary_alpha {
         verify_alpha(view, required.all_opaque).map_err(|row| {
             if required.all_opaque {
-                FactVerificationError::NonOpaqueAlpha { row }
+                ClaimVerificationError::NonOpaqueAlpha { row }
             } else {
-                FactVerificationError::NonBinaryAlpha { row }
+                ClaimVerificationError::NonBinaryAlpha { row }
             }
         })?;
     }
-    if required.float != FloatFacts::NONE {
-        let observed = view.measure_float_facts();
+    if required.float != FloatClaims::NONE {
+        let observed = view.measure_float_claims();
         if !observed.contains(required.float) {
-            return Err(FactVerificationError::Float {
+            return Err(ClaimVerificationError::Float {
                 required: required.float,
                 observed,
             });
         }
     }
     if required.all_grayscale && !scan_opacity_and_grayscale(view, false).1 {
-        return Err(FactVerificationError::NotGrayscale);
+        return Err(ClaimVerificationError::NotGrayscale);
     }
     Ok(())
 }

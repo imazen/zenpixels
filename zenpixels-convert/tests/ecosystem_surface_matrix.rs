@@ -19,7 +19,7 @@ use zenpixels_convert::{
     PixelSink, PixelSource, PixelView, PixelViewMut, PlanarBuf, PlanarCapturePlan,
     PlanarCaptureSpec, PlanarConvertExt, PlanarReconstructionOptions, PlanarView, PlanarViewMut,
     PlaneBuf, PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, Primaries, RenderingIntent,
-    RowAlign, RowPlan, SampleEncoding, SampleFacts, SampleLayout, SampleStride, SampleType,
+    RowAlign, RowPlan, SampleClaims, SampleEncoding, SampleLayout, SampleStride, SampleType,
     SignalRange, Transfer, formats,
 };
 #[cfg(feature = "gainmap")]
@@ -591,16 +591,16 @@ fn bandedbuf_external_band_parallel_facts_and_pixel_source_sink() {
     let mut banded =
         BandedBuf::new(4, 5, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(2)).unwrap();
     assert_eq!(banded.band_count(), 3);
-    assert!(banded.band_facts(0).is_some());
+    assert!(banded.band_claims(0).is_some());
     assert_eq!(banded.band_views().count(), 3);
 
     banded
-        .mutate_band_with_facts(1, |mut view, starting| {
+        .mutate_band_with_claims(1, |mut view, starting| {
             view.row_mut(0)[0] = 42;
             Ok(starting.with_all_opaque(true))
         })
         .unwrap();
-    assert!(banded.band_facts(1).unwrap().all_opaque);
+    assert!(banded.band_claims(1).unwrap().all_opaque);
 
     banded
         .with_bands_mut(|bands: &mut [BandMut<'_>]| {
@@ -609,7 +609,7 @@ fn bandedbuf_external_band_parallel_facts_and_pixel_source_sink() {
                     scope.spawn(move || {
                         let start = band.start_y();
                         band.view_mut().row_mut(0)[0] = start as u8;
-                        band.keep_starting_facts();
+                        band.keep_starting_claims();
                     });
                 }
             });
@@ -691,7 +691,7 @@ fn dual_layer_hdr_gainmap_roundtrip() {
         4,
         PixelFormat::RGB8_SRGB,
         RowAlign::Tight,
-        BufFill::White,
+        BufFill::SignalWhite,
     )
     .unwrap();
     let hdr_lin = PixelBuf::new_with_fill(
@@ -699,7 +699,7 @@ fn dual_layer_hdr_gainmap_roundtrip() {
         4,
         PixelFormat::RGBF32_LINEAR,
         RowAlign::Tight,
-        BufFill::White,
+        BufFill::SignalWhite,
     )
     .unwrap();
     let meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
@@ -770,7 +770,7 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
     .unwrap();
     let mut row_out = [0u8; 24];
     row_plan.convert_row(src.row(0), &mut row_out, 2).unwrap();
-    assert!(row_plan.output_facts().all_opaque);
+    assert!(row_plan.output_claims().all_opaque);
 
     let image_plan = ImagePlan::build(
         PixelFormat::RGB8_SRGB,
@@ -838,7 +838,7 @@ fn conversion_plans_streaming_output_negotiation_and_hdr_web_pipeline() {
         ));
         let hlg = PixelBuf::new(2, 1, PixelFormat::RGB16_BT2100_HLG_SCENE).unwrap();
         let hdr_policy = ConvertPolicy::permissive()
-            .with_sdr_white(white)
+            .with_diffuse_white(white)
             .with_hlg_rendering(zenpixels_convert::HlgRendering::REFERENCE_1000_NIT);
         let web_hdr = hlg
             .convert_to(&formats::RGB16_BT2100_PQ, &hdr_policy)
@@ -864,7 +864,7 @@ fn concurrency_send_sync_static_assertions_and_streaming_traits() {
     let view = buf.as_view();
     assert_eq!(view.source_row(0), &[0, 0, 0]);
     let mut sink = PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB).unwrap();
-    sink.sink_row_mut(0).copy_from_slice(&[1, 2, 3]);
-    sink.sink_finish(SampleFacts::NONE, HdrMetadata::default());
+    sink.sink_row_mut(0).unwrap().copy_from_slice(&[1, 2, 3]);
+    sink.sink_finish(SampleClaims::NONE, HdrMetadata::default());
     assert_eq!(sink.row(0), &[1, 2, 3]);
 }

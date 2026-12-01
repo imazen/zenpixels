@@ -21,7 +21,7 @@ use zenpixels::{
     DualLayerHdrBuf, DualLayerHdrView, ExactDepth, ExactDepthError, F16Sample, GainMapChannels,
     GainMapColorSpace, GainMapComponent, GainMapMetadata, Gamma, HdrMetadata, MasteringDisplay,
     Orientation, PixelBuf, PixelFormat, PixelRect, PixelStorage, PixelView, PlanarBuf, PlanarView,
-    PlaneFormat, PlaneRole, PlaneView, Primaries, RenderingIntent, SampleEncoding, SampleFacts,
+    PlaneFormat, PlaneRole, PlaneView, Primaries, RenderingIntent, SampleClaims, SampleEncoding,
     SampleLayout, SampleType, SignalRange, SignedFraction, Transfer, UnsignedFraction,
     full_range_grid_nests, narrow_range_grid_nests,
 };
@@ -43,12 +43,12 @@ fn packed_alpha_and_white_fills_use_the_carrier_byte_order() {
         bytemuck::cast_slice::<u8, u16>(black.row(0)),
         &[0, 0, 0, 0xffc0].repeat(2)
     );
-    let white = PixelBuf::new_white(2, 1, format).unwrap();
+    let white = PixelBuf::new_signal_white(2, 1, format).unwrap();
     assert_eq!(
         bytemuck::cast_slice::<u8, u16>(white.row(0)),
         &[0xeb00, 0xeb00, 0xeb00, 0xffc0].repeat(2)
     );
-    let rgb565 = PixelBuf::new_white(
+    let rgb565 = PixelBuf::new_signal_white(
         2,
         1,
         PixelFormat::from_layout_assuming_color(SampleLayout::RGB565).unwrap(),
@@ -252,10 +252,9 @@ fn typed_from_vec_rejects_mismatched_types_while_from_raw_pod_explicitly_reinter
     let buf = PixelBuf::from_typed(good_f32, 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
     assert_eq!(buf.as_view().row(0).as_ptr() as usize, good_ptr);
 
-    // Explicit `from_pod_bytes_unchecked` permits deliberate native-endian byte reinterpretation.
+    // Explicit `from_pod_bytes` permits deliberate native-endian byte reinterpretation.
     let raw_i32 = vec![0x3f80_0000_i32; 3];
-    let reinterp =
-        PixelBuf::from_pod_bytes_unchecked(raw_i32, 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
+    let reinterp = PixelBuf::from_pod_bytes(raw_i32, 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
     assert_eq!(
         reinterp.as_view().row_as::<f32>(0).unwrap(),
         &[1.0, 1.0, 1.0]
@@ -287,15 +286,15 @@ fn with_spec_with_color_reinterpret_and_origin_preservation_contracts() {
     let bgr_buf = buf.clone().relabel_format(bgr_srgb).unwrap();
     assert_eq!(bgr_buf.origin(), &p3_origin);
 
-    // `relabel_color` changing color space clears stale `origin` and `facts`!
+    // `relabel_color` changing color space clears stale `origin` and `claims`!
     let p3_buf = buf.clone().relabel_color(ColorSpace::DISPLAY_P3).unwrap();
     assert_eq!(p3_buf.origin(), &ColorOrigin::assumed());
-    assert_eq!(p3_buf.attached_facts(), SampleFacts::NONE);
+    assert_eq!(p3_buf.attached_claims(), SampleClaims::NONE);
 
-    // Explicit `reinterpret_bytes` permits U8 -> I8 and clears stale `origin` and `facts`!
+    // Explicit `reinterpret_bytes` permits U8 -> I8 and clears stale `origin` and `claims`!
     let re = buf.reinterpret_bytes(i8_spec).unwrap();
     assert_eq!(re.origin(), &ColorOrigin::assumed());
-    assert_eq!(re.attached_facts(), SampleFacts::NONE);
+    assert_eq!(re.attached_claims(), SampleClaims::NONE);
     assert_eq!(re.as_view().row_as::<i8>(0).unwrap(), &[-1i8, -128, 127]);
 
     // B21: Owned -> View -> Crop -> SubRows -> TightCopy MUST preserve `origin` and `hdr`!
@@ -521,7 +520,7 @@ fn cicp_wire_range_aces_ap0_opaque_init_and_transfer_distinctness() {
             .unwrap(),
     )
     .unwrap();
-    assert!(op_u8.attached_facts().all_opaque);
+    assert!(op_u8.attached_claims().all_opaque);
     for y in 0..2 {
         for px in op_u8.as_view().row(y).chunks_exact(4) {
             assert_eq!(px, &[0, 0, 0, 255]);

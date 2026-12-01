@@ -16,28 +16,28 @@ use crate::buffer::{
     BandedBuf, PixelBuf, PixelCow, PixelSource, PixelView, PixelViewMut, PlanarBuf, PlanarView,
     PlanarViewMut, PlaneBuf, PlaneView, PlaneViewMut,
 };
+use crate::claims::SampleClaims;
 use crate::color::{AlphaMode, PixelFormat};
-use crate::facts::SampleFacts;
 use crate::layout::{BitPacking, ChannelOrder, SampleType};
 use crate::sample::{CodePlane, CodePlaneMut};
 
 /// Fields included in a portable pixel fingerprint. Storage padding is always excluded.
 ///
 /// Defaults to [`PixelsAndColor`](Self::PixelsAndColor) so caching or scanning
-/// [`SampleFacts`] never perturbs fingerprints of otherwise identical buffers.
+/// [`SampleClaims`] never perturbs fingerprints of otherwise identical buffers.
 ///
 /// Note: [`Orientation`](crate::Orientation), [`ColorOrigin`](crate::ColorOrigin), and
 /// [`HdrMetadata`](crate::HdrMetadata) are never included in any variant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum HashInclusions {
-    /// Active sample values, dimensions, and physical sample layout/packing only (no color space or facts).
+    /// Active sample values, dimensions, and physical sample layout/packing only (no color space or claims).
     SamplesAndLayout,
     /// Everything in [`SamplesAndLayout`](Self::SamplesAndLayout), plus alpha mode and current [`ColorSpace`](crate::ColorSpace).
     #[default]
     PixelsAndColor,
-    /// Everything in [`PixelsAndColor`](Self::PixelsAndColor), plus cached [`SampleFacts`] where present.
-    PixelsColorAndFacts,
+    /// Everything in [`PixelsAndColor`](Self::PixelsAndColor), plus attached [`SampleClaims`] where present.
+    PixelsColorAndClaims,
 }
 
 // Normalize numeric Hash writes from derived metadata impls so enum discriminants and
@@ -143,7 +143,7 @@ fn begin<H: Hasher>(state: &mut H, domain: &[u8], inclusions: HashInclusions) {
     state.write(&[match inclusions {
         HashInclusions::SamplesAndLayout => 0,
         HashInclusions::PixelsAndColor => 1,
-        HashInclusions::PixelsColorAndFacts => 2,
+        HashInclusions::PixelsColorAndClaims => 2,
     }]);
 }
 
@@ -181,7 +181,7 @@ fn hash_packed_header<H: Hasher>(
     width: u32,
     height: u32,
     spec: &PixelFormat,
-    facts: SampleFacts,
+    claims: SampleClaims,
     inclusions: HashInclusions,
 ) {
     begin(state, b"packed\0", inclusions);
@@ -196,9 +196,9 @@ fn hash_packed_header<H: Hasher>(
         HashInclusions::PixelsAndColor => {
             spec.color().hash(&mut p);
         }
-        HashInclusions::PixelsColorAndFacts => {
+        HashInclusions::PixelsColorAndClaims => {
             spec.color().hash(&mut p);
-            facts.hash(&mut p);
+            claims.hash(&mut p);
         }
     }
 }
@@ -253,9 +253,9 @@ fn hash_packed_source<S: PixelSource + ?Sized>(src: &S, inclusions: HashInclusio
     let width = src.source_width();
     let height = src.source_height();
     let spec = src.source_format();
-    let facts = src.source_facts();
+    let claims = src.source_claims();
     digest(|state| {
-        hash_packed_header(state, width, height, spec, facts, inclusions);
+        hash_packed_header(state, width, height, spec, claims, inclusions);
         for y in 0..height {
             hash_packed_row(src.source_row(y), width, spec, state);
         }

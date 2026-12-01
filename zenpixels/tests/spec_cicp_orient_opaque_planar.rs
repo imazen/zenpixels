@@ -164,7 +164,7 @@ fn lossless_h273_cicp_all_primaries_transfers_projective_and_clli() {
         transfer: Transfer::from_cicp(cicp_601.transfer_characteristics).unwrap(),
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
     assert_eq!(cs_601.to_cicp_lossy(), Some(cicp_601));
 
@@ -329,12 +329,12 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
         .with_alpha(AlphaMode::Opaque)
         .unwrap();
     let black = PixelBuf::new(2, 2, op_rgba8.clone()).unwrap();
-    assert!(black.attached_facts().all_opaque);
+    assert!(black.attached_claims().all_opaque);
     assert_eq!(black.as_view().row(0), &[0, 0, 0, 255, 0, 0, 0, 255]);
 
-    // 2. `new_white` fills reference white across Full, Narrow, Bitfields, Oklab, Xyz, CMYK.
-    let white_rgba8 = PixelBuf::new_white(2, 1, op_rgba8.clone()).unwrap();
-    assert!(white_rgba8.attached_facts().all_opaque);
+    // 2. `new_signal_white` fills reference signal white across Full, Narrow, Bitfields, Oklab, Xyz, CMYK.
+    let white_rgba8 = PixelBuf::new_signal_white(2, 1, op_rgba8.clone()).unwrap();
+    assert!(white_rgba8.attached_claims().all_opaque);
     assert_eq!(
         white_rgba8.as_view().row(0),
         &[255, 255, 255, 255, 255, 255, 255, 255]
@@ -343,7 +343,7 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     let narrow_rgb8 = PixelFormat::RGB8_SRGB
         .with_range(SignalRange::Narrow)
         .unwrap();
-    let white_narrow = PixelBuf::new_white(2, 1, narrow_rgb8).unwrap();
+    let white_narrow = PixelBuf::new_signal_white(2, 1, narrow_rgb8).unwrap();
     assert_eq!(
         white_narrow.as_view().row(0),
         &[235, 235, 235, 235, 235, 235]
@@ -354,15 +354,15 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
         ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
     )
     .unwrap();
-    let white_10a2 = PixelBuf::new_white(1, 1, rgb10a2_spec.clone()).unwrap();
+    let white_10a2 = PixelBuf::new_signal_white(1, 1, rgb10a2_spec.clone()).unwrap();
     let w10 = u32::from_ne_bytes(white_10a2.as_view().row(0).try_into().unwrap());
     assert_eq!(w10, 0xFFFF_FFFF);
 
-    let white_oklab = PixelBuf::new_white(1, 1, PixelFormat::OKLABA_F32).unwrap();
+    let white_oklab = PixelBuf::new_signal_white(1, 1, PixelFormat::OKLABA_F32).unwrap();
     let ok_px: &[f32] = white_oklab.as_view().row_as(0).unwrap();
     assert_eq!(ok_px, &[1.0, 0.0, 0.0, 1.0]);
 
-    let white_cmyk = PixelBuf::new_white(1, 1, PixelFormat::cmyk8(None).unwrap()).unwrap();
+    let white_cmyk = PixelBuf::new_signal_white(1, 1, PixelFormat::cmyk8(None).unwrap()).unwrap();
     assert_eq!(white_cmyk.as_view().row(0), &[0, 0, 0, 0]);
 
     // 3. `new_raw_zeroed` refuses `AlphaMode::Opaque` on alpha-bearing layouts, accepts `Undefined`.
@@ -396,14 +396,14 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
     // `into_opaque_filled` repairs alpha to 255 and retags as Opaque.
     let filled = fast.clone().into_opaque_filled().unwrap();
     assert_eq!(filled.format().color().alpha(), AlphaMode::Opaque);
-    assert!(filled.attached_facts().all_opaque);
+    assert!(filled.attached_claims().all_opaque);
     assert_eq!(filled.as_view().row(0), &[10, 20, 30, 255, 40, 50, 60, 255]);
 
     // Fixing alpha then calling `into_opaque_verified` succeeds zero-copy.
     fast.as_view_mut().row_mut(0)[7] = 255;
     let verified = fast.into_opaque_verified().unwrap();
     assert_eq!(verified.format().color().alpha(), AlphaMode::Opaque);
-    assert!(verified.attached_facts().all_opaque);
+    assert!(verified.attached_claims().all_opaque);
 
     // `assume_opaque` retags in O(1) without scanning.
     let mut fast2 = PixelBuf::new_with_fill(
@@ -411,12 +411,12 @@ fn opaque_construction_white_fill_new_zeroed_retag_and_recovery() {
         1,
         PixelFormat::RGBA8_SRGB,
         RowAlign::Tight,
-        BufFill::White,
+        BufFill::SignalWhite,
     )
     .unwrap();
     fast2 = fast2.assume_opaque().unwrap();
     assert_eq!(fast2.format().color().alpha(), AlphaMode::Opaque);
-    assert!(fast2.attached_facts().all_opaque);
+    assert!(fast2.attached_claims().all_opaque);
 
     // No-alpha layout rejects all three opaque retags.
     let rgb = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
@@ -931,7 +931,7 @@ fn icc1_cicptype_custom_primaries_amendment_and_annex1() {
         transfer: Transfer::Linear,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
     let adobe_tag = adobe_lin.project_cicp_tag().unwrap();
     assert_eq!(adobe_tag.encoded_len(), 44);
@@ -1190,7 +1190,7 @@ fn option_1a_static_spec_refs_and_zero_alloc_view_construction() {
 
 #[test]
 fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
-    use zenpixels::{ChromaSiting, MatrixCoefficients, PlanarViewMut, SampleFacts, SampleStride};
+    use zenpixels::{ChromaSiting, MatrixCoefficients, PlanarViewMut, SampleClaims, SampleStride};
 
     // 1. MatrixCoefficients 1-byte lossless newtype & Cicp::matrix() interop.
     assert_eq!(core::mem::size_of::<MatrixCoefficients>(), 1);
@@ -1274,20 +1274,20 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
     let origin = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
     let u16_pixels: Vec<u16> = (0u16..(4 * 4 * 3)).collect();
     let base_ptr = u16_pixels.as_ptr() as usize;
-    let mut gray_facts = SampleFacts::NONE;
-    gray_facts.all_grayscale = true;
+    let mut gray_claims = SampleClaims::NONE;
+    gray_claims.all_grayscale = true;
     let mut pbuf = PixelBuf::from_typed(u16_pixels, 4, 4, PixelFormat::RGB16_SRGB)
         .unwrap()
         .with_hdr(hdr)
         .with_origin(origin.clone())
         .with_orientation(Orientation::Rotate90);
-    pbuf.assume_facts(gray_facts);
+    pbuf.assume_claims(gray_claims);
 
     assert_eq!(
         pbuf.sub_rows(1, 2).unwrap().row_as::<u16>(0).unwrap()[..3],
         [12, 13, 14]
     );
-    // Out-of-bounds `crop_view_mut` fails without clearing cached `SampleFacts`.
+    // Out-of-bounds `crop_view_mut` fails without clearing cached `SampleClaims`.
     assert_eq!(
         *pbuf
             .crop_view_mut(PixelRect::new(3, 0, 2, 1))
@@ -1295,19 +1295,19 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
             .error(),
         BufferError::OutOfBounds
     );
-    assert!(pbuf.attached_facts().all_grayscale);
+    assert!(pbuf.attached_claims().all_grayscale);
 
-    // Valid `crop_view_mut` mutates in-place and clears cached `SampleFacts`.
+    // Valid `crop_view_mut` mutates in-place and clears cached `SampleClaims`.
     pbuf.crop_view_mut(PixelRect::new(1, 1, 2, 2))
         .unwrap()
         .row_as_mut::<u16>(0)
         .unwrap()[0] = 999;
-    assert!(!pbuf.attached_facts().all_grayscale);
+    assert!(!pbuf.attached_claims().all_grayscale);
     assert_eq!(pbuf.as_view().row_as::<u16>(1).unwrap()[3], 999);
 
-    // Re-assume facts, then O(1) zero-copy `into_crop` preserves pointer shift, alignment,
-    // stride, facts, hdr, origin, orientation, and compacts cleanly via `into_tight_buf`.
-    pbuf.assume_facts(gray_facts);
+    // Re-assume claims, then O(1) zero-copy `into_crop` preserves pointer shift, alignment,
+    // stride, claims, hdr, origin, orientation, and compacts cleanly via `into_tight_buf`.
+    pbuf.assume_claims(gray_claims);
     let orig_stride = pbuf.stride_bytes();
     let cropped = pbuf.into_crop(PixelRect::new(1, 1, 2, 2)).unwrap();
     assert_eq!((cropped.width(), cropped.height()), (2, 2));
@@ -1318,7 +1318,7 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
         base_ptr + orig_stride + 6
     );
     assert_eq!(cropped.as_view().row_as::<u16>(0).unwrap()[0], 999);
-    assert!(cropped.attached_facts().all_grayscale);
+    assert!(cropped.attached_claims().all_grayscale);
     assert_eq!(cropped.hdr(), hdr);
     assert_eq!(cropped.origin(), &origin);
     assert_eq!(cropped.orientation(), Orientation::Rotate90);
@@ -1326,7 +1326,7 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
     let tight = cropped.into_tight_rows().unwrap();
     assert_eq!(tight.stride_bytes(), 2 * 6);
     assert_eq!(tight.as_view().row_as::<u16>(0).unwrap()[0], 999);
-    assert!(tight.attached_facts().all_grayscale);
+    assert!(tight.attached_claims().all_grayscale);
 
     // 4. Crop symmetry on `PlanarBuf`, `PlanarView`, `PlanarViewMut` (odd crop_origin on 4:2:0!).
     let pspecs = [

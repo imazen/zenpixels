@@ -6,13 +6,13 @@
 //! scan_facts F16, YCbCr Cr validation, GainMap validation, orient color & 1x1 stride).
 
 use std::sync::Arc;
-use zenpixels_convert::PixelFactsExt as _;
+use zenpixels_convert::PixelScanExt as _;
 
 use zenpixels_convert::{
     Accelerators, AlphaMode, AlphaPolicy, BitPacking, ChannelOrder, Cicp, Color, ColorOrigin,
-    ColorSpace, ConvertError, ConvertPolicy, DepthPolicy, DiffuseWhite, F16Sample, FloatFacts,
+    ColorSpace, ConvertError, ConvertPolicy, DepthPolicy, DiffuseWhite, F16Sample, FloatClaims,
     GamutPolicy, ImagePlan, Orientation, OutputPlan, OutputSignaling, PeakSource, PixelBuf,
-    PixelFormat, PlanarView, PlaneFormat, PlaneRole, PlaneView, Primaries, RowPlan, SampleFacts,
+    PixelFormat, PlanarView, PlaneFormat, PlaneRole, PlaneView, Primaries, RowPlan, SampleClaims,
     SampleLayout, SampleType, SignalRange, Transfer, YcbcrMatrix, apply_orientation,
     apply_orientation_into, reconstruct_planar_f32,
 };
@@ -151,7 +151,7 @@ fn narrow_range_u8_to_u16_and_p010_follow_bt2100_table_9() {
             transfer: Transfer::Linear,
             range: SignalRange::Narrow,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -167,7 +167,7 @@ fn narrow_range_u8_to_u16_and_p010_follow_bt2100_table_9() {
             transfer: Transfer::Linear,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -331,7 +331,7 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
             srgb_spec.clone(),
             &ConvertPolicy::permissive(),
             PeakSource::Measured,
-            OutputSignaling::SameAsOrigin,
+            OutputSignaling::PreserveOrigin,
         )
         .is_err()
     );
@@ -341,7 +341,7 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
             p3_spec,
             &ConvertPolicy::permissive(),
             PeakSource::Measured,
-            OutputSignaling::SameAsOrigin,
+            OutputSignaling::PreserveOrigin,
         )
         .is_ok()
     );
@@ -394,7 +394,7 @@ fn output_plan_validates_spec_on_identity_and_signaling_contracts() {
         srgb_spec,
         &ConvertPolicy::permissive(),
         PeakSource::Measured,
-        OutputSignaling::CustomIcc(Arc::from(gray_icc.as_slice())),
+        OutputSignaling::ExplicitIcc(Arc::from(gray_icc.as_slice())),
     );
     assert!(bad_custom.is_err());
 
@@ -465,7 +465,7 @@ fn policy_lossless_gates_chroma_bitfield_alpha_f16_mantissa_and_unproven_float()
         .is_err()
     );
     let proven_pol =
-        forbid_gamut.with_source_facts(SampleFacts::from_float(FloatFacts::UNIT_INTERVAL));
+        forbid_gamut.with_source_claims(SampleClaims::from_float(FloatClaims::UNIT_INTERVAL));
     assert!(
         RowPlan::build(
             PixelFormat::RGBF32_LINEAR,
@@ -599,20 +599,20 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
     .unwrap();
     assert!(
         !out_f16
-            .attached_facts()
+            .attached_claims()
             .float
-            .contains(FloatFacts::UNIT_INTERVAL),
+            .contains(FloatClaims::UNIT_INTERVAL),
         "F32->F16 with 2.5/inf/NaN must not claim UNIT_INTERVAL"
     );
-    assert_eq!(out_f16.attached_facts().depth, None);
+    assert_eq!(out_f16.attached_claims().depth, None);
 
-    // 6. scan_facts on F16 detects semitransparent alpha, color, and FloatFacts!
+    // 6. scan_facts on F16 detects semitransparent alpha, color, and FloatClaims!
     let mut f16_raw = Vec::new();
     for v in [0.25f32, 0.75, 0.5, 0.5] {
         f16_raw.extend_from_slice(&F16Sample::from_f32(v).to_bits().to_ne_bytes());
     }
     let f16_buf = PixelBuf::from_bytes(f16_raw, 1, 1, PixelFormat::RGBAF16_LINEAR).unwrap();
-    let facts = f16_buf.measure_facts();
+    let facts = f16_buf.measure_claims();
     assert!(
         !facts.all_opaque,
         "F16 alpha 0.5 must not be marked all_opaque"
@@ -621,15 +621,15 @@ fn photometry_matte_before_clip_hlg_swizzle_parity_white_rescale_unknown_transfe
         !facts.all_grayscale,
         "F16 (0.25, 0.75, 0.5) must not be marked all_grayscale"
     );
-    assert!(facts.float.contains(FloatFacts::UNIT_INTERVAL));
+    assert!(facts.float.contains(FloatClaims::UNIT_INTERVAL));
 
     let mut f16_nan_raw = Vec::new();
     for bits in [0x7e00u16, 0x3c00, 0x3c00, 0x3c00] {
         f16_nan_raw.extend_from_slice(&bits.to_ne_bytes());
     }
     let f16_nan = PixelBuf::from_bytes(f16_nan_raw, 1, 1, PixelFormat::RGBAF16_LINEAR).unwrap();
-    let nan_facts = f16_nan.measure_facts();
-    assert!(!nan_facts.float.contains(FloatFacts::NO_NAN));
+    let nan_facts = f16_nan.measure_claims();
+    assert!(!nan_facts.float.contains(FloatClaims::NO_NAN));
 }
 
 #[cfg(feature = "bt2446a")]
@@ -668,7 +668,7 @@ fn bt2446a_respects_baked_peaks_and_rejects_tiny_peaks() {
     // Pre-configured Bt2446A runs through RowPlan without needing PeakSource override,
     // and maps 4000 nits PQ to finite SDR output without double-scaling.
     let pol = ConvertPolicy::permissive()
-        .with_sdr_white(DiffuseWhite::BT2408)
+        .with_diffuse_white(DiffuseWhite::BT2408)
         .with_tone_mapper(Arc::new(mapper));
     let mut raw = Vec::new();
     // PQ code 0.9026 (~4000 nits)
@@ -1067,7 +1067,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         transfer: Transfer::Srgb,
         range: SignalRange::Narrow,
         alpha: AlphaMode::Straight,
-        white: None,
+        diffuse_white: None,
     };
     let planar_alpha = PlanarView::new(4, 4, &[y_ok, cb_ok, cr_ok, a_ok])
         .unwrap()
@@ -1380,7 +1380,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
     let mut dst_buf = PixelBuf::new(1, 1, PixelFormat::RGBA8_SRGB).unwrap();
     ImagePlan::convert_into(&one_px, &mut dst_buf, &ConvertPolicy::permissive()).unwrap();
     assert_eq!(dst_buf.as_view().row(0), &[11, 22, 33, 255]);
-    assert!(dst_buf.attached_facts().all_opaque);
+    assert!(dst_buf.attached_claims().all_opaque);
 
     // Confirm ColorOrigin::from_cicp helper exists.
     let _orig = ColorOrigin::from_cicp(Cicp::SRGB);
@@ -1397,7 +1397,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
         srgb.clone(),
         &ConvertPolicy::permissive(),
         PeakSource::Measured,
-        OutputSignaling::SameAsOrigin,
+        OutputSignaling::PreserveOrigin,
     )
     .unwrap();
     let stale_p3_origin =
@@ -1427,7 +1427,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
             srgb.clone(),
             &ConvertPolicy::permissive(),
             PeakSource::Measured,
-            OutputSignaling::CustomIcc(Arc::from(dummy_rgb_icc.as_slice())),
+            OutputSignaling::ExplicitIcc(Arc::from(dummy_rgb_icc.as_slice())),
         )
         .is_err(),
         "CustomIcc must reject unrecognized ICC profile on structured RGB target!"
@@ -1442,7 +1442,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
             gray_spec,
             &ConvertPolicy::permissive(),
             PeakSource::Measured,
-            OutputSignaling::EmbedIcc,
+            OutputSignaling::IccOnly,
         )
         .unwrap();
         let sig = plan.resolve_signaling(&ColorOrigin::assumed()).unwrap();
@@ -1484,7 +1484,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     // 5. ImagePlan defers all_grayscale check to runtime buffer facts AND preserves identity facts!
     let mut gray_rgb_buf =
         PixelBuf::from_typed(vec![42u8, 42, 42, 99, 99, 99], 2, 1, srgb.clone()).unwrap();
-    gray_rgb_buf.assume_facts(SampleFacts::NONE.with_all_grayscale(true));
+    gray_rgb_buf.assume_claims(SampleClaims::NONE.with_all_grayscale(true));
     let plan_to_gray = ImagePlan::build(
         srgb.clone(),
         PixelFormat::GRAY8_SRGB,
@@ -1508,8 +1508,8 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     .unwrap();
     let copied = id_plan.execute(&gray_rgb_buf).unwrap();
     assert!(
-        copied.attached_facts().all_grayscale,
-        "identity ImagePlan must preserve src buffer SampleFacts!"
+        copied.attached_claims().all_grayscale,
+        "identity ImagePlan must preserve src buffer SampleClaims!"
     );
 
     // 6. Full-range U16 ExactDepth(8) must NOT bypass lossless narrow-range U16->U8 depth check!
@@ -1519,7 +1519,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
     let u8_narrow = PixelFormat::RGB8_SRGB
         .with_range(SignalRange::Narrow)
         .unwrap();
-    let pol_u8_proven = ConvertPolicy::lossless().with_source_facts(SampleFacts::from_depth(
+    let pol_u8_proven = ConvertPolicy::lossless().with_source_claims(SampleClaims::from_depth(
         ExactDepth::new(SampleType::U16, SignalRange::Full, 8, 8).unwrap(),
     ));
     assert!(
@@ -1604,7 +1604,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
             transfer: Transfer::Gamma(Gamma::DCI_2_6),
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -1613,7 +1613,7 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
         ColorSpace::Xyz {
             white_point: WhitePoint::E,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -1895,14 +1895,14 @@ fn image_plan_convert_and_pixel_convert_ext_cover_all_carriers_and_dyn() {
     .unwrap();
     let mut buf = PixelBuf::from_typed(pixels.clone(), 2, 2, p3_rgba8.clone()).unwrap();
     buf.set_orientation(zenpixels_convert::Orientation::Rotate90);
-    let facts = buf.measure_facts();
+    let facts = buf.measure_claims();
     assert!(facts.all_opaque);
-    buf.assume_facts(facts);
+    buf.assume_claims(facts);
 
     let view = buf.as_view();
     let mut banded = BandedBuf::new(2, 2, p3_rgba8.clone(), BandSizing::RowsPerBand(1)).unwrap();
     ImagePlan::convert_into(&buf, &mut banded, &ConvertPolicy::lossless()).unwrap();
-    assert!(banded.attached_facts().all_opaque);
+    assert!(banded.attached_claims().all_opaque);
     assert_eq!(
         banded.orientation(),
         zenpixels_convert::Orientation::Rotate90

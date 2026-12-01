@@ -235,7 +235,7 @@ fn measurement_linear_color(
             transfer: Transfer::Linear,
             range: zenpixels::SignalRange::Full,
             alpha: zenpixels::AlphaMode::None,
-            white: Some(white),
+            diffuse_white: Some(white),
         },
         LightLevelMethod::MaxRgb => match &spec.color() {
             ColorSpace::Rgb { primaries, .. } if *primaries != zenpixels::Primaries::Unknown => {
@@ -244,7 +244,7 @@ fn measurement_linear_color(
                     transfer: Transfer::Linear,
                     range: zenpixels::SignalRange::Full,
                     alpha: zenpixels::AlphaMode::None,
-                    white: Some(white),
+                    diffuse_white: Some(white),
                 }
             }
             ColorSpace::RgbCustom { primaries, .. } => ColorSpace::RgbCustom {
@@ -252,14 +252,14 @@ fn measurement_linear_color(
                 transfer: Transfer::Linear,
                 range: zenpixels::SignalRange::Full,
                 alpha: zenpixels::AlphaMode::None,
-                white: Some(white),
+                diffuse_white: Some(white),
             },
             _ => ColorSpace::Rgb {
                 primaries: zenpixels::Primaries::Bt2020,
                 transfer: Transfer::Linear,
                 range: zenpixels::SignalRange::Full,
                 alpha: zenpixels::AlphaMode::None,
-                white: Some(white),
+                diffuse_white: Some(white),
             },
         },
     }
@@ -301,7 +301,7 @@ fn measure_histogram_dyn(
     )
     .map_err(|e| err_at((*e.error()).into()))?;
     let mut policy = ConvertPolicy::working_linear()
-        .with_sdr_white(white)
+        .with_diffuse_white(white)
         .with_depth(DepthPolicy::Round)
         .with_gamut(GamutPolicy::PreserveExtended)
         .with_alpha(crate::policy::AlphaPolicy::DiscardUnchecked)
@@ -460,14 +460,14 @@ fn measure_max_smoothed_dyn(
             transfer: Transfer::Linear,
             range: zenpixels::SignalRange::Full,
             alpha,
-            white: src_white,
+            diffuse_white: src_white,
             ..
         }
         | ColorSpace::RgbCustom {
             transfer: Transfer::Linear,
             range: zenpixels::SignalRange::Full,
             alpha,
-            white: src_white,
+            diffuse_white: src_white,
             ..
         } if spec.color().same_rgb_chromaticity(&target_linear_color)
             && *alpha != zenpixels::AlphaMode::Premultiplied =>
@@ -529,7 +529,7 @@ fn measure_max_smoothed_dyn(
     let linear_spec = PixelFormat::new(zenpixels::SampleLayout::RGBF32, target_linear_color)
         .map_err(|e| err_at((*e.error()).into()))?;
     let mut policy = ConvertPolicy::working_linear()
-        .with_sdr_white(white)
+        .with_diffuse_white(white)
         .with_depth(DepthPolicy::Round)
         .with_gamut(GamutPolicy::PreserveExtended)
         .with_alpha(crate::policy::AlphaPolicy::DiscardUnchecked)
@@ -602,7 +602,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
                 transfer: Transfer::Linear,
                 range: zenpixels::SignalRange::Full,
                 alpha,
-                white: src_white,
+                diffuse_white: src_white,
             } if *primaries != zenpixels::Primaries::Unknown
                 && *alpha != zenpixels::AlphaMode::Premultiplied =>
             {
@@ -612,7 +612,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
                 transfer: Transfer::Linear,
                 range: zenpixels::SignalRange::Full,
                 alpha,
-                white: src_white,
+                diffuse_white: src_white,
                 ..
             } if *alpha != zenpixels::AlphaMode::Premultiplied => Some(*src_white),
             _ => None,
@@ -699,7 +699,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
     )
     .map_err(|e| err_at((*e.error()).into()))?;
     let mut policy = ConvertPolicy::working_linear()
-        .with_sdr_white(white)
+        .with_diffuse_white(white)
         .with_depth(DepthPolicy::Round)
         .with_gamut(GamutPolicy::PreserveExtended)
         .with_alpha(crate::policy::AlphaPolicy::DiscardUnchecked)

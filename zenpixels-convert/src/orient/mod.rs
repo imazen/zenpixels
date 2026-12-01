@@ -27,7 +27,7 @@ const TILE: u32 = 32;
 
 /// Apply `orientation` to `src`, returning a freshly allocated tightly packed [`PixelBuf`].
 ///
-/// Preserves `src.hdr()`, `src.attached_facts()`, and `src.origin()`. The returned buffer has
+/// Preserves `src.hdr()`, `src.attached_claims()`, and `src.origin()`. The returned buffer has
 /// [`Orientation::Identity`] because `orientation` has been physically applied to the pixels.
 #[doc(alias = "rotate")]
 #[doc(alias = "transpose")]
@@ -43,9 +43,9 @@ pub fn apply_orientation(
     if let Some(origin) = src.origin() {
         out = out.with_origin(origin.clone());
     }
-    let facts = src.attached_facts();
+    let facts = src.attached_claims();
     apply_orientation_into(src, orientation, &mut out.as_view_mut())?;
-    out.assume_facts(facts);
+    out.assume_claims(facts);
     Ok(out)
 }
 
@@ -99,7 +99,7 @@ pub fn bake_orientation_banded(
 /// partitioned according to `sizing` with [`Orientation::Identity`] metadata and
 /// **zero full-frame contiguous allocation**.
 ///
-/// Preserves `src.hdr()`, `src.attached_facts()`, and `src.origin()`.
+/// Preserves `src.hdr()`, `src.attached_claims()`, and `src.origin()`.
 pub fn apply_orientation_banded(
     src: &BandedBuf,
     orientation: Orientation,
@@ -110,7 +110,7 @@ pub fn apply_orientation_banded(
         .map_err(|e| err_at((*e.error()).into()))?
         .with_origin(src.origin().clone());
     apply_orientation_banded_into(src, orientation, &mut out)?;
-    out.sink_finish(src.attached_facts(), src.hdr());
+    out.sink_finish(src.attached_claims(), src.hdr());
     Ok(out)
 }
 
@@ -158,7 +158,9 @@ pub fn apply_orientation_banded_into(
             let last_db = ((m_dy1 - 1) / dst_band_rows) as usize;
             for db_idx in first_db..=last_db {
                 let dy0 = (db_idx as u32) * dst_band_rows;
-                let mut dst_band = dst.band_view_mut(db_idx).expect("valid dst band");
+                let mut dst_band = dst
+                    .try_cow_band_view_mut(db_idx)
+                    .map_err(|e| err_at((*e.error()).into()))?;
                 let dy1 = dy0 + dst_band.height();
                 let iy0 = dy0.max(m_dy0);
                 let iy1 = dy1.min(m_dy1);
@@ -190,7 +192,9 @@ pub fn apply_orientation_banded_into(
             let dx0 = if rev_sy_to_dx { h - sy1 } else { sy0 };
             for db_idx in 0..dst_band_count {
                 let dy0 = (db_idx as u32) * dst_band_rows;
-                let mut dst_band = dst.band_view_mut(db_idx).expect("valid dst band");
+                let mut dst_band = dst
+                    .try_cow_band_view_mut(db_idx)
+                    .map_err(|e| err_at((*e.error()).into()))?;
                 let dh = dst_band.height();
                 let dy1 = dy0 + dh;
                 let sx0 = if rev_sx_to_dy { w - dy1 } else { dy0 };

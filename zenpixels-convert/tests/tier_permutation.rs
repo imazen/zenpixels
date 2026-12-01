@@ -11,7 +11,7 @@ use zenpixels::{ColorSpace, DiffuseWhite, HlgMode, HlgRendering, SampleLayout, S
 #[cfg(feature = "oklab")]
 use zenpixels_convert::GamutPolicy;
 use zenpixels_convert::{
-    Accelerators, ConvertPolicy, DepthPolicy, LumaCoefficients, PixelFactsExt, PixelRect, RowPlan,
+    Accelerators, ConvertPolicy, DepthPolicy, LumaCoefficients, PixelRect, PixelScanExt, RowPlan,
     SampleValidationError, apply_orientation,
 };
 
@@ -292,7 +292,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                 transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: Some(DiffuseWhite::BT2408),
+                diffuse_white: Some(DiffuseWhite::BT2408),
             },
         )
         .unwrap();
@@ -393,7 +393,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                 let image =
                     PixelBuf::from_typed(pixels, w, 1, PixelFormat::RGBAF32_LINEAR).unwrap();
                 let view = image.as_view();
-                let facts = view.measure_facts();
+                let facts = view.measure_claims();
                 assert_eq!(
                     facts.all_grayscale,
                     witness[0] == witness[1] && witness[1] == witness[2],
@@ -406,7 +406,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                     "binary alpha under {perm}"
                 );
                 if !witness[0].is_finite() || witness[1] < 0.0 {
-                    let error = view.check_pixels_nominal().unwrap_err();
+                    let error = view.check_nominal_samples().unwrap_err();
                     let reason = if witness[0].is_finite() {
                         SampleValidationError::ColorOutOfRange
                     } else {
@@ -415,7 +415,7 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                     assert_eq!(error.reason(), reason, "diagnostics under {perm}");
                     assert_eq!(error.pixel(), PixelRect::new(x, 0, 1, 1));
                 } else {
-                    assert!(view.check_pixels_nominal().is_ok());
+                    assert!(view.check_nominal_samples().is_ok());
                 }
             }
         }

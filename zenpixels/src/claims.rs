@@ -1,22 +1,22 @@
-//! Unified sample evidence: [`FloatFacts`], [`ExactDepth`], and [`SampleFacts`].
+//! Unified sample claims: [`FloatClaims`], [`ExactDepth`], and [`SampleClaims`].
 //!
-//! Owned buffers cache proven facts about their current samples and automatically
-//! clear them on every `&mut` borrow so stale bounds can never mislead SIMD fast
+//! Owned buffers cache claims about their current active samples and automatically
+//! clear them on every `&mut` pixel borrow so stale claims can never mislead SIMD fast
 //! paths or lossless negotiation.
 
 use crate::color::{AlphaMode, ColorSpace, PixelFormat, SignalRange};
 use crate::layout::SampleType;
 pub use crate::sample::ExactDepth;
 
-/// 6-bit bitmask of proven properties on floating-point samples.
+/// 6-bit bitmask of claimed properties on floating-point samples.
 ///
 /// Mirrors the exact invariants that `magemath` and SIMD quantization kernels
 /// use to elide per-lane NaN, infinity, subnormal, sign, and range guards.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct FloatFacts(u8);
+pub struct FloatClaims(u8);
 
-impl FloatFacts {
-    /// No proven properties (untrusted / arbitrary floats).
+impl FloatClaims {
+    /// No claimed properties (untrusted / arbitrary floats).
     pub const NONE: Self = Self(0);
     /// No channel sample is `NaN`.
     pub const NO_NAN: Self = Self(1 << 0);
@@ -57,42 +57,42 @@ impl FloatFacts {
         (self.0 & other.0) == other.0
     }
 
-    /// Whether all samples are proven finite (`NO_NAN | NO_INFINITE`).
+    /// Whether all samples are claimed finite (`NO_NAN | NO_INFINITE`).
     #[inline]
     #[must_use]
     pub const fn is_finite(self) -> bool {
         self.contains(Self::FINITE)
     }
 
-    /// Whether all samples are proven finite and inside `[0.0, 1.0]` (subnormals allowed).
+    /// Whether all samples are claimed finite and inside `[0.0, 1.0]` (subnormals allowed).
     #[inline]
     #[must_use]
     pub const fn is_unit_interval(self) -> bool {
         self.contains(Self::UNIT_INTERVAL)
     }
 
-    /// Whether all samples are proven finite, inside `[0.0, 1.0]`, and free of subnormals.
+    /// Whether all samples are claimed finite, inside `[0.0, 1.0]`, and free of subnormals.
     #[inline]
     #[must_use]
     pub const fn is_normal_unit_interval(self) -> bool {
         self.contains(Self::NORMAL_UNIT_INTERVAL)
     }
 
-    /// Combine two fact sets (union of proven properties).
+    /// Combine two claim masks (union of claimed properties).
     #[inline]
     #[must_use]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
-    /// Intersect two fact sets (properties guaranteed by both).
+    /// Intersect two claim masks (properties holding in both).
     #[inline]
     #[must_use]
     pub const fn intersect(self, other: Self) -> Self {
         Self(self.0 & other.0)
     }
 
-    /// Measure exact [`FloatFacts`] across a slice of `f32` samples.
+    /// Measure exact [`FloatClaims`] across a slice of `f32` samples.
     #[must_use]
     pub fn measure_f32_slice(samples: &[f32]) -> Self {
         let rejected = samples.iter().fold(0u32, |rejected, &value| {
@@ -108,12 +108,12 @@ impl FloatFacts {
                 | (u32::from(signed <= 0) * u32::from(Self::POSITIVE.0))
                 | (u32::from(signed > 1.0f32.to_bits() as i32) * u32::from(Self::AT_MOST_ONE.0))
         }) as u8;
-        let mut facts = Self::NORMAL_UNIT_INTERVAL.0 | Self::POSITIVE.0;
-        facts &= !rejected;
+        let mut claims = Self::NORMAL_UNIT_INTERVAL.0 | Self::POSITIVE.0;
+        claims &= !rejected;
         if rejected & Self::NO_NAN.0 != 0 {
-            facts &= !(Self::NON_NEGATIVE.0 | Self::POSITIVE.0 | Self::AT_MOST_ONE.0);
+            claims &= !(Self::NON_NEGATIVE.0 | Self::POSITIVE.0 | Self::AT_MOST_ONE.0);
         }
-        Self(facts)
+        Self(claims)
     }
 
     pub(crate) fn measure_f64_slice(samples: &[f64]) -> Self {
@@ -130,7 +130,7 @@ impl FloatFacts {
         flags
     }
 
-    /// Measure exact [`FloatFacts`] across a slice of IEEE 754 binary16 ([`F16Sample`](crate::F16Sample)) samples.
+    /// Measure exact [`FloatClaims`] across a slice of IEEE 754 binary16 ([`F16Sample`](crate::F16Sample)) samples.
     ///
     /// Classifies `f16` subnormals, NaNs, infinities, signs, and `<= 1.0` directly on binary16 bits.
     #[must_use]
@@ -193,7 +193,7 @@ impl FloatFacts {
     }
 }
 
-impl core::ops::BitOr for FloatFacts {
+impl core::ops::BitOr for FloatClaims {
     type Output = Self;
     #[inline]
     fn bitor(self, rhs: Self) -> Self {
@@ -201,7 +201,7 @@ impl core::ops::BitOr for FloatFacts {
     }
 }
 
-impl core::ops::BitAnd for FloatFacts {
+impl core::ops::BitAnd for FloatClaims {
     type Output = Self;
     #[inline]
     fn bitand(self, rhs: Self) -> Self {
@@ -212,44 +212,43 @@ impl core::ops::BitAnd for FloatFacts {
 /// Positive claims about active sample values, stored as inline image metadata.
 ///
 /// Each true flag or populated field asserts its property. [`Self::NONE`]
-/// carries no claims. Fill constructors can seed these fields, and callers
-/// can attach measured or asserted values for a conversion plan to use.
+/// carries no claims. Fill constructors seed these fields from known samples,
+/// and callers can attach measured or caller-asserted values for conversion
+/// plans to rely on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-#[doc(alias = "content_facts")]
-#[doc(alias = "proven_opaque")]
-pub struct SampleFacts {
-    /// Proven floating-point invariants.
-    pub float: FloatFacts,
-    /// Proven exact integer code-grid depth (range-aware, separate color & alpha grids).
+pub struct SampleClaims {
+    /// Claimed floating-point invariants.
+    pub float: FloatClaims,
+    /// Claimed exact integer code-grid depth (range-aware, separate color & alpha grids).
     pub depth: Option<ExactDepth>,
-    /// Proven that every active alpha sample equals channel max (or layout has no meaningful alpha).
+    /// Claimed that every active alpha sample equals channel max (or layout has no meaningful alpha).
     pub all_opaque: bool,
-    /// Proven that `R == G == B` for every pixel (or layout is already grayscale).
+    /// Claimed that `R == G == B` for every pixel (or layout is already grayscale).
     pub all_grayscale: bool,
-    /// Proven that every active alpha sample is either `0` or channel max (binary transparency).
+    /// Claimed that every active alpha sample is either `0` or channel max (binary transparency).
     pub binary_alpha: bool,
 }
 
-impl SampleFacts {
-    /// Unknown / unproven sample properties.
+impl SampleClaims {
+    /// Unknown / unclaimed sample properties.
     pub const NONE: Self = Self {
-        float: FloatFacts::NONE,
+        float: FloatClaims::NONE,
         depth: None,
         all_opaque: false,
         all_grayscale: false,
         binary_alpha: false,
     };
 
-    /// Set floating-point invariants.
+    /// Set floating-point claims.
     #[inline]
     #[must_use]
-    pub const fn with_float(mut self, float: FloatFacts) -> Self {
+    pub const fn with_float(mut self, float: FloatClaims) -> Self {
         self.float = float;
         self
     }
 
-    /// Attach (or clear with `None`) proven [`ExactDepth`].
+    /// Attach (or clear with `None`) an [`ExactDepth`] claim.
     ///
     /// Accepts either [`ExactDepth`] directly or [`Option<ExactDepth>`].
     #[inline]
@@ -259,7 +258,7 @@ impl SampleFacts {
         self
     }
 
-    /// Facts guaranteed for a freshly allocated black-filled buffer of `format` (as produced by
+    /// Claims guaranteed for a freshly allocated black-filled buffer of `format` (as produced by
     /// [`PixelBuf::new`](crate::PixelBuf::new): color channels zeroed and [`AlphaMode::Opaque`]
     /// alpha slots initialized to channel maximum).
     #[inline]
@@ -279,7 +278,7 @@ impl SampleFacts {
 
         if sample.is_float() {
             return Self {
-                float: FloatFacts::NORMAL_UNIT_INTERVAL,
+                float: FloatClaims::NORMAL_UNIT_INTERVAL,
                 depth: None,
                 all_opaque,
                 all_grayscale,
@@ -298,7 +297,7 @@ impl SampleFacts {
                 ColorSpace::Icc { .. } => SignalRange::Full,
                 _ => {
                     return Self {
-                        float: FloatFacts::NONE,
+                        float: FloatClaims::NONE,
                         depth: None,
                         all_opaque,
                         all_grayscale: false,
@@ -319,7 +318,7 @@ impl SampleFacts {
         };
 
         Self {
-            float: FloatFacts::NONE,
+            float: FloatClaims::NONE,
             depth,
             all_opaque,
             all_grayscale,
@@ -327,11 +326,12 @@ impl SampleFacts {
         }
     }
 
-    /// Facts guaranteed for a freshly allocated white-filled buffer of `format`
-    /// (color channels filled with the format's white sample pattern and alpha filled to channel maximum).
+    /// Claims guaranteed for a freshly allocated signal-white-filled buffer of `format`
+    /// (color channels filled with the format's nominal signal-white sample pattern and alpha
+    /// filled to channel maximum).
     #[inline]
     #[must_use]
-    pub const fn for_white_format(format: &PixelFormat) -> Self {
+    pub const fn for_signal_white_format(format: &PixelFormat) -> Self {
         let spec = format;
         let layout = spec.layout();
         let sample = layout.sample();
@@ -347,9 +347,9 @@ impl SampleFacts {
                     | ColorSpace::Gray { .. }
                     | ColorSpace::Icc { .. }
             ) {
-                FloatFacts::NORMAL_UNIT_INTERVAL.union(FloatFacts::POSITIVE)
+                FloatClaims::NORMAL_UNIT_INTERVAL.union(FloatClaims::POSITIVE)
             } else {
-                FloatFacts::FINITE
+                FloatClaims::FINITE
             };
             return Self {
                 float,
@@ -371,7 +371,7 @@ impl SampleFacts {
                 ColorSpace::Icc { .. } => SignalRange::Full,
                 _ => {
                     return Self {
-                        float: FloatFacts::NONE,
+                        float: FloatClaims::NONE,
                         depth: None,
                         all_opaque,
                         all_grayscale: false,
@@ -392,7 +392,7 @@ impl SampleFacts {
         };
 
         Self {
-            float: FloatFacts::NONE,
+            float: FloatClaims::NONE,
             depth,
             all_opaque,
             all_grayscale,
@@ -400,10 +400,10 @@ impl SampleFacts {
         }
     }
 
-    /// Construct facts carrying only proven [`FloatFacts`].
+    /// Construct claims carrying only [`FloatClaims`].
     #[inline]
     #[must_use]
-    pub const fn from_float(float: FloatFacts) -> Self {
+    pub const fn from_float(float: FloatClaims) -> Self {
         Self {
             float,
             depth: None,
@@ -413,12 +413,12 @@ impl SampleFacts {
         }
     }
 
-    /// Construct facts carrying proven [`ExactDepth`].
+    /// Construct claims carrying [`ExactDepth`].
     #[inline]
     #[must_use]
     pub const fn from_depth(depth: ExactDepth) -> Self {
         Self {
-            float: FloatFacts::NONE,
+            float: FloatClaims::NONE,
             depth: Some(depth),
             all_opaque: false,
             all_grayscale: false,
@@ -426,7 +426,7 @@ impl SampleFacts {
         }
     }
 
-    /// Attach proven `all_opaque` flag (also implies `binary_alpha` when `true`).
+    /// Attach `all_opaque` claim (also implies `binary_alpha` when `true`).
     #[inline]
     #[must_use]
     pub const fn with_all_opaque(mut self, all_opaque: bool) -> Self {
@@ -437,7 +437,7 @@ impl SampleFacts {
         self
     }
 
-    /// Attach proven `all_grayscale` flag.
+    /// Attach `all_grayscale` claim.
     #[inline]
     #[must_use]
     pub const fn with_all_grayscale(mut self, all_grayscale: bool) -> Self {
@@ -445,7 +445,7 @@ impl SampleFacts {
         self
     }
 
-    /// Attach proven `binary_alpha` flag.
+    /// Attach `binary_alpha` claim.
     #[inline]
     #[must_use]
     pub const fn with_binary_alpha(mut self, binary_alpha: bool) -> Self {
@@ -453,7 +453,7 @@ impl SampleFacts {
         self
     }
 
-    /// Whether current full-range/narrow integer samples are proven exact at `color_bits` and `alpha_bits`.
+    /// Whether current full-range/narrow integer samples are claimed exact at `color_bits` and `alpha_bits`.
     #[inline]
     #[must_use]
     pub const fn is_exact_at(self, color_bits: u8, alpha_bits: u8) -> bool {
@@ -463,7 +463,7 @@ impl SampleFacts {
         }
     }
 
-    /// Whether current integer color channels are proven exact at `color_bits` (ignoring alpha depth).
+    /// Whether current integer color channels are claimed exact at `color_bits` (ignoring alpha depth).
     #[inline]
     #[must_use]
     pub const fn is_color_exact_at(self, color_bits: u8) -> bool {
@@ -473,12 +473,12 @@ impl SampleFacts {
         }
     }
 
-    /// Combine proven facts from two **disjoint** regions or bands of the same image into
-    /// facts guaranteed across their union.
+    /// Combine claims from two **disjoint** regions or bands of the same image into
+    /// claims guaranteed across their union.
     ///
     /// Every property holds on the combined image iff it holds across both regions:
     /// - `float`: bitwise intersection (`a.float.intersect(b.float)`)
-    /// - `depth`: [`ExactDepth::union_disjoint_regions`] (`None` if either is unproven or incompatible)
+    /// - `depth`: [`ExactDepth::union_disjoint_regions`] (`None` if either is unclaimed or incompatible)
     /// - `all_opaque`, `all_grayscale`, `binary_alpha`: logical AND (`&&`)
     #[inline]
     #[must_use]
@@ -496,8 +496,8 @@ impl SampleFacts {
         }
     }
 
-    /// Combine two independent fact sets that both describe the **same** buffer into the
-    /// tighter proven fact set.
+    /// Combine two independent claim sets that both describe the **same** buffer into the
+    /// tighter claim set.
     ///
     /// - `float`: bitwise union (`a.float.union(b.float)`)
     /// - `depth`: [`ExactDepth::intersect_same_buffer`] when both are present (or whichever is present)

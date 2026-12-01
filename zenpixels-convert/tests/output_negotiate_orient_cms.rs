@@ -177,7 +177,7 @@ fn safe_icc_substitution_without_cms_matches_adobe_oracle() {
             transfer: zenpixels_convert::Transfer::AdobeRgb,
             range: zenpixels_convert::SignalRange::Full,
             alpha: AlphaMode::Straight,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();

@@ -105,7 +105,7 @@ fn rgb(
             transfer,
             range: SignalRange::Full,
             alpha,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap()
@@ -171,7 +171,7 @@ fn cases() -> Vec<Case> {
             transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: Some(DiffuseWhite::BT2408),
+            diffuse_white: Some(DiffuseWhite::BT2408),
         },
     )
     .unwrap();
@@ -182,7 +182,7 @@ fn cases() -> Vec<Case> {
             transfer: Transfer::Linear,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: Some(DiffuseWhite::BT2408),
+            diffuse_white: Some(DiffuseWhite::BT2408),
         },
     )
     .unwrap();
@@ -208,7 +208,7 @@ fn cases() -> Vec<Case> {
             transfer: Transfer::Srgb,
             range: SignalRange::Narrow,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -221,7 +221,7 @@ fn cases() -> Vec<Case> {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -232,7 +232,7 @@ fn cases() -> Vec<Case> {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();

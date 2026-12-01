@@ -394,21 +394,25 @@ fn resolve_planar_source(
         (
             ParsedPlanar::Monochrome { .. },
             Some(ColorSpace::Gray {
-                transfer, white, ..
+                transfer,
+                diffuse_white,
+                ..
             }),
         ) if is_gray_dst => (
             ColorSpace::Gray {
                 transfer: *transfer,
                 range: SignalRange::Full,
                 alpha: dst_alpha,
-                white: *white,
+                diffuse_white: *diffuse_white,
             },
             false,
         ),
         (
             ParsedPlanar::Monochrome { .. },
             Some(ColorSpace::Gray {
-                transfer, white, ..
+                transfer,
+                diffuse_white,
+                ..
             }),
         ) => (
             ColorSpace::Rgb {
@@ -416,7 +420,7 @@ fn resolve_planar_source(
                 transfer: *transfer,
                 range: SignalRange::Full,
                 alpha: dst_alpha,
-                white: *white,
+                diffuse_white: *diffuse_white,
             },
             false,
         ),
@@ -425,7 +429,7 @@ fn resolve_planar_source(
             Some(ColorSpace::Rgb {
                 primaries,
                 transfer,
-                white,
+                diffuse_white,
                 ..
             }),
         ) => {
@@ -434,7 +438,7 @@ fn resolve_planar_source(
                     transfer: *transfer,
                     range: SignalRange::Full,
                     alpha: dst_alpha,
-                    white: *white,
+                    diffuse_white: *diffuse_white,
                 }
             } else {
                 ColorSpace::Rgb {
@@ -442,7 +446,7 @@ fn resolve_planar_source(
                     transfer: *transfer,
                     range: SignalRange::Full,
                     alpha: dst_alpha,
-                    white: *white,
+                    diffuse_white: *diffuse_white,
                 }
             };
             let planar_f32 = matches!(
@@ -459,7 +463,7 @@ fn resolve_planar_source(
             Some(ColorSpace::RgbCustom {
                 primaries,
                 transfer,
-                white,
+                diffuse_white,
                 ..
             }),
         ) => {
@@ -468,7 +472,7 @@ fn resolve_planar_source(
                     transfer: *transfer,
                     range: SignalRange::Full,
                     alpha: dst_alpha,
-                    white: *white,
+                    diffuse_white: *diffuse_white,
                 }
             } else {
                 ColorSpace::RgbCustom {
@@ -476,7 +480,7 @@ fn resolve_planar_source(
                     transfer: *transfer,
                     range: SignalRange::Full,
                     alpha: dst_alpha,
-                    white: *white,
+                    diffuse_white: *diffuse_white,
                 }
             };
             let planar_f32 = matches!(
@@ -544,14 +548,14 @@ fn validate_dst_color_compatible(
                 transfer: et,
                 range: er,
                 alpha: ea,
-                white: ew,
+                diffuse_white: ew,
             },
             ColorSpace::Rgb {
                 primaries: ap,
                 transfer: at,
                 range: ar,
                 alpha: aa,
-                white: aw,
+                diffuse_white: aw,
             },
         ) => {
             ep == ap
@@ -566,14 +570,14 @@ fn validate_dst_color_compatible(
                 transfer: et,
                 range: er,
                 alpha: ea,
-                white: ew,
+                diffuse_white: ew,
             },
             ColorSpace::RgbCustom {
                 primaries: ap,
                 transfer: at,
                 range: ar,
                 alpha: aa,
-                white: aw,
+                diffuse_white: aw,
             },
         ) => {
             ep == ap
@@ -587,13 +591,13 @@ fn validate_dst_color_compatible(
                 transfer: et,
                 range: er,
                 alpha: ea,
-                white: ew,
+                diffuse_white: ew,
             },
             ColorSpace::Gray {
                 transfer: at,
                 range: ar,
                 alpha: aa,
-                white: aw,
+                diffuse_white: aw,
             },
         ) => et == at && er == ar && ew == aw && alpha_compatible(*ea, *aa, has_alpha, dst_layout),
         _ => false,

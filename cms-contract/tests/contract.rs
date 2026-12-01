@@ -104,7 +104,7 @@ impl ProfileKind {
                 transfer: Transfer::Srgb,
                 range: SignalRange::Full,
                 alpha,
-                white: None,
+                diffuse_white: None,
             },
             Self::Icc(profile) => ColorSpace::Icc {
                 profile: Arc::clone(profile),
@@ -416,7 +416,7 @@ fn relative_intent_maps_paper_white_to_destination_white() {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -445,7 +445,7 @@ fn rgbf32_srgb() -> PixelFormat {
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap()

@@ -18,14 +18,14 @@
 
 extern crate alloc;
 use alloc::sync::Arc;
-use zenpixels_convert::PixelFactsExt as _;
+use zenpixels_convert::PixelScanExt as _;
 
 use zenpixels_convert::{
     AlphaCompaction, AlphaMode, AlphaPolicy, BitPacking, ChannelOrder, Cicp, CodeMap, CodePlane,
     CodeRole, ColorOrigin, ColorSpace, CompactionReport, ContentLightLevel, ConvertError,
-    ConvertPolicy, DepthPolicy, DiffuseWhite, FloatFacts, Gamma, HdrMetadata, ImagePlan, LossKind,
+    ConvertPolicy, DepthPolicy, DiffuseWhite, FloatClaims, Gamma, HdrMetadata, ImagePlan, LossKind,
     MasteringDisplay, Negotiate, Nits, OutputPlan, OutputSignaling, PeakSource, PixelBuf,
-    PixelFormat, Primaries, RangePolicy, RenderingIntent, RowPlan, SampleEncoding, SampleFacts,
+    PixelFormat, Primaries, RangePolicy, RenderingIntent, RowPlan, SampleClaims, SampleEncoding,
     SampleLayout, SampleType, SignalRange, Transfer, compact_in_place, compact_to_buf,
     unpack_code_planes_into,
 };
@@ -186,7 +186,7 @@ fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassoc
         .is_none()
     );
     let opaque_pol =
-        ConvertPolicy::lossless().with_source_facts(SampleFacts::NONE.with_all_opaque(true));
+        ConvertPolicy::lossless().with_source_claims(SampleClaims::NONE.with_all_opaque(true));
     let op_plan = RowPlan::build(straight, premul, &opaque_pol, None).unwrap();
     let mut op_out = [0u8; 4];
     op_plan
@@ -299,14 +299,14 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
         PixelFormat::RGBA8_SRGB,
     )
     .unwrap();
-    let f1 = img1.measure_facts();
+    let f1 = img1.measure_claims();
     assert!(f1.all_opaque && f1.binary_alpha && !f1.all_grayscale);
-    img1.assume_facts(f1);
+    img1.assume_claims(f1);
 
     let out1 = plan.execute(&img1).unwrap();
     assert_eq!(out1.as_view().row(0), &[3, 2, 1, 255, 6, 5, 4, 255]);
     assert!(
-        out1.attached_facts().all_opaque,
+        out1.attached_claims().all_opaque,
         "ImagePlan swizzle must propagate proven all_opaque!"
     );
 
@@ -320,7 +320,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
     let out2 = plan.execute(&img2).unwrap();
     assert_eq!(out2.as_view().row(0), &[3, 2, 1, 254, 6, 5, 4, 255]);
     assert!(
-        !out2.attached_facts().all_opaque,
+        !out2.attached_claims().all_opaque,
         "reused ImagePlan must NOT falsely assert all_opaque on alpha=254!"
     );
 
@@ -334,7 +334,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
             .unwrap(),
     )
     .unwrap();
-    let pf = poisoned.measure_facts();
+    let pf = poisoned.measure_claims();
     assert!(
         !pf.all_opaque,
         "scan_facts must inspect stored alpha even on AlphaMode::Opaque"
@@ -398,7 +398,7 @@ fn b09_unknown_primaries_luma_refusal_and_explicit_primaries() {
             transfer: Transfer::Linear,
             range: SignalRange::Full,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         },
     )
     .unwrap();
@@ -527,7 +527,7 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::permissive(),
         PeakSource::Measured,
-        OutputSignaling::SameAsOrigin,
+        OutputSignaling::PreserveOrigin,
     )
     .unwrap();
     let sig_untagged = srgb_same
@@ -551,7 +551,7 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
         p3_icc_spec,
         &ConvertPolicy::permissive(),
         PeakSource::Measured,
-        OutputSignaling::SameAsOrigin,
+        OutputSignaling::PreserveOrigin,
     )
     .unwrap();
     let dual_origin = ColorOrigin::from_icc_and_cicp(p3_icc.clone(), Cicp::DISPLAY_P3);
@@ -761,7 +761,12 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
 
         let pol_ext = ConvertPolicy::permissive().with_gamut(GamutPolicy::PreserveExtended);
         let p_ext = RowPlan::build(pq_f32, lin_rgb, &pol_ext, None).unwrap();
-        assert!(!p_ext.output_facts().float.contains(FloatFacts::AT_MOST_ONE));
+        assert!(
+            !p_ext
+                .output_claims()
+                .float
+                .contains(FloatClaims::AT_MOST_ONE)
+        );
         let mut out_ext = [0f32; 3];
         p_ext
             .convert_row(
@@ -777,7 +782,7 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
         );
     }
 
-    // B34: Tiny white ratio producing subnormal output MUST NOT claim `FloatFacts::NO_SUBNORMALS`!
+    // B34: Tiny white ratio producing subnormal output MUST NOT claim `FloatClaims::NO_SUBNORMALS`!
     let src_tiny = PixelFormat::RGB8_SRGB
         .with_transfer(Transfer::Linear)
         .unwrap()
@@ -787,9 +792,9 @@ fn a02_a01_b33_b34_transfers_narrow_bitshift_and_fast_row_float_facts() {
     let p_sub = RowPlan::build(src_tiny, dst_huge, &ConvertPolicy::permissive(), None).unwrap();
     assert!(
         !p_sub
-            .output_facts()
+            .output_claims()
             .float
-            .contains(FloatFacts::NO_SUBNORMALS),
+            .contains(FloatClaims::NO_SUBNORMALS),
         "extreme white downscale can produce subnormals and must not claim NO_SUBNORMALS"
     );
 }
@@ -928,7 +933,7 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
         "DciP3 non-D65 white point must not collapse to D65 Gray"
     );
 
-    // `OutputSignaling::SameAsOrigin` accepts semantically equivalent BT.709 transfer aliases
+    // `OutputSignaling::PreserveOrigin` accepts semantically equivalent BT.709 transfer aliases
     // (`[9, 14, 0, 1]` BT.2020 10-bit transfer alias == `Transfer::Bt709` canonical `[9, 1, 0, 1]`)!
     let bt2020_709 = PixelFormat::RGB16_SRGB
         .with_primaries(Primaries::Bt2020)
@@ -942,7 +947,7 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
         bt2020_709,
         &ConvertPolicy::permissive(),
         PeakSource::Declared,
-        OutputSignaling::SameAsOrigin,
+        OutputSignaling::PreserveOrigin,
     )
     .unwrap();
     let sig_out = plan.resolve_signaling(&alias_origin).expect(
@@ -1004,9 +1009,9 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PixelFormat::RGBA8_SRGB,
     )
     .unwrap();
-    let measured = logo.measure_facts();
+    let measured = logo.measure_claims();
     assert_eq!(measured.depth.unwrap().color_bits(), 1);
-    logo.assume_facts(measured);
+    logo.assume_claims(measured);
     let premul_out = ImagePlan::convert_with_peak(
         &logo.as_view(),
         PixelFormat::RGBA8_SRGB
@@ -1017,7 +1022,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     )
     .unwrap();
     let out_depth = premul_out
-        .attached_facts()
+        .attached_claims()
         .depth
         .expect("U8 output has ExactDepth");
     assert_eq!(
@@ -1044,7 +1049,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     )
     .unwrap();
     assert_eq!(canon.as_view().row(0), &[10, 20, 30, 255]);
-    assert!(canon.attached_facts().all_opaque);
+    assert!(canon.attached_claims().all_opaque);
 
     let op_ga_spec = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::GrayAlpha),
@@ -1060,13 +1065,13 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     )
     .unwrap();
     assert_eq!(canon_ga.as_view().row(0), &[77, 255]);
-    assert!(canon_ga.attached_facts().all_opaque);
+    assert!(canon_ga.attached_claims().all_opaque);
 
     let fresh_op = PixelBuf::new(1, 1, op_rgba_spec.clone()).unwrap();
     let id_plan = RowPlan::build(
         op_rgba_spec.clone(),
         op_rgba_spec,
-        &ConvertPolicy::permissive().with_source_facts(fresh_op.attached_facts()),
+        &ConvertPolicy::permissive().with_source_claims(fresh_op.attached_claims()),
         None,
     )
     .unwrap();
@@ -1083,9 +1088,9 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PixelFormat::GRAY8_SRGB,
     )
     .unwrap();
-    let f3 = u8_3bit.measure_facts();
+    let f3 = u8_3bit.measure_claims();
     assert_eq!(f3.depth.unwrap().color_bits(), 3);
-    u8_3bit.assume_facts(f3);
+    u8_3bit.assume_claims(f3);
     let u16_from_3 = ImagePlan::convert_with_peak(
         &u8_3bit.as_view(),
         PixelFormat::GRAY16_SRGB,
@@ -1093,7 +1098,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PeakSource::Declared,
     )
     .unwrap();
-    let d_u16_3 = u16_from_3.attached_facts().depth.unwrap();
+    let d_u16_3 = u16_from_3.attached_claims().depth.unwrap();
     assert_eq!(
         d_u16_3.color_bits(),
         8,
@@ -1104,9 +1109,9 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     // Conversely, 4-bit U8 grid {0, 17, 34, ..., 255} DOES nest in U16 (`4 | 8`)!
     let mut u8_4bit =
         PixelBuf::from_typed(vec![0u8, 17, 34, 51, 255], 5, 1, PixelFormat::GRAY8_SRGB).unwrap();
-    let f4 = u8_4bit.measure_facts();
+    let f4 = u8_4bit.measure_claims();
     assert_eq!(f4.depth.unwrap().color_bits(), 4);
-    u8_4bit.assume_facts(f4);
+    u8_4bit.assume_claims(f4);
     let u16_from_4 = ImagePlan::convert_with_peak(
         &u8_4bit.as_view(),
         PixelFormat::GRAY16_SRGB,
@@ -1114,7 +1119,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         PeakSource::Declared,
     )
     .unwrap();
-    let d_u16_4 = u16_from_4.attached_facts().depth.unwrap();
+    let d_u16_4 = u16_from_4.attached_claims().depth.unwrap();
     assert_eq!(d_u16_4.color_bits(), 4);
     assert!(d_u16_4.holds_for(&u16_from_4.as_view()).unwrap());
 

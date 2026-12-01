@@ -30,7 +30,7 @@ pub(crate) const OKLAB_CBRT_ALL: u128 = CbrtfOptions::new()
 /// Division-free `magemath` cube root for verified finite bounded LMS inputs
 /// (`|x| < f32::MAX / 3`, admitting signed zeros and subnormals because
 /// `m1[r][c] * f32::MIN_POSITIVE` can be subnormal even when RGB has
-/// `FloatFacts::NO_SUBNORMALS | POSITIVE`). Bit-identical to [`OKLAB_CBRT_ALL`]
+/// `FloatClaims::NO_SUBNORMALS | POSITIVE`). Bit-identical to [`OKLAB_CBRT_ALL`]
 /// across the full finite bounded domain.
 pub(crate) const OKLAB_CBRT_FINITE: u128 = CbrtfOptions::new()
     .domain(CbrtfDomain::Bounded)

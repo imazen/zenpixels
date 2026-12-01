@@ -119,13 +119,13 @@ fn spec_from_json(v: &Value) -> Result<PixelFormat, String> {
             transfer: transfer(v)?,
             range,
             alpha: alpha_mode,
-            white: None,
+            diffuse_white: None,
         },
         ChannelOrder::Gray | ChannelOrder::GrayAlpha => ColorSpace::Gray {
             transfer: transfer(v)?,
             range,
             alpha: alpha_mode,
-            white: None,
+            diffuse_white: None,
         },
         ChannelOrder::Oklab | ChannelOrder::OklabA => ColorSpace::Oklab { alpha: alpha_mode },
         ChannelOrder::Cmyk => ColorSpace::Cmyk {
@@ -192,7 +192,7 @@ fn run(v: &Value) -> Result<Value, String> {
             if destination == 0 {
                 let white = DiffuseWhite::new(value)
                     .ok_or_else(|| format!("{key} must be positive and finite"))?;
-                policy = policy.with_sdr_white(white);
+                policy = policy.with_diffuse_white(white);
             } else {
                 let nits = Nits::new_positive(value)
                     .ok_or_else(|| format!("{key} must be positive and finite"))?;

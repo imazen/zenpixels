@@ -582,13 +582,13 @@ impl PlanarCapturePlan {
                 transfer,
                 range: SignalRange::Full,
                 alpha: dst_alpha,
-                white: dst.diffuse_white,
+                diffuse_white: dst.diffuse_white,
             };
             let tagged_cs = ColorSpace::Gray {
                 transfer,
                 range: dst_range,
                 alpha: dst_alpha,
-                white: dst.diffuse_white,
+                diffuse_white: dst.diffuse_white,
             };
             (layout_inter, inter_cs, tagged_cs)
         } else {
@@ -602,14 +602,14 @@ impl PlanarCapturePlan {
                 transfer,
                 range: SignalRange::Full,
                 alpha: dst_alpha,
-                white: dst.diffuse_white,
+                diffuse_white: dst.diffuse_white,
             };
             let tagged_cs = ColorSpace::Rgb {
                 primaries,
                 transfer,
                 range: dst_range,
                 alpha: dst_alpha,
-                white: dst.diffuse_white,
+                diffuse_white: dst.diffuse_white,
             };
             (layout_inter, inter_cs, tagged_cs)
         };
@@ -628,9 +628,9 @@ impl PlanarCapturePlan {
             let dst_tf = color_transfer(inter_fmt.color());
             let is_hdr_to_sdr = (src_tf.is_hdr() && !dst_tf.is_hdr())
                 || (is_scene_linear_hdr_candidate(src, &inter_fmt)
-                    && !policy.source_facts.float.is_unit_interval());
+                    && !policy.source_claims.float.is_unit_interval());
             let unproven_float_to_int =
-                src.layout().sample().is_float() && !policy.source_facts.float.is_unit_interval();
+                src.layout().sample().is_float() && !policy.source_claims.float.is_unit_interval();
             if (policy.gamut == GamutPolicy::Forbid
                 && (gamut_narrows || is_hdr_to_sdr || unproven_float_to_int))
                 || (policy.gamut == GamutPolicy::PreserveExtended
@@ -791,6 +791,39 @@ impl PlanarCapturePlan {
             if actual.width() != ew || actual.height() != eh {
                 return Err(err_at(ConvertError::DimensionMismatch));
             }
+        }
+        // Validate any explicitly declared destination metadata BEFORE touching scratch or planes.
+        // Untagged borrowed destinations (`None`) and separate authoritative overrides remain valid.
+        if let Some(mc) = dst.matrix_coefficients() {
+            let matrix_ok = match self.layout {
+                TargetLayout::Monochrome { .. } => {
+                    mc == self.spec.signal.matrix()
+                        || mc == zenpixels::MatrixCoefficients::UNSPECIFIED
+                }
+                TargetLayout::PlanarRgb { .. } => mc == zenpixels::MatrixCoefficients::IDENTITY,
+                TargetLayout::YcbcrPlanar { .. } | TargetLayout::YcbcrSemi { .. } => {
+                    mc == self.spec.signal.matrix()
+                }
+            };
+            if !matrix_ok {
+                return Err(err_at(ConvertError::UnsupportedRoute));
+            }
+        }
+        if let Some(actual_range) = dst.effective_range()
+            && actual_range != self.range
+        {
+            return Err(err_at(ConvertError::UnsupportedRoute));
+        }
+        if let Some(actual_alpha) = dst.effective_alpha() {
+            let expected_alpha = self.dst_color.alpha();
+            if expected_alpha == AlphaMode::None || actual_alpha != expected_alpha {
+                return Err(err_at(ConvertError::UnsupportedRoute));
+            }
+        }
+        if let Some(actual_color) = dst.color()
+            && !crate::plan::same_photometry(actual_color, &self.dst_color)
+        {
+            return Err(err_at(ConvertError::UnsupportedRoute));
         }
 
         let w = vis.width as usize;
@@ -2416,28 +2449,28 @@ fn detect_direct_int_rgb(
             transfer: st,
             alpha: sa,
             range: SignalRange::Full,
-            white: sw,
+            diffuse_white: sw,
             ..
         }
         | ColorSpace::RgbCustom {
             transfer: st,
             alpha: sa,
             range: SignalRange::Full,
-            white: sw,
+            diffuse_white: sw,
             ..
         },
         ColorSpace::Rgb {
             transfer: dt,
             alpha: da,
             range: SignalRange::Full,
-            white: dw,
+            diffuse_white: dw,
             ..
         }
         | ColorSpace::RgbCustom {
             transfer: dt,
             alpha: da,
             range: SignalRange::Full,
-            white: dw,
+            diffuse_white: dw,
             ..
         },
     ) = (&src.color(), &inter_fmt.color())

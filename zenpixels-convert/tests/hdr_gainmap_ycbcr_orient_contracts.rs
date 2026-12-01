@@ -359,14 +359,14 @@ fn b24_b39_ycbcr_odd_crop_phase_nv12_nv21_i420_gbr_monochrome_and_exact_white() 
         transfer: Transfer::Bt709,
         range: SignalRange::Narrow,
         alpha: AlphaMode::Straight,
-        white: None,
+        diffuse_white: None,
     };
     let bt709_narrow = ColorSpace::Rgb {
         primaries: Primaries::Bt709,
         transfer: Transfer::Bt709,
         range: SignalRange::Narrow,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     let full = PlanarView::new(
@@ -493,7 +493,7 @@ fn b24_b39_ycbcr_odd_crop_phase_nv12_nv21_i420_gbr_monochrome_and_exact_white() 
                 transfer: Transfer::Bt709,
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: None,
+                diffuse_white: None,
             },
         )
         .unwrap(),

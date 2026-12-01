@@ -451,7 +451,7 @@ mod moxcms_impl {
     /// Note: `moxcms` 0.9 does not implement ICC.1 §D.3 media-white / `chad` un-adaptation for
     /// [`RenderingIntent::AbsoluteColorimetric`]; rather than silently substituting
     /// `RelativeColorimetric`, [`MoxCms`] refuses `AbsoluteColorimetric` with
-    /// [`ConvertError::UnsupportedRoute`]. Use [`crate::Lcms`] for `AbsoluteColorimetric`.
+    /// [`ConvertError::UnsupportedRoute`]. Use `Lcms` (with feature `cms-lcms`) for `AbsoluteColorimetric`.
     #[derive(Clone, Copy, Debug, Default)]
     pub struct MoxCms;
 

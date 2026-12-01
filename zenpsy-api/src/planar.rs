@@ -58,12 +58,28 @@ pub trait PlanarWarmReference {
         Ok(())
     }
 }
-/// Checked owned planar work, binding image geometry, plane interpretation and
-/// color/luminance to preparation. Strides may differ for every candidate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BoundPlane {
+    format: PlaneFormat,
+    size: (u32, u32),
+    phase: (u8, u8),
+}
+
+fn plane_phase(format: PlaneFormat, crop_origin: (u32, u32)) -> (u8, u8) {
+    let (hx, vy) = format.subsampling_divisors();
+    (
+        (crop_origin.0 % u32::from(hx)) as u8,
+        (crop_origin.1 % u32::from(vy)) as u8,
+    )
+}
+
+/// Checked owned planar work, binding image geometry, per-plane extent and
+/// subsampling phase, plane interpretation, and color/luminance to preparation.
+/// Strides and phase-equivalent crop origins may differ for every candidate.
 pub struct PreparedPlanarReference<P> {
     inner: P,
     size: (u32, u32),
-    specs: Vec<PlaneFormat>,
+    planes: Vec<BoundPlane>,
     chroma_siting: ChromaSiting,
     color: Option<ColorSpace>,
     matrix_coefficients: Option<zenpixels::MatrixCoefficients>,
@@ -76,13 +92,13 @@ impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
         if (candidate.width(), candidate.height()) != self.size {
             return fail(MetricError::new(ErrorKind::DimensionMismatch));
         }
-        let specs_match = candidate.planes().len() == self.specs.len()
+        let formats_match = candidate.planes().len() == self.planes.len()
             && candidate
                 .planes()
                 .iter()
-                .zip(self.specs.iter())
-                .all(|(p, s)| p.format() == *s);
-        if !specs_match
+                .zip(self.planes.iter())
+                .all(|(p, expected)| p.format() == expected.format);
+        if !formats_match
             || candidate.chroma_siting() != self.chroma_siting
             || candidate.color() != self.color.as_ref()
             || candidate.matrix_coefficients() != self.matrix_coefficients
@@ -92,6 +108,29 @@ impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
             return fail(
                 MetricError::new(ErrorKind::UnsupportedInput)
                     .with_message("prepared planar interpretation changed"),
+            );
+        }
+        let extents_match = candidate
+            .planes()
+            .iter()
+            .zip(self.planes.iter())
+            .all(|(p, expected)| (p.width(), p.height()) == expected.size);
+        if !extents_match {
+            return fail(
+                MetricError::new(ErrorKind::DimensionMismatch)
+                    .with_message("prepared plane extent changed"),
+            );
+        }
+        let origin = candidate.crop_origin();
+        let phases_match = candidate
+            .planes()
+            .iter()
+            .zip(self.planes.iter())
+            .all(|(p, expected)| plane_phase(p.format(), origin) == expected.phase);
+        if !phases_match {
+            return fail(
+                MetricError::new(ErrorKind::UnsupportedInput)
+                    .with_message("prepared planar subsampling phase changed"),
             );
         }
         Ok(())
@@ -190,11 +229,20 @@ pub fn prepare_planar_reference<M: PreparePlanarReference + ?Sized>(
         admit(reference, opts)?;
         let inner = metric.warm_planar_reference(reference, opts).at()?;
         opts.checkpoint()?;
-        let specs = reference.planes().iter().map(|p| p.format()).collect();
+        let origin = reference.crop_origin();
+        let planes = reference
+            .planes()
+            .iter()
+            .map(|p| BoundPlane {
+                format: p.format(),
+                size: (p.width(), p.height()),
+                phase: plane_phase(p.format(), origin),
+            })
+            .collect();
         Ok(PreparedPlanarReference {
             inner,
             size: (reference.width(), reference.height()),
-            specs,
+            planes,
             chroma_siting: reference.chroma_siting(),
             color: reference.color().cloned(),
             matrix_coefficients: reference.matrix_coefficients(),

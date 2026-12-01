@@ -95,7 +95,7 @@ fn native_maps_borrow_the_original_strided_plane_through_stacked_erasure() {
     assert_eq!(*native.local, 17);
     let map = out.maps().next().unwrap();
     let plane = map.values;
-    assert_eq!(plane.format().sample, SampleType::F32);
+    assert_eq!(plane.format().sample(), SampleType::F32);
     assert_eq!(
         plane.data().as_ptr(),
         native.map.as_ref().unwrap().as_view().data().as_ptr()
@@ -150,7 +150,7 @@ fn pairing_preserves_both_native_results_and_reuses_reference_work() {
     assert_eq!(a.maps().count(), 1);
     assert_eq!(b.maps().count(), 0);
     let plane = a.maps().next().unwrap().values;
-    assert_eq!(plane.format().sample, SampleType::F32);
+    assert_eq!(plane.format().sample(), SampleType::F32);
     assert_eq!(
         plane.data().as_ptr(),
         a_native

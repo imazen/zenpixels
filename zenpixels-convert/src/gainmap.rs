@@ -34,7 +34,7 @@ use zenpixels::{
     AlphaMode, BitPacking, ChannelOrder, ColorSpace, DiffuseWhite, DualLayerHdrBuf,
     DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapDirection,
     GainMapMetadata, HdrMetadata, Orientation, PixelBuf, PixelFormat, PixelSink, PixelSource,
-    PixelView, Primaries, SampleFacts, SampleLayout, SampleType, SignalRange, SignedFraction,
+    PixelView, Primaries, SampleClaims, SampleLayout, SampleType, SignalRange, SignedFraction,
     Transfer, UnsignedFraction,
 };
 
@@ -588,7 +588,7 @@ pub struct GainMapApplyConfig {
     pub resample: GainMapResample,
     /// Pending EXIF orientation policy (`Bake`, `Passthrough`, or `RequireIdentity`).
     pub orientation: GainMapOrientation,
-    /// Conversion policy controlling SIMD [`Accelerators`], `sdr_white`, and CMS backends.
+    /// Conversion policy controlling SIMD [`Accelerators`], `diffuse_white`, and CMS backends.
     ///
     /// Defaults to [`ConvertPolicy::working_linear`] (`accelerators: None`, respecting the
     /// process-wide `accel::enable*` registry or scalar fallback for dead-stripping); override
@@ -669,7 +669,7 @@ impl GainMapApplyConfig {
         self
     }
 
-    /// Set the conversion policy (accelerators, `sdr_white`, CMS backend, HLG rendering).
+    /// Set the conversion policy (accelerators, `diffuse_white`, CMS backend, HLG rendering).
     #[inline(always)]
     #[must_use]
     pub fn with_policy(mut self, policy: ConvertPolicy) -> Self {
@@ -1015,7 +1015,7 @@ impl GainMapApplier {
         let (_, base_white_opt) = resolve_linear_rgb_primaries(base_spec.color())
             .unwrap_or((crate::plan::RgbPrimaries::BT709, None));
         let base_white = base_white_opt
-            .or(config.policy.sdr_white)
+            .or(config.policy.diffuse_white)
             .unwrap_or(DiffuseWhite::BT2408);
 
         let app_primaries = if sw == 0.0 {
@@ -1137,7 +1137,7 @@ impl GainMapApplier {
         )
         .map_err(|e| err_at((*e.error()).into()))?;
         let mut row_pol = config.policy.clone();
-        row_pol.sdr_white = Some(base_white);
+        row_pol.diffuse_white = Some(base_white);
         let accel = accelerators::resolve(row_pol.accelerators);
 
         let base_to_app = RowPlan::build(base_spec.clone(), app_spec.clone(), &row_pol, None)?;
@@ -1473,14 +1473,17 @@ impl GainMapApplier {
         self.reset_cache();
         for y in 0..self.base_h {
             stop.check().map_err(|r| err_at(r.into()))?;
+            let dst_row = dst
+                .sink_row_mut(y)
+                .map_err(|e| err_at((*e.error()).into()))?;
             self.apply_row_dyn(
                 y,
                 base.source_row(y),
                 &mut |gy| Ok(gain_map.row(gy)),
-                dst.sink_row_mut(y),
+                dst_row,
             )?;
         }
-        dst.sink_finish(SampleFacts::NONE, HdrMetadata::default());
+        dst.sink_finish(SampleClaims::NONE, HdrMetadata::default());
         Ok(())
     }
 
@@ -1951,7 +1954,7 @@ pub fn bake_dual_layer_orientation(
 /// both layers strictly registered and returning an owned [`DualLayerHdrBuf`] with
 /// [`Orientation::Identity`].
 ///
-/// Preserves `metadata`, `alternate_color_space`, and per-layer `HdrMetadata` / `SampleFacts`.
+/// Preserves `metadata`, `alternate_color_space`, and per-layer `HdrMetadata` / `SampleClaims`.
 /// For O(1) EXIF passthrough metadata composition without pixel rebake, use
 /// [`DualLayerHdrBuf::compose_orientation`] / [`DualLayerHdrView::compose_orientation`].
 #[inline(never)]
@@ -2747,7 +2750,7 @@ fn extract_gain_map_internal(
     let (base_primaries, base_white_opt) = resolve_linear_rgb_primaries(base_src.format().color())
         .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
     let base_white = base_white_opt
-        .or(base_policy.sdr_white)
+        .or(base_policy.diffuse_white)
         .unwrap_or(DiffuseWhite::BT2408);
 
     let app_primaries = match metadata.application_space() {
@@ -2771,7 +2774,7 @@ fn extract_gain_map_internal(
     .map_err(|e| err_at((*e.error()).into()))?;
     let policy = base_policy
         .clone()
-        .with_sdr_white(base_white)
+        .with_diffuse_white(base_white)
         .with_alpha(AlphaPolicy::DiscardUnchecked);
     let base_plan = RowPlan::build(base_src.format().clone(), linear_rgb.clone(), &policy, None)?;
     let alt_plan = RowPlan::build(alternate_src.format().clone(), linear_rgb, &policy, None)?;
@@ -3039,12 +3042,18 @@ fn resolve_linear_rgb_primaries(
     use crate::plan::RgbPrimaries;
     match color {
         ColorSpace::Rgb {
-            primaries, white, ..
-        } if *primaries != Primaries::Unknown => Some((RgbPrimaries::Standard(*primaries), *white)),
+            primaries,
+            diffuse_white,
+            ..
+        } if *primaries != Primaries::Unknown => {
+            Some((RgbPrimaries::Standard(*primaries), *diffuse_white))
+        }
         ColorSpace::RgbCustom {
-            primaries, white, ..
-        } => Some((RgbPrimaries::Custom(**primaries), *white)),
-        ColorSpace::Gray { white, .. } => Some((RgbPrimaries::BT709, *white)),
+            primaries,
+            diffuse_white,
+            ..
+        } => Some((RgbPrimaries::Custom(**primaries), *diffuse_white)),
+        ColorSpace::Gray { diffuse_white, .. } => Some((RgbPrimaries::BT709, *diffuse_white)),
         ColorSpace::Icc { profile, .. } => {
             if let Some(id) = zenpixels::icc::IccIdentification::from_icc(profile)
                 && id.primaries() != Primaries::Unknown

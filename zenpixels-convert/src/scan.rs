@@ -1,4 +1,4 @@
-//! SIMD-accelerated pixel scanning for [`SampleFacts`] and load-bearing analysis.
+//! SIMD-accelerated pixel scanning for [`SampleClaims`] and load-bearing analysis.
 //!
 //! Every predicate is an early-exit pass over packed or strided rows using
 //! `archmage` + `magetypes` (`v3`, `neon`, `wasm128`, `scalar`), with zero heap
@@ -7,10 +7,12 @@
 #![allow(clippy::needless_range_loop)]
 
 use archmage::prelude::*;
-use zenpixels::{ChannelOrder, ExactDepth, PixelBuf, PixelView, SampleFacts, SampleType};
+use zenpixels::{ChannelOrder, ExactDepth, PixelBuf, PixelView, SampleClaims, SampleType};
 
 mod validation;
-pub use validation::{FactVerificationError, PixelCheckError, SampleBounds, SampleValidationError};
+pub use validation::{
+    ClaimVerificationError, PixelCheckError, SampleBounds, SampleValidationError,
+};
 
 // ── Repeating-pattern masks ────────────────────────────────────────────
 
@@ -677,7 +679,7 @@ fn fused_u16_impl(
     known
 }
 
-// ── Public SampleFacts scanner ─────────────────────────────────────────
+// ── Public SampleClaims scanner ─────────────────────────────────────────
 
 mod sealed {
     pub trait Sealed {}
@@ -687,102 +689,93 @@ mod sealed {
 }
 
 /// Measure sample facts and validate samples on a borrowed view or owned interleaved buffer.
-pub trait PixelFactsExt: sealed::Sealed {
+pub trait PixelScanExt: sealed::Sealed {
     /// Scan active pixels and return fresh evidence about opacity, grayscale,
     /// binary alpha, float values, and exact integer code depth.
     ///
     /// The scan reads supported stored alpha samples even when the format
     /// declares `AlphaMode::Opaque`. It ignores padding in strided rows and
     /// applies SIMD predicates where available. Use
-    /// [`measure_and_attach_facts`](Self::measure_and_attach_facts) to store the result.
+    /// [`measure_and_attach_claims`](Self::measure_and_attach_claims) to store the result.
     #[must_use]
-    fn measure_facts(&self) -> SampleFacts;
+    fn measure_claims(&self) -> SampleClaims;
 
-    /// Replace the attached claims with the result of [`measure_facts`](Self::measure_facts)
+    /// Replace the attached claims with the result of [`measure_claims`](Self::measure_claims)
     /// and return those fresh facts. On a view, updates the view's own metadata.
-    fn measure_and_attach_facts(&mut self) -> SampleFacts;
+    fn measure_and_attach_claims(&mut self) -> SampleClaims;
 
     /// Check stored values against the requested [`SampleBounds`].
     ///
     /// Reads the current samples when their layout alone cannot establish a
     /// bound. Attached facts play no role. On failure, locate the offending
     /// pixel in the reported row and return its view-relative rectangle.
-    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError>;
+    fn check_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError>;
 
     /// Check nominal sample bounds and report the bad pixel on failure.
     ///
-    /// Equivalent to `validate_samples(SampleBounds::Nominal)`.
+    /// Equivalent to `check_samples(SampleBounds::Nominal)`.
     #[inline]
-    fn check_pixels_nominal(&self) -> Result<(), PixelCheckError> {
-        self.validate_samples(SampleBounds::Nominal)
+    fn check_nominal_samples(&self) -> Result<(), PixelCheckError> {
+        self.check_samples(SampleBounds::Nominal)
     }
 
     /// Check caller-supplied facts directly against stored samples.
     ///
-    /// Pass `view.attached_facts()` to audit previously attached claims. A
+    /// Pass `view.attached_claims()` to audit previously attached claims. A
     /// false flag leaves that property unspecified. Use this to check only
     /// the properties a conversion needs. For example,
     /// an all-opaque claim checks stored alpha independently of color
     /// bounds, grayscale, and exact depth.
     /// Exact depth is checked against the requested code grid, including when
     /// the measured minimum depth differs.
-    fn verify_facts(&self, required: SampleFacts) -> Result<(), FactVerificationError>;
+    fn verify_claims(&self, required: SampleClaims) -> Result<(), ClaimVerificationError>;
 }
 
-impl PixelFactsExt for PixelView<'_> {
+impl PixelScanExt for PixelView<'_> {
     #[inline]
-    fn measure_facts(&self) -> SampleFacts {
+    fn measure_claims(&self) -> SampleClaims {
         measure_view_facts(self)
     }
 
-    fn measure_and_attach_facts(&mut self) -> SampleFacts {
-        let measured = self.measure_facts();
-        *self = self.clone().with_assumed_facts(measured);
+    fn measure_and_attach_claims(&mut self) -> SampleClaims {
+        let measured = self.measure_claims();
+        *self = self.clone().with_assumed_claims(measured);
         measured
     }
 
-    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError> {
-        validation::validate_samples(self, bounds)
+    fn check_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError> {
+        validation::check_samples(self, bounds)
     }
 
-    fn verify_facts(&self, required: SampleFacts) -> Result<(), FactVerificationError> {
-        validation::verify_facts(self, required)
+    fn verify_claims(&self, required: SampleClaims) -> Result<(), ClaimVerificationError> {
+        validation::verify_claims(self, required)
     }
 }
 
-impl PixelFactsExt for PixelBuf {
+impl PixelScanExt for PixelBuf {
     #[inline]
-    fn measure_facts(&self) -> SampleFacts {
-        self.as_view().measure_facts()
+    fn measure_claims(&self) -> SampleClaims {
+        self.as_view().measure_claims()
     }
 
-    fn measure_and_attach_facts(&mut self) -> SampleFacts {
-        let measured = self.measure_facts();
-        self.assume_facts(measured);
+    fn measure_and_attach_claims(&mut self) -> SampleClaims {
+        let measured = self.measure_claims();
+        self.assume_claims(measured);
         measured
     }
 
-    fn validate_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError> {
-        self.as_view().validate_samples(bounds)
+    fn check_samples(&self, bounds: SampleBounds) -> Result<(), PixelCheckError> {
+        self.as_view().check_samples(bounds)
     }
 
-    fn verify_facts(&self, required: SampleFacts) -> Result<(), FactVerificationError> {
-        self.as_view().verify_facts(required)
+    fn verify_claims(&self, required: SampleClaims) -> Result<(), ClaimVerificationError> {
+        self.as_view().verify_claims(required)
     }
 }
 
-/// Use [`PixelFactsExt::measure_facts`].
-#[doc(hidden)]
-#[deprecated(note = "use PixelFactsExt::measure_facts")]
-#[inline]
-#[must_use]
-pub fn scan_facts(view: &PixelView<'_>) -> SampleFacts {
-    view.measure_facts()
-}
-
-fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
+fn measure_view_facts(view: &PixelView<'_>) -> SampleClaims {
     let layout = view.format().layout();
-    let float = view.measure_float_facts();
+    let float = view.measure_float_claims();
     let depth = ExactDepth::measure(view).ok();
     let (all_opaque, all_grayscale) = scan_opacity_and_grayscale(view, true);
     let binary_alpha = if all_opaque {
@@ -795,7 +788,7 @@ fn measure_view_facts(view: &PixelView<'_>) -> SampleFacts {
         scan_binary_alpha_float(view)
     };
 
-    SampleFacts::NONE
+    SampleClaims::NONE
         .with_float(float)
         .with_depth(depth)
         .with_all_opaque(all_opaque)

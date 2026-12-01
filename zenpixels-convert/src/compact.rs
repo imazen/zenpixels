@@ -18,8 +18,8 @@ use alloc::sync::Arc;
 use whereat::At;
 use zenpixels::{
     AlphaMode, ChannelOrder, ColorOrigin, ColorSpace, InPlaceTransformDecision,
-    InPlaceTransformOutput, PixelBuf, PixelFormat, PixelView, Primaries, SampleFacts, SampleLayout,
-    SampleType, SignalRange, Transfer,
+    InPlaceTransformOutput, PixelBuf, PixelFormat, PixelView, Primaries, SampleClaims,
+    SampleLayout, SampleType, SignalRange, Transfer,
 };
 
 use crate::error::{ConvertError, err_at};
@@ -131,23 +131,23 @@ impl CompactionReport {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
             } if primaries.white_point() == Some(Primaries::WHITE_D65) => {
-                Some((*transfer, *range, *alpha, *white))
+                Some((*transfer, *range, *alpha, *diffuse_white))
             }
             ColorSpace::RgbCustom {
                 primaries,
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
             } if is_d65_white(primaries.white_point().xy()) => {
-                Some((*transfer, *range, *alpha, *white))
+                Some((*transfer, *range, *alpha, *diffuse_white))
             }
             _ => None,
         };
         if matches!(self.requires_chroma, Some(false))
-            && let Some((transfer, range, alpha, white)) = d65_rgb_parts
+            && let Some((transfer, range, alpha, diffuse_white)) = d65_rgb_parts
         {
             let (next_order, next_alpha) = match order {
                 ChannelOrder::Rgb | ChannelOrder::Bgr => (ChannelOrder::Gray, AlphaMode::None),
@@ -161,7 +161,7 @@ impl CompactionReport {
                     transfer,
                     range,
                     alpha: next_alpha,
-                    white,
+                    diffuse_white,
                 };
             }
         }
@@ -293,7 +293,7 @@ fn apply_icc_chroma_collapse(
             transfer: Transfer::Srgb,
             range: SignalRange::Full,
             alpha: next_alpha,
-            white: None,
+            diffuse_white: None,
         },
     };
     PixelFormat::new(
@@ -477,15 +477,6 @@ impl CompactionReport {
     }
 }
 
-/// Measure the pixel format requirements. See [`CompactionReport::measure`].
-#[doc(hidden)]
-#[deprecated(note = "use CompactionReport::measure")]
-#[inline]
-#[must_use]
-pub fn analyze_compaction(view: &PixelView<'_>) -> CompactionReport {
-    CompactionReport::measure(view)
-}
-
 /// Analyze `view` and compact into a newly allocated [`PixelBuf`] if a narrower bit-exact
 /// representation exists (`Ok(None)` if already minimal), preserving allocation errors.
 #[doc(alias = "load_bearing")]
@@ -604,17 +595,17 @@ pub fn compact_in_place(
             let Ok(retagged) = src.clone().with_alpha(target.color().alpha()) else {
                 return InPlaceTransformDecision::Unchanged;
             };
-            let mut facts = SampleFacts::NONE;
+            let mut claims = SampleClaims::NONE;
             if matches!(retagged.color().alpha(), AlphaMode::Opaque) {
-                facts.all_opaque = true;
-                facts.binary_alpha = true;
+                claims.all_opaque = true;
+                claims.binary_alpha = true;
             }
             outcome = CompactOutcome::Compacted;
             return InPlaceTransformDecision::Updated(InPlaceTransformOutput {
                 stride_bytes: in_stride,
                 format: retagged,
                 origin: orig.clone(),
-                facts,
+                claims,
             });
         }
         if out_bpp > in_bpp {
@@ -646,7 +637,7 @@ pub fn compact_in_place(
             stride_bytes: out_stride,
             format: target,
             origin: orig.clone(),
-            facts: SampleFacts::NONE,
+            claims: SampleClaims::NONE,
         })
     })
     .map_err(|e| err_at((*e.error()).into()))?;

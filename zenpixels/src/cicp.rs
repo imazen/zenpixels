@@ -310,7 +310,7 @@ impl Cicp {
                 SignalRange::Narrow
             },
             alpha,
-            white: None,
+            diffuse_white: None,
         })
     }
 }
@@ -522,13 +522,13 @@ impl CicpTag {
                 primaries,
                 transfer,
                 range,
-                white,
+                diffuse_white,
                 ..
             } => {
                 if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
                     return Err(CicpProjectionError::HlgDisplayRenderingLost);
                 }
-                if white.is_some() {
+                if diffuse_white.is_some() {
                     return Err(CicpProjectionError::DiffuseWhiteLost);
                 }
                 let tc = transfer
@@ -541,13 +541,13 @@ impl CicpTag {
                 primaries,
                 transfer,
                 range,
-                white,
+                diffuse_white,
                 ..
             } => {
                 if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
                     return Err(CicpProjectionError::HlgDisplayRenderingLost);
                 }
-                if white.is_some() {
+                if diffuse_white.is_some() {
                     return Err(CicpProjectionError::DiffuseWhiteLost);
                 }
                 let tc = transfer
@@ -644,7 +644,7 @@ impl CicpTag {
             transfer,
             range,
             alpha,
-            white: None,
+            diffuse_white: None,
         })
     }
 

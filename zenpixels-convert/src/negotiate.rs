@@ -235,14 +235,14 @@ fn native_route_feasible(
     if src_is_pq
         && !dst_is_pq
         && dst.color().diffuse_white().is_none()
-        && policy.sdr_white.is_none()
+        && policy.diffuse_white.is_none()
     {
         return false;
     }
     if !src_is_pq
         && dst_is_pq
         && src.color().diffuse_white().is_none()
-        && policy.sdr_white.is_none()
+        && policy.diffuse_white.is_none()
     {
         return false;
     }
@@ -270,7 +270,7 @@ fn native_route_feasible(
             ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
         ))
         || (crate::plan::is_scene_linear_hdr_candidate(src, dst)
-            && !policy.source_facts.float.is_unit_interval());
+            && !policy.source_claims.float.is_unit_interval());
     if is_hdr_to_sdr && policy.tone_map_hdr_to_sdr {
         match crate::plan::resolve_tone_mapper(policy) {
             Ok(m) if !m.requirements().full_image => {}

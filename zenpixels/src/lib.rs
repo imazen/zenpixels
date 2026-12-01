@@ -11,7 +11,7 @@
 //!   [`&formats::RGB8_SRGB`](formats::RGB8_SRGB) for zero-allocation borrowed views.
 //! - [`PixelBuf`]: owned, stride-preserving, alignment-exact 2D buffer (supporting
 //!   zero-copy external storage via [`ByteStorage`]/[`ByteStorageMut`]) carrying
-//!   [`Orientation`], [`HdrMetadata`], [`ColorOrigin`], and [`SampleFacts`].
+//!   [`Orientation`], [`HdrMetadata`], [`ColorOrigin`], and [`SampleClaims`].
 //! - [`PixelView<'a>`] / [`PixelViewMut<'a>`]: zero-copy borrowed strided views and
 //!   rectangular crops (`width()`, `height()`, `stride_bytes()`, `row(y)`).
 //!
@@ -51,8 +51,8 @@ whereat::define_at_crate_info!(path = "zenpixels/");
 
 pub mod buffer;
 pub mod cicp;
+pub mod claims;
 pub mod color;
-pub mod facts;
 #[cfg(feature = "hash")]
 pub mod hashing;
 pub mod hdr;
@@ -78,6 +78,7 @@ pub use cicp::{
     Cicp, CicpError, CicpProjectionError, CicpTag, MatrixCoefficients, color_primaries_name,
     matrix_coefficients_name, transfer_characteristics_name,
 };
+pub use claims::{ExactDepth, FloatClaims, SampleClaims};
 pub use color::{
     AlphaMode, Chromaticity, Color, ColorError, ColorOrigin, ColorSpace, CustomPrimaries,
     FormatCow, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapDirection,
@@ -85,7 +86,6 @@ pub use color::{
     PerceptualSpace, PixelFormat, Primaries, RenderingIntent, SignalRange, SignedFraction,
     Transfer, UnsignedFraction, WhitePoint, formats, validate_icc_structure,
 };
-pub use facts::{ExactDepth, FloatFacts, SampleFacts};
 #[cfg(feature = "hash")]
 pub use hashing::HashInclusions;
 pub use hdr::{

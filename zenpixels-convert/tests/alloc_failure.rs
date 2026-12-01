@@ -168,6 +168,119 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
     })
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::AllocationFailed);
+
+    // 6. ImagePlan::execute_into into externally backed immutable PixelBuf returns AllocationFailed
+    // without panicking and preserves destination pixels, backing, and metadata.
+    let copy_plan = ImagePlan::build(
+        PixelFormat::RGBA8_SRGB,
+        PixelFormat::RGBA8_SRGB,
+        &ConvertPolicy::lossless(),
+        PeakSource::Measured,
+    )
+    .unwrap();
+    let mut ext_dst = PixelBuf::from_external(
+        std::sync::Arc::<[u8]>::from(vec![0x5Au8; 64 * 64 * 4].into_boxed_slice()),
+        64,
+        64,
+        64 * 4,
+        PixelFormat::RGBA8_SRGB,
+    )
+    .unwrap()
+    .with_origin(zenpixels::ColorOrigin::from_cicp(zenpixels::Cicp::SRGB));
+    ext_dst.assume_claims(zenpixels::SampleClaims::NONE.with_all_opaque(true));
+    let err = with_oom_above(4096, || copy_plan.execute_into(&src, &mut ext_dst)).unwrap_err();
+    assert_eq!(*err.error(), ConvertError::AllocationFailed);
+    assert!(ext_dst.is_external());
+    assert!(ext_dst.attached_claims().all_opaque);
+    assert_eq!(ext_dst.row(0)[0], 0x5A);
+    assert_eq!(
+        ext_dst.origin(),
+        &zenpixels::ColorOrigin::from_cicp(zenpixels::Cicp::SRGB)
+    );
+
+    // 7. ImagePlan::execute_into into single-band externally backed BandedBuf returns AllocationFailed.
+    let mut ext_banded = BandedBuf::from_buf(ext_dst, BandSizing::RowsPerBand(64)).unwrap();
+    assert_eq!(ext_banded.band_count(), 1);
+    let err = with_oom_above(4096, || copy_plan.execute_into(&src, &mut ext_banded)).unwrap_err();
+    assert_eq!(*err.error(), ConvertError::AllocationFailed);
+    assert!(ext_banded.attached_claims().all_opaque);
+    assert_eq!(ext_banded.row(0)[0], 0x5A);
+
+    // 8. apply_orientation_banded_into into single-band externally backed BandedBuf returns
+    // AllocationFailed for both non-axis-swapping and axis-swapping orientations.
+    let src_single = BandedBuf::from_buf(src.clone(), BandSizing::RowsPerBand(64)).unwrap();
+    let err = with_oom_above(4096, || {
+        apply_orientation_banded_into(&src_single, Orientation::FlipH, &mut ext_banded)
+    })
+    .unwrap_err();
+    assert_eq!(*err.error(), ConvertError::AllocationFailed);
+    assert_eq!(ext_banded.row(0)[0], 0x5A);
+
+    let err = with_oom_above(4096, || {
+        apply_orientation_banded_into(&src_single, Orientation::Rotate90, &mut ext_banded)
+    })
+    .unwrap_err();
+    assert_eq!(*err.error(), ConvertError::AllocationFailed);
+    assert_eq!(ext_banded.row(0)[0], 0x5A);
+
+    // 9. GainMapApplier::apply_into into externally backed PixelBuf and single-band BandedBuf
+    // returns AllocationFailed on CoW OOM without panicking.
+    #[cfg(feature = "gainmap")]
+    {
+        use zenpixels::{
+            AlphaMode, ColorSpace, DualLayerHdrView, GainMapMetadata, Orientation, SampleLayout,
+        };
+        use zenpixels_convert::Unstoppable;
+        use zenpixels_convert::gainmap::{GainMapApplier, GainMapApplyConfig};
+
+        let base = PixelBuf::new(64, 64, PixelFormat::RGB8_SRGB).unwrap();
+        let gm_fmt = PixelFormat::new(
+            SampleLayout::GRAY8,
+            ColorSpace::Untagged {
+                total_channels: 1,
+                alpha: AlphaMode::None,
+            },
+        )
+        .unwrap();
+        let gm = PixelBuf::new(64, 64, gm_fmt).unwrap();
+        let meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
+        let dual = DualLayerHdrView::new(
+            base.as_view(),
+            gm.as_view(),
+            meta,
+            None,
+            Orientation::Identity,
+        )
+        .unwrap();
+        let cfg = GainMapApplyConfig::from_headroom_stops(1.0)
+            .with_destination_format(PixelFormat::RGB8_SRGB);
+        let mut applier = GainMapApplier::for_view(&dual, &cfg).unwrap();
+
+        let mut ext_gm_dst = PixelBuf::from_external(
+            std::sync::Arc::<[u8]>::from(vec![0x3Cu8; 64 * 64 * 3].into_boxed_slice()),
+            64,
+            64,
+            64 * 3,
+            PixelFormat::RGB8_SRGB,
+        )
+        .unwrap();
+        let err = with_oom_above(4096, || {
+            applier.apply_into(&base, &gm.as_view(), &mut ext_gm_dst, &Unstoppable)
+        })
+        .unwrap_err();
+        assert_eq!(*err.error(), ConvertError::AllocationFailed);
+        assert!(ext_gm_dst.is_external());
+        assert_eq!(ext_gm_dst.row(0)[0], 0x3C);
+
+        let mut ext_gm_banded =
+            BandedBuf::from_buf(ext_gm_dst, BandSizing::RowsPerBand(64)).unwrap();
+        let err = with_oom_above(4096, || {
+            applier.apply_into(&base, &gm.as_view(), &mut ext_gm_banded, &Unstoppable)
+        })
+        .unwrap_err();
+        assert_eq!(*err.error(), ConvertError::AllocationFailed);
+        assert_eq!(ext_gm_banded.row(0)[0], 0x3C);
+    }
 }
 
 #[test]

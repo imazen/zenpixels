@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use zenpixels_convert::{
     AlphaMode, BitPacking, BufFill, ChannelOrder, ColorSpace, CustomPrimaries, ExactDepth,
-    FloatFacts, HlgMode, PixelBuf, PixelFactsExt as _, PixelFormat, PixelRect, PixelView,
-    Primaries, RenderingIntent, RowAlign, SampleBounds, SampleFacts, SampleLayout, SampleType,
+    FloatClaims, HlgMode, PixelBuf, PixelFormat, PixelRect, PixelScanExt as _, PixelView,
+    Primaries, RenderingIntent, RowAlign, SampleBounds, SampleClaims, SampleLayout, SampleType,
     SampleValidationError, SignalRange, Transfer,
 };
 
@@ -121,7 +121,7 @@ fn formats() -> Vec<PixelFormat> {
                 transfer: Transfer::Linear,
                 range: SignalRange::Full,
                 alpha: AlphaMode::None,
-                white: None,
+                diffuse_white: None,
             },
         )
         .unwrap(),
@@ -218,7 +218,7 @@ fn reference_float(sample: SampleType, word: u64) -> (f64, bool) {
     }
 }
 
-fn reference_flags(view: &PixelView<'_>) -> FloatFacts {
+fn reference_flags(view: &PixelView<'_>) -> FloatClaims {
     let layout = view.format().layout();
     let sample = layout.sample();
     let channels = layout.channels() - usize::from(layout.order().has_padding_slot());
@@ -246,14 +246,14 @@ fn reference_flags(view: &PixelView<'_>) -> FloatFacts {
             }
         }
     }
-    let mut facts = FloatFacts::NONE;
+    let mut facts = FloatClaims::NONE;
     for (holds, flag) in good.into_iter().zip([
-        FloatFacts::NO_NAN,
-        FloatFacts::NO_INFINITE,
-        FloatFacts::NO_SUBNORMALS,
-        FloatFacts::NON_NEGATIVE,
-        FloatFacts::POSITIVE,
-        FloatFacts::AT_MOST_ONE,
+        FloatClaims::NO_NAN,
+        FloatClaims::NO_INFINITE,
+        FloatClaims::NO_SUBNORMALS,
+        FloatClaims::NON_NEGATIVE,
+        FloatClaims::POSITIVE,
+        FloatClaims::AT_MOST_ONE,
     ]) {
         if holds {
             facts = facts.union(flag);
@@ -263,13 +263,13 @@ fn reference_flags(view: &PixelView<'_>) -> FloatFacts {
 }
 
 fn assert_nominal(view: &PixelView<'_>, expected: Option<SampleValidationError>) {
-    let result = view.check_pixels_nominal();
-    assert_eq!(result, view.validate_samples(SampleBounds::Nominal));
+    let result = view.check_nominal_samples();
+    assert_eq!(result, view.check_samples(SampleBounds::Nominal));
     assert_bounds_result(view, result, expected);
 }
 
 fn assert_format(view: &PixelView<'_>, expected: Option<SampleValidationError>) {
-    assert_bounds_result(view, view.validate_samples(SampleBounds::Format), expected);
+    assert_bounds_result(view, view.check_samples(SampleBounds::Format), expected);
 }
 
 fn assert_bounds_result(
@@ -308,7 +308,7 @@ fn check_float(image: &mut PixelBuf) {
         let (value, _) = reference_float(sample, word);
         let view = image.as_view();
         assert_eq!(
-            view.measure_facts().float,
+            view.measure_claims().float,
             reference_flags(&view),
             "{:?}, {word:#x}",
             view.format()
@@ -340,7 +340,7 @@ fn check_float(image: &mut PixelBuf) {
             assert_format(&view, expected);
             assert_nominal(&view, expected);
             assert_eq!(
-                view.verify_facts(SampleFacts::NONE.with_binary_alpha(true))
+                view.verify_claims(SampleClaims::NONE.with_binary_alpha(true))
                     .is_ok(),
                 value == 0.0 || value == 1.0,
             );
@@ -359,7 +359,8 @@ fn all_named_presets_full_carriers_and_channel_orders() {
         let order = layout.order();
         let alpha = format.color().alpha();
         let mut image =
-            PixelBuf::new_with_fill(WIDTH, 2, format, RowAlign::Cache64, BufFill::White).unwrap();
+            PixelBuf::new_with_fill(WIDTH, 2, format, RowAlign::Cache64, BufFill::SignalWhite)
+                .unwrap();
         assert_nominal(&image.as_view(), None);
         if sample.is_float() {
             check_float(&mut image);
@@ -406,7 +407,7 @@ fn narrow_codes_and_cicp_cover_footroom_and_headroom() {
             let max = (1u64 << bits) - 1;
             let padding = ((1u64 << sample.bits()) - 1) ^ (max << shift);
             let mut image =
-                PixelBuf::new_with_fill(WIDTH, 2, format, RowAlign::Cache64, BufFill::White)
+                PixelBuf::new_with_fill(WIDTH, 2, format, RowAlign::Cache64, BufFill::SignalWhite)
                     .unwrap();
             assert_nominal(&image.as_view(), None);
             for (code, valid) in [
@@ -418,7 +419,7 @@ fn narrow_codes_and_cicp_cover_footroom_and_headroom() {
             ] {
                 store_sample(&mut image, BAD, 1, (code << shift) | padding);
                 let view = image.as_view();
-                assert!(view.validate_samples(SampleBounds::Format).is_ok());
+                assert!(view.check_samples(SampleBounds::Format).is_ok());
                 assert_nominal(
                     &view,
                     (!valid).then_some(SampleValidationError::ColorOutOfRange),
@@ -471,10 +472,11 @@ fn packed_integer_constructors_and_checks_cover_all_word_widths() {
             base
         };
         let mut image =
-            PixelBuf::new_with_fill(WIDTH, 2, format, RowAlign::Cache64, BufFill::White).unwrap();
+            PixelBuf::new_with_fill(WIDTH, 2, format, RowAlign::Cache64, BufFill::SignalWhite)
+                .unwrap();
         assert_nominal(&image.as_view(), None);
-        let opaque = SampleFacts::NONE.with_all_opaque(true);
-        assert!(image.verify_facts(opaque).is_ok());
+        let opaque = SampleClaims::NONE.with_all_opaque(true);
+        assert!(image.verify_claims(opaque).is_ok());
         if order.has_alpha_slot() {
             if packing.is_packed_word() {
                 let size = sample.byte_size();
@@ -517,12 +519,12 @@ fn uniform_packing_covers_every_supported_width_and_shift() {
                 let mut expected = [0u8; 4];
                 let word = &mut expected[..sample.byte_size()];
                 store_word(word, ((1u64 << bits) - 1) << shift);
-                let white = PixelBuf::new_white(1, 1, format.clone()).unwrap();
+                let white = PixelBuf::new_signal_white(1, 1, format.clone()).unwrap();
                 let black = PixelBuf::new(1, 1, format).unwrap();
                 assert_eq!(white.row(0), word.repeat(4), "{sample:?} {bits} {shift}");
                 assert_eq!(&black.row(0)[3 * sample.byte_size()..], word);
-                assert!(white.check_pixels_nominal().is_ok());
-                assert!(black.check_pixels_nominal().is_ok());
+                assert!(white.check_nominal_samples().is_ok());
+                assert!(black.check_nominal_samples().is_ok());
                 combinations += 1;
             }
         }
@@ -638,7 +640,7 @@ mod hdr {
         let image = PixelBuf::from_typed(pixels.to_vec(), 2, 1, format).unwrap();
         let peak = measure_peak(&image, DiffuseWhite::BT2408, None).unwrap();
         assert_eq!(peak.to_bits(), 80);
-        assert!(image.check_pixels_nominal().is_err());
+        assert!(image.check_nominal_samples().is_err());
 
         for invalid in [0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
             assert!(Nits::new_positive(invalid).is_none());
@@ -651,7 +653,7 @@ mod hdr {
         for (range, code) in [(SignalRange::Full, 65535u16), (SignalRange::Narrow, 60160)] {
             let format = PixelFormat::RGB16_BT2100_PQ.with_range(range).unwrap();
             let image = PixelBuf::from_typed(vec![[code, code, code]; 67], 67, 1, format).unwrap();
-            assert!(image.check_pixels_nominal().is_ok());
+            assert!(image.check_nominal_samples().is_ok());
             for white in [DiffuseWhite::BT2408, DiffuseWhite::new(80.0).unwrap()] {
                 let peak = measure_peak(&image, white, None).unwrap();
                 assert!(
@@ -693,7 +695,8 @@ mod hdr {
             );
         }
 
-        let display_image = PixelBuf::new_white(67, 1, PixelFormat::RGB16_BT2100_HLG_1000).unwrap();
+        let display_image =
+            PixelBuf::new_signal_white(67, 1, PixelFormat::RGB16_BT2100_HLG_1000).unwrap();
         let override_render = HlgRendering::new(HlgRenderingParams {
             peak: Nits::new_positive(2000.0).unwrap(),
             black_nits: 0.02,

@@ -6,8 +6,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use zenpixels::{
-    BandSizing, BandedBuf, BufferError, PixelBuf, PixelFormat, PixelRect, PlanarBuf, PlaneBuf,
-    PlaneFormat, PlaneRole, RowAlign, SampleType,
+    BandSizing, BandedBuf, BufferError, PixelBuf, PixelFormat, PixelRect, PixelSink, PlanarBuf,
+    PlaneBuf, PlaneFormat, PlaneRole, RowAlign, SampleClaims, SampleType,
 };
 
 struct FailingAlloc;
@@ -171,4 +171,30 @@ fn constructors_and_copies_return_allocation_failed_on_oom() {
     assert!(banded.band_count() > 1);
     let err = with_oom_above(8192, || banded.into_buf()).unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
+
+    // PixelSink::sink_row_mut on immutable external PixelBuf returns AllocationFailed without
+    // panicking or clearing prior attached claims/storage.
+    let mut ext_sink = PixelBuf::from_external(
+        std::sync::Arc::<[u8]>::from(vec![0x77u8; 64 * 64 * 4].into_boxed_slice()),
+        64,
+        64,
+        64 * 4,
+        PixelFormat::RGBA8_SRGB,
+    )
+    .unwrap();
+    ext_sink.assume_claims(SampleClaims::NONE.with_all_opaque(true));
+    let err = with_oom_above(4096, || ext_sink.sink_row_mut(0)).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    assert!(ext_sink.is_external());
+    assert!(ext_sink.attached_claims().all_opaque);
+    assert_eq!(ext_sink.as_view().row(0)[0], 0x77);
+
+    // PixelSink::sink_row_mut on single-band external BandedBuf returns AllocationFailed cleanly.
+    let mut ext_banded = BandedBuf::from_buf(ext_sink, BandSizing::RowsPerBand(64)).unwrap();
+    assert_eq!(ext_banded.band_count(), 1);
+    assert!(ext_banded.attached_claims().all_opaque);
+    let err = with_oom_above(4096, || ext_banded.sink_row_mut(0)).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    assert!(ext_banded.attached_claims().all_opaque);
+    assert_eq!(ext_banded.row(0)[0], 0x77);
 }

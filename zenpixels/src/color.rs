@@ -1340,11 +1340,11 @@ pub enum AlphaMode {
     /// Alpha channel is present and logically fully opaque (`1.0` / `255` / `65535`).
     ///
     /// Freshly allocated buffers ([`PixelBuf::new`](crate::PixelBuf::new)) initialize stored alpha
-    /// lanes to channel maximum and set `SampleFacts::all_opaque = true`. Zero-copy constructors
+    /// lanes to channel maximum and set `SampleClaims::all_opaque = true`. Zero-copy constructors
     /// ([`PixelBuf::from_typed`](crate::PixelBuf::from_typed), [`PixelBuf::from_bytes`](crate::PixelBuf::from_bytes),
     /// [`PixelView::new`](crate::PixelView::new)) do not mutate caller-supplied storage; converters
     /// and exporters canonicalize unverified `Opaque` alpha lanes to channel maximum unless
-    /// `SampleFacts::all_opaque` is proven.
+    /// `SampleClaims::all_opaque` is attached.
     Opaque,
     /// Unassociated (straight) alpha: RGB is independent of A.
     #[doc(alias = "unpremultiplied")]
@@ -1448,7 +1448,7 @@ pub enum ColorSpace {
         /// Alpha or padding interpretation.
         alpha: AlphaMode,
         /// Luminance of relative-linear `1.0` in cd/m² (required when crossing PQ ↔ relative light).
-        white: Option<DiffuseWhite>,
+        diffuse_white: Option<DiffuseWhite>,
     },
     /// Tristimulus RGB with validated custom CIE 1931 primaries + white point
     /// (PNG `cHRM`, OpenEXR chromaticities, JXL custom primaries, ACES AP0/AP1, extended ICC `cicp`).
@@ -1465,7 +1465,7 @@ pub enum ColorSpace {
         /// Alpha or padding interpretation.
         alpha: AlphaMode,
         /// Luminance of relative-linear `1.0` in cd/m² (required when crossing PQ ↔ relative light).
-        white: Option<DiffuseWhite>,
+        diffuse_white: Option<DiffuseWhite>,
     },
     /// Achromatic single-channel luminance / luma.
     Gray {
@@ -1476,7 +1476,7 @@ pub enum ColorSpace {
         /// Alpha interpretation (`None`, `Opaque`, `Straight`, `Premultiplied`).
         alpha: AlphaMode,
         /// Luminance of relative-linear `1.0` in cd/m².
-        white: Option<DiffuseWhite>,
+        diffuse_white: Option<DiffuseWhite>,
     },
     /// CIE 1931 linear XYZ tristimulus space (e.g. TIFF SGILog / LogLuv).
     Xyz {
@@ -1485,7 +1485,7 @@ pub enum ColorSpace {
         /// Alpha interpretation (`None`, `Opaque`, `Straight`, `Premultiplied`).
         alpha: AlphaMode,
         /// Luminance of `Y = 1.0` in cd/m², if known.
-        white: Option<DiffuseWhite>,
+        diffuse_white: Option<DiffuseWhite>,
     },
     /// Björn Ottosson's Oklab — CIE XYZ D65-anchored (no primaries or transfer field!).
     Oklab {
@@ -1535,7 +1535,7 @@ impl ColorSpace {
         transfer: Transfer::Srgb,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     /// Standard full-range sRGB with straight alpha.
@@ -1544,7 +1544,7 @@ impl ColorSpace {
         transfer: Transfer::Srgb,
         range: SignalRange::Full,
         alpha: AlphaMode::Straight,
-        white: None,
+        diffuse_white: None,
     };
 
     /// Linear-light BT.709 / sRGB (no alpha).
@@ -1553,7 +1553,7 @@ impl ColorSpace {
         transfer: Transfer::Linear,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     /// Linear-light BT.709 / sRGB with straight alpha.
@@ -1562,7 +1562,7 @@ impl ColorSpace {
         transfer: Transfer::Linear,
         range: SignalRange::Full,
         alpha: AlphaMode::Straight,
-        white: None,
+        diffuse_white: None,
     };
 
     /// Display P3 with sRGB transfer (no alpha).
@@ -1571,7 +1571,7 @@ impl ColorSpace {
         transfer: Transfer::Srgb,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     /// Display P3 with sRGB transfer and straight alpha.
@@ -1580,7 +1580,7 @@ impl ColorSpace {
         transfer: Transfer::Srgb,
         range: SignalRange::Full,
         alpha: AlphaMode::Straight,
-        white: None,
+        diffuse_white: None,
     };
 
     /// BT.2100 PQ HDR (BT.2020 primaries, ST 2084 PQ, full range, no alpha).
@@ -1589,7 +1589,7 @@ impl ColorSpace {
         transfer: Transfer::Pq,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     /// BT.2100 HLG HDR scene-referred (no display OOTF selected yet).
@@ -1598,7 +1598,7 @@ impl ColorSpace {
         transfer: Transfer::Hlg(HlgMode::Scene),
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     /// BT.2100 HLG HDR with explicit 1000-nit reference display rendering.
@@ -1607,7 +1607,7 @@ impl ColorSpace {
         transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     /// Grayscale with sRGB transfer (no alpha).
@@ -1615,7 +1615,7 @@ impl ColorSpace {
         transfer: Transfer::Srgb,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     /// Linear grayscale (no alpha).
@@ -1623,7 +1623,7 @@ impl ColorSpace {
         transfer: Transfer::Linear,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
 
     /// Oklab perceptual space (CIE XYZ D65-anchored, no alpha).
@@ -1644,14 +1644,14 @@ impl ColorSpace {
         transfer: Transfer,
         range: SignalRange,
         alpha: AlphaMode,
-        white: Option<DiffuseWhite>,
+        diffuse_white: Option<DiffuseWhite>,
     ) -> Self {
         Self::RgbCustom {
             primaries: Arc::new(primaries),
             transfer,
             range,
             alpha,
-            white,
+            diffuse_white,
         }
     }
 
@@ -1663,14 +1663,14 @@ impl ColorSpace {
         transfer: Transfer,
         range: SignalRange,
         alpha: AlphaMode,
-        white: Option<DiffuseWhite>,
+        diffuse_white: Option<DiffuseWhite>,
     ) -> Self {
         Self::RgbCustom {
             primaries,
             transfer,
             range,
             alpha,
-            white,
+            diffuse_white,
         }
     }
 
@@ -1753,21 +1753,21 @@ impl ColorSpace {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
                 ..
             }
             | Self::RgbCustom {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
                 ..
             } => Self::Rgb {
                 primaries,
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
             },
             other => other,
         }
@@ -1782,21 +1782,21 @@ impl ColorSpace {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
                 ..
             }
             | Self::RgbCustom {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
                 ..
             } => Some(Self::Rgb {
                 primaries,
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
             }),
             _ => None,
         }
@@ -1814,21 +1814,21 @@ impl ColorSpace {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
                 ..
             }
             | Self::RgbCustom {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
                 ..
             } => Self::RgbCustom {
                 primaries: Arc::new(primaries),
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
             },
             other => other,
         }
@@ -1843,21 +1843,21 @@ impl ColorSpace {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
                 ..
             }
             | Self::RgbCustom {
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
                 ..
             } => Some(Self::RgbCustom {
                 primaries: Arc::new(primaries),
                 transfer,
                 range,
                 alpha,
-                white,
+                diffuse_white,
             }),
             _ => None,
         }
@@ -2079,12 +2079,20 @@ impl ColorSpace {
     /// should be detected rather than silently ignored.
     #[inline]
     #[must_use]
-    pub fn with_diffuse_white(mut self, white: DiffuseWhite) -> Self {
+    pub fn with_diffuse_white(mut self, diffuse_white: DiffuseWhite) -> Self {
         match &mut self {
-            Self::Rgb { white: w, .. }
-            | Self::RgbCustom { white: w, .. }
-            | Self::Gray { white: w, .. }
-            | Self::Xyz { white: w, .. } => *w = Some(white),
+            Self::Rgb {
+                diffuse_white: w, ..
+            }
+            | Self::RgbCustom {
+                diffuse_white: w, ..
+            }
+            | Self::Gray {
+                diffuse_white: w, ..
+            }
+            | Self::Xyz {
+                diffuse_white: w, ..
+            } => *w = Some(diffuse_white),
             _ => {}
         }
         self
@@ -2094,13 +2102,21 @@ impl ColorSpace {
     /// color space, returning `None` on other variants.
     #[inline]
     #[must_use]
-    pub fn try_with_diffuse_white(mut self, white: DiffuseWhite) -> Option<Self> {
+    pub fn try_with_diffuse_white(mut self, diffuse_white: DiffuseWhite) -> Option<Self> {
         match &mut self {
-            Self::Rgb { white: w, .. }
-            | Self::RgbCustom { white: w, .. }
-            | Self::Gray { white: w, .. }
-            | Self::Xyz { white: w, .. } => {
-                *w = Some(white);
+            Self::Rgb {
+                diffuse_white: w, ..
+            }
+            | Self::RgbCustom {
+                diffuse_white: w, ..
+            }
+            | Self::Gray {
+                diffuse_white: w, ..
+            }
+            | Self::Xyz {
+                diffuse_white: w, ..
+            } => {
+                *w = Some(diffuse_white);
                 Some(self)
             }
             _ => None,
@@ -2116,39 +2132,12 @@ impl ColorSpace {
     #[must_use]
     pub const fn diffuse_white(&self) -> Option<DiffuseWhite> {
         match *self {
-            Self::Rgb { white, .. }
-            | Self::RgbCustom { white, .. }
-            | Self::Gray { white, .. }
-            | Self::Xyz { white, .. } => white,
+            Self::Rgb { diffuse_white, .. }
+            | Self::RgbCustom { diffuse_white, .. }
+            | Self::Gray { diffuse_white, .. }
+            | Self::Xyz { diffuse_white, .. } => diffuse_white,
             _ => None,
         }
-    }
-
-    /// Use [`Self::with_diffuse_white`].
-    #[doc(hidden)]
-    #[deprecated(note = "use ColorSpace::with_diffuse_white")]
-    #[inline]
-    #[must_use]
-    pub fn with_white(self, white: DiffuseWhite) -> Self {
-        self.with_diffuse_white(white)
-    }
-
-    /// Use [`Self::try_with_diffuse_white`].
-    #[doc(hidden)]
-    #[deprecated(note = "use ColorSpace::try_with_diffuse_white")]
-    #[inline]
-    #[must_use]
-    pub fn try_with_white(self, white: DiffuseWhite) -> Option<Self> {
-        self.try_with_diffuse_white(white)
-    }
-
-    /// Use [`Self::diffuse_white`].
-    #[doc(hidden)]
-    #[deprecated(note = "use ColorSpace::diffuse_white")]
-    #[inline]
-    #[must_use]
-    pub const fn white(&self) -> Option<DiffuseWhite> {
-        self.diffuse_white()
     }
 
     /// Lossily project this color space to a raw ITU-T H.273 RGB [`Cicp`] syntax tuple when possible.
@@ -2185,13 +2174,13 @@ impl ColorSpace {
                 primaries,
                 transfer,
                 range,
-                white,
+                diffuse_white,
                 ..
             } => {
                 if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
                     return Err(CicpProjectionError::HlgDisplayRenderingLost);
                 }
-                if white.is_some() {
+                if diffuse_white.is_some() {
                     return Err(CicpProjectionError::DiffuseWhiteLost);
                 }
                 let cp = primaries
@@ -2203,12 +2192,14 @@ impl ColorSpace {
                 Ok(Cicp::new(cp, tc, 0, range == SignalRange::Full))
             }
             Self::RgbCustom {
-                transfer, white, ..
+                transfer,
+                diffuse_white,
+                ..
             } => {
                 if matches!(transfer, Transfer::Hlg(HlgMode::Display(_))) {
                     return Err(CicpProjectionError::HlgDisplayRenderingLost);
                 }
-                if white.is_some() {
+                if diffuse_white.is_some() {
                     return Err(CicpProjectionError::DiffuseWhiteLost);
                 }
                 Err(CicpProjectionError::UnmappedPrimaries)
@@ -2657,7 +2648,7 @@ const GRAY_SRGB_ALPHA: ColorSpace = ColorSpace::Gray {
     transfer: Transfer::Srgb,
     range: SignalRange::Full,
     alpha: AlphaMode::Straight,
-    white: None,
+    diffuse_white: None,
 };
 
 const SRGB_PADDING: ColorSpace = ColorSpace::Rgb {
@@ -2665,7 +2656,7 @@ const SRGB_PADDING: ColorSpace = ColorSpace::Rgb {
     transfer: Transfer::Srgb,
     range: SignalRange::Full,
     alpha: AlphaMode::Undefined,
-    white: None,
+    diffuse_white: None,
 };
 
 static STATIC_GRAYA16_SRGB: PixelFormat =
@@ -2964,35 +2955,17 @@ impl PixelFormat {
     /// Attach a [`DiffuseWhite`] anchor (no-op on non-RGB/Gray/XYZ variants).
     #[inline]
     #[must_use]
-    pub fn with_diffuse_white(mut self, white: DiffuseWhite) -> Self {
-        self.color = self.color.with_diffuse_white(white);
+    pub fn with_diffuse_white(mut self, diffuse_white: DiffuseWhite) -> Self {
+        self.color = self.color.with_diffuse_white(diffuse_white);
         self
     }
 
     /// Attach a [`DiffuseWhite`] anchor, returning `None` on non-RGB/Gray/XYZ variants.
     #[inline]
     #[must_use]
-    pub fn try_with_diffuse_white(mut self, white: DiffuseWhite) -> Option<Self> {
-        self.color = self.color.try_with_diffuse_white(white)?;
+    pub fn try_with_diffuse_white(mut self, diffuse_white: DiffuseWhite) -> Option<Self> {
+        self.color = self.color.try_with_diffuse_white(diffuse_white)?;
         Some(self)
-    }
-
-    /// Use [`Self::with_diffuse_white`].
-    #[doc(hidden)]
-    #[deprecated(note = "use PixelFormat::with_diffuse_white")]
-    #[inline]
-    #[must_use]
-    pub fn with_white(self, white: DiffuseWhite) -> Self {
-        self.with_diffuse_white(white)
-    }
-
-    /// Use [`Self::try_with_diffuse_white`].
-    #[doc(hidden)]
-    #[deprecated(note = "use PixelFormat::try_with_diffuse_white")]
-    #[inline]
-    #[must_use]
-    pub fn try_with_white(self, white: DiffuseWhite) -> Option<Self> {
-        self.try_with_diffuse_white(white)
     }
 
     /// Whether this spec can represent HDR light levels above SDR diffuse white (`> 1.0`).
@@ -3057,20 +3030,20 @@ impl PixelFormat {
                 transfer: tf,
                 range: SignalRange::Full,
                 alpha,
-                white: None,
+                diffuse_white: None,
             }
         } else if order.is_gray_family() {
             ColorSpace::Gray {
                 transfer: tf,
                 range: SignalRange::Full,
                 alpha,
-                white: None,
+                diffuse_white: None,
             }
         } else if order.is_xyz_family() {
             ColorSpace::Xyz {
                 white_point: WhitePoint::D65,
                 alpha,
-                white: None,
+                diffuse_white: None,
             }
         } else if order.is_oklab_family() {
             ColorSpace::Oklab { alpha }
@@ -3160,14 +3133,20 @@ impl PixelFormat {
                             return Err(whereat::at!(ColorError::ColorLayoutMismatch));
                         }
                     }
-                    b"XYZ "
+                    b"XYZ " => {
                         if *color_channels != 3
                             || !(order.is_xyz_family()
-                                || matches!(order, ChannelOrder::Generic(3 | 4))) =>
-                    {
-                        return Err(whereat::at!(ColorError::ColorLayoutMismatch));
+                                || matches!(order, ChannelOrder::Generic(3 | 4)))
+                        {
+                            return Err(whereat::at!(ColorError::ColorLayoutMismatch));
+                        }
                     }
-                    _ => {}
+                    b"YCbr" => {
+                        if *color_channels != 3 || !matches!(order, ChannelOrder::Generic(3 | 4)) {
+                            return Err(whereat::at!(ColorError::ColorLayoutMismatch));
+                        }
+                    }
+                    _ => return Err(whereat::at!(ColorError::InvalidIccProfile)),
                 }
             }
             _ => {}
@@ -3228,11 +3207,11 @@ impl PixelFormat {
                         primaries,
                         transfer,
                         range,
-                        white,
+                        diffuse_white,
                         ..
                     } => {
                         *range == SignalRange::Full
-                            && white.is_none()
+                            && diffuse_white.is_none()
                             && matches!(
                                 primaries,
                                 Primaries::Bt709 | Primaries::DisplayP3 | Primaries::Bt2020
@@ -3249,11 +3228,11 @@ impl PixelFormat {
                     ColorSpace::Gray {
                         transfer,
                         range,
-                        white,
+                        diffuse_white,
                         ..
                     } => {
                         *range == SignalRange::Full
-                            && white.is_none()
+                            && diffuse_white.is_none()
                             && matches!(
                                 transfer,
                                 Transfer::Srgb

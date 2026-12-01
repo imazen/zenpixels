@@ -73,7 +73,7 @@ fn hdr_to_sdr_measured_peak_streams_without_full_image_allocation_and_matches_ba
         }
         let bytes: &[u8] = bytemuck::cast_slice(&tmp);
         hdr_buf.as_view_mut().row_mut(y).copy_from_slice(bytes);
-        hdr_banded.sink_row_mut(y).copy_from_slice(bytes);
+        hdr_banded.sink_row_mut(y).unwrap().copy_from_slice(bytes);
     }
 
     let policy =
@@ -224,7 +224,7 @@ fn ycbcr_p010_and_8bit_420_to_rgb_f32() {
             transfer: Transfer::Pq,
             range: SignalRange::Narrow,
             alpha: AlphaMode::None,
-            white: None,
+            diffuse_white: None,
         })
         .with_matrix_coefficients(YcbcrMatrix::Bt2020.to_matrix_coefficients());
     let y_packed = BitPacking::P010.pack_code(SampleType::U16, 0, 940) as u16;
