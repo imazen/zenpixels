@@ -363,7 +363,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 28px; display: gri
     <button type="button" class="core-card" style="--c:var(--l2)" data-pick="PixelBuf">
       <span class="tag">2 · Owned box</span>
       <strong>PixelBuf</strong>
-      <span class="meta">Owned, stride-preserving 2D image buffer (or zero-copy external <code>Arc</code>/FFI) carrying orientation, HDR metadata, origin &amp; facts.</span>
+      <span class="meta">Owned, stride-preserving 2D image buffer (or zero-copy external <code>Arc</code>/FFI) carrying orientation, HDR metadata, origin &amp; claims.</span>
     </button>
     <button type="button" class="core-card" style="--c:var(--l2)" data-pick="PixelView">
       <span class="tag">3 · Zero-copy window</span>
@@ -728,21 +728,21 @@ assert_eq!(PixelFormat::RGB8_SRGB.color().range(), Some(SignalRange::Full));`,
     id: 'PixelBuf', name: 'PixelBuf', kind: 'struct', crate: 'zenpixels', layer: 2,
     node: { x: 24, y: 158, w: 156, h: 52, sub: 'Owned 2D + CoW + Meta' },
     badges: ['Owned', 'O(1) into_crop', 'External + CoW'],
-    summary: 'Owned, sample-aligned, stride-preserving 2D image buffer. Owns typed Vecs, 64-byte AlignedSamples, or zero-copy external Arc<[u8]>/FFI memory (with fallible CoW on mutation), while carrying Orientation, HdrMetadata, ColorOrigin, and SampleFacts.',
+    summary: 'Owned, sample-aligned, stride-preserving 2D image buffer. Owns typed Vecs, 64-byte AlignedSamples, or zero-copy external Arc<[u8]>/FFI memory (with fallible CoW on mutation), while carrying Orientation, HdrMetadata, ColorOrigin, and SampleClaims.',
     anatomy: [
       ['storage: PixelStorage', 'Typed Vec<S>, Aligned64, External (read-only CoW), or ExternalMut'],
       ['width, height, stride_bytes, byte_offset', 'Active dimensions + byte stride + O(1) crop byte offset'],
       ['format: PixelFormat', 'Active SampleLayout + ColorSpace'],
-      ['facts, hdr, origin, orientation', 'SampleFacts, Option<Arc<HdrMetadata>>, Option<Arc<ColorOrigin>>, Orientation'],
+      ['claims, hdr, origin, orientation', 'SampleClaims, Option<Arc<HdrMetadata>>, Option<Arc<ColorOrigin>>, Orientation'],
     ],
     contracts: [
       'size_of::<PixelBuf>() <= 136 B (hdr and origin are Option<Arc<...>>, 0 heap alloc when None; ColorSpace::RgbCustom keeps common ColorSpace <= 32 B).',
       'Every row start is guaranteed aligned to format.layout().min_alignment(); row_as::<P>(y) / row_samples::<S>(y) / try_cow_row_as_mut(y) validate sample type, channel order, and BitPacking::Full semantically (supporting rgb::Rgb<S>/Rgba<S>/Bgra<S>/GrayAlpha<S>).',
-      'into_crop(PixelRect) runs in O(1); mutate_with_facts() and transform_in_place() pass starting SampleFacts and commit updated facts atomically (panic- and error-safe).',
+      'into_crop(PixelRect) runs in O(1); mutate_with_claims() and transform_in_place() pass starting SampleClaims and commit updated claims atomically (panic- and error-safe).',
     ],
     gotchas: [
       'PixelBuf::new_raw_zeroed skips alpha fill and refuses AlphaMode::Opaque on alpha-bearing layouts until you fill pixels and call into_opaque_verified() or assume_opaque().',
-      'Bare mutable borrows (as_view_mut() / row_mut()) clear cached SampleFacts upfront; use mutate_with_facts() or transform_in_place() whenever an in-place op needs starting facts.',
+      'Bare mutable borrows (as_view_mut() / row_mut()) clear cached SampleClaims upfront; use mutate_with_claims() or transform_in_place() whenever an in-place op needs starting claims.',
     ],
     rustdoc: 'rustdoc/zenpixels/struct.PixelBuf.html',
     drilldown: 'types-and-relationships.html#drilldown-2-packed-image-carriers-pixelbuf-pixelview-pixelviewmut-pixelstorage-bandedbuf',
@@ -789,7 +789,7 @@ let view = PixelView::from_bytes(&raw, 2, 2, &formats::RGB8_SRGB)?;
 let right = view.crop(PixelRect::new(1, 0, 1, 2))?;
 assert_eq!(right.stride_bytes(), 6);
 assert_eq!(right.row(0), &[0, 255, 0]);
-let u16_buf = PixelBuf::new_white(2, 1, PixelFormat::RGB16_SRGB)?;
+let u16_buf = PixelBuf::new_signal_white(2, 1, PixelFormat::RGB16_SRGB)?;
 assert_eq!(u16_buf.as_view().row_as::<u16>(0)?, &[65535; 6]);`,
   },
   {
@@ -804,7 +804,7 @@ assert_eq!(u16_buf.as_view().row_as::<u16>(0)?, &[65535; 6]);`,
     ],
     contracts: [
       'Zero unsafe code: respects GlobalAlloc layout-exact deallocation rules (Vec<u8> is never UB-cast to Vec<u16>, while Vec<Rgb<u16>> moves zero-copy to Vec<u16> when byte capacity matches).',
-      'Disassemble and reassemble losslessly via PixelBuf::into_parts() -> PixelBufParts and PixelBuf::from_parts().',
+      'PixelBuf::into_parts() detaches storage and descriptive metadata. PixelBuf::from_parts() checks geometry and starts with no sample claims.',
     ],
     gotchas: [
       'Aligned64 allocates with align = 64, so into_vec_zero_copy::<u8>() returns Err(buf) (deallocation alignment differs); use into_vec::<u8>() to copy out.',
@@ -823,11 +823,11 @@ assert_eq!(rebuilt.width(), 10);`,
   {
     id: 'BandedBuf', name: 'BandedBuf', kind: 'struct', crate: 'zenpixels', layer: 2,
     node: { x: 604, y: 158, w: 118, h: 52, sub: 'Gigapixel bands' },
-    badges: ['~64 B/band', 'Bandwise SampleFacts', 'Send BandMut'],
-    summary: 'Gigapixel-safe 2D image partitioned into compact horizontal row bands (~64 B header/band, zero per-band Arc clones) capped by BandSizing (default DEFAULT_MAX_BAND_BYTES = 16 MiB). Shares one authoritative PixelFormat, HdrMetadata, ColorOrigin, and Orientation while tracking per-band SampleFacts for localized and parallel mutation.',
+    badges: ['~64 B/band', 'Bandwise SampleClaims', 'Send BandMut'],
+    summary: 'Gigapixel-safe 2D image partitioned into compact horizontal row bands (~64 B header/band, zero per-band Arc clones) capped by BandSizing (default DEFAULT_MAX_BAND_BYTES = 16 MiB). Shares one authoritative PixelFormat, HdrMetadata, ColorOrigin, and Orientation while tracking per-band SampleClaims for localized and parallel mutation.',
     anatomy: [
-      ['band_view(i) / band_views() -> BandViews', 'Zero-allocation, zero-atomic-bump borrowed PixelView per band carrying that band’s SampleFacts'],
-      ['band_facts(i) / mutate_band_with_facts(i, f)', 'Localized panic- & error-safe band mutation; untouched bands keep proven SampleFacts'],
+      ['band_view(i) / band_views() -> BandViews', 'Zero-allocation, zero-atomic-bump borrowed PixelView per band carrying that band’s SampleClaims'],
+      ['band_claims(i) / mutate_band_with_claims(i, f)', 'Localized panic- & error-safe band mutation; untouched bands keep proven SampleClaims'],
       ['with_bands_mut(|bands: &mut [BandMut]| ...)', 'Disjoint Send band handles for parallel (rayon) mutation with automatic whole-image union_disjoint_regions'],
       ['BandSizing / locate_row(y) -> BandRowLocation', 'MaxBandBytes(usize) (16 MiB) or RowsPerBand(u32); O(1) global y -> { band_index, local_y }'],
     ],
@@ -837,23 +837,23 @@ assert_eq!(rebuilt.width(), 10);`,
     ],
     gotchas: [
       'BandedBuf::new allocates all bands upfront — MaxBandBytes caps each contiguous allocation (preventing fragmentation/single-alloc limits), not total image RAM residency.',
-      'Inside with_bands_mut, bands default to SampleFacts::NONE until explicitly finalized via band.commit_facts(...) or band.keep_starting_facts() so partial panics never leave stale proofs.',
+      'Inside with_bands_mut, bands default to SampleClaims::NONE until explicitly finalized via band.commit_claims(...) or band.keep_starting_claims() so partial panics never leave stale proofs.',
     ],
     rustdoc: 'rustdoc/zenpixels/struct.BandedBuf.html',
     drilldown: 'types-and-relationships.html#bandedbuf-for-gigapixel-images',
-    keywords: 'gigapixel huge image strip band tiled memory limit bandsizing bandmut bandviews parallel facts',
+    keywords: 'gigapixel huge image strip band tiled memory limit bandsizing bandmut bandviews parallel claims',
     code: `use zenpixels::{BandRowLocation, BandSizing, BandedBuf, PixelFormat};
 
 let mut big = BandedBuf::new(64, 64, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(16))?;
 assert_eq!(big.band_count(), 4);
 let BandRowLocation { band_index, local_y } = big.locate_row(20).unwrap();
 assert_eq!((band_index, local_y), (1, 4));
-big.mutate_band_with_facts(1, |mut view, old| {
+big.mutate_band_with_claims(1, |mut view, old| {
     view.row_mut(0)[0..3].copy_from_slice(&[255, 0, 0]);
     Ok(old.with_all_grayscale(false))
 })?;
-assert!(big.band_facts(0).unwrap().all_grayscale);
-assert!(!big.attached_facts().all_grayscale);`,
+assert!(big.band_claims(0).unwrap().all_grayscale);
+assert!(!big.attached_claims().all_grayscale);`,
   },
   {
     id: 'PixelCow', name: 'PixelCow<\'a>', kind: 'enum', crate: 'zenpixels', layer: 2,
@@ -876,7 +876,7 @@ assert!(!big.attached_facts().all_grayscale);`,
     keywords: 'cow borrowed owned encodeready zero copy identity',
     code: `use zenpixels::{PixelBuf, PixelCow, PixelFormat};
 
-let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+let buf = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB8_SRGB)?;
 let cow = PixelCow::Borrowed(buf.as_view());
 assert_eq!(cow.as_view().width(), 2);`,
   },
@@ -909,8 +909,8 @@ assert_eq!((view.width(), view.height()), (8, 6));`,
     badges: ['Row traits', 'Uniform dispatch', 'Buf / View / Banded'],
     summary: 'Row-by-row source and sink traits implemented uniformly by PixelBuf, PixelView (source), PixelViewMut (sink), and BandedBuf (both), letting ImagePlan operate seamlessly across contiguous and gigapixel images.',
     anatomy: [
-      ['PixelSource', 'source_width(), source_height(), source_format(), source_row(y), source_facts(), source_hdr(), source_origin(), source_orientation()'],
-      ['PixelSink', 'sink_width(), sink_height(), sink_format(), sink_row_mut(y), sink_finish(facts, hdr), sink_set_orientation(), sink_set_origin()'],
+      ['PixelSource', 'source_width(), source_height(), source_format(), source_row(y), source_claims(), source_hdr(), source_origin(), source_orientation()'],
+      ['PixelSink', 'sink_width(), sink_height(), sink_format(), fallible sink_row_mut(y), sink_finish(claims, hdr), sink_set_orientation(), sink_set_origin()'],
     ],
     contracts: [
       'Any algorithm generic over &impl PixelSource automatically works on PixelView, PixelBuf, and BandedBuf with zero adapters.',
@@ -931,11 +931,11 @@ assert_eq!(count_rows(&buf.as_view()), 3);`,
   {
     id: 'RowAlign', name: 'RowAlign / BandSizing / PixelBufParts', kind: 'enum', crate: 'zenpixels', layer: 2, hub: 'PixelStorage',
     badges: ['Copy + const', 'Cache-line strides', 'Lossless disassemble'],
-    summary: 'Allocation and disassembly helpers for packed buffers: RowAlign controls stride padding, BandSizing partitions BandedBuf, and PixelBufParts exposes all 10 fields of PixelBuf for lossless into_parts()/from_parts().',
+    summary: 'RowAlign controls stride padding and BandSizing partitions BandedBuf. PixelBufParts carries detached storage, geometry, and descriptive metadata for checked reconstruction.',
     anatomy: [
       ['RowAlign', 'Tight | Cache64 | PixelCache64 (lcm(bpp, 64)) | Samples(u16)'],
       ['BandSizing', 'MaxBandBytes(usize) (DEFAULT = 16 MiB) | RowsPerBand(u32)'],
-      ['PixelBufParts', 'storage: PixelStorage, byte_offset, width, height, stride_bytes, format: PixelFormat, facts, hdr, origin, orientation'],
+      ['PixelBufParts', 'storage: PixelStorage, byte_offset, width, height, stride_bytes, format: PixelFormat, hdr, origin, orientation'],
     ],
     contracts: [
       'PixelBuf::from_parts(buf.into_parts()) round-trips with zero pixel copies and validates alignment + bounds.',
@@ -1087,7 +1087,7 @@ assert!(map.map_code(512) > 32000);`,
     SampleType, formats,
 };
 
-let src = PixelBuf::new_white(4, 4, PixelFormat::RGB8_SRGB)?;
+let src = PixelBuf::new_signal_white(4, 4, PixelFormat::RGB8_SRGB)?;
 let planes = [
     PlaneFormat::new(PlaneRole::Y, SampleType::U8),
     PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
@@ -1207,7 +1207,7 @@ assert_eq!(scratch.len_f64s(), plan.required_scratch_f64s());`,
       ['CicpTag', '12-byte base or 44-byte extended ICC.1 cicpType with signed s15Fixed16 CustomPrimaries'],
     ],
     contracts: [
-      'ColorOrigin never overrides active ColorSpace — it exists purely for encoder signaling policies (OutputSignaling::SameAsOrigin / Auto).',
+      'ColorOrigin never overrides active ColorSpace — it exists purely for encoder signaling policies (OutputSignaling::PreserveOrigin / Auto).',
       'Cicp::to_color_space(AlphaMode) rejects non-identity YCbCr matrix codes instead of misinterpreting YCbCr as RGB.',
     ],
     gotchas: [
@@ -1256,35 +1256,35 @@ assert_eq!(HlgRendering::REFERENCE_1000_NIT.peak(), peak);
 assert!(hdr.content_light_level.is_some());`,
   },
   {
-    id: 'SampleFacts', name: 'SampleFacts / FloatFacts / ExactDepth', kind: 'struct', crate: 'zenpixels', layer: 4,
+    id: 'SampleClaims', name: 'SampleClaims / FloatClaims / ExactDepth', kind: 'struct', crate: 'zenpixels', layer: 4,
     node: { x: 450, y: 392, w: 170, h: 52, sub: 'Opaque / Gray / NaN-free' },
-    badges: ['Copy', 'Cleared on mut', 'measure_facts()'],
-    summary: 'Proven or caller-asserted content invariants carried on buffers, views, and ConvertPolicy: alpha opacity, grayscale neutrality, binary alpha, exact integer bit-grid depth (ExactDepth), and FloatFacts finiteness/range bitflags.',
+    badges: ['Copy', 'Cleared on mut', 'measure_claims()'],
+    summary: 'Proven or caller-asserted content invariants carried on buffers, views, and ConvertPolicy: alpha opacity, grayscale neutrality, binary alpha, exact integer bit-grid depth (ExactDepth), and FloatClaims finiteness/range bitflags.',
     anatomy: [
-      ['float: FloatFacts', 'Bitflags: NO_NAN, NO_INFINITE, NO_SUBNORMALS, NON_NEGATIVE, POSITIVE, AT_MOST_ONE, UNIT_INTERVAL'],
+      ['float: FloatClaims', 'Bitflags: NO_NAN, NO_INFINITE, NO_SUBNORMALS, NON_NEGATIVE, POSITIVE, AT_MOST_ONE, UNIT_INTERVAL'],
       ['depth: Option<ExactDepth>', 'Proven (storage, range, color_bits, alpha_bits) — e.g. U16 holding exact 8-bit values'],
       ['all_opaque / all_grayscale / binary_alpha', 'Unlocks lossless AlphaPolicy::DiscardIfOpaque and lossless compact_to_buf'],
     ],
     contracts: [
-      'Stored inline with buffer or view metadata. Fill constructors seed known facts, and measure_facts() returns fresh evidence from the active samples.',
-      'verify_facts(required) identifies the failed claim. validate_samples(bounds) locates the offending pixel in view-relative coordinates.',
-      'Automatically reset to SampleFacts::NONE on mutable pixel borrows so stale proofs can never silently miscompile downstream SIMD or lossless checks.',
+      'Stored inline with buffer or view metadata. Fill constructors seed known claims, and measure_claims() returns fresh evidence from the active samples.',
+      'verify_claims(required) identifies the failed claim. check_samples(bounds) locates the offending pixel in view-relative coordinates.',
+      'Automatically reset to SampleClaims::NONE on mutable pixel borrows so stale proofs can never silently miscompile downstream SIMD or lossless checks.',
     ],
     gotchas: [
-      'Taking as_view_mut() or row_mut() clears facts immediately — use PixelBuf::mutate_with_facts() or transform_in_place() whenever an in-place operation needs starting SampleFacts to optimize work (both pass starting facts and commit updated facts atomically, panic- and error-safe).',
-      'Use ExactDepth::intersect_same_buffer for two facts about the SAME buffer vs union_disjoint_regions across disjoint strips.',
+      'Taking as_view_mut() or row_mut() clears claims immediately — use PixelBuf::mutate_with_claims() or transform_in_place() whenever an in-place operation needs starting SampleClaims to optimize work (both pass starting claims and commit updated claims atomically, panic- and error-safe).',
+      'Use ExactDepth::intersect_same_buffer for two claims about the SAME buffer vs union_disjoint_regions across disjoint strips.',
     ],
-    rustdoc: 'rustdoc/zenpixels/struct.SampleFacts.html',
-    drilldown: 'types-and-relationships.html#samplefacts-exactdepth-and-floatfacts',
-    keywords: 'facts floatfacts exactdepth opaque grayscale nan unit interval scan',
-    code: `use zenpixels_convert::{FloatFacts, PixelBuf, PixelFactsExt, PixelFormat, SampleFacts};
+    rustdoc: 'rustdoc/zenpixels/claims/struct.SampleClaims.html',
+    drilldown: 'types-and-relationships.html#sampleclaims-exactdepth-and-floatclaims',
+    keywords: 'claims floatclaims exactdepth opaque grayscale nan unit interval scan',
+    code: `use zenpixels_convert::{FloatClaims, PixelBuf, PixelScanExt, PixelFormat, SampleClaims};
 
 let mut buf = PixelBuf::from_typed(vec![0.0f32, 0.25, 1.0], 1, 1, PixelFormat::RGBF32_LINEAR)?;
-let facts = buf.measure_and_attach_facts();
-assert!(facts.float.contains(FloatFacts::UNIT_INTERVAL));
-let prev = buf.attached_facts(); // snapshot before mutating in place
-let _ = buf.as_view_mut(); // clears cached facts automatically
-assert_eq!(buf.attached_facts(), SampleFacts::NONE);
+let claims = buf.measure_and_attach_claims();
+assert!(claims.float.contains(FloatClaims::UNIT_INTERVAL));
+let prev = buf.attached_claims(); // snapshot before mutating in place
+let _ = buf.as_view_mut(); // clears cached claims automatically
+assert_eq!(buf.attached_claims(), SampleClaims::NONE);
 assert!(prev.float.is_unit_interval());`,
   },
   {
@@ -1311,7 +1311,7 @@ assert!(prev.float.is_unit_interval());`,
     code: `use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapExtractConfig, apply_gain_map_with, extract_gain_map_only};
 use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat, Unstoppable};
 
-let sdr = PixelBuf::new_white(4, 2, PixelFormat::RGB8_SRGB)?;
+let sdr = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB)?;
 let hdr = PixelBuf::from_typed(vec![2.0f32; 4 * 2 * 3], 4, 2, PixelFormat::RGBF32_LINEAR)?;
 let (gm, meta) = extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &GainMapExtractConfig::default(), &Unstoppable)?;
 let dual = DualLayerHdrBuf::new(sdr, gm, meta)?.compose_orientation(Orientation::Rotate90);
@@ -1349,12 +1349,12 @@ assert_eq!(rot.output_dimensions(4, 2), (2, 4));`,
     id: 'ConvertPolicy', name: 'ConvertPolicy', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
     node: { x: 24, y: 512, w: 146, h: 52, sub: 'Default = lossless()' },
     badges: ['Safe by default', 'Loss gates + HDR', 'Borrowed by plans'],
-    summary: 'Single cohesive policy governing every conversion rule: depth/alpha/gamut/range loss gates, RGB→Gray luma weights & domain, HDR diffuse white & HLG rendering, tone mapper, CMS backend, source facts, and SIMD Accelerators.',
+    summary: 'Single cohesive policy governing every conversion rule: depth/alpha/gamut/range loss gates, RGB→Gray luma weights & domain, HDR diffuse white & HLG rendering, tone mapper, CMS backend, source claims, and SIMD Accelerators.',
     anatomy: [
       ['depth / alpha / gamut / range', 'DepthPolicy, AlphaPolicy, GamutPolicy, RangePolicy (default lossless() forbids silent loss)'],
       ['luma / luma_domain', 'LumaCoefficients + LumaDomain::{Encoded Y\', LinearLight Y}'],
-      ['sdr_white / sdr_peak / hlg_rendering / tone_mapper', 'Explicit HDR anchors and ToneMapper (enabled in display_sdr())'],
-      ['cms / accelerators / source_facts', 'Stamped via .with_color_services(&ColorServices) and .with_accelerators(Accelerators)'],
+      ['diffuse_white / sdr_peak / hlg_rendering / tone_mapper', 'Explicit HDR anchors and ToneMapper (enabled in display_sdr())'],
+      ['cms / accelerators / source_claims', 'Stamped via .with_color_services(&ColorServices) and .with_accelerators(Accelerators)'],
     ],
     contracts: [
       'ConvertPolicy::default() == ConvertPolicy::lossless() — silent precision narrowing, alpha loss, gamut clipping, and range scaling are refused with typed ConvertError variants.',
@@ -1461,7 +1461,7 @@ use zenpixels_convert::{
     PixelConvertExt, PixelFormat, formats,
 };
 
-let pq = PixelBuf::new_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
+let pq = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
 let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap())
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()));
 // Unified method syntax via PixelConvertExt (or ImagePlan::convert / ImagePlan::build):
@@ -1485,14 +1485,14 @@ assert_eq!(reused.execute(&pq)?.as_contiguous_bytes(), sdr.as_contiguous_bytes()
       'Guaranteed 0-bit parity between Accelerators::SCALAR and every SIMD tier (unless allow_approximate is opted in).',
     ],
     gotchas: [
-      'RowPlan cannot see image content at build time, so lossless() refuses U16 → U8 unless source_facts carries ExactDepth proof on ConvertPolicy.',
+      'RowPlan cannot see image content at build time, so lossless() refuses U16 → U8 unless source_claims carries ExactDepth proof on ConvertPolicy.',
     ],
     rustdoc: 'rustdoc/zenpixels_convert/struct.RowPlan.html',
     drilldown: 'types-and-relationships.html#choosing-a-conversion-entry-point',
     keywords: 'rowplan streaming row loop zero alloc stripbuf dither parallel thread',
     code: `use zenpixels_convert::{Accelerators, ConvertPolicy, PixelBuf, PixelFormat, RowPlan, formats};
 
-let src = PixelBuf::new_white(4, 2, PixelFormat::RGB8_SRGB)?;
+let src = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB)?;
 let mut dst = PixelBuf::new(4, 2, PixelFormat::RGBF32_LINEAR)?;
 let plan = RowPlan::build(
     &formats::RGB8_SRGB,
@@ -1530,7 +1530,7 @@ for y in 0..src.height() {
 };
 
 const SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
-let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+let buf = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB8_SRGB)?;
 let (chosen, ready) = OutputPlan::adapt_for_encode(
     buf.as_view(), buf.origin(), SUPPORTED,
     &ConvertPolicy::permissive(), PeakSource::Measured, OutputSignaling::Auto,
@@ -1544,7 +1544,7 @@ assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));`,
     summary: 'Negotiate picks the lowest-loss, lowest-cost encoder format from &[PixelFormat] under a ConvertPolicy; OutputSignaling declares how OutputPlan emits CICP/ICC container metadata.',
     anatomy: [
       ['Negotiate::select(src, &[PixelFormat], &policy)', 'Returns the selected NegotiatedFormat with index(), format(), loss(), and cost()'],
-      ['OutputSignaling', 'Auto | SameAsOrigin | CicpOnly | EmbedIcc | CustomIcc(Arc<[u8]>) | Strip'],
+      ['OutputSignaling', 'Auto | PreserveOrigin | CicpOnly | IccOnly | CicpAndIcc | ExplicitIcc(Arc<[u8]>) | Strip'],
     ],
     contracts: [
       'Respects ConvertPolicy loss gates and checks CmsBackend::supports_formats() so unbuildable candidates are never chosen.',
@@ -1633,7 +1633,7 @@ assert!(policy.tone_map_hdr_to_sdr);`,
     keywords: 'compact shrink opaque gray histogram maxcll maxfall measure hdr quantile',
     code: `use zenpixels_convert::{PixelBuf, PixelFormat, SampleLayout, CompactionReport, compact_to_buf};
 
-let neutral = PixelBuf::new_white(2, 2, PixelFormat::RGBA16_SRGB)?;
+let neutral = PixelBuf::new_signal_white(2, 2, PixelFormat::RGBA16_SRGB)?;
 let report = CompactionReport::measure(&neutral.as_view());
 assert_eq!(report.requires_chroma(), Some(false));
 let small = compact_to_buf(&neutral.as_view())?.unwrap();
@@ -1685,7 +1685,7 @@ const EDGES = [
   ['PlanarCapturePlan', 'PlanarBuf', 'converts', 'capture_to_buf'],
   ['PixelBuf', 'ColorOrigin', 'owns', 'origin()'],
   ['PixelBuf', 'HdrMetadata', 'owns', 'hdr()'],
-  ['PixelBuf', 'SampleFacts', 'owns', 'attached_facts()'],
+  ['PixelBuf', 'SampleClaims', 'owns', 'attached_claims()'],
   ['DualLayerHdrBuf', 'PixelBuf', 'owns', 'base + gain_map'],
   ['ColorServices', 'ConvertPolicy', 'bridges', 'with_color_services()'],
   ['ConvertPolicy', 'ImagePlan', 'converts', 'governs'],
@@ -1698,7 +1698,7 @@ const EDGES = [
   ['ColorOrigin', 'OutputPlan', 'bridges', 'OutputSignaling'],
   ['OutputPlan', 'PixelCow', 'converts', 'EncodeReady'],
   ['HdrMetadata', 'ImagePlan', 'bridges', 'PeakSource::Declared'],
-  ['SampleFacts', 'ConvertPolicy', 'bridges', 'with_source_facts()'],
+  ['SampleClaims', 'ConvertPolicy', 'bridges', 'with_source_claims()'],
 ];
 
 // Additional complete structural relationships
@@ -1764,7 +1764,7 @@ const ALIASES = {
   ColorOrigin: 'ColorOrigin', OriginKind: 'ColorOrigin', Cicp: 'ColorOrigin', CicpTag: 'ColorOrigin',
   HdrMetadata: 'HdrMetadata', ContentLightLevel: 'HdrMetadata', MasteringDisplay: 'HdrMetadata',
   Nits: 'HdrMetadata', DiffuseWhite: 'HdrMetadata', HlgRendering: 'HdrMetadata', HlgRenderingParams: 'HdrMetadata', PeakSource: 'ImagePlan',
-  SampleFacts: 'SampleFacts', FloatFacts: 'SampleFacts', ExactDepth: 'SampleFacts',
+  SampleClaims: 'SampleClaims', FloatClaims: 'SampleClaims', ExactDepth: 'SampleClaims',
   DualLayerHdrBuf: 'DualLayerHdrBuf', DualLayerHdrView: 'DualLayerHdrBuf',
   Orientation: 'Orientation', GainMapMetadata: 'Orientation', GainMapComponent: 'Orientation', GainMapChannels: 'Orientation',
   GainMapApplier: 'DualLayerHdrBuf', GainMapApplyConfig: 'DualLayerHdrBuf', GainMapExtractConfig: 'DualLayerHdrBuf', GainMapOrientation: 'DualLayerHdrBuf',
@@ -1795,19 +1795,19 @@ const ROLES = [
     steps: [
       { n: 'Layer 1', t: 'PixelFormat', d: 'Describe bytes (SampleLayout) + meaning (ColorSpace).' },
       { n: 'Layer 2–3', t: 'PixelBuf', d: 'Own or borrow packed 2D pixels, BandedBuf strips, or PlanarBuf YCbCr planes.' },
-      { n: 'Layer 4', t: 'ColorOrigin', d: 'Carry provenance, HdrMetadata, EXIF Orientation & SampleFacts.' },
+      { n: 'Layer 4', t: 'ColorOrigin', d: 'Carry provenance, HdrMetadata, EXIF Orientation & SampleClaims.' },
       { n: 'Layer 5', t: 'ConvertPolicy', d: 'Compile ImagePlan, RowPlan, OutputPlan, or PlanarCapturePlan.' },
     ],
   },
   {
     id: 'decoder', label: 'Writing a Decoder',
     summary: '<strong>Decoder flow:</strong> Allocate raw bytes with PixelBuf::new_raw_zeroed (or PlanarBuf for YCbCr), record file signaling in ColorOrigin / HdrMetadata, and verify opaque alpha zero-copy.',
-    nodes: ['PixelFormat', 'SampleLayout', 'ColorSpace', 'PixelBuf', 'PixelStorage', 'PlanarBuf', 'ColorOrigin', 'HdrMetadata', 'SampleFacts'],
+    nodes: ['PixelFormat', 'SampleLayout', 'ColorSpace', 'PixelBuf', 'PixelStorage', 'PlanarBuf', 'ColorOrigin', 'HdrMetadata', 'SampleClaims'],
     steps: [
       { n: 'Step 1', t: 'PixelFormat', d: 'Build format from decoded SampleLayout + Cicp/ICC ColorSpace.' },
       { n: 'Step 2', t: 'PixelBuf', d: 'Allocate via new_raw_zeroed() or adopt decoded Vec via from_typed().' },
       { n: 'Step 3', t: 'ColorOrigin', d: 'Attach original CICP/ICC chunks, HdrMetadata, and EXIF Orientation.' },
-      { n: 'Step 4', t: 'SampleFacts', d: 'Call into_opaque_verified() or return PlanarBuf directly for YCbCr.' },
+      { n: 'Step 4', t: 'SampleClaims', d: 'Call into_opaque_verified() or return PlanarBuf directly for YCbCr.' },
     ],
   },
   {
@@ -1817,19 +1817,19 @@ const ROLES = [
     steps: [
       { n: 'Step 1', t: 'PixelFormat', d: 'Declare encoder capabilities in a const PixelFormat slice.' },
       { n: 'Step 2', t: 'PixelView', d: 'Accept caller pixels as a strided PixelView + ColorOrigin.' },
-      { n: 'Step 3', t: 'OutputPlan', d: 'Negotiate format & resolve OutputSignaling (Auto / CicpOnly / EmbedIcc).' },
+      { n: 'Step 3', t: 'OutputPlan', d: 'Negotiate format & resolve OutputSignaling (Auto / CicpOnly / IccOnly).' },
       { n: 'Step 4', t: 'PixelCow', d: 'Encode ready.pixels() (zero-copy Borrowed on identity!) + ready.cicp() and ready.icc().' },
     ],
   },
   {
     id: 'filter', label: 'Resize / Filter / Crop',
     summary: '<strong>Image-processing flow:</strong> Crop zero-copy via PixelRect, linearize row-by-row with a reusable zero-alloc RowPlan (or whole-image ImagePlan), and opt into SIMD via Accelerators.',
-    nodes: ['PixelFormat', 'FormatCow', 'PixelBuf', 'PixelView', 'SampleFacts', 'ConvertPolicy', 'RowPlan', 'ImagePlan'],
+    nodes: ['PixelFormat', 'FormatCow', 'PixelBuf', 'PixelView', 'SampleClaims', 'ConvertPolicy', 'RowPlan', 'ImagePlan'],
     steps: [
       { n: 'Step 1', t: 'PixelView', d: 'Borrow input & crop zero-copy with crop_view(PixelRect::new(...)).' },
       { n: 'Step 2', t: 'ConvertPolicy', d: 'Pick ConvertPolicy::working_linear() + Accelerators::WEB_SDR.' },
       { n: 'Step 3', t: 'RowPlan', d: 'Compile once; run convert_row() in parallel with 0 heap scratch.' },
-      { n: 'Step 4', t: 'SampleFacts', d: 'Scan opaque/float invariants once with view.measure_facts().' },
+      { n: 'Step 4', t: 'SampleClaims', d: 'Scan opaque/float invariants once with view.measure_claims().' },
     ],
   },
   {

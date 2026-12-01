@@ -140,7 +140,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
       </article>
       <article class="axis" style="--c:#c27bff">
         <h3>5. Fast transposes &amp; fused scans</h3>
-        <p>In-register 8×8 / 16×16 transposes for 1/2/3/4/6/8/12/16-byte pixels (<code>fast-transpose</code>) plus read-only SIMD scans (<code>measure_facts()</code>, opaque / grayscale / u16-lossless) for compaction.</p>
+        <p>In-register 8×8 / 16×16 transposes for 1/2/3/4/6/8/12/16-byte pixels (<code>fast-transpose</code>) plus read-only SIMD scans (<code>measure_claims()</code>, opaque / grayscale / u16-lossless) for compaction.</p>
       </article>
     </div>
 
@@ -179,7 +179,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
         </tbody>
       </table>
     </div>
-    <p class="note"><strong>*Feature-gated slots:</strong> <code>Oklab</code> requires <code>feature = "oklab"</code>, <code>PQ/HLG</code> requires <code>feature = "hdr-transfers"</code>, and <code>GainMap</code> requires <code>feature = "gainmap"</code> (all enabled in default Cargo features, dead-stripped unless linked via <code>Accelerators</code>). Non-slot engines (<code>measure_facts()</code>, <code>fast-transpose</code>, <code>bt2446a</code>) are gated directly by their Cargo features and shown in "All catalog entries". <a href="speed-and-size.html">See size &amp; speed budgets →</a></p>
+    <p class="note"><strong>*Feature-gated slots:</strong> <code>Oklab</code> requires <code>feature = "oklab"</code>, <code>PQ/HLG</code> requires <code>feature = "hdr-transfers"</code>, and <code>GainMap</code> requires <code>feature = "gainmap"</code> (all enabled in default Cargo features, dead-stripped unless linked via <code>Accelerators</code>). Non-slot engines (<code>measure_claims()</code>, <code>fast-transpose</code>, <code>bt2446a</code>) are gated directly by their Cargo features and shown in "All catalog entries". <a href="speed-and-size.html">See size &amp; speed budgets →</a></p>
   </section>
 
   <section class="sec" aria-labelledby="h-browse">
@@ -244,7 +244,7 @@ function initMeta() {
     ['ByteFastPath variants', CAT.byKind['ByteFastPath'] || 0, 'Zero-float byte/int fast paths'],
     ['FastRow + Strip MicroOp', (CAT.byKind['FastRow'] || 0) + (CAT.byKind['Strip MicroOp'] || 0), 'Direct row + 1 KiB SoA ops'],
     ['SIMD row kernels', CAT.byKind['SIMD Kernel'] || 0, 'Strip / gamut / transfer / HDR / Oklab / GainMap'],
-    ['Transpose + Scan + Planar', (CAT.byKind['Transpose Kernel'] || 0) + (CAT.byKind['Scan Predicate'] || 0) + (CAT.byKind['Planar & Code Engine'] || 0), 'Orient, measure_facts(), planar'],
+    ['Transpose + Scan + Planar', (CAT.byKind['Transpose Kernel'] || 0) + (CAT.byKind['Scan Predicate'] || 0) + (CAT.byKind['Planar & Code Engine'] || 0), 'Orient, measure_claims(), planar'],
   ];
   $('kpis').innerHTML = kpis.map(([l, v, s]) => `<div class="kpi"><span>${l}</span><b>${v}</b><small>${s}</small></div>`).join('');
 

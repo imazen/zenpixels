@@ -223,7 +223,7 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
     </a>
     <a class="pillar" style="--c:#35d893" href="types.html#PixelBuf">
       <strong>2. PixelBuf / PixelView</strong>
-      <span>Owned or borrowed strided 2D bytes + Orientation, HdrMetadata, ColorOrigin, SampleFacts.</span>
+      <span>Owned or borrowed strided 2D bytes + Orientation, HdrMetadata, ColorOrigin, SampleClaims.</span>
     </a>
     <a class="pillar" style="--c:#5b8dff" href="types.html#ConvertPolicy">
       <strong>3. ConvertPolicy</strong>
@@ -308,7 +308,7 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
       <a class="ecard" href="eli5.html">
         <span class="ek">Mental Model</span>
         <strong>Plain-English ELI5</strong>
-        <p>Short intuitive walkthrough of why pixel types, transfer curves, SampleFacts, and policies work this way.</p>
+        <p>Short intuitive walkthrough of why pixel types, transfer curves, SampleClaims, and policies work this way.</p>
       </a>
       <a class="ecard" href="rustdoc/zenpixels/index.html">
         <span class="ek">API Reference</span>
@@ -339,8 +339,8 @@ const TYPE_LINKS = {
   Primaries: 'Primaries', Transfer: 'Primaries', AlphaMode: 'Primaries', SignalRange: 'Primaries',
   DiffuseWhite: 'Primaries', HlgMode: 'Primaries', Cicp: 'Cicp', ColorOrigin: 'ColorOrigin',
   HdrMetadata: 'HdrMetadata', ContentLightLevel: 'HdrMetadata', MasteringDisplay: 'HdrMetadata',
-  Orientation: 'Orientation', SampleFacts: 'SampleFacts', FloatFacts: 'SampleFacts',
-  ExactDepth: 'SampleFacts', PixelRect: 'PixelRect', Nits: 'Nits', PeakSource: 'Nits',
+  Orientation: 'Orientation', SampleClaims: 'SampleClaims', FloatClaims: 'SampleClaims',
+  ExactDepth: 'SampleClaims', PixelRect: 'PixelRect', Nits: 'Nits', PeakSource: 'Nits',
   PixelBuf: 'PixelBuf', PixelView: 'PixelView', PixelViewMut: 'PixelViewMut',
   PixelCow: 'PixelCow', PixelStorage: 'PixelStorage', BandedBuf: 'BandedBuf',
   PixelSource: 'PixelSource', PixelSink: 'PixelSource',
@@ -421,7 +421,7 @@ const RECIPES = [
     code: `use std::sync::Arc;
 use zenpixels_convert::{
     AlphaPolicy, Bt2446A, Color, ConvertPolicy, DiffuseWhite, ImagePlan, Nits,
-    PixelBuf, PixelConvertExt, PixelFactsExt, PixelFormat, formats,
+    PixelBuf, PixelConvertExt, PixelScanExt, PixelFormat, formats,
 };
 
 // Suppose a decoder produced a 16-bit Display P3 straight-alpha image (or HDR PQ/HLG):
@@ -437,9 +437,8 @@ let mut decoded = PixelBuf::from_typed(
 let rgba8 = decoded.to_rgba8()?;
 assert_eq!(rgba8.format(), &formats::RGBA8_SRGB);
 
-// Path B: opaque RGB8 only when alpha is proven opaque via measure_facts:
-let facts = decoded.measure_facts();
-decoded.assume_facts(facts);
+// Path B: opaque RGB8 only when alpha is proven opaque via measure_and_attach_claims:
+decoded.measure_and_attach_claims();
 let rgb8_checked = decoded.to_rgb8_if_opaque()?;
 assert_eq!(rgb8_checked.format(), &formats::RGB8_SRGB);
 
@@ -455,12 +454,12 @@ assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
     category: 'Transcoding',
     title: 'Manual transcoding between two codecs (negotiate + atomic CICP/ICC)',
     feature: 'default',
-    summary: 'Wire a decoder directly into an encoder without mismatched tags: bake EXIF orientation if needed, scan content facts, negotiate from the encoder’s const PixelFormat table, and hand EncodeReady (pixels + CICP + ICC + HDR) atomically to the encoder.',
+    summary: 'Wire a decoder directly into an encoder without mismatched tags: bake EXIF orientation if needed, scan sample claims, negotiate from the encoder’s const PixelFormat table, and hand EncodeReady (pixels + CICP + ICC + HDR) atomically to the encoder.',
     types: ['PixelBuf', 'PixelFormat', 'ColorOrigin', 'OutputSignaling', 'EncodeReady'],
     code: `use zenpixels_convert::{
     Cicp, ColorOrigin, ConvertPolicy, Orientation, OutputSignaling,
     PeakSource, PixelBuf, PixelFormat, OutputPlan,
-    PixelFactsExt, bake_orientation_owned,
+    PixelScanExt, bake_orientation_owned,
 };
 
 // 1. Decoder output: 16-bit Display P3 PNG/AVIF with EXIF orientation & CICP provenance
@@ -473,9 +472,8 @@ let decoded = PixelBuf::from_typed(vec![40000u16; 2 * 4 * 4], 2, 4, src_fmt)?
 let mut oriented = bake_orientation_owned(decoded)?;
 assert_eq!((oriented.width(), oriented.height()), (4, 2));
 
-// 3. Scan content facts so Negotiation knows alpha is actually opaque (zero-loss RGB8/RGB16)
-let facts = oriented.measure_facts();
-oriented.assume_facts(facts);
+// 3. Scan sample claims so Negotiation knows alpha is actually opaque (zero-loss RGB8/RGB16)
+oriented.measure_and_attach_claims();
 
 // 4. Target encoder's static capability table
 const JPEG_ENCODER_SUPPORTED: &[PixelFormat] = &[
@@ -632,7 +630,7 @@ assert_eq!((reconstructed.width(), reconstructed.height()), (4, 4));`,
     title: 'Zero-copy crop, native &[u16] slices & lossless compaction',
     feature: 'default',
     summary: 'Borrow sub-rectangles with parent stride in O(1), read CPU-native &[u16] rows with zero byte-swaps or allocation, and shrink RGBA16 down to RGB8 automatically when content fits losslessly.',
-    types: ['PixelBuf', 'PixelView', 'PixelRect', 'SampleFacts', 'CompactionReport'],
+    types: ['PixelBuf', 'PixelView', 'PixelRect', 'SampleClaims', 'CompactionReport'],
     code: `use zenpixels_convert::{
     PixelBuf, PixelFormat, PixelRect, CompactionReport, compact_to_buf,
 };

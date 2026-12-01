@@ -45,7 +45,7 @@ pages = {
     'types-and-relationships.html': 'Complete 0.5 Type Atlas & visual drilldown for zenpixels and zenpixels-convert structs, enums, traits, and contracts.',
     'migration-0.2-to-0.5.html': 'Step-by-step migration guide from zenpixels 0.2 and 0.4 to the 0.5 greenfield API.',
     'speed-and-size.html': 'Balance SIMD speed and light compilation in zenpixels-convert 0.5 using the 64-pixel strip core, accelerators presets, const Accelerators helpers, and Cargo features.',
-    'eli5.html': 'Plain-English mental model for zenpixels 0.5, zenpixels-convert, linear-srgb, and garb, covering core types, opt-in SIMD, SampleFacts, Oklab, CMS, and HDR gotchas.',
+    'eli5.html': 'Plain-English mental model for zenpixels 0.5, zenpixels-convert, linear-srgb, and garb, covering core types, opt-in SIMD, SampleClaims, Oklab, CMS, and HDR gotchas.',
 }
 md_link = re.compile(r'href="(guide|types-and-relationships|migration-0\.2-to-0\.5|speed-and-size|eli5)\.md(#[^"]*)?"')
 desc_meta = re.compile(r'<meta name="description" content="[^"]*">')

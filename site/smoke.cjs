@@ -260,7 +260,7 @@ if (!url) throw new Error('Pass the served site URL');
       }
       if (teachingPath === 'eli5.html') {
         assert.match(await teaching.locator('body').innerText(), /Plain-English Mental Model/);
-        assert.match(await teaching.locator('body').innerText(), /SampleFacts/);
+        assert.match(await teaching.locator('body').innerText(), /SampleClaims/);
       }
       if (teachingPath === 'transfers.html') {
         assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, 'transfers.html EOTF polylines missing');

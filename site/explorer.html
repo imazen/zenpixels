@@ -1077,11 +1077,11 @@ function rustCode(R, st) {
     } else if (f.layout === "Gray" || f.layout === "GrayAlpha") {
       uses.add("Transfer"); uses.add("SignalRange");
       if (cfg.transfer === "Hlg") uses.add("HlgMode");
-      colorExpr = `ColorSpace::Gray { transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, white: None }`;
+      colorExpr = `ColorSpace::Gray { transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, diffuse_white: None }`;
     } else {
       uses.add("Primaries"); uses.add("Transfer"); uses.add("SignalRange");
       if (cfg.transfer === "Hlg") uses.add("HlgMode");
-      colorExpr = `ColorSpace::Rgb { primaries: Primaries::${cfg.primaries}, transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, white: None }`;
+      colorExpr = `ColorSpace::Rgb { primaries: Primaries::${cfg.primaries}, transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, diffuse_white: None }`;
     }
     lines.push(`let format = PixelFormat::new(layout, ${colorExpr})?;`);
   }

@@ -1060,7 +1060,7 @@ function updateCodegen() {
   if (dpol !== 'Forbid') polChain.push(`    .with_depth(DepthPolicy::${dpol})`);
   polChain.push(`    .with_gamut(GamutPolicy::${gp})`);
   if (dropsAlpha) polChain.push('    .with_alpha(AlphaPolicy::DiscardUnchecked)');
-  if (needsPqWhite || isHdrToSdr || needsHlgRender) polChain.push('    .with_sdr_white(DiffuseWhite::BT2408)');
+  if (needsPqWhite || isHdrToSdr || needsHlgRender) polChain.push('    .with_diffuse_white(DiffuseWhite::BT2408)');
   if (needsHlgRender) {
     const hlgExpr = isRefHlg
       ? 'HlgRendering::REFERENCE_1000_NIT'
