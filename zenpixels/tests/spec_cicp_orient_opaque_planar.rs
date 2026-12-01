@@ -1406,6 +1406,7 @@ fn option3_tier1_tier2_contracts_and_invariants() {
         ap0_cs.effective_custom_primaries(),
         Some(CustomPrimaries::ACES_AP0)
     );
+    #[cfg(panic = "unwind")]
     assert!(
         std::panic::catch_unwind(|| PixelFormat::new_const(SampleLayout::RGBAF32, ap0_cs.clone()))
             .is_err()

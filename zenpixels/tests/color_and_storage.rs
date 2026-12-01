@@ -319,12 +319,19 @@ fn descriptors_check_local_invariants_in_const_context() {
             .try_with_packing(BitPacking::P010)
             .is_err()
     );
+    #[cfg(panic = "unwind")]
     assert!(
         std::panic::catch_unwind(|| PixelFormat::new_const(
             SampleLayout::RGBX8,
             ColorSpace::SRGB_ALPHA
         ))
         .is_err()
+    );
+    assert_eq!(
+        *PixelFormat::new(SampleLayout::RGBX8, ColorSpace::SRGB_ALPHA)
+            .unwrap_err()
+            .error(),
+        ColorError::AlphaLayoutMismatch
     );
     assert_eq!(VALID.layout(), RGB_U10);
     assert_eq!(
