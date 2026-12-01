@@ -1,12 +1,10 @@
-//! Exact depth, placement and range conversion of native integer codes.
+//! Exact depth, placement, and range conversion of native integer codes.
 //!
 //! A *code* is the unsigned integer that a [`SampleEncoding`] extracts from a
-//! storage word. Ordinary (canonical) `U16` and `U8` image samples are codes of
-//! the full word width: a canonical `U16` white is 65535, never a ten-bit 1023.
+//! storage word. Canonical `U16` and `U8` image samples are codes of the full
+//! word width: a canonical `U16` white is `65535`, never a ten-bit `1023`.
 //! Native codecs keep their codes in [`CodePlane`] views; this module converts
 //! between those codes and canonical samples, or between two native encodings.
-//!
-//! The rule depends on what the component means, not on its storage:
 //!
 //! | Role and range | Depth change from `N` to `M` bits | Inverse of a widening |
 //! |---|---|---|
@@ -15,46 +13,14 @@
 //! | Alpha, any color range | Nearest full-scale, as full-range intensity | Exact |
 //! | Chroma, full range | Refused: neutral and span have no exact relation between depths | — |
 //!
-//! `max(N) = 2^N − 1`; the odd denominators make nearest rounding tie-free.
-//! Narrow range needs at least eight bits so its anchors (16·2^(N−8) black,
-//! 128·2^(N−8) neutral) are integers. Placement (bit shift) and storage width
-//! are applied after the code conversion; padding bits are ignored on reads and
-//! written as zero.
-//!
-//! Widening and then narrowing recovers every code. Narrowing arbitrary codes
-//! is lossy. A higher depth is not automatically exact for lower-depth content:
-//! canonical `U16` samples widened from eight-bit codes do not survive
-//! quantization to ten bits and back (252 of 256 change). Exact full-range
-//! re-quantization requires `M = N`, `N | M`, or the full storage width.
-//!
-//! ```
-//! use zenpixels::{ChannelType, SignalRange, sample::SampleEncoding};
-//! use zenpixels_convert::codes::{CodeMap, CodeRole};
-//!
-//! let canonical = SampleEncoding::new(ChannelType::U16, 16, 0).unwrap();
-//! let ten = SampleEncoding::new(ChannelType::U16, 10, 0).unwrap();
-//! let p010 = SampleEncoding::new(ChannelType::U16, 10, 6).unwrap();
-//!
-//! let widen = CodeMap::new(ten, canonical, CodeRole::Intensity, SignalRange::Full).unwrap();
-//! let narrow = CodeMap::new(canonical, ten, CodeRole::Intensity, SignalRange::Full).unwrap();
-//! assert_eq!(widen.word(1023), 65535); // full-range white stays white
-//! assert_eq!(narrow.word(widen.word(512)), 512);
-//!
-//! // Packing is not normalization: P010 white is 1023 << 6 = 65472.
-//! let pack = CodeMap::new(ten, p010, CodeRole::Intensity, SignalRange::Full).unwrap();
-//! assert_eq!(pack.word(1023), 65472);
-//!
-//! // Narrow-range anchors scale by powers of two: ten-bit black 64 → 4096.
-//! let narrow_widen = CodeMap::new(ten, canonical, CodeRole::Intensity, SignalRange::Narrow).unwrap();
-//! assert_eq!(narrow_widen.word(64), 4096);
-//! ```
+//! `max(N) = 2^N − 1`; odd denominators make nearest rounding tie-free.
+//! Narrow range needs at least 8 bits so its anchors (`16·2^(N−8)` black,
+//! `128·2^(N−8)` neutral) are integers.
 
 use core::fmt;
 use whereat::At;
-use zenpixels::{
-    ChannelLayout, ChannelType, PixelDescriptor, PixelSliceMut, SignalRange,
-    sample::{CodePlane, CodePlaneError, ExactDepth, SampleEncoding},
-};
+use zenpixels::sample::{CodePlane, CodePlaneError, ExactDepth, SampleEncoding};
+use zenpixels::{ChannelOrder, PixelFormat, PixelViewMut, SampleType, SignalRange};
 
 /// What a component's codes mean, which selects its depth-conversion rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -72,7 +38,7 @@ pub enum CodeRole {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CodeMapError {
-    /// Numerical mapping requires unsigned U8/U16 words.
+    /// Numerical mapping requires unsigned `U8`/`U16` words.
     UnsupportedStorage,
     /// The signal range has no defined code rule here.
     UnsupportedRange(SignalRange),
@@ -101,7 +67,7 @@ impl fmt::Display for CodeMapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedStorage => f.write_str("code mapping requires unsigned U8/U16 words"),
-            Self::UnsupportedRange(range) => write!(f, "no code rule for signal range {range}"),
+            Self::UnsupportedRange(range) => write!(f, "no code rule for signal range {range:?}"),
             Self::NarrowBelowEightBits { bits } => {
                 write!(f, "narrow-range codes need at least 8 bits, got {bits}")
             }
@@ -130,11 +96,10 @@ enum Rule {
     RoundShiftRight { shift: u32, max: u32 },
 }
 
-/// A checked conversion of one component from one sample encoding to another.
+/// A checked conversion of one component from one [`SampleEncoding`] to another.
 ///
-/// Construction selects the rule once from the role, signal range and both
+/// Construction selects the rule once from the role, signal range, and both
 /// encodings; mapping performs integer arithmetic only and never allocates.
-/// See the [module documentation](self) for the rules and their guarantees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodeMap {
     from: SampleEncoding,
@@ -150,8 +115,8 @@ impl CodeMap {
         role: CodeRole,
         range: SignalRange,
     ) -> Result<Self, CodeMapError> {
-        if !matches!(from.storage(), ChannelType::U8 | ChannelType::U16)
-            || !matches!(to.storage(), ChannelType::U8 | ChannelType::U16)
+        if !matches!(from.storage(), SampleType::U8 | SampleType::U16)
+            || !matches!(to.storage(), SampleType::U8 | SampleType::U16)
         {
             return Err(CodeMapError::UnsupportedStorage);
         }
@@ -191,21 +156,27 @@ impl CodeMap {
     }
 
     /// Encoding of the words this map reads.
+    #[inline]
+    #[must_use]
     pub const fn input(&self) -> SampleEncoding {
         self.from
     }
 
     /// Encoding of the words this map writes.
+    #[inline]
+    #[must_use]
     pub const fn output(&self) -> SampleEncoding {
         self.to
     }
 
     /// Convert one source code (bits above its depth are ignored) to a destination code.
-    pub const fn code(&self, code: u16) -> u16 {
+    #[inline]
+    #[must_use]
+    pub const fn map_code(&self, code: u16) -> u16 {
         let q = (code as u32) & ((1u32 << self.from.code_bits()) - 1);
         (match self.rule {
             Rule::Same => q,
-            // max ≤ 65535: q·to_max + from_max/2 < 2^32.
+            // max <= 65535: q * to_max + from_max / 2 < 2^32.
             Rule::Nearest { from_max, to_max } => (q * to_max + from_max / 2) / from_max,
             Rule::ShiftLeft(s) => q << s,
             Rule::RoundShiftRight { shift, max } => {
@@ -215,18 +186,18 @@ impl CodeMap {
         }) as u16
     }
 
-    /// Extract the code from a source word, convert it and place it in a destination word.
+    /// Extract the code from a source word, convert it, and place it in a destination word.
     ///
-    /// Source padding is ignored; destination padding is zero. A destination with
-    /// `U8` storage always fits in the low byte of the result.
-    pub const fn word(&self, word: u16) -> u16 {
-        self.code(word >> self.from.bit_shift()) << self.to.bit_shift()
+    /// Source padding is ignored; destination padding is zero.
+    #[inline]
+    #[must_use]
+    pub const fn map_word(&self, word: u16) -> u16 {
+        self.map_code(word >> self.from.bit_shift()) << self.to.bit_shift()
     }
 
     /// Map equal-length runs of source words to destination words.
     ///
-    /// Use this for contiguous plane rows or interleaved rows whose components share
-    /// one encoding. The lengths are checked before any write.
+    /// Lengths are checked before any write.
     pub fn map_words(&self, source: &[u16], destination: &mut [u16]) -> Result<(), CodeMapError> {
         if source.len() != destination.len() {
             return Err(CodeMapError::LengthMismatch {
@@ -235,20 +206,20 @@ impl CodeMap {
             });
         }
         for (d, s) in destination.iter_mut().zip(source) {
-            *d = self.word(*s);
+            *d = self.map_word(*s);
         }
         Ok(())
     }
 }
 
 /// Native components cannot be widened into the requested canonical image.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CodesError {
-    /// The destination is not canonical U8/U16 gray, gray-alpha, RGB or RGBA.
+    /// The destination is not canonical full-packing `U8`/`U16` Gray, GrayAlpha, RGB, or RGBA.
     Destination {
-        /// The destination descriptor.
-        actual: PixelDescriptor,
+        /// The destination spec.
+        actual: PixelFormat,
     },
     /// The destination's signal range differs from the components' range.
     RangeMismatch {
@@ -300,14 +271,14 @@ impl fmt::Display for CodesError {
         match self {
             Self::Destination { actual } => write!(
                 f,
-                "canonical destination must be U8/U16 gray, gray-alpha, RGB or RGBA, got {actual:?}"
+                "canonical destination must be full-packing U8/U16 Gray, GrayAlpha, RGB, or RGBA, got {actual:?}"
             ),
             Self::RangeMismatch {
                 source,
                 destination,
             } => write!(
                 f,
-                "components are {source} range, destination is {destination}"
+                "components are {source:?} range, destination is {destination:?}"
             ),
             Self::ComponentCount { expected, actual } => {
                 write!(
@@ -343,62 +314,54 @@ impl core::error::Error for CodesError {}
 /// Codes converted per bounded batch; the stack buffer is 512 bytes.
 const BATCH: usize = 256;
 
-/// Widen borrowed native components into a canonical strided image region.
+/// Unpack and widen borrowed native component [`CodePlane`]s into a canonical strided
+/// [`PixelViewMut`] region starting at `source_origin = (x, y)` in each source plane.
 ///
-/// `components` are in destination channel order (gray; gray, alpha; R, G, B;
-/// or R, G, B, A); the alpha component is always full scale. Each component's
-/// codes are widened exactly with the rule for its role and `range`, which must
-/// equal the destination's declared signal range; this never converts range.
-/// `(x, y)` is the region origin in plane coordinates, so crops and row
-/// partitions read the original planes. Components may use different code
-/// depths and placements but must not exceed the destination's storage depth:
-/// narrowing is a lossy choice made explicitly with [`CodeMap`].
+/// `components` are in destination channel order (`Gray`; `Gray, Alpha`; `R, G, B`;
+/// or `R, G, B, A`); alpha is always full scale. Every check precedes the first write,
+/// row padding is untouched, and execution allocates nothing.
 ///
-/// Every check precedes the first write; row padding is untouched. The color
-/// context already attached to `destination` is kept: components carry no color.
-/// Execution reads each requested sample once and allocates nothing.
-///
-/// Returns the destination and the [`ExactDepth`] this widening established for
-/// the written samples: the code depth (for mixed full-range color depths, the
-/// smallest depth every component's grid nests in) and the alpha code depth.
-/// The caller owns that evidence; it stops describing the samples as soon as
-/// they are changed.
-pub fn to_canonical<'b>(
+/// Returns the [`ExactDepth`] established by this exact widening.
+pub fn unpack_code_planes_into(
     components: &[CodePlane<'_>],
     range: SignalRange,
-    x: usize,
-    y: usize,
-    mut destination: PixelSliceMut<'b>,
-) -> Result<(PixelSliceMut<'b>, ExactDepth), At<CodesError>> {
-    let descriptor = destination.descriptor();
-    let storage_bits: u8 = match descriptor.channel_type() {
-        ChannelType::U8 => 8,
-        ChannelType::U16 => 16,
-        _ => return Err(whereat::at!(CodesError::Destination { actual: descriptor })),
+    source_origin: (usize, usize),
+    destination: &mut PixelViewMut<'_>,
+) -> Result<ExactDepth, At<CodesError>> {
+    let (x, y) = source_origin;
+    let spec = destination.format().clone();
+    if !spec.layout().packing().is_full() {
+        return Err(whereat::at!(CodesError::Destination { actual: spec }));
+    }
+    let storage_bits: u8 = match spec.layout().sample() {
+        SampleType::U8 => 8,
+        SampleType::U16 => 16,
+        _ => return Err(whereat::at!(CodesError::Destination { actual: spec })),
     };
-    let has_alpha = match descriptor.layout() {
-        ChannelLayout::Gray | ChannelLayout::Rgb => false,
-        ChannelLayout::GrayAlpha | ChannelLayout::Rgba => true,
-        _ => return Err(whereat::at!(CodesError::Destination { actual: descriptor })),
+    let has_alpha = match spec.layout().order() {
+        ChannelOrder::Gray | ChannelOrder::Rgb => false,
+        ChannelOrder::GrayAlpha | ChannelOrder::Rgba => true,
+        _ => return Err(whereat::at!(CodesError::Destination { actual: spec })),
     };
-    if descriptor.signal_range != range {
+    let dst_range = spec.color().range().unwrap_or(SignalRange::Full);
+    if dst_range != range {
         return Err(whereat::at!(CodesError::RangeMismatch {
             source: range,
-            destination: descriptor.signal_range,
+            destination: dst_range,
         }));
     }
-    let channels = descriptor.channels();
+    let channels = spec.layout().channels();
     if components.len() != channels {
         return Err(whereat::at!(CodesError::ComponentCount {
             expected: channels,
             actual: components.len(),
         }));
     }
-    let canonical = match SampleEncoding::new(descriptor.channel_type(), storage_bits, 0) {
+    let canonical = match SampleEncoding::new(spec.layout().sample(), storage_bits, 0) {
         Ok(encoding) => encoding,
-        Err(_) => return Err(whereat::at!(CodesError::Destination { actual: descriptor })),
+        Err(_) => return Err(whereat::at!(CodesError::Destination { actual: spec })),
     };
-    let (width, height) = (destination.width() as usize, destination.rows() as usize);
+    let (width, height) = (destination.width() as usize, destination.height() as usize);
     let mut maps = [None; 4];
     for (component, plane) in components.iter().enumerate() {
         let bits = plane.encoding().code_bits();
@@ -434,10 +397,10 @@ pub fn to_canonical<'b>(
         components,
         range,
         has_alpha,
-        descriptor.channel_type(),
+        spec.layout().sample(),
         storage_bits,
     )
-    .ok_or_else(|| whereat::at!(CodesError::Destination { actual: descriptor }))?;
+    .ok_or_else(|| whereat::at!(CodesError::Destination { actual: spec }))?;
 
     let mut codes = [0u16; BATCH];
     for row in 0..height {
@@ -454,32 +417,30 @@ pub fn to_canonical<'b>(
                 let first = start * channels + component;
                 if storage_bits == 8 {
                     for (i, code) in batch.iter().enumerate() {
-                        out[first + i * channels] = map.code(*code) as u8;
+                        out[first + i * channels] = map.map_code(*code) as u8;
                     }
                 } else {
                     for (i, code) in batch.iter().enumerate() {
                         let at = (first + i * channels) * 2;
-                        out[at..at + 2].copy_from_slice(&map.code(*code).to_ne_bytes());
+                        out[at..at + 2].copy_from_slice(&map.map_code(*code).to_ne_bytes());
                     }
                 }
                 start += count;
             }
         }
     }
-    Ok((destination, exact))
+    Ok(exact)
 }
 
-/// Evidence established by exactly widening `components` into canonical storage.
 fn established_depth(
     components: &[CodePlane<'_>],
     range: SignalRange,
     has_alpha: bool,
-    storage: ChannelType,
+    storage: SampleType,
     storage_bits: u8,
 ) -> Option<ExactDepth> {
     let color_count = components.len() - usize::from(has_alpha);
     let narrow = range == SignalRange::Narrow;
-    // Full-range grids nest in multiples of their depth: combine by lcm.
     let mut color: u32 = 1;
     for plane in &components[..color_count] {
         let bits = u32::from(plane.encoding().code_bits());

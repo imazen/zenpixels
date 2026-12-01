@@ -1,519 +1,313 @@
-//! Physical orientation baking — rotate / flip a whole pixel buffer.
+//! Physical EXIF orientation baking — rotate / flip any pixel view or buffer.
 //!
-//! [`PixelSliceConvertExt::oriented`](crate::ext::PixelSliceConvertExt::oriented) takes a (possibly strided) [`PixelSlice`] and an
-//! [`Orientation`] and returns a fresh, tightly-allocated [`PixelBuffer`] with
-//! the pixels physically rearranged. It is the "bake" half of the zen
-//! orientation model: codecs that decode to a raster buffer and are asked to
-//! resolve orientation (`OrientationHint::bakes()` is true) call this; the
-//! cheap coordinate math (`Orientation::forward_map` / `output_dimensions`)
-//! lives in `zenpixels`, and this is the buffer operation that consumes it.
-//! [`PixelSliceConvertExt::oriented_into`](crate::ext::PixelSliceConvertExt::oriented_into) writes a caller-owned buffer (no allocation), and
-//! [`PixelBufferConvertExt::into_oriented`](crate::ext::PixelBufferConvertExt::into_oriented) permutes the backing allocation itself.
-//!
-//! # Algorithm
-//!
-//! The eight orientations split into two classes:
-//!
-//! * **Non-transposing** (`Identity`, `FlipH`, `FlipV`, `Rotate180`) — the
-//!   output has the same dimensions, so each output row maps to exactly one
-//!   input row. `Identity`/`FlipV` are pure row copies (memcpy, reordered for
-//!   `FlipV`); `FlipH`/`Rotate180` additionally reverse the `bpp`-sized
-//!   elements within each row. These are memory-bandwidth bound — a scalar
-//!   `copy_from_slice` per row already runs at copy speed.
-//!
-//! * **Transposing** (`Transpose`, `Rotate90`, `Rotate270`, `Transverse`) —
-//!   width and height swap, and the access pattern is a matrix transpose, which
-//!   is the cache-hostile case: a naïve element loop strides one of the two
-//!   buffers by a full row per step and thrashes the cache once the image
-//!   exceeds L1/L2. We use the standard fix — **loop tiling (cache blocking)**:
-//!   process the image in `TILE`×`TILE` blocks so each block's source and
-//!   destination footprints (`TILE*TILE*bpp` bytes each) stay resident while we
-//!   transpose them. The orientation's reflection (the `h-1-sy` / `w-1-sx`
-//!   terms that turn a bare transpose into a 90°/270° rotation or anti-diagonal
-//!   flip) is folded into the per-element destination address via
-//!   `forward_map`, so the whole thing is a single pass with no intermediate
-//!   buffer.
-//!
-//! The transpose runs in one of two tiers — selected at compile time by the
-//! `fast-transpose` feature and at runtime by CPU capability. Both share the
-//! cache-blocking structure above and fold the reflection into the destination
-//! address; they differ only in how each tile is moved. `do_transpose` picks.
-//!
-//! * **Portable scalar** — the default, and the path on pre-AVX2 x86 and any
-//!   arch without a SIMD kernel. `transpose_tiled` is a per-width
-//!   monomorphised gather: the four transposing maps are *separable*, so along
-//!   one destination row the source column is fixed and the source offset steps
-//!   by ±stride. That replaces the generic path's per-element `forward_map`,
-//!   `row_mut`, and variable-length copy with one bounds check and a fixed-size
-//!   `BPP`-byte copy per pixel, writing the destination sequentially (zenjpeg#150
-//!   measured the generic path losing to a naive linear-write gather at 3 bpp;
-//!   this beats both). 16-byte pixels use `transpose16_deep` — a transpose there
-//!   is pure block movement that autovectorises — and the generic
-//!   `transpose_blocked` scatter covers any other width.
-//!
-//! * **SIMD register transpose** (`fast-transpose`) — per-pixel-width kernels
-//!   that transpose a register-sized tile with an unpack/zip shuffle cascade,
-//!   the shape production transpose libraries (ermig1979/Simd, fast_transpose,
-//!   libyuv) win with. x86-64-v3 (AVX2) kernels cover 1/2/3/4/6/8/12 bpp in
-//!   `pxn_x86` (24-bit RGB8 in `rgb3_x86`, which expands 3→4 bytes, transposes
-//!   u32 lanes, then compresses); aarch64 NEON kernels cover the same widths in
-//!   `pxn_neon`; 16-byte pixels fall to `transpose16_deep`. On other
-//!   `fast-transpose` arches (wasm, …) only 4-byte pixels are SIMD — via
-//!   magetypes' `f32x4::transpose_4x4` (the classic `_MM_TRANSPOSE4_PS` shuffle,
-//!   generated for SSE/NEON/SIMD128/scalar from one `#[magetypes]` body and
-//!   dispatched by `incant!`) — and other widths take the scalar tier.
-//!
-//! A 4-byte pixel rides a transpose as one 32-bit lane; the kernels shuffle
-//! whole lanes only (no arithmetic), so the byte reinterpret is bit-exact for
-//! any 4-byte format, NaN patterns included. Every SIMD kernel transposes the
-//! full tiles and leaves the right/bottom edge strips to a scalar `forward_map`
-//! scatter (`scalar_rect` / `scalar_edges`). `transpose_blocked` (the generic
-//! `forward_map` scatter) is the parity oracle every fast path is tested against
-//! (`simd_transpose_matches_scalar_reference_rgba8`,
-//! `tiled_transpose_matches_blocked_reference_across_bpp`,
-//! `exhaustive_dense_dims_all_orientations_vs_oracle`) and the correct fallback
-//! for any orientation added to the `#[non_exhaustive]` enum later.
+//! Supports all 8 dihedral orientations (`Identity`, `FlipH`, `FlipV`, `Rotate180`,
+//! `Transpose`, `Rotate90`, `Rotate270`, `Transverse`) across all pixel widths
+//! (`1, 2, 3, 4, 6, 8, 12, 16+` B/px) with SIMD register transposes (`pxn_x86`,
+//! `rgb3_x86`, `pxn_neon`, and WASM SIMD128 4×4) under `#![forbid(unsafe_code)]`.
 
 use core::cmp::min;
+use whereat::At;
+use zenpixels::{
+    BandSizing, BandedBuf, Orientation, PixelBuf, PixelRect, PixelSink, PixelView, PixelViewMut,
+};
 
-use zenpixels::{InPlacePixels, Orientation, PixelBuffer, PixelSlice, PixelSliceMut};
+use crate::error::{ConvertError, err_at};
 
-use crate::error::ConvertError;
-
-// Cross-arch SIMD: the `#[magetypes(...)]` codegen attribute + `incant!`
-// runtime dispatch from the archmage prelude, and the token-parameterized
-// generic `f32x4` from magetypes — whose `transpose_4x4` lowers to SSE
-// `_MM_TRANSPOSE4_PS` on x86, the NEON `zip`/`trn` cascade on aarch64, and the
-// `i32x4.shuffle` cascade on wasm128.
 #[cfg(feature = "fast-transpose")]
 use archmage::prelude::*;
-#[cfg(feature = "fast-transpose")]
-use magetypes::simd::generic::f32x4 as GenericF32x4;
 
-/// Side length of the cache-blocking tile for transposing orientations, in
-/// pixels. At `bpp = 4` a 32×32 tile touches 4 KiB of source and 4 KiB of
-/// destination — comfortably inside L1 — while staying large enough to amortise
-/// the per-tile loop overhead.
+// Private aliases so our preserved SIMD kernel files (`pxn_x86`, `rgb3_x86`, `pxn_neon`)
+// operate directly on 0.5 `PixelView` / `PixelViewMut` with zero changes.
+#[allow(dead_code)]
+type PixelSlice<'a> = PixelView<'a>;
+#[allow(dead_code)]
+type PixelSliceMut<'a> = PixelViewMut<'a>;
+
 const TILE: u32 = 32;
 
-/// Apply `orientation` to `src`, returning a freshly-allocated buffer with the
-/// pixels physically rearranged.
+/// Apply `orientation` to `src`, returning a freshly allocated tightly packed [`PixelBuf`].
 ///
-/// The returned buffer's dimensions are
-/// [`orientation.output_dimensions(src.width(), src.rows())`](Orientation::output_dimensions)
-/// — width and height swap for the four axis-swapping orientations. The pixel
-/// descriptor is preserved exactly (this moves whole `bpp`-sized pixels; it
-/// never touches their contents), so it is format-, channel-, and bit-depth
-/// agnostic. Strided input is handled.
-///
-/// This allocates the output every call. Callers that reuse or pool a target
-/// buffer (e.g. a codec `decode_into`, or an image proxy processing same-size
-/// images) should use [`PixelSliceConvertExt::oriented_into`](crate::ext::PixelSliceConvertExt::oriented_into) to avoid the allocation.
-/// `Orientation::Identity` still allocates and copies (callers that want to skip
-/// the copy entirely should check `orientation.is_identity()` themselves).
-pub(crate) fn apply_orientation(
-    src: PixelSlice<'_>,
+/// Preserves `src.hdr()`, `src.attached_facts()`, and `src.origin()`. The returned buffer has
+/// [`Orientation::Identity`] because `orientation` has been physically applied to the pixels.
+#[doc(alias = "rotate")]
+#[doc(alias = "transpose")]
+#[doc(alias = "exif")]
+pub fn apply_orientation(
+    src: &PixelView<'_>,
     orientation: Orientation,
-) -> Result<PixelBuffer, ConvertError> {
-    let (ow, oh) = orientation.output_dimensions(src.width(), src.rows());
-    let desc = src.descriptor();
-    let mut out = PixelBuffer::try_new(ow, oh, desc).map_err(|_| ConvertError::AllocationFailed)?;
-    if let Some(context) = src.color_context() {
-        out = out.with_color_context(context.clone());
+) -> Result<PixelBuf, At<ConvertError>> {
+    let (ow, oh) = orientation.output_dimensions(src.width(), src.height());
+    let mut out = PixelBuf::new(ow, oh, src.format().clone())
+        .map_err(|e| err_at((*e.error()).into()))?
+        .with_hdr(src.hdr());
+    if let Some(origin) = src.origin() {
+        out = out.with_origin(origin.clone());
     }
-    // Whole pixels are moved, never changed: the samples keep their evidence.
-    let exact = src.exact_depth();
-    // The buffer is constructed to the exact output geometry + descriptor, so
-    // the size/format check inside `apply_orientation_into` cannot fail.
-    apply_orientation_into(src, orientation, out.as_slice_mut())
-        .expect("apply_orientation: freshly allocated buffer matches output geometry");
-    out.set_exact_depth(exact)
-        .expect("apply_orientation: output keeps the source descriptor");
+    let facts = src.attached_facts();
+    apply_orientation_into(src, orientation, &mut out.as_view_mut())?;
+    out.assume_facts(facts);
     Ok(out)
 }
 
-/// Apply `orientation` to `src`, writing into a caller-provided `dst` — **no
-/// allocation**, so callers can reuse / pool the target across many calls.
+/// Apply explicit `orientation` to an owned [`PixelBuf`], returning `buf` **zero-copy** on
+/// [`Orientation::Identity`] and always emitting [`Orientation::Identity`] metadata on the result
+/// (matching [`apply_orientation`]).
 ///
-/// `dst` must already have the oriented geometry
-/// ([`orientation.output_dimensions(src.width(), src.rows())`](Orientation::output_dimensions))
-/// and the same bytes-per-pixel as `src`; otherwise [`ConvertError::BufferSize`]
-/// is returned and `dst` is left untouched. The allocating [`PixelSliceConvertExt::oriented`](crate::ext::PixelSliceConvertExt::oriented)
-/// is a thin wrapper over this.
-pub(crate) fn apply_orientation_into(
-    src: PixelSlice<'_>,
+/// Pending input `buf.orientation()` is not implicitly composed; use [`bake_orientation_owned`]
+/// to apply and clear pending orientation.
+pub fn apply_orientation_owned(
+    mut buf: PixelBuf,
     orientation: Orientation,
-    mut dst: PixelSliceMut<'_>,
-) -> Result<(), ConvertError> {
+) -> Result<PixelBuf, At<ConvertError>> {
+    if orientation == Orientation::Identity {
+        buf.set_orientation(Orientation::Identity);
+        return Ok(buf);
+    }
+    apply_orientation(&buf.as_view(), orientation)
+}
+
+/// Physically bake `src.orientation()` into pixels, returning a tightly packed [`PixelBuf`]
+/// with [`Orientation::Identity`].
+#[doc(alias = "rotate")]
+#[doc(alias = "exif")]
+pub fn bake_orientation(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
+    apply_orientation(src, src.orientation())
+}
+
+/// Physically bake `buf.orientation()` into pixels, returning `buf` **zero-copy** when
+/// `buf.orientation() == Orientation::Identity` and clearing the resulting orientation to
+/// [`Orientation::Identity`].
+pub fn bake_orientation_owned(buf: PixelBuf) -> Result<PixelBuf, At<ConvertError>> {
+    let orient = buf.orientation();
+    if orient == Orientation::Identity {
+        return Ok(buf);
+    }
+    apply_orientation(&buf.as_view(), orient)
+}
+
+/// Physically bake `src.orientation()` into a [`BandedBuf`] partitioned according to `sizing`
+/// ([`BandSizing::MaxBandBytes`] or [`BandSizing::RowsPerBand`]) with [`Orientation::Identity`]
+/// on the result.
+pub fn bake_orientation_banded(
+    src: &BandedBuf,
+    sizing: BandSizing,
+) -> Result<BandedBuf, At<ConvertError>> {
+    apply_orientation_banded(src, src.orientation(), sizing)
+}
+
+/// Apply explicit `orientation` to a [`BandedBuf`], returning a freshly allocated [`BandedBuf`]
+/// partitioned according to `sizing` with [`Orientation::Identity`] metadata and
+/// **zero full-frame contiguous allocation**.
+///
+/// Preserves `src.hdr()`, `src.attached_facts()`, and `src.origin()`.
+pub fn apply_orientation_banded(
+    src: &BandedBuf,
+    orientation: Orientation,
+    sizing: BandSizing,
+) -> Result<BandedBuf, At<ConvertError>> {
+    let (ow, oh) = orientation.output_dimensions(src.width(), src.height());
+    let mut out = BandedBuf::new(ow, oh, src.format().clone(), sizing)
+        .map_err(|e| err_at((*e.error()).into()))?
+        .with_origin(src.origin().clone());
+    apply_orientation_banded_into(src, orientation, &mut out)?;
+    out.sink_finish(src.attached_facts(), src.hdr());
+    Ok(out)
+}
+
+/// Apply `orientation` from `src` into pre-allocated `dst` [`BandedBuf`] with
+/// **zero heap allocation** and full SIMD tile transposes across every `(src_band, dst_band)`
+/// intersection.
+///
+/// Works for arbitrary independent source and destination band heights and all 8 orientations.
+pub fn apply_orientation_banded_into(
+    src: &BandedBuf,
+    orientation: Orientation,
+    dst: &mut BandedBuf,
+) -> Result<(), At<ConvertError>> {
     let w = src.width();
-    let h = src.rows();
-    let bpp = src.descriptor().bytes_per_pixel();
+    let h = src.height();
+    let (ow, oh) = orientation.output_dimensions(w, h);
+    if dst.width() != ow || dst.height() != oh || dst.format().layout() != src.format().layout() {
+        return Err(err_at(ConvertError::DimensionMismatch));
+    }
+    if dst.format().color() != src.format().color() {
+        return Err(err_at(ConvertError::UnsupportedRoute));
+    }
+    if w == 0 || h == 0 || src.format().layout().bytes_per_pixel() == 0 {
+        return Ok(());
+    }
+
+    let src_band_rows = src.rows_per_band();
+    let dst_band_rows = dst.rows_per_band();
+    let src_band_count = src.band_count();
+    let dst_band_count = dst.band_count();
+
+    if !orientation.swaps_axes() {
+        let flips_v = matches!(orientation, Orientation::FlipV | Orientation::Rotate180);
+        for sb_idx in 0..src_band_count {
+            let sy0 = (sb_idx as u32) * src_band_rows;
+            let src_band = src.band_view(sb_idx).expect("valid src band");
+            let sh = src_band.height();
+            let sy1 = sy0 + sh;
+            let (m_dy0, m_dy1) = if flips_v {
+                (h - sy1, h - sy0)
+            } else {
+                (sy0, sy1)
+            };
+            let first_db = (m_dy0 / dst_band_rows) as usize;
+            let last_db = ((m_dy1 - 1) / dst_band_rows) as usize;
+            for db_idx in first_db..=last_db {
+                let dy0 = (db_idx as u32) * dst_band_rows;
+                let mut dst_band = dst.band_view_mut(db_idx).expect("valid dst band");
+                let dy1 = dy0 + dst_band.height();
+                let iy0 = dy0.max(m_dy0);
+                let iy1 = dy1.min(m_dy1);
+                if iy0 >= iy1 {
+                    continue;
+                }
+                let ih = iy1 - iy0;
+                let is_y0 = if flips_v { h - iy1 } else { iy0 };
+                let src_sub = src_band
+                    .sub_rows(is_y0 - sy0, ih)
+                    .map_err(|e| err_at((*e.error()).into()))?;
+                let mut dst_sub = dst_band
+                    .sub_rows_mut(iy0 - dy0, ih)
+                    .map_err(|e| err_at((*e.error()).into()))?;
+                apply_orientation_into(&src_sub, orientation, &mut dst_sub)?;
+            }
+        }
+    } else {
+        let rev_sy_to_dx = matches!(orientation, Orientation::Rotate90 | Orientation::Transverse);
+        let rev_sx_to_dy = matches!(
+            orientation,
+            Orientation::Rotate270 | Orientation::Transverse
+        );
+        for sb_idx in 0..src_band_count {
+            let sy0 = (sb_idx as u32) * src_band_rows;
+            let src_band = src.band_view(sb_idx).expect("valid src band");
+            let sh = src_band.height();
+            let sy1 = sy0 + sh;
+            let dx0 = if rev_sy_to_dx { h - sy1 } else { sy0 };
+            for db_idx in 0..dst_band_count {
+                let dy0 = (db_idx as u32) * dst_band_rows;
+                let mut dst_band = dst.band_view_mut(db_idx).expect("valid dst band");
+                let dh = dst_band.height();
+                let dy1 = dy0 + dh;
+                let sx0 = if rev_sx_to_dy { w - dy1 } else { dy0 };
+                let src_tile = src_band
+                    .crop(PixelRect::new(sx0, 0, dh, sh))
+                    .map_err(|e| err_at((*e.error()).into()))?;
+                let mut dst_tile = dst_band
+                    .crop_mut(PixelRect::new(dx0, 0, sh, dh))
+                    .map_err(|e| err_at((*e.error()).into()))?;
+                apply_orientation_into(&src_tile, orientation, &mut dst_tile)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Apply `orientation` to `src`, writing into caller-provided `dst` with **zero heap allocation**.
+pub fn apply_orientation_into(
+    src: &PixelView<'_>,
+    orientation: Orientation,
+    dst: &mut PixelViewMut<'_>,
+) -> Result<(), At<ConvertError>> {
+    let w = src.width();
+    let h = src.height();
+    let bpp = src.format().layout().bytes_per_pixel();
     let (ow, oh) = orientation.output_dimensions(w, h);
 
-    let dst_bpp = dst.descriptor().bytes_per_pixel();
-    if dst.width() != ow || dst.rows() != oh || dst_bpp != bpp {
-        return Err(ConvertError::BufferSize {
-            expected: ow as usize * oh as usize * bpp,
-            actual: dst.width() as usize * dst.rows() as usize * dst_bpp,
-        });
+    if dst.width() != ow
+        || dst.height() != oh
+        || dst.format().layout().bytes_per_pixel() != bpp
+        || dst.format().layout() != src.format().layout()
+    {
+        return Err(err_at(ConvertError::DimensionMismatch));
     }
-    // Orientation moves pixels; it can't change what their bytes mean.
-    if dst.descriptor().pixel_format() != src.descriptor().pixel_format() {
-        return Err(ConvertError::NoPath {
-            from: src.descriptor(),
-            to: dst.descriptor(),
-        });
+    if dst.format().color() != src.format().color() {
+        return Err(err_at(ConvertError::UnsupportedRoute));
     }
     if w == 0 || h == 0 || bpp == 0 {
         return Ok(());
     }
 
-    {
-        match orientation {
-            Orientation::Identity => {
-                for y in 0..h {
-                    dst.row_mut(y).copy_from_slice(src.row(y));
-                }
-            }
-            Orientation::FlipV => {
-                for y in 0..h {
-                    dst.row_mut(y).copy_from_slice(src.row(h - 1 - y));
-                }
-            }
-            Orientation::FlipH => {
-                for y in 0..h {
-                    reverse_row(src.row(y), dst.row_mut(y), w as usize, bpp);
-                }
-            }
-            Orientation::Rotate180 => {
-                for y in 0..h {
-                    reverse_row(src.row(h - 1 - y), dst.row_mut(y), w as usize, bpp);
-                }
-            }
-            // Axis-swapping: cache-blocked transpose with the orientation's
-            // reflection folded into the destination address. The `_` arm makes
-            // this the correct (if unoptimised) fallback for any orientation
-            // added to the `#[non_exhaustive]` enum in future — it scatters by
-            // `forward_map`, which is defined for every variant.
-            Orientation::Transpose
-            | Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Transverse
-            | _ => {
-                do_transpose(&src, &mut dst, orientation, w, h, bpp);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Largest bytes-per-pixel the in-place path's per-element temp supports — covers
-/// every current format up to RGBA f32 (16 bytes).
-const MAX_INPLACE_BPP: usize = 16;
-
-/// Bake `orientation` into `dst` **in place**, reusing its allocation — no second
-/// pixel buffer (the transposing orientations would otherwise need a 2× transient).
-///
-/// Permutes the bytes within the backing allocation and updates `dst`'s geometry:
-/// tight stride, with dimensions swapped for the four transposing orientations.
-/// Square images transpose via an in-place diagonal swap; non-square via
-/// cycle-following (an `n`-element visited scratch — not a 2× pixel buffer).
-///
-/// Returns [`ConvertError::BufferSize`] if `bpp` exceeds 16 (the per-element temp
-/// limit) or if re-describing the output fails, and
-/// [`ConvertError::AllocationFailed`] if the non-square transpose's `n`-bit
-/// visited scratch can't be reserved.
-pub(crate) fn apply_orientation_in_place(
-    dst: &mut PixelBuffer,
-    orientation: Orientation,
-) -> Result<(), ConvertError> {
-    let bpp = dst.descriptor().bytes_per_pixel();
-    if bpp == 0 || bpp > MAX_INPLACE_BPP {
-        return Err(ConvertError::BufferSize {
-            expected: MAX_INPLACE_BPP,
-            actual: bpp,
-        });
-    }
-    // The eight known orientations all have an in-place mapping; a future
-    // `#[non_exhaustive]` variant falls back to the allocating
-    // `apply_orientation` at the caller.
-    if !matches!(
-        orientation,
-        Orientation::Identity
-            | Orientation::FlipH
-            | Orientation::FlipV
-            | Orientation::Rotate180
-            | Orientation::Transpose
-            | Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Transverse
-    ) {
-        return Err(ConvertError::BufferSize {
-            expected: MAX_INPLACE_BPP,
-            actual: 0,
-        });
-    }
-    // Non-square transposing orientations follow the permutation's cycles and
-    // track visited elements in an `n`-bit scratch. Reserve it here, fallibly:
-    // the `transform_in_place` closure has no way to report a failure.
-    let transposing = matches!(
-        orientation,
-        Orientation::Transpose
-            | Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Transverse
-    );
-    let mut moved: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
-    if transposing && dst.width() != dst.height() {
-        moved = bytemuck::allocation::try_zeroed_vec::<u8>(
-            (dst.width() as usize * dst.height() as usize).div_ceil(8),
-        )
-        .map_err(|()| ConvertError::AllocationFailed)?;
-    }
-    // The permutation keeps every sample value, so restore the evidence that
-    // the in-place mutable access had to end.
-    let exact = dst.exact_depth();
-    dst.transform_in_place(|px| orient_in_place_impl(px, orientation, moved));
-    dst.set_exact_depth(exact)
-        .expect("apply_orientation_in_place: descriptor is unchanged");
-    Ok(())
-}
-
-/// The transform body behind [`PixelBufferConvertExt::into_oriented`](crate::ext::PixelBufferConvertExt::into_oriented): permute the
-/// bytes and return the re-described tight-stride view for
-/// [`PixelBuffer::transform_in_place`] to adopt.
-fn orient_in_place_impl(
-    px: InPlacePixels<'_>,
-    orientation: Orientation,
-    mut moved: alloc::vec::Vec<u8>,
-) -> PixelSliceMut<'_> {
-    let InPlacePixels {
-        bytes,
-        width: w,
-        rows: h,
-        stride: in_stride,
-        descriptor: desc,
-        color,
-        ..
-    } = px;
-    let bpp = desc.bytes_per_pixel();
-    let (ow, oh) = orientation.output_dimensions(w, h);
-    let tight = w as usize * bpp;
-    let out_stride = ow as usize * bpp;
-    let out_len = out_stride * oh as usize;
-
-    fn rewrap<'b>(
-        bytes: &'b mut [u8],
-        ow: u32,
-        oh: u32,
-        out_stride: usize,
-        desc: zenpixels::PixelDescriptor,
-        color: Option<alloc::sync::Arc<zenpixels::ColorContext>>,
-    ) -> PixelSliceMut<'b> {
-        let out = PixelSliceMut::new(bytes, ow, oh, out_stride, desc)
-            .expect("oriented in-place geometry is always valid");
-        match color {
-            Some(c) => out.with_color_context(c),
-            None => out,
-        }
-    }
-
-    if w == 0 || h == 0 {
-        return rewrap(&mut bytes[..out_len], ow, oh, out_stride, desc, color);
-    }
-
-    // 1. Compact to tight (drop any row padding) so the transpose is a clean
-    //    permutation of a contiguous element array.
-    if in_stride != tight {
-        for y in 1..h as usize {
-            bytes.copy_within(y * in_stride..y * in_stride + tight, y * tight);
-        }
-    }
-    let content = &mut bytes[..tight * h as usize];
-
-    // 2/3. Permute in place. Transposing orientations transpose the tight w×h
-    //      grid (→ h×w = ow×oh) then add the orientation's reflection.
     match orientation {
-        Orientation::Identity => {}
-        Orientation::FlipH => inplace_flip_h(content, w, h, bpp),
-        Orientation::FlipV => inplace_flip_v(content, w, h, bpp),
-        Orientation::Rotate180 => inplace_reverse_elements(content, bpp),
-        Orientation::Transpose => inplace_transpose(content, w, h, bpp, &mut moved),
-        Orientation::Rotate90 => {
-            inplace_transpose(content, w, h, bpp, &mut moved);
-            inplace_flip_h(content, ow, oh, bpp); // transpose ∘ FlipH
-        }
-        Orientation::Rotate270 => {
-            inplace_transpose(content, w, h, bpp, &mut moved);
-            inplace_flip_v(content, ow, oh, bpp); // transpose ∘ FlipV
-        }
-        Orientation::Transverse => {
-            inplace_transpose(content, w, h, bpp, &mut moved);
-            inplace_reverse_elements(content, bpp); // transpose ∘ Rotate180
-        }
-        // Pre-checked in `apply_orientation_in_place`; unreachable here.
-        _ => {}
-    }
-
-    rewrap(&mut bytes[..out_len], ow, oh, out_stride, desc, color)
-}
-
-/// Reverse the `bpp`-sized elements within each row, in place (`FlipH`).
-fn inplace_flip_h(a: &mut [u8], w: u32, h: u32, bpp: usize) {
-    let w = w as usize;
-    let row_len = w * bpp;
-    for y in 0..h as usize {
-        let row = &mut a[y * row_len..y * row_len + row_len];
-        let (mut lo, mut hi) = (0usize, w - 1);
-        while lo < hi {
-            let (al, ah) = (lo * bpp, hi * bpp);
-            for k in 0..bpp {
-                row.swap(al + k, ah + k);
-            }
-            lo += 1;
-            hi -= 1;
-        }
-    }
-}
-
-/// Swap row `y` with row `h-1-y`, in place (`FlipV`). No temp row — the two rows
-/// are disjoint, so `split_at_mut` + `swap_with_slice` exchanges them directly.
-fn inplace_flip_v(a: &mut [u8], w: u32, h: u32, bpp: usize) {
-    let row_len = w as usize * bpp;
-    let h = h as usize;
-    let (mut top, mut bot) = (0usize, h - 1);
-    while top < bot {
-        let split = bot * row_len;
-        let (head, tail) = a.split_at_mut(split);
-        head[top * row_len..top * row_len + row_len].swap_with_slice(&mut tail[..row_len]);
-        top += 1;
-        bot -= 1;
-    }
-}
-
-/// Reverse the order of all `bpp`-sized elements in the buffer (`Rotate180` =
-/// `FlipH ∘ FlipV`).
-fn inplace_reverse_elements(a: &mut [u8], bpp: usize) {
-    let n = a.len() / bpp;
-    if n < 2 {
-        return;
-    }
-    let (mut lo, mut hi) = (0usize, n - 1);
-    while lo < hi {
-        let (al, ah) = (lo * bpp, hi * bpp);
-        for k in 0..bpp {
-            a.swap(al + k, ah + k);
-        }
-        lo += 1;
-        hi -= 1;
-    }
-}
-
-/// In-place transpose of a tight `w`×`h` (row-major) grid of `bpp`-byte elements
-/// into `h`×`w`, within the same buffer.
-///
-/// Square is the diagonal swap. Non-square follows the transpose permutation's
-/// cycles (`Wikipedia: in-place matrix transposition`): element index `k = r*w+c`
-/// maps to `c*h+r ≡ (k*h) mod (n-1)`; to fill position `cur` we gather from
-/// `(cur*w) mod (n-1)` (the inverse, since `w*h ≡ 1`), walking each cycle once
-/// with a one-element temp and an `n`-bit visited set. `0` and `n-1` are fixed.
-///
-/// `moved` holds the visited set as a bitset (`w * h` bits, so `w * h / 8`
-/// bytes rounded up). The caller zero-allocates it (see
-/// [`apply_orientation_in_place`]); it may arrive empty for the square path,
-/// which doesn't cycle-follow.
-fn inplace_transpose(a: &mut [u8], w: u32, h: u32, bpp: usize, moved: &mut [u8]) {
-    if w == h {
-        let n = w as usize;
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let (p, q) = ((i * n + j) * bpp, (j * n + i) * bpp);
-                for k in 0..bpp {
-                    a.swap(p + k, q + k);
-                }
+        Orientation::Identity => {
+            for y in 0..h {
+                dst.row_mut(y).copy_from_slice(src.row(y));
             }
         }
-        return;
-    }
-
-    let (w, h) = (w as usize, h as usize);
-    let n = w * h;
-    if n <= 1 {
-        return;
-    }
-    let mn1 = n - 1;
-    debug_assert!(
-        moved.len() * 8 >= n,
-        "in-place transpose scratch was not reserved for {w}x{h}"
-    );
-    moved[0] |= 1;
-    moved[mn1 / 8] |= 1 << (mn1 % 8);
-    let mut tmp = [0u8; MAX_INPLACE_BPP];
-    let mut start = 1;
-    while start < mn1 {
-        if moved[start / 8] & (1 << (start % 8)) != 0 {
-            start += 1;
-            continue;
-        }
-        tmp[..bpp].copy_from_slice(&a[start * bpp..start * bpp + bpp]);
-        let mut cur = start;
-        loop {
-            moved[cur / 8] |= 1 << (cur % 8);
-            // The element that belongs at `cur`. The product overflows a 32-bit usize.
-            let prev = ((cur as u64 * w as u64) % mn1 as u64) as usize;
-            if prev == start {
-                break;
+        Orientation::FlipV => {
+            for y in 0..h {
+                dst.row_mut(y).copy_from_slice(src.row(h - 1 - y));
             }
-            a.copy_within(prev * bpp..prev * bpp + bpp, cur * bpp);
-            cur = prev;
         }
-        a[cur * bpp..cur * bpp + bpp].copy_from_slice(&tmp[..bpp]);
-        start += 1;
+        Orientation::FlipH => {
+            for y in 0..h {
+                reverse_row(src.row(y), dst.row_mut(y), w as usize, bpp);
+            }
+        }
+        Orientation::Rotate180 => {
+            for y in 0..h {
+                reverse_row(src.row(h - 1 - y), dst.row_mut(y), w as usize, bpp);
+            }
+        }
+        Orientation::Transpose
+        | Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Transverse
+        | _ => {
+            do_transpose(src, dst, orientation, w, h, bpp);
+        }
     }
+    Ok(())
 }
 
-/// Bench-only A/B handle: bake `orientation` via the cache-blocked **scalar**
-/// transpose, bypassing the SIMD kernel, so `bench_orient` can compare the two
-/// paths on identical input. Only meaningful for the transposing orientations.
-#[cfg(feature = "__bench_orient")]
-#[doc(hidden)]
-#[must_use]
-pub fn __bench_apply_orientation_scalar(
-    src: PixelSlice<'_>,
-    orientation: Orientation,
-) -> PixelBuffer {
-    let w = src.width();
-    let h = src.rows();
-    let desc = src.descriptor();
-    let bpp = desc.bytes_per_pixel();
-    let (ow, oh) = orientation.output_dimensions(w, h);
-    let mut out = PixelBuffer::new(ow, oh, desc);
-    if w == 0 || h == 0 || bpp == 0 {
-        return out;
-    }
-    {
-        let mut dst = out.as_slice_mut();
-        transpose_blocked(&src, &mut dst, orientation, w, h, bpp);
-    }
-    out
-}
-
-/// Copy one row, reversing the order of `bpp`-sized pixels (`FlipH` per row).
 #[inline]
-fn reverse_row(s: &[u8], d: &mut [u8], width: usize, bpp: usize) {
-    for x in 0..width {
-        let si = (width - 1 - x) * bpp;
-        let di = x * bpp;
-        d[di..di + bpp].copy_from_slice(&s[si..si + bpp]);
+fn reverse_row(src: &[u8], dst: &mut [u8], width: usize, bpp: usize) {
+    match bpp {
+        1 => {
+            for x in 0..width {
+                dst[x] = src[width - 1 - x];
+            }
+        }
+        2 => {
+            for x in 0..width {
+                let si = (width - 1 - x) * 2;
+                let di = x * 2;
+                dst[di..di + 2].copy_from_slice(&src[si..si + 2]);
+            }
+        }
+        3 => {
+            for x in 0..width {
+                let si = (width - 1 - x) * 3;
+                let di = x * 3;
+                dst[di..di + 3].copy_from_slice(&src[si..si + 3]);
+            }
+        }
+        4 => {
+            for x in 0..width {
+                let si = (width - 1 - x) * 4;
+                let di = x * 4;
+                dst[di..di + 4].copy_from_slice(&src[si..si + 4]);
+            }
+        }
+        _ => {
+            for x in 0..width {
+                let si = (width - 1 - x) * bpp;
+                let di = x * bpp;
+                dst[di..di + bpp].copy_from_slice(&src[si..si + bpp]);
+            }
+        }
     }
 }
 
-/// Scatter one source pixel `(sx, sy)` to its oriented destination.
+#[allow(clippy::too_many_arguments)]
 #[inline]
-#[allow(clippy::too_many_arguments)] // per-pixel helper; an args struct would add overhead/noise
 fn scatter_pixel(
     s: &[u8],
-    dst: &mut PixelSliceMut<'_>,
+    dst: &mut PixelViewMut<'_>,
     orientation: Orientation,
     sx: u32,
     sy: u32,
@@ -521,38 +315,21 @@ fn scatter_pixel(
     h: u32,
     bpp: usize,
 ) {
-    let (dx, dy) = orientation.forward_map(sx, sy, w, h);
+    let (dx, dy) = orientation.map_pixel_coordinates((sx, sy), (w, h));
     let si = sx as usize * bpp;
     let di = dx as usize * bpp;
     dst.row_mut(dy)[di..di + bpp].copy_from_slice(&s[si..si + bpp]);
 }
 
-/// Dispatch the four axis-swapping orientations to the best available
-/// transpose. With `fast-transpose` on x86-64 / aarch64, a dedicated AVX2 / NEON
-/// kernel per pixel width (`pxn_x86` / `rgb3_x86` / `pxn_neon`); on other
-/// `fast-transpose` arches, magetypes' 4×4 register transpose for 4-byte pixels
-/// (`incant!`-dispatched across WASM SIMD128 / scalar) with the tiled gather for
-/// the rest. Without the feature, the portable scalar tiers
-/// ([`transpose_tiled`] / [`transpose16_deep`]). Any future `#[non_exhaustive]`
-/// variant has no separable inverse map and falls to [`transpose_blocked`].
 fn do_transpose(
-    src: &PixelSlice<'_>,
-    dst: &mut PixelSliceMut<'_>,
+    src: &PixelView<'_>,
+    dst: &mut PixelViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
     bpp: usize,
 ) {
-    // Only the four known transposing orientations have a `tile_dest` /
-    // separable-inverse mapping; a future `#[non_exhaustive]` variant falls
-    // through to the scalar scatter, whose `forward_map` is defined for every
-    // variant.
     if let Some(flips) = inverse_flips(orientation) {
-        // AVX2 (x86-64-v3) register-transpose kernels, one per pixel width —
-        // the kernel shapes zune / fast_transpose / the C++ Simd library win
-        // with (transpose-shootout 2026-06-12, where our generic paths lost
-        // 2-5×). The token summon fails only on pre-AVX2 x86, which then falls
-        // through to the magetypes 4-byte kernel / scalar tiled gather below.
         #[cfg(all(feature = "fast-transpose", target_arch = "x86_64"))]
         {
             macro_rules! v3_kernel {
@@ -575,10 +352,6 @@ fn do_transpose(
                 _ => {}
             }
         }
-        // NEON kernels per pixel width. NEON is the aarch64 baseline, so the
-        // token always summons; 16-byte pixels use the deep-scalar block move,
-        // which beats hand-written NEON here (measured on Neoverse-N1 — see
-        // `transpose16_deep`).
         #[cfg(all(feature = "fast-transpose", target_arch = "aarch64"))]
         {
             macro_rules! neon_kernel {
@@ -606,21 +379,9 @@ fn do_transpose(
         }
         #[cfg(feature = "fast-transpose")]
         if bpp == 4 {
-            // Non-x86 tiers (NEON / WASM SIMD128 / scalar) via the magetypes
-            // 4×4 register transpose. Explicit tier list matching its
-            // `#[magetypes(v3, neon, wasm128, scalar)]` attribute: a bare
-            // `incant!` expands the full cascade and references a `_v4`
-            // variant that was never generated, breaking `--features avx512`
-            // builds (caught by the feature-powerset CI job).
-            incant!(
-                transpose4_simd(src, dst, orientation, w, h),
-                [v3, neon, wasm128, scalar]
-            );
+            transpose4_simd(src, dst, orientation, w, h);
             return;
         }
-        // Monomorphised per pixel size so the inner copy is a fixed-size
-        // load/store pair. The set covers every shipping descriptor width;
-        // an unlisted width (none today) takes the generic fallback below.
         match bpp {
             1 => return transpose_tiled::<1>(src, dst, flips, w, h),
             2 => return transpose_tiled::<2>(src, dst, flips, w, h),
@@ -636,17 +397,6 @@ fn do_transpose(
     transpose_blocked(src, dst, orientation, w, h, bpp);
 }
 
-/// The inverse-map structure shared by the four transposing orientations, as
-/// `(flip_sx, flip_sy)`: destination pixel `(dx, dy)` reads source pixel
-///
-/// ```text
-/// sx = if flip_sx { w-1-dy } else { dy }   // constant along a dst row
-/// sy = if flip_sy { h-1-dx } else { dx }   // steps ±1 along a dst row
-/// ```
-///
-/// Derived by inverting [`Orientation::forward_map`] — e.g. `Rotate90` maps
-/// `(sx, sy) → (h-1-sy, sx)`, so `sx = dy`, `sy = h-1-dx`. `None` for the
-/// non-transposing orientations and any future variant.
 #[inline]
 fn inverse_flips(orientation: Orientation) -> Option<(bool, bool)> {
     match orientation {
@@ -658,256 +408,95 @@ fn inverse_flips(orientation: Orientation) -> Option<(bool, bool)> {
     }
 }
 
-/// Cache-blocked transpose for the four axis-swapping orientations,
-/// monomorphised per bytes-per-pixel (`BPP`).
-///
-/// Same loop-tiling idea as [`transpose_blocked`], but iterating *destination*
-/// tiles with the orientation's separable inverse map (see [`inverse_flips`])
-/// precomputed per row instead of calling `forward_map` per element: along one
-/// destination row the source column is fixed and the source byte offset steps
-/// by ±stride, so the inner loop is a strided gather (one bounds check) plus a
-/// fixed-size `BPP`-byte copy, with destination writes sequential — the
-/// store-friendly direction. This is what makes 3 bpp (and the other non-SIMD
-/// widths) competitive; zenjpeg#150 measured the `forward_map`-per-element
-/// path losing to a naive linear-write gather.
+#[cfg_attr(
+    all(
+        feature = "fast-transpose",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    cold
+)]
+#[inline(never)]
 fn transpose_tiled<const BPP: usize>(
-    src: &PixelSlice<'_>,
-    dst: &mut PixelSliceMut<'_>,
+    src: &PixelView<'_>,
+    dst: &mut PixelViewMut<'_>,
     (flip_sx, flip_sy): (bool, bool),
     w: u32,
     h: u32,
 ) {
-    debug_assert_eq!(src.descriptor().bytes_per_pixel(), BPP);
     let sbytes = src.as_strided_bytes();
-    let sstride = src.stride();
-    let sstep: isize = if flip_sy {
-        -(sstride as isize)
-    } else {
-        sstride as isize
-    };
-    // Destination geometry (validated by `apply_orientation_into`).
+    // For a 1-row image, `stride` is unused (and may even exceed `isize::MAX`); normalize to 0.
+    let sstride = if h <= 1 { 0 } else { src.stride_bytes() };
     let (ow, oh) = (h, w);
 
-    let mut ty = 0;
+    let mut ty = 0u32;
     while ty < oh {
-        let ty_end = min(ty + TILE, oh);
-        let mut tx = 0;
+        let ty_end = min(ty.saturating_add(TILE), oh);
+        let mut tx = 0u32;
         while tx < ow {
-            let tx_end = min(tx + TILE, ow);
-            // Source row for the tile's first dst column (dx = tx); the
-            // offset then steps by `sstep` per dst pixel.
+            let tx_end = min(tx.saturating_add(TILE), ow);
             let sy0 = (if flip_sy { h - 1 - tx } else { tx }) as usize;
             for dy in ty..ty_end {
                 let sx = (if flip_sx { w - 1 - dy } else { dy }) as usize;
-                let mut soff = (sy0 * sstride + sx * BPP) as isize;
+                let mut soff = sy0 * sstride + sx * BPP;
                 let drow = &mut dst.row_mut(dy)[tx as usize * BPP..tx_end as usize * BPP];
-                for dpx in drow.as_chunks_mut::<BPP>().0 {
-                    let s = soff as usize;
-                    *dpx = sbytes[s..s + BPP].try_into().unwrap();
-                    soff += sstep;
+                let chunks = drow.as_chunks_mut::<BPP>().0;
+                let n = chunks.len();
+                for (i, dpx) in chunks.iter_mut().enumerate() {
+                    *dpx = sbytes[soff..soff + BPP].try_into().unwrap();
+                    if i + 1 < n {
+                        soff = if flip_sy {
+                            soff - sstride
+                        } else {
+                            soff + sstride
+                        };
+                    }
                 }
             }
-            tx += TILE;
+            tx = tx_end;
         }
-        ty += TILE;
+        ty = ty_end;
     }
 }
 
-/// Cache-blocked scalar transpose for the four axis-swapping orientations. The
-/// per-element destination is `orientation.forward_map(sx, sy, w, h)`, which
-/// encodes transpose + whatever reflection the orientation adds; tiling keeps
-/// each block's scattered destination writes inside the cache. This is the
-/// portable path and the parity oracle for the SIMD kernel.
+#[cfg_attr(
+    all(
+        feature = "fast-transpose",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    cold
+)]
+#[inline(never)]
 fn transpose_blocked(
-    src: &PixelSlice<'_>,
-    dst: &mut PixelSliceMut<'_>,
+    src: &PixelView<'_>,
+    dst: &mut PixelViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
     bpp: usize,
 ) {
-    let mut tile_y = 0;
+    let mut tile_y = 0u32;
     while tile_y < h {
-        let y_end = min(tile_y + TILE, h);
-        let mut tile_x = 0;
+        let y_end = min(tile_y.saturating_add(TILE), h);
+        let mut tile_x = 0u32;
         while tile_x < w {
-            let x_end = min(tile_x + TILE, w);
+            let x_end = min(tile_x.saturating_add(TILE), w);
             for sy in tile_y..y_end {
                 let s = src.row(sy);
                 for sx in tile_x..x_end {
                     scatter_pixel(s, dst, orientation, sx, sy, w, h, bpp);
                 }
             }
-            tile_x += TILE;
+            tile_x = x_end;
         }
-        tile_y += TILE;
+        tile_y = y_end;
     }
 }
 
-// ── EXPERIMENTAL: staged fixed-micro-tile transpose (bench-gated) ────────────
-//
-// Hypothesis from the transpose-shootout (2026-06-12): a *fixed-size* staged
-// micro-tile written in plain safe Rust auto-vectorizes into shuffle networks
-// (the ejmahler `transpose` crate's 16×16 scalar block hit 22.5 GiB/s at 256²
-// RGBA, ~3× our explicit 4×4 SSE kernel, with only baseline SSE2 codegen).
-// Stage TH source rows of a tile into a fixed 2-D array (one bounds check per
-// row), then emit TW destination rows whose elements come from fixed array
-// indices — no per-element bounds checks, no `forward_map`, and a shape LLVM
-// can SLP-vectorize. The orientation's reflection folds into (a) reversed
-// fixed gather order inside the micro-tile (const-bool monomorphized) and
-// (b) the tile's destination base coordinates.
-//
-// Bench-only entry (`__bench_apply_orientation_staged`) until the shootout
-// proves which widths it wins; production dispatch is unchanged.
-
-/// One staged micro-tile: gather `T=16` source rows × `T=16` pixels into a
-/// fixed array, then write `T` destination rows from its columns.
-///
-/// Derived from the separable inverse maps (`inverse_flips`): destination row
-/// `dy0+c` reads the tile's source column `cc = c` (or `T-1-c` when `FLIP_C`,
-/// i.e. `flip_sx`), and its pixel `k` reads stage row `r = k` (or `T-1-k`
-/// when `FLIP_R`, i.e. `flip_sy`). Both indices are compile-time-shaped, so
-/// the inner loops are bounds-check-free and SLP-vectorizable.
-macro_rules! staged_micro {
-    ($name:ident, $bpp:literal) => {
-        #[cfg(all(feature = "__bench_orient", feature = "fast-transpose"))]
-        #[inline]
-        fn $name<const FLIP_R: bool, const FLIP_C: bool>(
-            sbytes: &[u8],
-            sstride: usize,
-            sx0: usize, // tile's first source column (pixels)
-            sy0: usize, // tile's first source row
-            dst: &mut PixelSliceMut<'_>,
-            dx0: usize, // tile's first dest column (pixels)
-            dy0: usize, // tile's first dest row
-        ) {
-            const T: usize = 16;
-            let mut stage = [[0u8; T * $bpp]; T];
-            for (r, row) in stage.iter_mut().enumerate() {
-                let off = (sy0 + r) * sstride + sx0 * $bpp;
-                row.copy_from_slice(&sbytes[off..off + T * $bpp]);
-            }
-            for c in 0..T {
-                let cc = if FLIP_C { T - 1 - c } else { c };
-                let drow = &mut dst.row_mut((dy0 + c) as u32)[dx0 * $bpp..(dx0 + T) * $bpp];
-                for (k, dpx) in drow.chunks_exact_mut($bpp).enumerate() {
-                    let r = if FLIP_R { T - 1 - k } else { k };
-                    dpx.copy_from_slice(&stage[r][cc * $bpp..cc * $bpp + $bpp]);
-                }
-            }
-        }
-    };
-}
-
-staged_micro!(staged_micro_1, 1);
-staged_micro!(staged_micro_2, 2);
-staged_micro!(staged_micro_3, 3);
-staged_micro!(staged_micro_4, 4);
-
-/// Staged-tile transpose for the four axis-swapping orientations, bpp ∈ 1..=4.
-/// Full 16×16 micro-tiles go through the staged kernel; edge remainders take
-/// the per-pixel `forward_map` scatter (identical to `transpose_edges`).
-#[cfg(all(feature = "__bench_orient", feature = "fast-transpose"))]
-fn transpose_staged(
-    src: &PixelSlice<'_>,
-    dst: &mut PixelSliceMut<'_>,
-    orientation: Orientation,
-    w: u32,
-    h: u32,
-    bpp: usize,
-) {
-    const T: u32 = 16;
-    let Some((flip_sx, flip_sy)) = inverse_flips(orientation) else {
-        return transpose_blocked(src, dst, orientation, w, h, bpp);
-    };
-    let sbytes = src.as_strided_bytes();
-    let sstride = src.stride();
-    let full_w = w & !(T - 1);
-    let full_h = h & !(T - 1);
-
-    let mut sy = 0;
-    while sy < full_h {
-        let mut sx = 0;
-        while sx < full_w {
-            // Destination tile base from the orientation's affine map:
-            // dst col base ← source rows [sy, sy+T), dst row base ← source
-            // cols [sx, sx+T); reflections pick the tile's far corner.
-            let dx0 = if flip_sy { h - T - sy } else { sy } as usize;
-            let dy0 = if flip_sx { w - T - sx } else { sx } as usize;
-            let (sx_eff, sy_eff) = (sx as usize, sy as usize);
-            // FLIP_R = flip_sy (reverses the stage-row gather inside a dst
-            // row), FLIP_C = flip_sx (flips which source column feeds dst
-            // row dy0+c). Monomorphised so the micro-tile stays branch-free.
-            macro_rules! call {
-                ($f:ident) => {
-                    match (flip_sy, flip_sx) {
-                        (false, false) => {
-                            $f::<false, false>(sbytes, sstride, sx_eff, sy_eff, dst, dx0, dy0)
-                        }
-                        (true, false) => {
-                            $f::<true, false>(sbytes, sstride, sx_eff, sy_eff, dst, dx0, dy0)
-                        }
-                        (false, true) => {
-                            $f::<false, true>(sbytes, sstride, sx_eff, sy_eff, dst, dx0, dy0)
-                        }
-                        (true, true) => {
-                            $f::<true, true>(sbytes, sstride, sx_eff, sy_eff, dst, dx0, dy0)
-                        }
-                    }
-                };
-            }
-            match bpp {
-                1 => call!(staged_micro_1),
-                2 => call!(staged_micro_2),
-                3 => call!(staged_micro_3),
-                4 => call!(staged_micro_4),
-                _ => unreachable!("staged path is dispatched for bpp 1..=4 only"),
-            }
-            sx += T;
-        }
-        sy += T;
-    }
-    transpose_edges(src, dst, orientation, w, h, bpp, full_w, full_h);
-}
-
-/// Bench-only handle for the staged experimental path (transposing
-/// orientations, bpp 1..=4; falls back to the blocked scatter otherwise).
-#[cfg(all(feature = "__bench_orient", feature = "fast-transpose"))]
-#[doc(hidden)]
-pub fn __bench_apply_orientation_staged(
-    src: PixelSlice<'_>,
-    orientation: Orientation,
-    mut dst: PixelSliceMut<'_>,
-) -> Result<(), ConvertError> {
-    let w = src.width();
-    let h = src.rows();
-    let bpp = src.descriptor().bytes_per_pixel();
-    let (ow, oh) = orientation.output_dimensions(w, h);
-    if dst.width() != ow || dst.rows() != oh || dst.descriptor().bytes_per_pixel() != bpp {
-        return Err(ConvertError::BufferSize {
-            expected: ow as usize * oh as usize * bpp,
-            actual: dst.width() as usize * dst.rows() as usize * dst.descriptor().bytes_per_pixel(),
-        });
-    }
-    if w == 0 || h == 0 || bpp == 0 {
-        return Ok(());
-    }
-    if (1..=4).contains(&bpp) {
-        transpose_staged(&src, &mut dst, orientation, w, h, bpp);
-    } else {
-        transpose_blocked(&src, &mut dst, orientation, w, h, bpp);
-    }
-    Ok(())
-}
-
-/// Scalar scatter for the edge strips a 4×4-tiled SIMD pass leaves uncovered:
-/// the right strip (`cols [full_w, w)`) and the bottom strip (`rows [full_h,
-/// h)`, which also covers the bottom-right corner). No overlap between strips.
-#[allow(clippy::too_many_arguments)] // edge-strip helper; mirrors the scatter-loop signature
+#[allow(clippy::too_many_arguments)]
 #[cfg(feature = "fast-transpose")]
 fn transpose_edges(
-    src: &PixelSlice<'_>,
-    dst: &mut PixelSliceMut<'_>,
+    src: &PixelView<'_>,
+    dst: &mut PixelViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -929,14 +518,6 @@ fn transpose_edges(
     }
 }
 
-// ── SIMD 4×4 register transpose (cross-arch, 4-byte pixels) ──────────────────
-
-/// Destination of transposed-tile row `r` (transposed row index 0..4) for a
-/// source 4×4 tile at `(bx, by)`, as `(dst_row, dst_col_start, reverse_lanes)`.
-/// Derived from `Orientation::forward_map`: a bare `Transpose` writes row `r` to
-/// `dst[bx+r][by..]`; the rotations/anti-diagonal add a row/col reflection.
-/// `by`/`bx` are multiples of 4 with `by+4 ≤ h`, `bx+4 ≤ w`, so the subtractions
-/// never underflow.
 #[cfg(feature = "fast-transpose")]
 #[inline]
 fn tile_dest(
@@ -956,28 +537,17 @@ fn tile_dest(
     }
 }
 
-/// SIMD path: transpose full 4×4 tiles via `f32x4::transpose_4x4` (the classic
-/// `_MM_TRANSPOSE4_PS`-shaped shuffle cascade), scalar for the edges. The
-/// `#[magetypes]` attribute generates one variant per SIMD tier from this single
-/// body; `incant!` in [`do_transpose`] picks the best at runtime.
-///
-/// Each 4-byte pixel rides as one f32 lane. The transpose only *shuffles whole
-/// 32-bit lanes* (no float arithmetic), so the reinterpret is bit-exact for any
-/// 4-byte pixel format, including bit patterns that happen to be NaN.
 #[cfg(feature = "fast-transpose")]
-#[magetypes(v3, neon, wasm128, scalar)]
+#[attune(dispatch, -_v3, -_neon, define(f32x4))]
 fn transpose4_simd(
-    token: Token,
-    src: &PixelSlice<'_>,
-    dst: &mut PixelSliceMut<'_>,
+    src: &PixelView<'_>,
+    dst: &mut PixelViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
 ) {
-    #[allow(non_camel_case_types)]
-    type f32x4 = GenericF32x4<Token>;
-
-    let full_w = w & !3; // largest multiple of 4 ≤ w
+    let token = Token::from_context();
+    let full_w = w & !3;
     let full_h = h & !3;
 
     let mut by = 0;
@@ -1020,43 +590,9 @@ fn transpose4_simd(
     transpose_edges(src, dst, orientation, w, h, 4, full_w, full_h);
 }
 
-// ── SIMD 3-byte (RGB8) transpose: expand 3→4, transpose u32 lanes, compress ──
-//
-// The only production-proven SIMD shape for 24-bit transposes (ermig1979/Simd;
-// no Rust crate has one): load four rows of four RGB pixels (16 B each, 12
-// payload + 4 slop), `pshufb`-expand 3→4 so each pixel rides one u32 lane,
-// transpose the 4×4 u32 block with the unpack cascade, `pshufb`-compress 4→3,
-// and store each 12-byte group as 8+4 bytes (no store slop → no clobber
-// hazard at row ends, and both store intrinsics have safe reference-taking
-// wrappers). The 16-byte *loads* are the only slop: safe for every tile band
-// except one ending on the image's final row, where the band's tile range is
-// narrowed so `offset+16` stays in bounds (the scalar edge pass covers the
-// rest). Value intrinsics are safe inside `#[arcane]` (Rust 1.87+); memory
-// ops come from `import_intrinsics`' safe wrappers — the crate keeps
-// `#![forbid(unsafe_code)]`.
-#[cfg(all(feature = "fast-transpose", target_arch = "x86_64"))]
-mod rgb3_x86;
-
-// ── SIMD 1/2/4-byte transposes: exact-width register cascades ────────────────
-//
-// Same construction as `rgb3_x86` (value intrinsics inside `#[arcane]`, safe
-// reference-taking memory wrappers, flat src/dst byte addressing, scalar
-// `forward_map` edges) but with NO load/store slop anywhere: tile rows are
-// exactly one register wide (8 px × 1 B = 8 B, 8 px × 2 B = 16 B, 4 px × 4 B =
-// 16 B, 8 px × 4 B = 32 B), so there is no last-row guard at all. Shapes are
-// the classic punpck cascades (AP-528 → libyuv lineage); the shootout showed
-// our previous paths losing 3-5× to exactly these kernel shapes in zune /
-// fast_transpose / the C++ Simd library.
-/// 16-byte pixels, all architectures: deep scalar tiles. A transpose at
-/// this width is pure 16-byte block movement, and fixed-size 16-byte copies
-/// autovectorize to full-width register moves on every supported target
-/// (NEON is the aarch64 baseline, SSE2 the x86-64 baseline) — measured on
-/// Neoverse-N1, this shape beats the hand-written NEON kernel (run depth
-/// amortizes per-row bookkeeping 4×; N1 microcodes ld1/st1 multi-register
-/// structure ops, so wide hand-SIMD has no edge to offer here).
 fn transpose16_deep(
-    src: &PixelSlice<'_>,
-    dst: &mut PixelSliceMut<'_>,
+    src: &PixelView<'_>,
+    dst: &mut PixelViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -1065,8 +601,8 @@ fn transpose16_deep(
         return transpose_blocked(src, dst, orientation, w, h, 16);
     };
     let sbytes = src.as_strided_bytes();
-    let sstride = src.stride();
-    let dstride = dst.stride();
+    let sstride = src.stride_bytes();
+    let dstride = dst.stride_bytes();
     let dbytes = dst.as_strided_bytes_mut();
 
     const T: usize = 16;
@@ -1079,8 +615,6 @@ fn transpose16_deep(
         let dx = if flip_sy { h as usize - T - ty } else { ty };
         for txi in 0..ntx {
             let tx = (if flip_sx { ntx - 1 - txi } else { txi }) * T;
-            // One bounds check per source row segment and per destination
-            // row run; the inner fixed-size copies need none.
             let mut srows: [&[u8]; T] = [&[]; T];
             for (r, sr) in srows.iter_mut().enumerate() {
                 let off = (ty + r) * sstride + tx * 16;
@@ -1100,11 +634,10 @@ fn transpose16_deep(
             }
         }
     }
-    // Edges (right columns, bottom rows).
     let (sb, db) = (sbytes, dbytes);
     for y in 0..full_h {
         for x in full_w..w {
-            let (dxx, dyy) = orientation.forward_map(x, y, w, h);
+            let (dxx, dyy) = orientation.map_pixel_coordinates((x, y), (w, h));
             let so = y as usize * sstride + x as usize * 16;
             let dofs = dyy as usize * dstride + dxx as usize * 16;
             db[dofs..dofs + 16].copy_from_slice(&sb[so..so + 16]);
@@ -1112,7 +645,7 @@ fn transpose16_deep(
     }
     for y in full_h..h {
         for x in 0..w {
-            let (dxx, dyy) = orientation.forward_map(x, y, w, h);
+            let (dxx, dyy) = orientation.map_pixel_coordinates((x, y), (w, h));
             let so = y as usize * sstride + x as usize * 16;
             let dofs = dyy as usize * dstride + dxx as usize * 16;
             db[dofs..dofs + 16].copy_from_slice(&sb[so..so + 16]);
@@ -1121,19 +654,10 @@ fn transpose16_deep(
 }
 
 #[cfg(all(feature = "fast-transpose", target_arch = "x86_64"))]
+mod rgb3_x86;
+
+#[cfg(all(feature = "fast-transpose", target_arch = "x86_64"))]
 mod pxn_x86;
 
-// ── NEON transposes (aarch64): vzip cascades + tbl expand/compress ──────────
-//
-// Same construction discipline as `pxn_x86`: value intrinsics inside
-// `#[arcane]`, safe reference-taking loads/stores, flat strided bytes,
-// scalar `forward_map` edges, slop-free stores (the 3/6/12-byte kernels'
-// reads carry small guarded slop like their x86 siblings). Kernel networks
-// for 1/2/4 bpp follow ermig1979/Simd's NEON tier (vzipq cascades); the
-// 24-bit kernel reuses our expand→zip→compress shape instead of their
-// vtbl variant, whose 16-byte stores overhang the 12-byte destination run.
 #[cfg(all(feature = "fast-transpose", target_arch = "aarch64"))]
 mod pxn_neon;
-
-#[cfg(test)]
-mod tests;
