@@ -32,18 +32,18 @@ Start with a **struct or enum name** below to see how it fits into the `zenpixel
 
 | Type | Kind | One-line role | Jump to |
 |---|---|---|---|
-| `PixelBuf` | `struct` | Owned, alignment-exact, stride-preserving 2D image buffer + metadata (`Orientation`, `HdrMetadata`, `ColorOrigin`, `SampleFacts`) | [Drilldown 2](#drilldown-2-packed-image-carriers-pixelbuf-pixelview-pixelviewmut-pixelstorage-bandedbuf) |
+| `PixelBuf` | `struct` | Owned, alignment-exact, stride-preserving 2D image buffer + metadata (`Orientation`, `HdrMetadata`, `ColorOrigin`, `SampleClaims`) | [Drilldown 2](#drilldown-2-packed-image-carriers-pixelbuf-pixelview-pixelviewmut-pixelstorage-bandedbuf) |
 | `PixelView<'a>` | `struct` | Zero-copy borrowed strided 2D image or rectangular crop (immutable) | [Drilldown 2](#drilldown-2-packed-image-carriers-pixelbuf-pixelview-pixelviewmut-pixelstorage-bandedbuf) |
 | `PixelViewMut<'a>` | `struct` | Zero-copy borrowed mutable strided 2D image or rectangular crop | [Drilldown 2](#drilldown-2-packed-image-carriers-pixelbuf-pixelview-pixelviewmut-pixelstorage-bandedbuf) |
 | `PixelRect` | `struct` (`Copy`) | Rectangular crop region `{ x, y, width, height }` in pixels passed to every `crop*` / `into_crop` method | [Drilldown 2](#constructing-borrowing-cropping--relabeling) |
 | `PixelCow<'a>` | `enum` | `Borrowed(PixelView<'a>)` or `Owned(PixelBuf)` (used by `EncodeReady`) | [Drilldown 2](#ownership-and-borrowing-relationships) |
 | `PixelStorage` | `enum` | Owned backing memory behind `PixelBuf`/`PlaneBuf` (`U8`..`F64`, `F16`, `Aligned64`, `External`, `ExternalMut`) | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
-| `PixelBufParts` | `struct` | All 10 fields of `PixelBuf` disassembled for `into_parts` / `from_parts` | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
-| `BandedBuf` / `BandSizing` / `BandRowLocation` / `BandMut` | `struct` / `enum` | Gigapixel-safe image split into compact (~64 B/band) horizontal bands with shared metadata and per-band `SampleFacts` (`BandSizing::{MaxBandBytes, RowsPerBand}`, `band_views`, `mutate_band_with_facts`, `with_bands_mut`) | [Drilldown 2](#bandedbuf-for-gigapixel-images) |
+| `PixelBufParts` | `struct` | Detached storage, geometry, and descriptive metadata of `PixelBuf` for `into_parts` / `from_parts` (drops cached claims) | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
+| `BandedBuf` / `BandSizing` / `BandRowLocation` / `BandMut` | `struct` / `enum` | Gigapixel-safe image split into compact (~64 B/band) horizontal bands with shared metadata and per-band `SampleClaims` (`BandSizing::{MaxBandBytes, RowsPerBand}`, `band_views`, `mutate_band_with_claims`, `with_bands_mut`) | [Drilldown 2](#bandedbuf-for-gigapixel-images) |
 | `InPlaceTransformInput` / `Output` / `Decision` | `struct` / `enum` | Named input, output, and decision (`Unchanged` / `Updated`) types for `PixelBuf::transform_in_place` closure | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
 | `PixelSource` / `PixelSink` | `trait` | Row-by-row source/sink traits implemented by `PixelBuf`, `PixelView`/`PixelViewMut`, and `BandedBuf` | [Drilldown 2](#ownership-and-borrowing-relationships) |
 | `ByteStorage` / `ByteStorageMut` | `trait` | Zero-copy external backing storage traits (`Arc<[T]>`, `Box<[T]>`, `Vec<T>`, custom FFI owners) | [Drilldown 2](#anatomy-of-pixelbuf-and-pixelstorage) |
-| `RowAlign` / `BufFill` / `InteropTarget` | `enum` | Stride alignment (`Tight`, `Cache64`, `PixelCache64`, `Samples(u16)`), initial fill (`Black`, `White`), and interop preflight | [Drilldown 2](#choosing-a-pixelbuf-constructor) |
+| `RowAlign` / `BufFill` / `InteropTarget` | `enum` | Stride alignment (`Tight`, `Cache64`, `PixelCache64`, `Samples(u16)`), initial fill (`Black`, `SignalWhite`), and interop preflight | [Drilldown 2](#choosing-a-pixelbuf-constructor) |
 | `F16Sample`, `Rgbx`, `Bgrx`, `GrayAlpha*` | `struct` | Built-in `#[repr(C)]` `Pod` sample and pixel element types | [Drilldown 2](#choosing-a-pixelbuf-constructor) |
 
 ### 3. Planar & Bit-Packed Carriers (`zenpixels`)
@@ -70,7 +70,7 @@ Start with a **struct or enum name** below to see how it fits into the `zenpixel
 | `Cicp` / `CicpTag` | `struct` (`Copy`) | 4-byte H.273 CICP tuple and 12/44-byte ICC.1 `cicpType` tag (with signed `s15Fixed16` custom primaries) | [Drilldown 4](#colororigin-cicp-and-cicptag) |
 | `HdrMetadata` | `struct` (`Copy`) | Optional `content_light_level: Option<ContentLightLevel>` + `mastering: Option<MasteringDisplay>` | [Drilldown 4](#hdrmetadata-nits-diffusewhite-and-hlgrendering) |
 | `Nits` / `DiffuseWhite` / `HlgRendering` | `struct` (`Copy`) | Validated positive luminance units (cd/m²), SDR paper-white anchor (`BT2408` = 203 nits), and HLG display OOTF | [Drilldown 4](#hdrmetadata-nits-diffusewhite-and-hlgrendering) |
-| `SampleFacts` / `ExactDepth` / `FloatFacts` | `struct` (`Copy`) | Proven or caller-asserted content invariants (`all_opaque`, `all_grayscale`, `binary_alpha`, exact bit-grid depth, float finiteness/range) | [Drilldown 4](#samplefacts-exactdepth-and-floatfacts) |
+| `SampleClaims` / `ExactDepth` / `FloatClaims` | `struct` (`Copy`) | Proven or caller-asserted content invariants (`all_opaque`, `all_grayscale`, `binary_alpha`, exact bit-grid depth, float finiteness/range) | [Drilldown 4](#sampleclaims-exactdepth-and-floatclaims) |
 | `Orientation` | `enum` (`Copy`) | EXIF 1..=8 D4 dihedral transform (`Identity`, `FlipH`, `Rotate90`, `Rotate180`, `Rotate270`, `FlipV`, `Transpose`, `Transverse`) | [Drilldown 4](#orientation) |
 | `DualLayerHdrBuf` / `DualLayerHdrView<'a>` | `struct` | ISO 21496-1 / UltraHDR base layer + gain map layer + `GainMapMetadata` + optional alternate `ColorSpace` | [Drilldown 4](#duallayerhdrbuf-and-gainmapmetadata) |
 | `GainMapMetadata` / `GainMapChannels` / `GainMapComponent` | `struct` / `enum` / `struct` | Rational ISO 21496-1 gain-map math parameters (`SignedFraction` / `UnsignedFraction` with `.numerator`/`.denominator`) | [Drilldown 4](#duallayerhdrbuf-and-gainmapmetadata) |
@@ -99,7 +99,7 @@ Start with a **struct or enum name** below to see how it fits into the `zenpixel
 
 ## Big-Picture Architecture Map
 
-Every packed image in `zenpixels` separates **bytes in memory** (`PixelStorage` / `&[u8]`) from **what those bytes mean** (`PixelFormat`), **where the file came from** (`ColorOrigin`), **display geometry** (`Orientation`), **HDR luminance bounds** (`HdrMetadata`), and **proven content facts** (`SampleFacts`).
+Every packed image in `zenpixels` separates **bytes in memory** (`PixelStorage` / `&[u8]`) from **what those bytes mean** (`PixelFormat`), **where the file came from** (`ColorOrigin`), **display geometry** (`Orientation`), **HDR luminance bounds** (`HdrMetadata`), and **content claims** (`SampleClaims`).
 
 ```mermaid
 flowchart TD
@@ -114,7 +114,7 @@ flowchart TD
         SL["SampleLayout (SampleType + ChannelOrder + BitPacking)"]
         CS["ColorSpace (Rgb | Gray | Oklab | Xyz | Cmyk | Icc | ...)"]
         PS["PixelStorage (Vec | Aligned64 | External)"]
-        META["Auxiliary Metadata: Orientation + HdrMetadata + ColorOrigin + SampleFacts"]
+        META["Auxiliary Metadata: Orientation + HdrMetadata + ColorOrigin + SampleClaims"]
         PLF["PlaneFormat (PlaneRole + SampleType + BitPacking + subsampling)"]
 
         PB --> PF
@@ -178,11 +178,11 @@ PixelFormat (Clone, Eq, Hash — NOT Copy because ColorSpace::Icc holds Arc<[u8]
 │
 └── color: ColorSpace (Clone, Eq, Hash)
     ├── Rgb        { primaries: Primaries, transfer: Transfer, range: SignalRange,
-    │                alpha: AlphaMode, white: Option<DiffuseWhite> }
+    │                alpha: AlphaMode, diffuse_white: Option<DiffuseWhite> }
     ├── Gray       { transfer: Transfer, range: SignalRange,
-    │                alpha: AlphaMode, white: Option<DiffuseWhite> }
+    │                alpha: AlphaMode, diffuse_white: Option<DiffuseWhite> }
     ├── Oklab      { alpha: AlphaMode }
-    ├── Xyz        { white_point: WhitePoint, alpha: AlphaMode, white: Option<DiffuseWhite> }
+    ├── Xyz        { white_point: WhitePoint, alpha: AlphaMode, diffuse_white: Option<DiffuseWhite> }
     ├── Perceptual { space: PerceptualSpace (CieLab | CieLch | Oklch | Hsl | Hsv | Jzazbz | Jzczhz),
     │                alpha: AlphaMode }
     ├── Cmyk       { inverted: bool, alpha: AlphaMode, icc: Option<Arc<[u8]>> }
@@ -337,7 +337,7 @@ PixelBuf  <── into_parts() / from_parts() ──>  PixelBufParts
 ├── height:       u32                        // Active height in rows
 ├── stride_bytes: usize                      // Byte distance between consecutive row starts (>= width * bpp)
 ├── format:       PixelFormat                // layout: SampleLayout + color: ColorSpace
-├── facts:        SampleFacts                // Proven/asserted content facts (cleared on mutable access)
+├── claims:       SampleClaims               // Proven/asserted content claims (cleared on mutable access)
 ├── hdr:          HdrMetadata                // Optional ContentLightLevel + MasteringDisplay
 ├── origin:       ColorOrigin                // Original file signaling provenance
 └── orientation:  Orientation                // EXIF 1..=8 (Identity by default)
@@ -348,7 +348,7 @@ PixelView<'a>                               PixelViewMut<'a>
 ├── height:       u32                       ├── height:       u32
 ├── stride_bytes: usize                     ├── stride_bytes: usize
 ├── format:       FormatCow<'a>             ├── format:       FormatCow<'a>
-├── facts:        SampleFacts               ├── hdr:          HdrMetadata
+├── claims:       SampleClaims              ├── hdr:          HdrMetadata
 ├── hdr:          HdrMetadata               └── orientation:  Orientation
 ├── origin:       Option<&'a ColorOrigin>
 └── orientation:  Orientation
@@ -359,14 +359,14 @@ PixelView<'a>                               PixelViewMut<'a>
 | If you have… | Use | Notes |
 |---|---|---|
 | Nothing yet — want safe black pixels | `PixelBuf::new(w, h, format)` | Fills black; fills alpha to channel max if `AlphaMode::Opaque` |
-| Nothing yet — want reference white | `PixelBuf::new_white(w, h, format)` | `255`/`65535`/`1.0` (studio `235 << shift` for narrow range) |
+| Nothing yet — want signal white | `PixelBuf::new_signal_white(w, h, format)` | `255`/`65535`/`1.0` (studio `235 << shift` for narrow range) |
 | Nothing yet — decoder will overwrite every byte | `PixelBuf::new_raw_zeroed(w, h, format)` | Fastest (zero-fill only); **refuses `AlphaMode::Opaque`** on alpha-bearing layouts |
 | Custom row alignment (e.g. 64-byte SIMD) | `PixelBuf::new_aligned(w, h, format, RowAlign::Cache64)` or `new_raw_zeroed_aligned` / `new_with_fill` | `RowAlign::{Tight, Cache64, PixelCache64, Samples(u16)}` |
 | Tight `Vec<u8>` raw bytes | `PixelBuf::from_bytes(bytes, w, h, format)` | Use `from_bytes_recover` to get `Vec<u8>` back on error |
 | Tight `Vec<P>` (`u8`, `u16`, `f32`, `[u8; 3]`, `Rgbx`, `rgb::Rgb<u8>`) | `PixelBuf::from_typed(vec, w, h, format)` | Checks `P: TypedElement` against `format.layout()`; use `from_typed_recover` to recover |
 | Tight scalar `Vec<S>` (`u8`/`u16`/`f32`/`F16Sample`) | `PixelBuf::from_samples(vec, w, h, format)` | Checks `S::SAMPLE_TYPE == format.layout().sample()` |
 | Tight `rgb::Rgb<T>` / `Rgba<T>` (`rgb` feature) | `PixelBuf::from_pixels_with_color(vec, w, h, ColorSpace::SRGB)` | Layout inferred from `P::LAYOUT`, so takes `ColorSpace` (not `PixelFormat`) |
-| Arbitrary `Vec<P: Pod>` (unchecked cast) | `PixelBuf::from_pod_bytes_unchecked(vec, w, h, format)` | Reinterprets native-endian bytes without checking `P`'s channel structure |
+| Arbitrary `Vec<P: Pod>` (unchecked cast) | `PixelBuf::from_pod_bytes(vec, w, h, format)` | Reinterprets native-endian bytes without checking `P`'s channel structure |
 | External `Arc<[u8]>`, `Box<[T]>`, or FFI buffer | `PixelBuf::from_external(owner, w, h, stride_bytes, format)` / `from_external_mut` | Zero-copy; returns `Err((err, owner))` on failure; `_with_byte_offset` takes a leading byte offset |
 
 ### Constructing, Borrowing, Cropping & Relabeling
@@ -397,7 +397,7 @@ let _tight = bgr_buf.into_crop(PixelRect::new(0, 0, 1, 2))?.into_tight_rows()?; 
 
 ### `BandedBuf` for Gigapixel Images
 
-`BandedBuf` holds compact horizontal bands (~64 B header per band; zero per-band `Arc` clones or duplicated `PixelFormat`s) sized via `BandSizing::{MaxBandBytes(usize), RowsPerBand(u32)}` (default `BandSizing::DEFAULT`). Each band tracks its own `SampleFacts` (updated atomically via `mutate_band_with_facts` or parallel `Send` `with_bands_mut`), and `BandedBuf` implements both `PixelSource` and `PixelSink` so `ImagePlan::convert` / `execute_into` and `apply_orientation_banded` process arbitrarily large images without one contiguous allocation:
+`BandedBuf` holds compact horizontal bands (~64 B header per band; zero per-band `Arc` clones or duplicated `PixelFormat`s) sized via `BandSizing::{MaxBandBytes(usize), RowsPerBand(u32)}` (default `BandSizing::DEFAULT`). Each band tracks its own `SampleClaims` (updated atomically via `mutate_band_with_claims` or parallel `Send` `with_bands_mut`), and `BandedBuf` implements both `PixelSource` and `PixelSink` so `ImagePlan::convert` / `execute_into` and `apply_orientation_banded` process arbitrarily large images without one contiguous allocation:
 
 ```rust
 use zenpixels::{BandRowLocation, BandSizing, BandedBuf, PixelFormat};
@@ -525,7 +525,7 @@ use zenpixels_convert::{
     SampleType, formats,
 };
 
-let src = PixelBuf::new_white(4, 4, PixelFormat::RGB8_SRGB)?;
+let src = PixelBuf::new_signal_white(4, 4, PixelFormat::RGB8_SRGB)?;
 let planes = [
     PlaneFormat::new(PlaneRole::Y, SampleType::U8),
     PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
@@ -593,7 +593,7 @@ ColorOrigin (file provenance — what the container originally declared)
 CicpTag (ICC.1 cicpType: 12-byte base OR 44-byte extended with signed s15Fixed16 CustomPrimaries)
 ```
 
-`ColorSpace` on `PixelFormat` says **what the pixels mean right now**; `ColorOrigin` says **what the input file originally contained** so `OutputSignaling::SameAsOrigin` / `Auto` knows whether to preserve or re-emit CICP/ICC.
+`ColorSpace` on `PixelFormat` says **what the pixels mean right now**; `ColorOrigin` says **what the input file originally contained** so `OutputSignaling::PreserveOrigin` / `Auto` knows whether to preserve or re-emit CICP/ICC.
 
 ```rust
 use zenpixels::{AlphaMode, Cicp, CicpTag, ColorOrigin, CustomPrimaries};
@@ -628,11 +628,11 @@ Validated luminance wrappers:
 └── HlgRendering      ── peak: Nits, black_nits: f32, system_gamma: f32 (REFERENCE_1000_NIT; HlgRendering::new(HlgRenderingParams { ... }))
 ```
 
-### `SampleFacts`, `ExactDepth`, and `FloatFacts`
+### `SampleClaims`, `ExactDepth`, and `FloatClaims`
 
 ```text
-SampleFacts (Copy, Default = NONE; automatically cleared on any mutable pixel access!)
-├── float:         FloatFacts         (bitflags: NO_NAN, NO_INFINITE, NO_SUBNORMALS,
+SampleClaims (Copy, Default = NONE; automatically cleared on any mutable pixel access!)
+├── float:         FloatClaims        (bitflags: NO_NAN, NO_INFINITE, NO_SUBNORMALS,
 │                                      NON_NEGATIVE, POSITIVE, AT_MOST_ONE, FINITE,
 │                                      UNIT_INTERVAL, NORMAL_UNIT_INTERVAL)
 ├── depth:         Option<ExactDepth> (storage: SampleType, range: SignalRange,
@@ -642,10 +642,10 @@ SampleFacts (Copy, Default = NONE; automatically cleared on any mutable pixel ac
 └── binary_alpha:  bool               (every active alpha sample is 0 or max)
 ```
 
-- `PixelBuf` and `PixelView` carry `SampleFacts` inline with their metadata. Borrowing a view copies the facts and borrows the sample bytes.
-- Fill constructors seed known properties. `attached_facts()` reads the attached claims. `measure_facts()` returns fresh evidence, and `measure_and_attach_facts()` replaces attached claims with that evidence. `buf.assume_facts(facts)`, `view.with_assumed_facts(facts)`, and `policy.with_source_facts(facts)` attach caller assertions that planners may use directly.
-- `validate_samples(bounds)` checks allowed values for the format and reports violations at a view-relative pixel. `verify_facts(required)` checks requested properties such as all-opaque or exact 8-bit depth in a 16-bit buffer and identifies the failed claim. Both inspect the current active samples where the check requires it.
-- **Builder:** `SampleFacts::NONE.with_all_opaque(true).with_depth(exact_depth)` (`with_depth` accepts either `ExactDepth` or `Option<ExactDepth>`).
+- `PixelBuf` and `PixelView` carry `SampleClaims` inline with their metadata. Borrowing a view copies the claims and borrows the sample bytes.
+- Fill constructors seed known properties. `attached_claims()` reads the attached claims. `measure_claims()` returns fresh evidence, and `measure_and_attach_claims()` replaces attached claims with that evidence. `buf.assume_claims(claims)`, `view.with_assumed_claims(claims)`, and `policy.with_source_claims(claims)` attach caller assertions that planners may use directly.
+- `check_samples(bounds)` (and `check_nominal_samples()`) checks allowed values for the format and reports violations at a view-relative pixel. `verify_claims(required)` checks requested properties such as all-opaque or exact 8-bit depth in a 16-bit buffer and identifies the failed claim. Both inspect the current active samples where the check requires it.
+- **Builder:** `SampleClaims::NONE.with_all_opaque(true).with_depth(exact_depth)` (`with_depth` accepts either `ExactDepth` or `Option<ExactDepth>`).
 
 ### `Orientation`
 
@@ -688,7 +688,7 @@ flowchart LR
     SRC["Source: PixelView / PixelBuf / BandedBuf"]
     POL["ConvertPolicy (default = lossless())"]
     PEAK["PeakSource (Measured | Declared | Fixed Nits)"]
-    SIG["OutputSignaling (Auto | SameAsOrigin | CicpOnly | EmbedIcc | CustomIcc | Strip)"]
+    SIG["OutputSignaling (Auto | PreserveOrigin | CicpOnly | IccOnly | CicpAndIcc | ExplicitIcc | Strip)"]
 
     SRC --> Q["to_rgb8_if_opaque / to_rgba8 / to_bgra8 / to_gray8_if_opaque"]
     SRC --> ONESHOT["ImagePlan::convert / convert_into"]
@@ -724,7 +724,7 @@ ConvertPolicy (Default == ConvertPolicy::lossless() — refuses silent loss!)
 │   ├── luma:               LumaCoefficients ── FromSourcePrimaries | Bt709 | Bt601 | Bt2020 | Custom([f32; 3])
 │   └── luma_domain:        LumaDomain       ── Encoded (JPEG/video Y') | LinearLight (physical Y)
 ├── HDR Anchors & Tone Mapping
-│   ├── sdr_white:          Option<DiffuseWhite>
+│   ├── diffuse_white:      Option<DiffuseWhite>
 │   ├── sdr_peak:           Nits
 │   ├── hlg_rendering:      Option<HlgRendering>
 │   ├── tone_map_hdr_to_sdr: bool
@@ -733,7 +733,7 @@ ConvertPolicy (Default == ConvertPolicy::lossless() — refuses silent loss!)
     ├── cms:                    Option<Arc<dyn CmsBackend>> (e.g. MoxCms, Lcms)
     ├── allow_icc_substitution: bool
     ├── allow_approximate:      bool
-    ├── source_facts:           SampleFacts
+    ├── source_claims:          SampleClaims
     └── accelerators:           Option<Accelerators> (None -> global process setting; default scalar)
 ```
 
@@ -787,9 +787,9 @@ use zenpixels_convert::{
     PixelConvertExt, PixelFormat, RowPlan, formats,
 };
 
-# let src_buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+# let src_buf = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB8_SRGB)?;
 # let src_view = src_buf.as_view();
-# let pq_buf = PixelBuf::new_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
+# let pq_buf = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
 # let pq_view = pq_buf.as_view();
 // 1. One-line 8-bit sRGB:
 let rgba = src_view.to_rgba8()?;
@@ -832,7 +832,7 @@ use zenpixels_convert::{
     ConvertPolicy, OutputPlan, OutputSignaling, PeakSource, PixelBuf, PixelFormat,
 };
 
-# let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+# let buf = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB8_SRGB)?;
 const SUPPORTED: &[PixelFormat] = &[
     PixelFormat::RGB8_SRGB,
     PixelFormat::RGBA8_SRGB,

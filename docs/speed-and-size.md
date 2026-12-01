@@ -232,28 +232,28 @@ Minimal SDR web / Wasm dependency in `Cargo.toml`:
 zenpixels-convert = { version = "0.5.0", default-features = false, features = ["std"] }
 ```
 
-## Extra speed & safety at zero code-size cost: `SampleFacts`
+## Extra speed & safety at zero code-size cost: `SampleClaims`
 
 When you already know an `f32` buffer has no `NaN`, `±inf`, negatives, or
 values above `1.0` — or that an `RGBA8` buffer is 100% opaque — measure once
-with `view.measure_facts()` and attach those facts via `buf.assume_facts(facts)`
-or `ConvertPolicy::with_source_facts(facts)`:
+with `view.measure_claims()` and attach those claims via `buf.assume_claims(claims)`
+or `ConvertPolicy::with_source_claims(claims)`:
 
 ```rust
 use zenpixels_convert::{
-    Accelerators, ConvertPolicy, DepthPolicy, FloatFacts, PixelBuf, PixelFormat, RowPlan, formats,
-    PixelFactsExt,
+    Accelerators, ConvertPolicy, DepthPolicy, FloatClaims, PixelBuf, PixelFormat, RowPlan, formats,
+    PixelScanExt,
 };
 
 let mut lin = PixelBuf::new(16, 1, PixelFormat::RGBF32_LINEAR)?;
-let facts = lin.measure_facts();
-assert!(facts.float.contains(FloatFacts::NO_NAN | FloatFacts::AT_MOST_ONE));
-lin.assume_facts(facts);
+let claims = lin.measure_claims();
+assert!(claims.float.contains(FloatClaims::NO_NAN | FloatClaims::AT_MOST_ONE));
+lin.assume_claims(claims);
 
 let policy = ConvertPolicy::lossless()
     .with_depth(DepthPolicy::Round)
     .with_accelerators(Accelerators::WEB_SDR)
-    .with_source_facts(facts);
+    .with_source_claims(claims);
 let plan = RowPlan::build(&formats::RGBF32_LINEAR, &formats::RGB8_SRGB, &policy, None)?;
 let mut out = vec![0u8; 16 * 3];
 plan.convert_row(lin.row(0), &mut out, 16)?;

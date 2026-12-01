@@ -30,9 +30,11 @@ The workspace is on the `0.5.0` greenfield architecture (`zenpixels` MSRV 1.85,
     profiles so `moxcms::ColorProfile::new_srgb()` never applies sRGB OETF to extended Linear F32;
     it also declines `AbsoluteColorimetric`, active-intent float `D2B*`/`B2D*` MPE tags, and
     unequal adjacent RGB TRCs.
-  - `OutputPlan` canonicalizes unverified `AlphaMode::Opaque` alpha (staying zero-copy only when
-    `SampleFacts::all_opaque` is proven) and requires `IdentificationUse::MatrixTrcSubstitution`
-    for structured RGB/Gray destinations (rejecting `MetadataOnly` ICC profiles).
+  - `OutputPlan` / `RowPlan` / `ImagePlan` canonicalize unverified `AlphaMode::Opaque` alpha
+    (staying zero-copy only when `SampleClaims::all_opaque` is proven), require
+    `IdentificationUse::MatrixTrcSubstitution` for structured `Rgb`/`RgbCustom`/`Gray`
+    destinations (rejecting `MetadataOnly` or conflicting-TRC ICC profiles), and validate active
+    ICC header signatures (`Lab `, `XYZ `, `YCbr`, etc.) against channel layout.
 
 ## Commit completed work
 

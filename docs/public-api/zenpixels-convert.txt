@@ -14,14 +14,14 @@
 #   free functions                             52
 #   inherent methods                          311
 #   struct fields                             176
-#   enum variants                             230
+#   enum variants                             232
 #   re-exports                                  4
 #   trait roster entries (type × trait)       303
 #   auto-trait-complete types                  48
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          476
+#   (root)                          477
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -34,7 +34,7 @@
 #   negotiate                        15
 #   oklab                             9
 #   orient                            8
-#   output                           34
+#   output                           35
 #   plan                             45
 #   planar                           13
 #   planar_capture                   47
@@ -43,7 +43,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (981 lines)
+## items (983 lines)
 
 pub mod zenpixels_convert
 pub use <<zenpixels::*>>
@@ -387,10 +387,11 @@ pub const oklab::XYZ_FROM_LMS: gamut::GamutMatrix
 pub mod orient
 pub mod output
 pub output::OutputSignaling::Auto
+pub output::OutputSignaling::CicpAndIcc
 pub output::OutputSignaling::CicpOnly
-pub output::OutputSignaling::CustomIcc(alloc::sync::Arc<[u8]>)
-pub output::OutputSignaling::EmbedIcc
-pub output::OutputSignaling::SameAsOrigin
+pub output::OutputSignaling::ExplicitIcc(alloc::sync::Arc<[u8]>)
+pub output::OutputSignaling::IccOnly
+pub output::OutputSignaling::PreserveOrigin
 pub output::OutputSignaling::Strip
 pub const fn output::EncodeReady<'a>::cicp(&self) -> core::option::Option<zenpixels::cicp::Cicp> [also: (root)]
 pub const fn output::EncodeReady<'a>::hdr(&self) -> zenpixels::color::HdrMetadata [also: (root)]
@@ -426,7 +427,7 @@ pub fn plan::RowPlan::convert_row(&self, &[u8], &mut [u8], u32) -> core::result:
 pub fn plan::RowPlan::convert_row_at(&self, u32, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::destination_format(&self) -> &zenpixels::color::PixelFormat
 pub fn plan::RowPlan::is_identity(&self) -> bool
-pub const fn plan::RowPlan::output_facts(&self) -> zenpixels::facts::SampleFacts [also: (root)]
+pub const fn plan::RowPlan::output_claims(&self) -> zenpixels::claims::SampleClaims [also: (root)]
 pub fn plan::RowPlan::source_format(&self) -> &zenpixels::color::PixelFormat
 pub fn plan::PixelConvertExt::convert_into<D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::PixelConvertExt::convert_into_with_peak<D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
@@ -514,14 +515,14 @@ pub policy::ConvertPolicy::allow_icc_substitution: bool
 pub policy::ConvertPolicy::alpha: policy::AlphaPolicy
 pub policy::ConvertPolicy::cms: core::option::Option<alloc::sync::Arc<dyn cms::CmsBackend>>
 pub policy::ConvertPolicy::depth: policy::DepthPolicy
+pub policy::ConvertPolicy::diffuse_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
 pub policy::ConvertPolicy::gamut: policy::GamutPolicy
 pub policy::ConvertPolicy::hlg_rendering: core::option::Option<zenpixels::hdr::HlgRendering>
 pub policy::ConvertPolicy::luma: policy::LumaCoefficients
 pub policy::ConvertPolicy::luma_domain: policy::LumaDomain
 pub policy::ConvertPolicy::range: policy::RangePolicy
 pub policy::ConvertPolicy::sdr_peak: zenpixels::hdr::Nits
-pub policy::ConvertPolicy::sdr_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
-pub policy::ConvertPolicy::source_facts: zenpixels::facts::SampleFacts
+pub policy::ConvertPolicy::source_claims: zenpixels::claims::SampleClaims
 pub policy::ConvertPolicy::tone_map_hdr_to_sdr: bool
 pub policy::ConvertPolicy::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn policy::ConvertPolicy::display_sdr(zenpixels::hdr::DiffuseWhite, zenpixels::hdr::Nits) -> Self
@@ -533,6 +534,7 @@ pub fn policy::ConvertPolicy::with_approximate(self, bool) -> Self
 pub fn policy::ConvertPolicy::with_cms(self, alloc::sync::Arc<dyn cms::CmsBackend>) -> Self
 pub fn policy::ConvertPolicy::with_color_services(self, &cms::ColorServices) -> Self
 pub fn policy::ConvertPolicy::with_depth(self, policy::DepthPolicy) -> Self
+pub fn policy::ConvertPolicy::with_diffuse_white(self, zenpixels::hdr::DiffuseWhite) -> Self
 pub fn policy::ConvertPolicy::with_gamut(self, policy::GamutPolicy) -> Self
 pub fn policy::ConvertPolicy::with_hlg_rendering(self, zenpixels::hdr::HlgRendering) -> Self
 pub fn policy::ConvertPolicy::with_icc_substitution(self, bool) -> Self
@@ -540,22 +542,21 @@ pub fn policy::ConvertPolicy::with_luma(self, policy::LumaCoefficients) -> Self
 pub fn policy::ConvertPolicy::with_luma_domain(self, policy::LumaDomain) -> Self
 pub fn policy::ConvertPolicy::with_range(self, policy::RangePolicy) -> Self
 pub fn policy::ConvertPolicy::with_sdr_peak(self, zenpixels::hdr::Nits) -> Self
-pub fn policy::ConvertPolicy::with_sdr_white(self, zenpixels::hdr::DiffuseWhite) -> Self
-pub fn policy::ConvertPolicy::with_source_facts(self, zenpixels::facts::SampleFacts) -> Self
+pub fn policy::ConvertPolicy::with_source_claims(self, zenpixels::claims::SampleClaims) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapping(self, bool) -> Self
 pub fn policy::ConvertPolicy::working_linear() -> Self
 pub mod scan
-pub scan::FactVerificationError::ExactDepthIncompatible(zenpixels::sample::exact::ExactDepthError)
-pub scan::FactVerificationError::ExactDepthMismatch(zenpixels::sample::exact::ExactDepth)
-pub scan::FactVerificationError::Float
-pub scan::FactVerificationError::Float::observed: zenpixels::facts::FloatFacts
-pub scan::FactVerificationError::Float::required: zenpixels::facts::FloatFacts
-pub scan::FactVerificationError::NonBinaryAlpha
-pub scan::FactVerificationError::NonBinaryAlpha::row: u32
-pub scan::FactVerificationError::NonOpaqueAlpha
-pub scan::FactVerificationError::NonOpaqueAlpha::row: u32
-pub scan::FactVerificationError::NotGrayscale
+pub scan::ClaimVerificationError::ExactDepthIncompatible(zenpixels::sample::exact::ExactDepthError)
+pub scan::ClaimVerificationError::ExactDepthMismatch(zenpixels::sample::exact::ExactDepth)
+pub scan::ClaimVerificationError::Float
+pub scan::ClaimVerificationError::Float::observed: zenpixels::claims::FloatClaims
+pub scan::ClaimVerificationError::Float::required: zenpixels::claims::FloatClaims
+pub scan::ClaimVerificationError::NonBinaryAlpha
+pub scan::ClaimVerificationError::NonBinaryAlpha::row: u32
+pub scan::ClaimVerificationError::NonOpaqueAlpha
+pub scan::ClaimVerificationError::NonOpaqueAlpha::row: u32
+pub scan::ClaimVerificationError::NotGrayscale
 pub scan::SampleBounds::Format
 pub scan::SampleBounds::Nominal
 pub scan::SampleValidationError::AlphaOutOfRange
@@ -564,11 +565,11 @@ pub scan::SampleValidationError::NonFiniteColor
 pub scan::SampleValidationError::NonOpaqueAlpha
 pub const fn PixelCheckError::pixel(self) -> zenpixels::layout::PixelRect [also: (root)]
 pub const fn PixelCheckError::reason(self) -> SampleValidationError [also: (root)]
-pub fn scan::PixelFactsExt::check_pixels_nominal(&self) -> core::result::Result<(), PixelCheckError>
-pub fn scan::PixelFactsExt::measure_and_attach_facts(&mut self) -> zenpixels::facts::SampleFacts
-pub fn scan::PixelFactsExt::measure_facts(&self) -> zenpixels::facts::SampleFacts
-pub fn scan::PixelFactsExt::validate_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
-pub fn scan::PixelFactsExt::verify_facts(&self, zenpixels::facts::SampleFacts) -> core::result::Result<(), FactVerificationError>
+pub fn scan::PixelScanExt::check_nominal_samples(&self) -> core::result::Result<(), PixelCheckError>
+pub fn scan::PixelScanExt::check_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
+pub fn scan::PixelScanExt::measure_and_attach_claims(&mut self) -> zenpixels::claims::SampleClaims
+pub fn scan::PixelScanExt::measure_claims(&self) -> zenpixels::claims::SampleClaims
+pub fn scan::PixelScanExt::verify_claims(&self, zenpixels::claims::SampleClaims) -> core::result::Result<(), ClaimVerificationError>
 pub mod tonemap
 pub mod tonemap::gamut_compress
 pub const tonemap::gamut_compress::SoftCompress::DEFAULT_KNEE: f32
@@ -645,6 +646,17 @@ pub ChromaDownsample::SitingAware
 #[non_exhaustive] pub enum ChromaUpsample [also: planar]
 pub ChromaUpsample::Bilinear
 pub ChromaUpsample::Nearest
+#[non_exhaustive] pub enum ClaimVerificationError [also: scan]
+pub ClaimVerificationError::ExactDepthIncompatible(zenpixels::sample::exact::ExactDepthError)
+pub ClaimVerificationError::ExactDepthMismatch(zenpixels::sample::exact::ExactDepth)
+pub ClaimVerificationError::Float
+pub ClaimVerificationError::Float::observed: zenpixels::claims::FloatClaims
+pub ClaimVerificationError::Float::required: zenpixels::claims::FloatClaims
+pub ClaimVerificationError::NonBinaryAlpha
+pub ClaimVerificationError::NonBinaryAlpha::row: u32
+pub ClaimVerificationError::NonOpaqueAlpha
+pub ClaimVerificationError::NonOpaqueAlpha::row: u32
+pub ClaimVerificationError::NotGrayscale
 #[non_exhaustive] pub enum CmsChoice [also: cms]
 pub CmsChoice::Inherit
 pub CmsChoice::StrictNoIcc
@@ -718,17 +730,6 @@ pub DepthPolicy::Forbid
 pub DepthPolicy::OrderedDither
 pub DepthPolicy::Round
 pub DepthPolicy::Truncate
-#[non_exhaustive] pub enum FactVerificationError [also: scan]
-pub FactVerificationError::ExactDepthIncompatible(zenpixels::sample::exact::ExactDepthError)
-pub FactVerificationError::ExactDepthMismatch(zenpixels::sample::exact::ExactDepth)
-pub FactVerificationError::Float
-pub FactVerificationError::Float::observed: zenpixels::facts::FloatFacts
-pub FactVerificationError::Float::required: zenpixels::facts::FloatFacts
-pub FactVerificationError::NonBinaryAlpha
-pub FactVerificationError::NonBinaryAlpha::row: u32
-pub FactVerificationError::NonOpaqueAlpha
-pub FactVerificationError::NonOpaqueAlpha::row: u32
-pub FactVerificationError::NotGrayscale
 #[non_exhaustive] pub enum GamutPolicy [also: policy]
 pub GamutPolicy::Clip
 pub GamutPolicy::Forbid
@@ -754,10 +755,11 @@ pub LumaDomain::Encoded
 pub LumaDomain::LinearLight
 #[non_exhaustive] pub enum OutputSignaling [also: output]
 pub OutputSignaling::Auto
+pub OutputSignaling::CicpAndIcc
 pub OutputSignaling::CicpOnly
-pub OutputSignaling::CustomIcc(alloc::sync::Arc<[u8]>)
-pub OutputSignaling::EmbedIcc
-pub OutputSignaling::SameAsOrigin
+pub OutputSignaling::ExplicitIcc(alloc::sync::Arc<[u8]>)
+pub OutputSignaling::IccOnly
+pub OutputSignaling::PreserveOrigin
 pub OutputSignaling::Strip
 #[non_exhaustive] pub enum PreparedMapper [also: tonemap, tonemap::tone_mapper]
 pub PreparedMapper::Streaming(alloc::boxed::Box<dyn tonemap::tone_mapper::StripMapper>)
@@ -842,14 +844,14 @@ pub ConvertPolicy::allow_icc_substitution: bool
 pub ConvertPolicy::alpha: policy::AlphaPolicy
 pub ConvertPolicy::cms: core::option::Option<alloc::sync::Arc<dyn cms::CmsBackend>>
 pub ConvertPolicy::depth: policy::DepthPolicy
+pub ConvertPolicy::diffuse_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
 pub ConvertPolicy::gamut: policy::GamutPolicy
 pub ConvertPolicy::hlg_rendering: core::option::Option<zenpixels::hdr::HlgRendering>
 pub ConvertPolicy::luma: policy::LumaCoefficients
 pub ConvertPolicy::luma_domain: policy::LumaDomain
 pub ConvertPolicy::range: policy::RangePolicy
 pub ConvertPolicy::sdr_peak: zenpixels::hdr::Nits
-pub ConvertPolicy::sdr_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
-pub ConvertPolicy::source_facts: zenpixels::facts::SampleFacts
+pub ConvertPolicy::source_claims: zenpixels::claims::SampleClaims
 pub ConvertPolicy::tone_map_hdr_to_sdr: bool
 pub ConvertPolicy::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn policy::ConvertPolicy::display_sdr(zenpixels::hdr::DiffuseWhite, zenpixels::hdr::Nits) -> Self
@@ -861,6 +863,7 @@ pub fn policy::ConvertPolicy::with_approximate(self, bool) -> Self
 pub fn policy::ConvertPolicy::with_cms(self, alloc::sync::Arc<dyn cms::CmsBackend>) -> Self
 pub fn policy::ConvertPolicy::with_color_services(self, &cms::ColorServices) -> Self
 pub fn policy::ConvertPolicy::with_depth(self, policy::DepthPolicy) -> Self
+pub fn policy::ConvertPolicy::with_diffuse_white(self, zenpixels::hdr::DiffuseWhite) -> Self
 pub fn policy::ConvertPolicy::with_gamut(self, policy::GamutPolicy) -> Self
 pub fn policy::ConvertPolicy::with_hlg_rendering(self, zenpixels::hdr::HlgRendering) -> Self
 pub fn policy::ConvertPolicy::with_icc_substitution(self, bool) -> Self
@@ -868,8 +871,7 @@ pub fn policy::ConvertPolicy::with_luma(self, policy::LumaCoefficients) -> Self
 pub fn policy::ConvertPolicy::with_luma_domain(self, policy::LumaDomain) -> Self
 pub fn policy::ConvertPolicy::with_range(self, policy::RangePolicy) -> Self
 pub fn policy::ConvertPolicy::with_sdr_peak(self, zenpixels::hdr::Nits) -> Self
-pub fn policy::ConvertPolicy::with_sdr_white(self, zenpixels::hdr::DiffuseWhite) -> Self
-pub fn policy::ConvertPolicy::with_source_facts(self, zenpixels::facts::SampleFacts) -> Self
+pub fn policy::ConvertPolicy::with_source_claims(self, zenpixels::claims::SampleClaims) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapping(self, bool) -> Self
 pub fn policy::ConvertPolicy::working_linear() -> Self
@@ -990,12 +992,12 @@ pub fn PixelConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::buffe
 pub fn PixelConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn PixelConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn PixelConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub trait PixelFactsExt: scan::sealed::Sealed [also: scan]
-pub fn PixelFactsExt::check_pixels_nominal(&self) -> core::result::Result<(), PixelCheckError>
-pub fn PixelFactsExt::measure_and_attach_facts(&mut self) -> zenpixels::facts::SampleFacts
-pub fn PixelFactsExt::measure_facts(&self) -> zenpixels::facts::SampleFacts
-pub fn PixelFactsExt::validate_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
-pub fn PixelFactsExt::verify_facts(&self, zenpixels::facts::SampleFacts) -> core::result::Result<(), FactVerificationError>
+pub trait PixelScanExt: scan::sealed::Sealed [also: scan]
+pub fn PixelScanExt::check_nominal_samples(&self) -> core::result::Result<(), PixelCheckError>
+pub fn PixelScanExt::check_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
+pub fn PixelScanExt::measure_and_attach_claims(&mut self) -> zenpixels::claims::SampleClaims
+pub fn PixelScanExt::measure_claims(&self) -> zenpixels::claims::SampleClaims
+pub fn PixelScanExt::verify_claims(&self, zenpixels::claims::SampleClaims) -> core::result::Result<(), ClaimVerificationError>
 pub trait PlanarConvertExt: planar::sealed::Sealed [also: planar]
 pub fn PlanarConvertExt::reconstruct_f32(&self, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn PlanarConvertExt::reconstruct_into(&self, &mut zenpixels::buffer::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
@@ -1029,7 +1031,7 @@ pub fn unpack_code_planes_into(&[zenpixels::sample::plane::CodePlane<'_>], zenpi
 
 ## trait impls (66 types)
 
-FactVerificationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+ClaimVerificationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 PixelCheckError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 S: plan::PixelConvertExt
 SampleBounds: Clone, Copy, Debug, Default, Eq, PartialEq
@@ -1091,8 +1093,8 @@ tonemap::tone_mapper::PreparedMapper: Debug
 tonemap::tone_mapper::Requirements: Clone, Copy, Debug, Default, Eq, PartialEq
 tonemap::tone_mapper::ToneMapContext: Debug
 ycbcr::YcbcrMatrix: Clone, Copy, Debug, Eq, Hash, PartialEq
-zenpixels::buffer::PixelBuf: scan::PixelFactsExt
-zenpixels::buffer::PixelView<'_>: scan::PixelFactsExt
+zenpixels::buffer::PixelBuf: scan::PixelScanExt
+zenpixels::buffer::PixelView<'_>: scan::PixelScanExt
 zenpixels::buffer::PlanarView<'_>: planar::PlanarConvertExt
 zenpixels::cicp::MatrixCoefficients: From<ycbcr::YcbcrMatrix>
 

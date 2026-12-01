@@ -57,27 +57,27 @@ You only need four types on day one:
 - `Orientation` — EXIF orientation (`Identity`, `Rotate90`, `FlipH`, etc.), carried directly on all image/planar/banded/dual-layer buffers and views.
 - `ColorOrigin` — Provenance of the file's original color signaling (`ColorOrigin::assumed()`, `from_cicp`, `from_icc`, `from_icc_and_cicp`), separate from the pixel's active `ColorSpace`.
 - `HdrMetadata` — Optional `ContentLightLevel` (MaxCLL / MaxFALL) and ST 2086 `MasteringDisplay`.
-- `SampleFacts` — Content facts (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Distinguish **measured/seeded facts** (`view.measure_facts()`, `into_opaque_verified()`, or freshly filled `PixelBuf::new` / `new_white` / `new_raw_zeroed`) from **caller-asserted facts** (`buf.assume_facts(facts)`, `view.with_assumed_facts(facts)`, `policy.with_source_facts(facts)`). Automatically cleared whenever mutable pixel access is taken.
+- `SampleClaims` — Content claims (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Distinguish **measured/seeded claims** (`view.measure_claims()`, `into_opaque_verified()`, or freshly filled `PixelBuf::new` / `new_signal_white` / `new_raw_zeroed`) from **caller-asserted claims** (`buf.assume_claims(claims)`, `view.with_assumed_claims(claims)`, `policy.with_source_claims(claims)`). Automatically cleared whenever mutable pixel access is taken.
 
 ### Validate and measure an image
 
 `PixelBuf` owns the sample bytes. `PixelView` borrows them. Dimensions, stride,
 and `SampleLayout` tell you where each sample lives, and `ColorSpace` tells you
 how to interpret it. Constructors check that the bytes can be viewed with the
-given layout. Use `PixelFactsExt` when you also need to check the sample values.
+given layout. Use `PixelScanExt` when you also need to check the sample values.
 
 | What do you need to know? | API |
 |---|---|
-| What claims are already attached to this image? | `attached_facts()` reads the inline metadata in constant time. |
-| Is a particular claim true of these pixels? | `verify_facts(required)` checks the requested properties and names the first one it cannot establish. |
-| What can I prove about these pixels now? | `measure_facts()` returns fresh opacity, grayscale, depth, and float evidence. |
-| How do I refresh the facts before conversion? | `measure_and_attach_facts()` replaces the attached claims with fresh measurements and returns them. |
-| Which pixel violated the requested bounds? | `validate_samples(bounds)` reports the violated bound and view-relative pixel. Use `check_pixels_nominal()` for nominal bounds. |
+| What claims are already attached to this image? | `attached_claims()` reads the inline metadata in constant time. |
+| Is a particular claim true of these pixels? | `verify_claims(required)` checks the requested properties and names the first one it cannot establish. |
+| What can I prove about these pixels now? | `measure_claims()` returns fresh opacity, grayscale, depth, and float evidence. |
+| How do I refresh the claims before conversion? | `measure_and_attach_claims()` replaces the attached claims with fresh measurements and returns them. |
+| Which pixel violated the requested bounds? | `check_samples(bounds)` reports the violated bound and view-relative pixel. Use `check_nominal_samples()` for nominal bounds. |
 
-Facts travel with the buffer or view as a small value beside its format, even
+Claims travel with the buffer or view as a small value beside its format, even
 when the sample bytes are borrowed or externally owned. Each positive flag
 asserts a property. For example, `all_opaque == false` leaves opacity unknown.
-Planners trust attached facts, which may come from construction, measurement,
+Planners trust attached claims, which may come from construction, measurement,
 or a caller assertion. Mutable pixel access clears them.
 
 #### Verify a claim for conversion
@@ -94,41 +94,41 @@ assert_eq!(rgb.row(0), &[17, 85, 153]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-The conversion uses the alpha mode and attached facts to decide whether it
+The conversion uses the alpha mode and attached claims to decide whether it
 can discard alpha. To verify only opacity while retaining the original
-format, use `verify_facts` with `SampleFacts::NONE.with_all_opaque(true)`.
+format, use `verify_claims` with `SampleClaims::NONE.with_all_opaque(true)`.
 Attach that verified claim if a conversion needs to use it.
 
 When a decoder guarantees the stored alpha it wrote, it can attach that claim
-directly with `assume_facts` for a constant-time handoff. This method replaces
-the attached facts. To retain other established claims about the same pixels,
-combine them with `SampleFacts::intersect_same_buffer`.
+directly with `assume_claims` for a constant-time handoff. This method replaces
+the attached claims. To retain other established claims about the same pixels,
+combine them with `SampleClaims::intersect_same_buffer`.
 
 #### Diagnose sample values and attached claims
 
 Check the bounds and the attached claims independently. If you want to take
-new measurements for further processing, use `measure_and_attach_facts()`
+new measurements for further processing, use `measure_and_attach_claims()`
 to replace the claims with the measured properties. This example shows a
 valid straight-alpha pixel with an incorrect opacity claim.
 
 ```rust
-use zenpixels_convert::{PixelBuf, PixelFactsExt, PixelFormat, SampleBounds, SampleFacts};
+use zenpixels_convert::{PixelBuf, PixelFormat, PixelScanExt, SampleBounds, SampleClaims};
 
 let mut image = PixelBuf::from_typed(vec![17u8, 85, 153, 128], 1, 1, PixelFormat::RGBA8_SRGB)?;
-image.assume_facts(SampleFacts::NONE.with_all_opaque(true));
+image.assume_claims(SampleClaims::NONE.with_all_opaque(true));
 
-let bounds = image.validate_samples(SampleBounds::Nominal);
-let recorded = image.verify_facts(image.attached_facts());
-let observed = image.measure_and_attach_facts();
+let bounds = image.check_samples(SampleBounds::Nominal);
+let recorded = image.verify_claims(image.attached_claims());
+let observed = image.measure_and_attach_claims();
 eprintln!("bounds={bounds:?}, attached claims={recorded:?}, observed={observed:?}");
 assert!(bounds.is_ok());
 assert!(recorded.is_err());
 assert!(!observed.all_opaque);
-assert_eq!(image.attached_facts(), observed);
+assert_eq!(image.attached_claims(), observed);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Pass an explicit `SampleFacts` to `verify_facts` to check an expectation that
+Pass an explicit `SampleClaims` to `verify_claims` to check an expectation that
 the caller has yet to attach. For a format tagged `AlphaMode::Opaque`, bounds
 validation already checks that the stored alpha is maximal.
 
@@ -143,18 +143,18 @@ conformance and color-profile behavior are separate from these checks.
 Both bounds policies report the exact pixel on failure. The checker searches
 within the failing row only after an error. Coordinates are zero-based and
 relative to the checked view, including when it is a crop.
-`view.check_pixels_nominal()?` is equivalent to
-`view.validate_samples(SampleBounds::Nominal)?`.
+`view.check_nominal_samples()?` is equivalent to
+`view.check_samples(SampleBounds::Nominal)?`.
 
 ```rust
-use zenpixels_convert::{PixelBuf, PixelFactsExt, PixelFormat, PixelRect};
+use zenpixels_convert::{PixelBuf, PixelFormat, PixelRect, PixelScanExt};
 
 let image = PixelBuf::from_typed(
     vec![[0.25f32, 0.5, 0.75], [0.25, 1.25, 0.75]],
     2, 1, PixelFormat::RGBF32_LINEAR,
 )?;
 let view = image.as_view();
-let error = view.check_pixels_nominal().unwrap_err();
+let error = view.check_nominal_samples().unwrap_err();
 assert_eq!(error.to_string(), "color outside nominal range at pixel (1, 0)");
 let pixel = view.crop(error.pixel())?;
 assert_eq!(error.pixel(), PixelRect::new(1, 0, 1, 1));
@@ -177,12 +177,12 @@ A display peak comes from the rendering target, such as
 `HlgRendering::peak()`. A content peak comes from image measurement or
 metadata. [ITU-R BT.2408, §2.1](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-BT.2408-9-2026-PDF-E.pdf)
 
-For RGB and gray, `PixelBuf::new_white` fills nominal signal white, the code
+For RGB and gray, `PixelBuf::new_signal_white` fills nominal signal white, the code
 for normalized signal `1.0`. For example, it writes `255` in full-range U8
 or `235` in narrow-range U8. The transfer determines what that code
 represents. In PQ it represents 10,000 cd/m². In display-rendered HLG it
 represents the configured display peak. Scene HLG and unanchored SDR carry
-relative values. `new_white` uses model-specific values for formats such as
+relative values. `new_signal_white` uses model-specific values for formats such as
 XYZ and CMYK. [ITU-R BT.2100, tables 4, 5 and 9](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-3-202502-I%21%21PDF-E.pdf)
 
 ---
@@ -231,8 +231,8 @@ Not every fallible API returns `whereat::At<E>`. The boundary is consistent:
 
 | Goal | Constructor | Notes |
 |---|---|---|
-| Fresh black buffer (max alpha if `AlphaMode::Opaque`) | `PixelBuf::new(w, h, spec)` | Safe default; sets `facts.all_opaque = true` when opaque |
-| Fresh reference-white buffer | `PixelBuf::new_white(w, h, spec)` | `255` for U8, `65535` for U16, `1.0` for F32 |
+| Fresh black buffer (max alpha if `AlphaMode::Opaque`) | `PixelBuf::new(w, h, spec)` | Safe default; sets `claims.all_opaque = true` when opaque |
+| Fresh signal-white buffer | `PixelBuf::new_signal_white(w, h, spec)` | `255` for U8, `65535` for U16, `1.0` for F32 |
 | Fast zeroed buffer for decoders that overwrite every pixel | `PixelBuf::new_raw_zeroed(w, h, spec)` | Skips alpha-fill pass; **refuses** `AlphaMode::Opaque` on alpha-bearing layouts (`BufferError::UnverifiedOpaqueAlpha`) |
 | Fresh buffer preflighted for an interop target | `PixelBuf::new_for_interop(w, h, spec, target)` | Checks `InteropTarget` compatibility upfront (does not convert) |
 | Adopt tightly packed `Vec<u8>` | `PixelBuf::from_bytes(vec, w, h, spec)` | Handles odd-address allocators; use `from_bytes_recover` to get `vec` back on error |
@@ -242,9 +242,9 @@ Not every fallible API returns `whereat::At<E>`. The boundary is consistent:
 | Rebuild from `PixelBufParts` / raw `PixelStorage` | `PixelBuf::from_parts(parts)` / `from_storage_parts(...)` | Use `from_parts_recover` to keep parts on error |
 
 **Relabeling vs numeric conversion (pixel bytes untouched):**
-- `buf.relabel_color(color)` — changes `ColorSpace` only (layout unchanged; resets `origin` and domain-sensitive `facts`).
-- `buf.relabel_format(spec)` — allows channel-order relabeling with equal `sample`, `packing`, and `bytes_per_pixel` (no swizzle; clears `facts`).
-- `buf.reinterpret_bytes(spec)` — allows sample-type/packing changes with equal `bytes_per_pixel` and alignment (clears `facts`, `origin`, and `hdr`).
+- `buf.relabel_color(color)` — changes `ColorSpace` only (layout unchanged; resets `origin` and domain-sensitive `claims`).
+- `buf.relabel_format(spec)` — allows channel-order relabeling with equal `sample`, `packing`, and `bytes_per_pixel` (no swizzle; clears `claims`).
+- `buf.reinterpret_bytes(spec)` — allows sample-type/packing changes with equal `bytes_per_pixel` and alignment (clears `claims`, `origin`, and `hdr`).
 - `buf.into_tight_rows() -> Result<PixelBuf, At<BufferError>>` — compacts row stride to `row_bytes()` (may allocate via CoW if backed by shared external storage; zero-copy when already tight).
 
 ### Fast Opaque Decode (Zero-Overhead Fill-Then-Retag)
@@ -264,9 +264,9 @@ for y in 0..buf.height() {
         px.copy_from_slice(&[10, 20, 30, 255]);
     }
 }
-// `into_opaque_verified` scans all active pixels itself (no prior `assume_facts` needed):
+// `into_opaque_verified` scans all active pixels itself (no prior `assume_claims` needed):
 let opaque = buf.into_opaque_verified()?;
-assert!(opaque.attached_facts().all_opaque);
+assert!(opaque.attached_claims().all_opaque);
 assert_eq!(opaque.format().color().alpha(), AlphaMode::Opaque);
 // (Or `into_opaque_filled()` to fill alpha to max, or `assume_opaque()` if caller guarantees it.)
 # Ok::<(), Box<dyn std::error::Error>>(())
@@ -365,7 +365,7 @@ assert_eq!(back.as_ptr(), ptr);
 
 ### `ConvertPolicy` Presets (Safe by Default)
 
-`ConvertPolicy::default()` equals **`ConvertPolicy::lossless()`** — a strict **loss-permission preset** (not a universal mathematical identity proof for float operations) that refuses unprovable depth narrowing, alpha discard, and range scaling, and preserves extended float gamut. It is **content-aware** on whole-image plans (`ImagePlan`): freshly allocated all-black/white buffers (`PixelBuf::new`, `new_white`) seed exact 1-bit `SampleFacts`, so narrowing an untouched black `RGB16` buffer to `RGB8` is provably lossless and succeeds, whereas non-exact 16-bit content fails with `ConvertError::DepthReductionForbidden` (and `RowPlan::build`, which cannot see image content, refuses unconditionally unless facts are attached on the policy). Opt in explicitly when loss is desired:
+`ConvertPolicy::default()` equals **`ConvertPolicy::lossless()`** — a strict **loss-permission preset** (not a universal mathematical identity proof for float operations) that refuses unprovable depth narrowing, alpha discard, and range scaling, and preserves extended float gamut. It is **content-aware** on whole-image plans (`ImagePlan`): freshly allocated all-black/white buffers (`PixelBuf::new`, `new_signal_white`) seed exact 1-bit `SampleClaims`, so narrowing an untouched black `RGB16` buffer to `RGB8` is provably lossless and succeeds, whereas non-exact 16-bit content fails with `ConvertError::DepthReductionForbidden` (and `RowPlan::build`, which cannot see image content, refuses unconditionally unless claims are attached on the policy). Opt in explicitly when loss is desired:
 
 | Preset | Depth | Alpha | Gamut | Range | HDR→SDR Tone Map | ICC Sub |
 |---|---|---|---|---|---|---|
@@ -387,7 +387,7 @@ use zenpixels_convert::{
     PixelFormat, RowPlan, formats,
 };
 
-# let pq16_buf = PixelBuf::new_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
+# let pq16_buf = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
 let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap())
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()));
 
@@ -439,7 +439,7 @@ let adobe_spec = PixelFormat::new(
         intent: RenderingIntent::RelativeColorimetric,
     },
 )?;
-# let src = PixelBuf::new_white(2, 2, adobe_spec)?;
+# let src = PixelBuf::new_signal_white(2, 2, adobe_spec)?;
 
 // Disable matrix+TRC fast substitution so the CMS backend actually executes:
 let mox_pol = ConvertPolicy::permissive()
@@ -463,7 +463,7 @@ use zenpixels_convert::{
     PixelBuf, PixelCow, PixelFormat, formats,
 };
 
-# let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+# let buf = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB8_SRGB)?;
 const SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
 
 // Borrows zero-copy (`PixelCow::Borrowed`) when input already matches a supported format:
@@ -689,7 +689,7 @@ use zenpixels_convert::gainmap::{
 };
 use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat, Unstoppable};
 
-# let sdr_base = PixelBuf::new_white(4, 2, PixelFormat::RGB8_SRGB)?;
+# let sdr_base = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB)?;
 # let hdr_alt = PixelBuf::from_typed(vec![2.0f32; 4 * 2 * 3], 4, 2, PixelFormat::RGBF32_LINEAR)?;
 let cfg = GainMapExtractConfig::default();
 let (gain_map, meta) = extract_gain_map_only(&sdr_base.as_view(), &hdr_alt.as_view(), &cfg, &Unstoppable)?;
@@ -721,7 +721,7 @@ use zenpixels_convert::{
     CompactionReport, compact_in_place, compact_to_buf,
 };
 
-# let rgba16_neutral = PixelBuf::new_white(2, 2, PixelFormat::RGBA16_SRGB)?;
+# let rgba16_neutral = PixelBuf::new_signal_white(2, 2, PixelFormat::RGBA16_SRGB)?;
 # let mut rgba8_opaque = PixelBuf::from_typed(vec![200u8, 100, 50, 255, 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255], 2, 2, PixelFormat::RGBA8_SRGB)?;
 // Inspect & allocating compaction (e.g. neutral opaque RGBA16 -> GRAY8):
 let report = CompactionReport::measure(&rgba16_neutral.as_view());
@@ -756,7 +756,7 @@ use imgref::ImgVec;
 use rgb::Rgb;
 use zenpixels::{ColorSpace, PixelBuf, PixelFormat};
 
-# let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+# let buf = PixelBuf::new_signal_white(2, 2, PixelFormat::RGB8_SRGB)?;
 // `imgref` round-trip (note `ImgVec::new(pixels, width, height)` and `img[(x_usize, y_usize)]`):
 let img_ref = buf.as_view().as_imgref::<Rgb<u8>>()?;
 let top_left = img_ref[(0usize, 0usize)];
@@ -779,9 +779,9 @@ let p3_from_image = PixelBuf::from_dynamic_image_with_color(dyn_img, ColorSpace:
 | Term | Meaning in `zenpixels` 0.5 |
 |---|---|
 | **`whereat::At<E>`** | Error wrapper pairing the typed error `E` with source-location trace frames. Match the inner enum via `*err.error()` (or take `(E, trace)` via `err.decompose()`). |
-| **`SampleFacts`** | Proven or caller-asserted content invariants (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Measured via `view.measure_facts()` / `into_opaque_verified()`, seeded by `PixelBuf::new`/`new_white`/`new_raw_zeroed`, or asserted via `assume_facts` / `with_assumed_facts` / `policy.with_source_facts`. Cleared on mutable access. |
+| **`SampleClaims`** | Proven or caller-asserted content invariants (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Measured via `view.measure_claims()` / `into_opaque_verified()`, seeded by `PixelBuf::new`/`new_signal_white`/`new_raw_zeroed`, or asserted via `assume_claims` / `with_assumed_claims` / `policy.with_source_claims`. Cleared on mutable access. |
 | **`ColorOrigin`** | File-level provenance (`assumed()`, `from_cicp`, `from_icc`, `from_icc_and_cicp`) recording *how the file originally signaled color*, distinct from the buffer's active `ColorSpace`. |
-| **`OutputSignaling`** | Encoder signaling policy (`Auto`, `SameAsOrigin`, `CicpOnly`, `EmbedIcc`, `CustomIcc`, `Strip`) controlling which CICP/ICC metadata `OutputPlan` emits alongside encoded pixels. |
+| **`OutputSignaling`** | Encoder signaling policy (`Auto`, `PreserveOrigin`, `CicpOnly`, `IccOnly`, `CicpAndIcc`, `ExplicitIcc`, `Strip`) controlling which CICP/ICC metadata `OutputPlan` emits alongside encoded pixels. |
 | **`CICP` / ITU-T H.273** | 4-byte wire code `(color_primaries, transfer_characteristics, matrix_coefficients, full_range)` used in PNG, AVIF, HEIF, JPEG XL, and video. `CicpTag` also supports the 44-byte ICC.1 custom-primaries amendment. |
 | **`MatrixCoefficients`** | 1-byte lossless wrapper around an ITU-T H.273 Table 4 matrix code (`BT709`, `BT601`, `BT2020_NCL`, `IDENTITY`, `ICTCP`, or any unknown `from_code(u8)`), attached to `PlanarBuf` / `PlanarView` / `PlanarViewMut`. |
 | **`SampleStride`** | Newtype (`SampleStride(n)`) expressing a plane row stride in scalar samples (not bytes) for `Plane*::from_samples_strided`. |

@@ -12,8 +12,8 @@
 #   pub types (struct/enum/trait/alias)       233
 #   pub consts/statics                       1242
 #   free functions                             27
-#   inherent methods                          952
-#   struct fields                             238
+#   inherent methods                          950
+#   struct fields                             236
 #   enum variants                             538
 #   re-exports                                  1
 #   trait roster entries (type × trait)       673
@@ -21,11 +21,11 @@
 #   auto-trait exceptions                      19
 #
 # per-module pub lines:
-#   (root)                         1463
-#   buffer                          762
+#   (root)                         1462
+#   buffer                          759
 #   cicp                            102
+#   claims                           36
 #   color                           424
-#   facts                            36
 #   formats                          25
 #   hdr                              31
 #   icc                              25
@@ -35,7 +35,7 @@
 #   sample                           41
 #   storage                          96
 
-## items (2654 lines)
+## items (2650 lines)
 
 pub mod zenpixels
 pub use At
@@ -60,7 +60,7 @@ pub const fn buffer::BitPackingTransform<Pre, Post>::pre_post(Pre, Post) -> Self
 pub const fn buffer::BitPackingTransform<fn(layout::BitPacking, &mut [S]), fn(layout::BitPacking, &mut [S])>::fail() -> Self [also: (root)]
 pub const fn buffer::BitPackingTransform<fn(layout::BitPacking, &mut [S]), fn(layout::BitPacking, &mut [S])>::pass_through() -> Self [also: (root)]
 pub buffer::BufFill::Black
-pub buffer::BufFill::White
+pub buffer::BufFill::SignalWhite
 pub buffer::BufferError::AlignmentViolation
 pub buffer::BufferError::AllocationFailed
 pub buffer::BufferError::IncompatibleLayout
@@ -81,19 +81,19 @@ pub buffer::PixelCow::Owned(buffer::PixelBuf)
 pub fn buffer::PixelCow<'a>::as_view(&self) -> buffer::PixelView<'_>
 pub fn buffer::PixelCow<'a>::into_owned(self) -> core::result::Result<buffer::PixelBuf, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandMut<'a>::as_view(&self) -> buffer::PixelView<'_>
-pub fn buffer::BandMut<'a>::commit_facts(&mut self, facts::SampleFacts)
+pub fn buffer::BandMut<'a>::commit_claims(&mut self, claims::SampleClaims)
 pub const fn buffer::BandMut<'a>::index(&self) -> usize [also: (root)]
-pub fn buffer::BandMut<'a>::keep_starting_facts(&mut self)
+pub fn buffer::BandMut<'a>::keep_starting_claims(&mut self)
 pub const fn buffer::BandMut<'a>::start_y(&self) -> u32 [also: (root)]
-pub const fn buffer::BandMut<'a>::starting_facts(&self) -> facts::SampleFacts [also: (root)]
+pub const fn buffer::BandMut<'a>::starting_claims(&self) -> claims::SampleClaims [also: (root)]
 pub fn buffer::BandMut<'a>::view_mut(&mut self) -> &mut buffer::PixelViewMut<'a>
 pub buffer::BandRowLocation::band_index: usize
 pub buffer::BandRowLocation::local_y: u32
-pub fn buffer::BandedBuf::assume_band_facts(&mut self, usize, facts::SampleFacts) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
-pub fn buffer::BandedBuf::assume_facts(&mut self, facts::SampleFacts)
-pub const fn buffer::BandedBuf::attached_facts(&self) -> facts::SampleFacts [also: (root)]
+pub fn buffer::BandedBuf::assume_band_claims(&mut self, usize, claims::SampleClaims) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
+pub fn buffer::BandedBuf::assume_claims(&mut self, claims::SampleClaims)
+pub const fn buffer::BandedBuf::attached_claims(&self) -> claims::SampleClaims [also: (root)]
+pub fn buffer::BandedBuf::band_claims(&self, usize) -> core::option::Option<claims::SampleClaims>
 pub fn buffer::BandedBuf::band_count(&self) -> usize
-pub fn buffer::BandedBuf::band_facts(&self, usize) -> core::option::Option<facts::SampleFacts>
 pub fn buffer::BandedBuf::band_height(&self, usize) -> core::option::Option<u32>
 pub fn buffer::BandedBuf::band_stride_bytes(&self, usize) -> core::option::Option<usize>
 pub fn buffer::BandedBuf::band_view(&self, usize) -> core::option::Option<buffer::PixelView<'_>>
@@ -109,7 +109,7 @@ pub fn buffer::BandedBuf::hdr_ref(&self) -> core::option::Option<&color::HdrMeta
 pub const fn buffer::BandedBuf::height(&self) -> u32 [also: (root)]
 pub fn buffer::BandedBuf::into_buf(self) -> core::result::Result<buffer::PixelBuf, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::BandedBuf::locate_row(&self, u32) -> core::option::Option<buffer::BandRowLocation> [also: (root)]
-pub fn buffer::BandedBuf::mutate_band_with_facts<F>(&mut self, usize, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, facts::SampleFacts) -> core::result::Result<facts::SampleFacts, whereat::at::At<buffer::BufferError>>
+pub fn buffer::BandedBuf::mutate_band_with_claims<F>(&mut self, usize, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, claims::SampleClaims) -> core::result::Result<claims::SampleClaims, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandedBuf::new(u32, u32, impl core::convert::Into<color::PixelFormat>, buffer::BandSizing) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandedBuf::new_aligned(u32, u32, impl core::convert::Into<color::PixelFormat>, buffer::BandSizing, layout::RowAlign) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::BandedBuf::orientation(&self) -> orientation::Orientation [also: (root)]
@@ -158,13 +158,13 @@ pub const fn buffer::DualLayerHdrView<'a>::metadata(&self) -> color::GainMapMeta
 pub fn buffer::DualLayerHdrView<'a>::new(buffer::PixelView<'a>, buffer::PixelView<'a>, color::GainMapMetadata, core::option::Option<&'a color::ColorSpace>, orientation::Orientation) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::DualLayerHdrView<'a>::orientation(&self) -> orientation::Orientation [also: (root)]
 pub const fn buffer::DualLayerHdrView<'a>::with_orientation(self, orientation::Orientation) -> Self [also: (root)]
-pub buffer::InPlaceTransformInput::facts: facts::SampleFacts
+pub buffer::InPlaceTransformInput::claims: claims::SampleClaims
 pub buffer::InPlaceTransformInput::format: &'a color::PixelFormat
 pub buffer::InPlaceTransformInput::height: u32
 pub buffer::InPlaceTransformInput::origin: &'a color::ColorOrigin
 pub buffer::InPlaceTransformInput::stride_bytes: usize
 pub buffer::InPlaceTransformInput::width: u32
-pub buffer::InPlaceTransformOutput::facts: facts::SampleFacts
+pub buffer::InPlaceTransformOutput::claims: claims::SampleClaims
 pub buffer::InPlaceTransformOutput::format: color::PixelFormat
 pub buffer::InPlaceTransformOutput::origin: color::ColorOrigin
 pub buffer::InPlaceTransformOutput::stride_bytes: usize
@@ -176,16 +176,15 @@ pub fn buffer::PixelBuf::as_contiguous_typed<P: buffer::TypedElement>(&self) -> 
 pub fn buffer::PixelBuf::as_contiguous_typed_with<P: buffer::TypedElement>(&self, buffer::BitPackingAccess) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::as_view(&self) -> buffer::PixelView<'_>
 pub fn buffer::PixelBuf::as_view_mut(&mut self) -> buffer::PixelViewMut<'_>
-pub fn buffer::PixelBuf::assume_facts(&mut self, facts::SampleFacts)
+pub fn buffer::PixelBuf::assume_claims(&mut self, claims::SampleClaims)
 pub fn buffer::PixelBuf::assume_opaque(self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
-pub const fn buffer::PixelBuf::attached_facts(&self) -> facts::SampleFacts [also: (root)]
+pub const fn buffer::PixelBuf::attached_claims(&self) -> claims::SampleClaims [also: (root)]
 pub const fn buffer::PixelBuf::byte_offset(&self) -> usize [also: (root)]
 pub const fn buffer::PixelBuf::compose_orientation(self, orientation::Orientation) -> Self [also: (root)]
 pub fn buffer::PixelBuf::crop_view(&self, layout::PixelRect) -> core::result::Result<buffer::PixelView<'_>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::crop_view_mut(&mut self, layout::PixelRect) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelBuf::display_dimensions(&self) -> (u32, u32) [also: (root)]
 pub fn buffer::PixelBuf::drop_unused_lane_in_place(&mut self, layout::ChannelOrder) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelBuf::external_mut<S: 'static>(&mut self) -> core::option::Option<&mut S>
 pub fn buffer::PixelBuf::external_ref<S: 'static>(&self) -> core::option::Option<&S>
 pub fn buffer::PixelBuf::format(&self) -> &color::PixelFormat
 pub fn buffer::PixelBuf::from_bytes(alloc::vec::Vec<u8>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
@@ -196,7 +195,7 @@ pub fn buffer::PixelBuf::from_external_mut_with_byte_offset<S: storage::ByteStor
 pub fn buffer::PixelBuf::from_external_with_byte_offset<S: storage::ByteStorage + core::marker::Send + core::marker::Sync + 'static>(S, usize, u32, u32, usize, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
 pub fn buffer::PixelBuf::from_parts(buffer::PixelBufParts) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::from_parts_recover(buffer::PixelBufParts) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, buffer::PixelBufParts)>
-pub fn buffer::PixelBuf::from_pod_bytes_unchecked<P: bytemuck::pod::Pod>(alloc::vec::Vec<P>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::from_pod_bytes<P: bytemuck::pod::Pod>(alloc::vec::Vec<P>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::from_samples<S: storage::StorageSample>(alloc::vec::Vec<S>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::from_storage_parts(storage::PixelStorage, usize, u32, u32, usize, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::from_typed<P: buffer::TypedElement>(alloc::vec::Vec<P>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
@@ -218,13 +217,13 @@ pub const fn buffer::PixelBuf::is_external(&self) -> bool [also: (root)]
 pub const fn buffer::PixelBuf::is_mutable_in_place(&self) -> bool [also: (root)]
 pub fn buffer::PixelBuf::make_mut(&mut self) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::mutate_rows_with_packing<S, Pre, Post, F>(&mut self, buffer::BitPackingTransform<Pre, Post>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Pre: core::ops::function::FnMut(layout::BitPacking, &mut [S]), Post: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &mut [S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelBuf::mutate_with_facts<F>(&mut self, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, facts::SampleFacts) -> core::result::Result<facts::SampleFacts, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::mutate_with_claims<F>(&mut self, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, claims::SampleClaims) -> core::result::Result<claims::SampleClaims, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_aligned(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::RowAlign) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_for_interop(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::InteropTarget) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_raw_zeroed(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_raw_zeroed_aligned(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::RowAlign) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelBuf::new_white(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::new_signal_white(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_with_fill(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::RowAlign, buffer::BufFill) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelBuf::orientation(&self) -> orientation::Orientation [also: (root)]
 pub fn buffer::PixelBuf::origin(&self) -> &color::ColorOrigin
@@ -264,7 +263,6 @@ pub fn buffer::PixelBuf::with_hdr(self, color::HdrMetadata) -> Self
 pub const fn buffer::PixelBuf::with_orientation(self, orientation::Orientation) -> Self [also: (root)]
 pub fn buffer::PixelBuf::with_origin(self, color::ColorOrigin) -> Self
 pub buffer::PixelBufParts::byte_offset: usize
-pub buffer::PixelBufParts::facts: facts::SampleFacts
 pub buffer::PixelBufParts::format: color::PixelFormat
 pub buffer::PixelBufParts::hdr: color::HdrMetadata
 pub buffer::PixelBufParts::height: u32
@@ -280,20 +278,20 @@ pub fn buffer::PixelView<'a>::as_contiguous_transmute<P: bytemuck::pod::Pod>(&se
 pub fn buffer::PixelView<'a>::as_contiguous_typed<P: buffer::TypedElement>(&self) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::as_contiguous_typed_with<P: buffer::TypedElement>(&self, buffer::BitPackingAccess) -> core::result::Result<&'a [P], whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelView<'a>::as_strided_bytes(&self) -> &'a [u8] [also: (root)]
-pub const fn buffer::PixelView<'a>::attached_facts(&self) -> facts::SampleFacts [also: (root)]
+pub const fn buffer::PixelView<'a>::attached_claims(&self) -> claims::SampleClaims [also: (root)]
 pub const fn buffer::PixelView<'a>::compose_orientation(self, orientation::Orientation) -> Self [also: (root)]
 pub fn buffer::PixelView<'a>::crop(&self, layout::PixelRect) -> core::result::Result<buffer::PixelView<'a>, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelView<'a>::display_dimensions(&self) -> (u32, u32) [also: (root)]
 pub fn buffer::PixelView<'a>::format(&self) -> &color::PixelFormat
 pub fn buffer::PixelView<'a>::from_bytes(&'a [u8], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelView<'a>::from_pod_bytes_unchecked<P: bytemuck::pod::Pod>(&'a [P], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::from_pod_bytes<P: bytemuck::pod::Pod>(&'a [P], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::from_samples<S: storage::StorageSample>(&'a [S], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::from_typed<P: buffer::TypedElement>(&'a [P], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::hdr(&self) -> color::HdrMetadata
 pub fn buffer::PixelView<'a>::hdr_ref(&self) -> core::option::Option<&color::HdrMetadata>
 pub const fn buffer::PixelView<'a>::height(&self) -> u32 [also: (root)]
 pub fn buffer::PixelView<'a>::is_contiguous(&self) -> bool
-pub fn buffer::PixelView<'a>::measure_float_facts(&self) -> facts::FloatFacts
+pub fn buffer::PixelView<'a>::measure_float_claims(&self) -> claims::FloatClaims
 pub fn buffer::PixelView<'a>::new(&'a [u8], u32, u32, usize, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::new_with_format_cow(&'a [u8], u32, u32, usize, color::FormatCow<'a>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelView<'a>::orientation(&self) -> orientation::Orientation [also: (root)]
@@ -311,7 +309,7 @@ pub fn buffer::PixelView<'a>::to_contiguous_bytes(&self) -> core::result::Result
 pub fn buffer::PixelView<'a>::to_tight_buf(&self) -> core::result::Result<buffer::PixelBuf, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::visit_rows_with_packing<S, Norm, F>(&self, buffer::BitPackingRead<Norm>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Norm: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &[S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub const fn buffer::PixelView<'a>::width(&self) -> u32 [also: (root)]
-pub fn buffer::PixelView<'a>::with_assumed_facts(self, facts::SampleFacts) -> Self
+pub fn buffer::PixelView<'a>::with_assumed_claims(self, claims::SampleClaims) -> Self
 pub fn buffer::PixelView<'a>::with_hdr(self, color::HdrMetadata) -> Self
 pub fn buffer::PixelView<'a>::with_hdr_ref(self, &'a color::HdrMetadata) -> Self
 pub const fn buffer::PixelView<'a>::with_orientation(self, orientation::Orientation) -> Self [also: (root)]
@@ -539,14 +537,14 @@ pub buffer::Rgbx::b: u8
 pub buffer::Rgbx::g: u8
 pub buffer::Rgbx::r: u8
 pub buffer::Rgbx::x: u8
-pub fn buffer::PixelSink::sink_finish(&mut self, facts::SampleFacts, color::HdrMetadata)
+pub fn buffer::PixelSink::sink_finish(&mut self, claims::SampleClaims, color::HdrMetadata)
 pub fn buffer::PixelSink::sink_format(&self) -> &color::PixelFormat
 pub fn buffer::PixelSink::sink_height(&self) -> u32
-pub fn buffer::PixelSink::sink_row_mut(&mut self, u32) -> &mut [u8]
+pub fn buffer::PixelSink::sink_row_mut(&mut self, u32) -> core::result::Result<&mut [u8], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelSink::sink_set_orientation(&mut self, orientation::Orientation)
 pub fn buffer::PixelSink::sink_set_origin(&mut self, color::ColorOrigin)
 pub fn buffer::PixelSink::sink_width(&self) -> u32
-pub fn buffer::PixelSource::source_facts(&self) -> facts::SampleFacts
+pub fn buffer::PixelSource::source_claims(&self) -> claims::SampleClaims
 pub fn buffer::PixelSource::source_format(&self) -> &color::PixelFormat
 pub fn buffer::PixelSource::source_hdr(&self) -> color::HdrMetadata
 pub fn buffer::PixelSource::source_height(&self) -> u32
@@ -642,6 +640,59 @@ pub const fn cicp::MatrixCoefficients::name(self) -> core::option::Option<&'stat
 pub const fn cicp::color_primaries_name(u8) -> core::option::Option<&'static str>
 pub const fn cicp::matrix_coefficients_name(u8) -> core::option::Option<&'static str>
 pub const fn cicp::transfer_characteristics_name(u8) -> core::option::Option<&'static str>
+pub mod claims
+pub const fn ExactDepth::alpha_bits(self) -> u8 [also: (root)]
+pub const fn ExactDepth::alpha_exact_at(self, u8) -> bool [also: (root)]
+pub const fn ExactDepth::color_bits(self) -> u8 [also: (root)]
+pub const fn ExactDepth::color_codes_recoverable_at(self, u8) -> bool [also: (root)]
+pub const fn ExactDepth::color_exact_at(self, u8) -> bool [also: (root)]
+pub fn ExactDepth::holds_for(self, &buffer::PixelView<'_>) -> core::result::Result<bool, ExactDepthError>
+pub const fn ExactDepth::intersect_same_buffer(Self, Self) -> core::option::Option<Self> [also: (root)]
+pub fn ExactDepth::measure(&buffer::PixelView<'_>) -> core::result::Result<Self, ExactDepthError>
+pub const fn ExactDepth::new(layout::SampleType, color::SignalRange, u8, u8) -> core::result::Result<Self, ExactDepthError> [also: (root)]
+pub const fn ExactDepth::new_opaque(layout::SampleType, color::SignalRange, u8) -> core::result::Result<Self, ExactDepthError> [also: (root)]
+pub const fn ExactDepth::range(self) -> color::SignalRange [also: (root)]
+pub const fn ExactDepth::storage(self) -> layout::SampleType [also: (root)]
+pub const fn ExactDepth::union_disjoint_regions(Self, Self) -> core::option::Option<Self> [also: (root)]
+pub const fn ExactDepth::validate_format(self, &color::PixelFormat) -> core::result::Result<(), ExactDepthError> [also: (root)]
+pub const claims::FloatClaims::AT_MOST_ONE: Self
+pub const claims::FloatClaims::FINITE: Self
+pub const claims::FloatClaims::NONE: Self
+pub const claims::FloatClaims::NON_NEGATIVE: Self
+pub const claims::FloatClaims::NORMAL_UNIT_INTERVAL: Self
+pub const claims::FloatClaims::NO_INFINITE: Self
+pub const claims::FloatClaims::NO_NAN: Self
+pub const claims::FloatClaims::NO_SUBNORMALS: Self
+pub const claims::FloatClaims::POSITIVE: Self
+pub const claims::FloatClaims::UNIT_INTERVAL: Self
+pub const fn claims::FloatClaims::bits(self) -> u8 [also: (root)]
+pub const fn claims::FloatClaims::contains(self, Self) -> bool [also: (root)]
+pub const fn claims::FloatClaims::intersect(self, Self) -> Self [also: (root)]
+pub const fn claims::FloatClaims::is_finite(self) -> bool [also: (root)]
+pub const fn claims::FloatClaims::is_normal_unit_interval(self) -> bool [also: (root)]
+pub const fn claims::FloatClaims::is_unit_interval(self) -> bool [also: (root)]
+pub fn claims::FloatClaims::measure_f16_slice(&[pixel_types::F16Sample]) -> Self
+pub fn claims::FloatClaims::measure_f32_slice(&[f32]) -> Self
+pub const fn claims::FloatClaims::union(self, Self) -> Self [also: (root)]
+pub claims::SampleClaims::all_grayscale: bool
+pub claims::SampleClaims::all_opaque: bool
+pub claims::SampleClaims::binary_alpha: bool
+pub claims::SampleClaims::depth: core::option::Option<ExactDepth>
+pub claims::SampleClaims::float: claims::FloatClaims
+pub const claims::SampleClaims::NONE: Self
+pub const fn claims::SampleClaims::for_black_format(&color::PixelFormat) -> Self [also: (root)]
+pub const fn claims::SampleClaims::for_signal_white_format(&color::PixelFormat) -> Self [also: (root)]
+pub const fn claims::SampleClaims::from_depth(ExactDepth) -> Self [also: (root)]
+pub const fn claims::SampleClaims::from_float(claims::FloatClaims) -> Self [also: (root)]
+pub const fn claims::SampleClaims::intersect_same_buffer(Self, Self) -> Self [also: (root)]
+pub const fn claims::SampleClaims::is_color_exact_at(self, u8) -> bool [also: (root)]
+pub const fn claims::SampleClaims::is_exact_at(self, u8, u8) -> bool [also: (root)]
+pub const fn claims::SampleClaims::union_disjoint_regions(Self, Self) -> Self [also: (root)]
+pub const fn claims::SampleClaims::with_all_grayscale(self, bool) -> Self [also: (root)]
+pub const fn claims::SampleClaims::with_all_opaque(self, bool) -> Self [also: (root)]
+pub const fn claims::SampleClaims::with_binary_alpha(self, bool) -> Self [also: (root)]
+pub fn claims::SampleClaims::with_depth(self, impl core::convert::Into<core::option::Option<ExactDepth>>) -> Self
+pub const fn claims::SampleClaims::with_float(self, claims::FloatClaims) -> Self [also: (root)]
 pub mod color
 pub mod color::formats
 pub color::AlphaMode::None
@@ -661,9 +712,9 @@ pub color::ColorSpace::Cmyk::icc: core::option::Option<alloc::sync::Arc<[u8]>>
 pub color::ColorSpace::Cmyk::inverted: bool
 pub color::ColorSpace::Gray
 pub color::ColorSpace::Gray::alpha: color::AlphaMode
+pub color::ColorSpace::Gray::diffuse_white: core::option::Option<hdr::DiffuseWhite>
 pub color::ColorSpace::Gray::range: color::SignalRange
 pub color::ColorSpace::Gray::transfer: color::Transfer
-pub color::ColorSpace::Gray::white: core::option::Option<hdr::DiffuseWhite>
 pub color::ColorSpace::Icc
 pub color::ColorSpace::Icc::alpha: color::AlphaMode
 pub color::ColorSpace::Icc::color_channels: u8
@@ -676,22 +727,22 @@ pub color::ColorSpace::Perceptual::alpha: color::AlphaMode
 pub color::ColorSpace::Perceptual::space: color::PerceptualSpace
 pub color::ColorSpace::Rgb
 pub color::ColorSpace::Rgb::alpha: color::AlphaMode
+pub color::ColorSpace::Rgb::diffuse_white: core::option::Option<hdr::DiffuseWhite>
 pub color::ColorSpace::Rgb::primaries: color::Primaries
 pub color::ColorSpace::Rgb::range: color::SignalRange
 pub color::ColorSpace::Rgb::transfer: color::Transfer
-pub color::ColorSpace::Rgb::white: core::option::Option<hdr::DiffuseWhite>
 pub color::ColorSpace::RgbCustom
 pub color::ColorSpace::RgbCustom::alpha: color::AlphaMode
+pub color::ColorSpace::RgbCustom::diffuse_white: core::option::Option<hdr::DiffuseWhite>
 pub color::ColorSpace::RgbCustom::primaries: alloc::sync::Arc<color::CustomPrimaries>
 pub color::ColorSpace::RgbCustom::range: color::SignalRange
 pub color::ColorSpace::RgbCustom::transfer: color::Transfer
-pub color::ColorSpace::RgbCustom::white: core::option::Option<hdr::DiffuseWhite>
 pub color::ColorSpace::Untagged
 pub color::ColorSpace::Untagged::alpha: color::AlphaMode
 pub color::ColorSpace::Untagged::total_channels: u8
 pub color::ColorSpace::Xyz
 pub color::ColorSpace::Xyz::alpha: color::AlphaMode
-pub color::ColorSpace::Xyz::white: core::option::Option<hdr::DiffuseWhite>
+pub color::ColorSpace::Xyz::diffuse_white: core::option::Option<hdr::DiffuseWhite>
 pub color::ColorSpace::Xyz::white_point: color::WhitePoint
 pub const color::ColorSpace::BT2100_HLG_1000: Self
 pub const color::ColorSpace::BT2100_HLG_SCENE: Self
@@ -1001,59 +1052,6 @@ pub const fn color::UnsignedFraction::to_f32(self) -> f32 [also: (root)]
 pub const fn color::UnsignedFraction::to_f64(self) -> f64 [also: (root)]
 pub const fn color::UnsignedFraction::try_new(u32, u32) -> core::option::Option<Self> [also: (root)]
 pub const fn color::bradford_adapt_f64((f32, f32), (f32, f32)) -> core::option::Option<[[f64; 3]; 3]>
-pub mod facts
-pub const fn ExactDepth::alpha_bits(self) -> u8 [also: (root)]
-pub const fn ExactDepth::alpha_exact_at(self, u8) -> bool [also: (root)]
-pub const fn ExactDepth::color_bits(self) -> u8 [also: (root)]
-pub const fn ExactDepth::color_codes_recoverable_at(self, u8) -> bool [also: (root)]
-pub const fn ExactDepth::color_exact_at(self, u8) -> bool [also: (root)]
-pub fn ExactDepth::holds_for(self, &buffer::PixelView<'_>) -> core::result::Result<bool, ExactDepthError>
-pub const fn ExactDepth::intersect_same_buffer(Self, Self) -> core::option::Option<Self> [also: (root)]
-pub fn ExactDepth::measure(&buffer::PixelView<'_>) -> core::result::Result<Self, ExactDepthError>
-pub const fn ExactDepth::new(layout::SampleType, color::SignalRange, u8, u8) -> core::result::Result<Self, ExactDepthError> [also: (root)]
-pub const fn ExactDepth::new_opaque(layout::SampleType, color::SignalRange, u8) -> core::result::Result<Self, ExactDepthError> [also: (root)]
-pub const fn ExactDepth::range(self) -> color::SignalRange [also: (root)]
-pub const fn ExactDepth::storage(self) -> layout::SampleType [also: (root)]
-pub const fn ExactDepth::union_disjoint_regions(Self, Self) -> core::option::Option<Self> [also: (root)]
-pub const fn ExactDepth::validate_format(self, &color::PixelFormat) -> core::result::Result<(), ExactDepthError> [also: (root)]
-pub const facts::FloatFacts::AT_MOST_ONE: Self
-pub const facts::FloatFacts::FINITE: Self
-pub const facts::FloatFacts::NONE: Self
-pub const facts::FloatFacts::NON_NEGATIVE: Self
-pub const facts::FloatFacts::NORMAL_UNIT_INTERVAL: Self
-pub const facts::FloatFacts::NO_INFINITE: Self
-pub const facts::FloatFacts::NO_NAN: Self
-pub const facts::FloatFacts::NO_SUBNORMALS: Self
-pub const facts::FloatFacts::POSITIVE: Self
-pub const facts::FloatFacts::UNIT_INTERVAL: Self
-pub const fn facts::FloatFacts::bits(self) -> u8 [also: (root)]
-pub const fn facts::FloatFacts::contains(self, Self) -> bool [also: (root)]
-pub const fn facts::FloatFacts::intersect(self, Self) -> Self [also: (root)]
-pub const fn facts::FloatFacts::is_finite(self) -> bool [also: (root)]
-pub const fn facts::FloatFacts::is_normal_unit_interval(self) -> bool [also: (root)]
-pub const fn facts::FloatFacts::is_unit_interval(self) -> bool [also: (root)]
-pub fn facts::FloatFacts::measure_f16_slice(&[pixel_types::F16Sample]) -> Self
-pub fn facts::FloatFacts::measure_f32_slice(&[f32]) -> Self
-pub const fn facts::FloatFacts::union(self, Self) -> Self [also: (root)]
-pub facts::SampleFacts::all_grayscale: bool
-pub facts::SampleFacts::all_opaque: bool
-pub facts::SampleFacts::binary_alpha: bool
-pub facts::SampleFacts::depth: core::option::Option<ExactDepth>
-pub facts::SampleFacts::float: facts::FloatFacts
-pub const facts::SampleFacts::NONE: Self
-pub const fn facts::SampleFacts::for_black_format(&color::PixelFormat) -> Self [also: (root)]
-pub const fn facts::SampleFacts::for_white_format(&color::PixelFormat) -> Self [also: (root)]
-pub const fn facts::SampleFacts::from_depth(ExactDepth) -> Self [also: (root)]
-pub const fn facts::SampleFacts::from_float(facts::FloatFacts) -> Self [also: (root)]
-pub const fn facts::SampleFacts::intersect_same_buffer(Self, Self) -> Self [also: (root)]
-pub const fn facts::SampleFacts::is_color_exact_at(self, u8) -> bool [also: (root)]
-pub const fn facts::SampleFacts::is_exact_at(self, u8, u8) -> bool [also: (root)]
-pub const fn facts::SampleFacts::union_disjoint_regions(Self, Self) -> Self [also: (root)]
-pub const fn facts::SampleFacts::with_all_grayscale(self, bool) -> Self [also: (root)]
-pub const fn facts::SampleFacts::with_all_opaque(self, bool) -> Self [also: (root)]
-pub const fn facts::SampleFacts::with_binary_alpha(self, bool) -> Self [also: (root)]
-pub fn facts::SampleFacts::with_depth(self, impl core::convert::Into<core::option::Option<ExactDepth>>) -> Self
-pub const fn facts::SampleFacts::with_float(self, facts::FloatFacts) -> Self [also: (root)]
 pub mod formats
 pub static formats::BGR8_SRGB: color::PixelFormat [also: color::formats]
 pub static formats::BGRA8_SRGB: color::PixelFormat [also: color::formats]
@@ -1597,7 +1595,7 @@ pub BitPackingTransform::PrePost::denorm: Post
 pub BitPackingTransform::PrePost::norm: Pre
 #[non_exhaustive] pub enum BufFill [also: buffer]
 pub BufFill::Black
-pub BufFill::White
+pub BufFill::SignalWhite
 #[non_exhaustive] pub enum BufferError [also: buffer]
 pub BufferError::AlignmentViolation
 pub BufferError::AllocationFailed
@@ -1680,9 +1678,9 @@ pub ColorSpace::Cmyk::icc: core::option::Option<alloc::sync::Arc<[u8]>>
 pub ColorSpace::Cmyk::inverted: bool
 pub ColorSpace::Gray
 pub ColorSpace::Gray::alpha: color::AlphaMode
+pub ColorSpace::Gray::diffuse_white: core::option::Option<hdr::DiffuseWhite>
 pub ColorSpace::Gray::range: color::SignalRange
 pub ColorSpace::Gray::transfer: color::Transfer
-pub ColorSpace::Gray::white: core::option::Option<hdr::DiffuseWhite>
 pub ColorSpace::Icc
 pub ColorSpace::Icc::alpha: color::AlphaMode
 pub ColorSpace::Icc::color_channels: u8
@@ -1695,22 +1693,22 @@ pub ColorSpace::Perceptual::alpha: color::AlphaMode
 pub ColorSpace::Perceptual::space: color::PerceptualSpace
 pub ColorSpace::Rgb
 pub ColorSpace::Rgb::alpha: color::AlphaMode
+pub ColorSpace::Rgb::diffuse_white: core::option::Option<hdr::DiffuseWhite>
 pub ColorSpace::Rgb::primaries: color::Primaries
 pub ColorSpace::Rgb::range: color::SignalRange
 pub ColorSpace::Rgb::transfer: color::Transfer
-pub ColorSpace::Rgb::white: core::option::Option<hdr::DiffuseWhite>
 pub ColorSpace::RgbCustom
 pub ColorSpace::RgbCustom::alpha: color::AlphaMode
+pub ColorSpace::RgbCustom::diffuse_white: core::option::Option<hdr::DiffuseWhite>
 pub ColorSpace::RgbCustom::primaries: alloc::sync::Arc<color::CustomPrimaries>
 pub ColorSpace::RgbCustom::range: color::SignalRange
 pub ColorSpace::RgbCustom::transfer: color::Transfer
-pub ColorSpace::RgbCustom::white: core::option::Option<hdr::DiffuseWhite>
 pub ColorSpace::Untagged
 pub ColorSpace::Untagged::alpha: color::AlphaMode
 pub ColorSpace::Untagged::total_channels: u8
 pub ColorSpace::Xyz
 pub ColorSpace::Xyz::alpha: color::AlphaMode
-pub ColorSpace::Xyz::white: core::option::Option<hdr::DiffuseWhite>
+pub ColorSpace::Xyz::diffuse_white: core::option::Option<hdr::DiffuseWhite>
 pub ColorSpace::Xyz::white_point: color::WhitePoint
 pub const color::ColorSpace::BT2100_HLG_1000: Self
 pub const color::ColorSpace::BT2100_HLG_SCENE: Self
@@ -1985,18 +1983,18 @@ pub fn storage::AlignedSamples::try_clone(&self) -> core::result::Result<Self, s
 pub fn storage::AlignedSamples::zeroed_bytes(usize) -> core::result::Result<Self, storage::StorageError>
 pub struct BandMut<'a> [also: buffer]
 pub fn buffer::BandMut<'a>::as_view(&self) -> buffer::PixelView<'_>
-pub fn buffer::BandMut<'a>::commit_facts(&mut self, facts::SampleFacts)
-pub fn buffer::BandMut<'a>::keep_starting_facts(&mut self)
+pub fn buffer::BandMut<'a>::commit_claims(&mut self, claims::SampleClaims)
+pub fn buffer::BandMut<'a>::keep_starting_claims(&mut self)
 pub fn buffer::BandMut<'a>::view_mut(&mut self) -> &mut buffer::PixelViewMut<'a>
 pub struct BandRowLocation [also: buffer]
 pub BandRowLocation::band_index: usize
 pub BandRowLocation::local_y: u32
 pub struct BandViews<'a> [also: buffer]
 pub struct BandedBuf [also: buffer]
-pub fn buffer::BandedBuf::assume_band_facts(&mut self, usize, facts::SampleFacts) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
-pub fn buffer::BandedBuf::assume_facts(&mut self, facts::SampleFacts)
+pub fn buffer::BandedBuf::assume_band_claims(&mut self, usize, claims::SampleClaims) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
+pub fn buffer::BandedBuf::assume_claims(&mut self, claims::SampleClaims)
+pub fn buffer::BandedBuf::band_claims(&self, usize) -> core::option::Option<claims::SampleClaims>
 pub fn buffer::BandedBuf::band_count(&self) -> usize
-pub fn buffer::BandedBuf::band_facts(&self, usize) -> core::option::Option<facts::SampleFacts>
 pub fn buffer::BandedBuf::band_height(&self, usize) -> core::option::Option<u32>
 pub fn buffer::BandedBuf::band_stride_bytes(&self, usize) -> core::option::Option<usize>
 pub fn buffer::BandedBuf::band_view(&self, usize) -> core::option::Option<buffer::PixelView<'_>>
@@ -2008,7 +2006,7 @@ pub fn buffer::BandedBuf::from_view(&buffer::PixelView<'_>, buffer::BandSizing) 
 pub fn buffer::BandedBuf::hdr(&self) -> color::HdrMetadata
 pub fn buffer::BandedBuf::hdr_ref(&self) -> core::option::Option<&color::HdrMetadata>
 pub fn buffer::BandedBuf::into_buf(self) -> core::result::Result<buffer::PixelBuf, whereat::at::At<buffer::BufferError>>
-pub fn buffer::BandedBuf::mutate_band_with_facts<F>(&mut self, usize, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, facts::SampleFacts) -> core::result::Result<facts::SampleFacts, whereat::at::At<buffer::BufferError>>
+pub fn buffer::BandedBuf::mutate_band_with_claims<F>(&mut self, usize, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, claims::SampleClaims) -> core::result::Result<claims::SampleClaims, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandedBuf::new(u32, u32, impl core::convert::Into<color::PixelFormat>, buffer::BandSizing) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandedBuf::new_aligned(u32, u32, impl core::convert::Into<color::PixelFormat>, buffer::BandSizing, layout::RowAlign) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::BandedBuf::origin(&self) -> &color::ColorOrigin
@@ -2120,7 +2118,7 @@ pub DualLayerHdrBufParts::metadata: color::GainMapMetadata
 pub DualLayerHdrBufParts::orientation: orientation::Orientation
 pub struct DualLayerHdrView<'a> [also: buffer]
 pub fn buffer::DualLayerHdrView<'a>::new(buffer::PixelView<'a>, buffer::PixelView<'a>, color::GainMapMetadata, core::option::Option<&'a color::ColorSpace>, orientation::Orientation) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
-pub struct ExactDepth [also: facts, sample]
+pub struct ExactDepth [also: claims, sample]
 pub fn ExactDepth::holds_for(self, &buffer::PixelView<'_>) -> core::result::Result<bool, ExactDepthError>
 pub fn ExactDepth::measure(&buffer::PixelView<'_>) -> core::result::Result<Self, ExactDepthError>
 pub struct ExternalMutStorage [also: storage]
@@ -2156,19 +2154,19 @@ pub fn pixel_types::F16Sample::from_bits_slice_mut(&mut [u16]) -> &mut [Self]
 pub fn pixel_types::F16Sample::total_cmp(&self, &Self) -> core::cmp::Ordering
 pub fn pixel_types::F16Sample::vec_from_bits(alloc::vec::Vec<u16>) -> alloc::vec::Vec<Self>
 pub fn pixel_types::F16Sample::vec_into_bits(alloc::vec::Vec<Self>) -> alloc::vec::Vec<u16>
-pub struct FloatFacts(_) [also: facts]
-pub const facts::FloatFacts::AT_MOST_ONE: Self
-pub const facts::FloatFacts::FINITE: Self
-pub const facts::FloatFacts::NONE: Self
-pub const facts::FloatFacts::NON_NEGATIVE: Self
-pub const facts::FloatFacts::NORMAL_UNIT_INTERVAL: Self
-pub const facts::FloatFacts::NO_INFINITE: Self
-pub const facts::FloatFacts::NO_NAN: Self
-pub const facts::FloatFacts::NO_SUBNORMALS: Self
-pub const facts::FloatFacts::POSITIVE: Self
-pub const facts::FloatFacts::UNIT_INTERVAL: Self
-pub fn facts::FloatFacts::measure_f16_slice(&[pixel_types::F16Sample]) -> Self
-pub fn facts::FloatFacts::measure_f32_slice(&[f32]) -> Self
+pub struct FloatClaims(_) [also: claims]
+pub const claims::FloatClaims::AT_MOST_ONE: Self
+pub const claims::FloatClaims::FINITE: Self
+pub const claims::FloatClaims::NONE: Self
+pub const claims::FloatClaims::NON_NEGATIVE: Self
+pub const claims::FloatClaims::NORMAL_UNIT_INTERVAL: Self
+pub const claims::FloatClaims::NO_INFINITE: Self
+pub const claims::FloatClaims::NO_NAN: Self
+pub const claims::FloatClaims::NO_SUBNORMALS: Self
+pub const claims::FloatClaims::POSITIVE: Self
+pub const claims::FloatClaims::UNIT_INTERVAL: Self
+pub fn claims::FloatClaims::measure_f16_slice(&[pixel_types::F16Sample]) -> Self
+pub fn claims::FloatClaims::measure_f32_slice(&[f32]) -> Self
 pub struct GainMapComponent [also: color]
 #[non_exhaustive] pub struct GainMapMetadata [also: color]
 pub fn color::GainMapMetadata::sdr_to_hdr_stops(f32) -> core::option::Option<Self>
@@ -2203,14 +2201,14 @@ pub struct IccFingerprint [also: icc]
 pub IccFingerprint::fnv1a64: u64
 pub IccFingerprint::murmur3_32: u32
 pub struct InPlaceTransformInput<'a> [also: buffer]
-pub InPlaceTransformInput::facts: facts::SampleFacts
+pub InPlaceTransformInput::claims: claims::SampleClaims
 pub InPlaceTransformInput::format: &'a color::PixelFormat
 pub InPlaceTransformInput::height: u32
 pub InPlaceTransformInput::origin: &'a color::ColorOrigin
 pub InPlaceTransformInput::stride_bytes: usize
 pub InPlaceTransformInput::width: u32
 pub struct InPlaceTransformOutput [also: buffer]
-pub InPlaceTransformOutput::facts: facts::SampleFacts
+pub InPlaceTransformOutput::claims: claims::SampleClaims
 pub InPlaceTransformOutput::format: color::PixelFormat
 pub InPlaceTransformOutput::origin: color::ColorOrigin
 pub InPlaceTransformOutput::stride_bytes: usize
@@ -2252,12 +2250,11 @@ pub fn buffer::PixelBuf::as_contiguous_typed<P: buffer::TypedElement>(&self) -> 
 pub fn buffer::PixelBuf::as_contiguous_typed_with<P: buffer::TypedElement>(&self, buffer::BitPackingAccess) -> core::result::Result<&[P], whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::as_view(&self) -> buffer::PixelView<'_>
 pub fn buffer::PixelBuf::as_view_mut(&mut self) -> buffer::PixelViewMut<'_>
-pub fn buffer::PixelBuf::assume_facts(&mut self, facts::SampleFacts)
+pub fn buffer::PixelBuf::assume_claims(&mut self, claims::SampleClaims)
 pub fn buffer::PixelBuf::assume_opaque(self) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::crop_view(&self, layout::PixelRect) -> core::result::Result<buffer::PixelView<'_>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::crop_view_mut(&mut self, layout::PixelRect) -> core::result::Result<buffer::PixelViewMut<'_>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::drop_unused_lane_in_place(&mut self, layout::ChannelOrder) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelBuf::external_mut<S: 'static>(&mut self) -> core::option::Option<&mut S>
 pub fn buffer::PixelBuf::external_ref<S: 'static>(&self) -> core::option::Option<&S>
 pub fn buffer::PixelBuf::format(&self) -> &color::PixelFormat
 pub fn buffer::PixelBuf::from_bytes(alloc::vec::Vec<u8>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
@@ -2268,7 +2265,7 @@ pub fn buffer::PixelBuf::from_external_mut_with_byte_offset<S: storage::ByteStor
 pub fn buffer::PixelBuf::from_external_with_byte_offset<S: storage::ByteStorage + core::marker::Send + core::marker::Sync + 'static>(S, usize, u32, u32, usize, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, S)>
 pub fn buffer::PixelBuf::from_parts(buffer::PixelBufParts) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::from_parts_recover(buffer::PixelBufParts) -> core::result::Result<Self, (whereat::at::At<buffer::BufferError>, buffer::PixelBufParts)>
-pub fn buffer::PixelBuf::from_pod_bytes_unchecked<P: bytemuck::pod::Pod>(alloc::vec::Vec<P>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::from_pod_bytes<P: bytemuck::pod::Pod>(alloc::vec::Vec<P>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::from_samples<S: storage::StorageSample>(alloc::vec::Vec<S>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::from_storage_parts(storage::PixelStorage, usize, u32, u32, usize, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::from_typed<P: buffer::TypedElement>(alloc::vec::Vec<P>, u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
@@ -2287,13 +2284,13 @@ pub fn buffer::PixelBuf::into_vec_zero_copy<P: bytemuck::pod::Pod>(self) -> core
 pub fn buffer::PixelBuf::is_contiguous(&self) -> bool
 pub fn buffer::PixelBuf::make_mut(&mut self) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::mutate_rows_with_packing<S, Pre, Post, F>(&mut self, buffer::BitPackingTransform<Pre, Post>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Pre: core::ops::function::FnMut(layout::BitPacking, &mut [S]), Post: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &mut [S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelBuf::mutate_with_facts<F>(&mut self, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, facts::SampleFacts) -> core::result::Result<facts::SampleFacts, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::mutate_with_claims<F>(&mut self, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where F: core::ops::function::FnOnce(buffer::PixelViewMut<'_>, claims::SampleClaims) -> core::result::Result<claims::SampleClaims, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_aligned(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::RowAlign) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_for_interop(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::InteropTarget) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_raw_zeroed(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_raw_zeroed_aligned(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::RowAlign) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelBuf::new_white(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelBuf::new_signal_white(u32, u32, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::new_with_fill(u32, u32, impl core::convert::Into<color::PixelFormat>, layout::RowAlign, buffer::BufFill) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelBuf::origin(&self) -> &color::ColorOrigin
 pub fn buffer::PixelBuf::reinterpret_bytes(self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
@@ -2329,7 +2326,6 @@ pub fn buffer::PixelBuf::with_hdr(self, color::HdrMetadata) -> Self
 pub fn buffer::PixelBuf::with_origin(self, color::ColorOrigin) -> Self
 #[non_exhaustive] pub struct PixelBufParts [also: buffer]
 pub PixelBufParts::byte_offset: usize
-pub PixelBufParts::facts: facts::SampleFacts
 pub PixelBufParts::format: color::PixelFormat
 pub PixelBufParts::hdr: color::HdrMetadata
 pub PixelBufParts::height: u32
@@ -2397,13 +2393,13 @@ pub fn buffer::PixelView<'a>::as_contiguous_typed_with<P: buffer::TypedElement>(
 pub fn buffer::PixelView<'a>::crop(&self, layout::PixelRect) -> core::result::Result<buffer::PixelView<'a>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::format(&self) -> &color::PixelFormat
 pub fn buffer::PixelView<'a>::from_bytes(&'a [u8], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelView<'a>::from_pod_bytes_unchecked<P: bytemuck::pod::Pod>(&'a [P], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
+pub fn buffer::PixelView<'a>::from_pod_bytes<P: bytemuck::pod::Pod>(&'a [P], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::from_samples<S: storage::StorageSample>(&'a [S], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::from_typed<P: buffer::TypedElement>(&'a [P], u32, u32, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::hdr(&self) -> color::HdrMetadata
 pub fn buffer::PixelView<'a>::hdr_ref(&self) -> core::option::Option<&color::HdrMetadata>
 pub fn buffer::PixelView<'a>::is_contiguous(&self) -> bool
-pub fn buffer::PixelView<'a>::measure_float_facts(&self) -> facts::FloatFacts
+pub fn buffer::PixelView<'a>::measure_float_claims(&self) -> claims::FloatClaims
 pub fn buffer::PixelView<'a>::new(&'a [u8], u32, u32, usize, &'a color::PixelFormat) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::new_with_format_cow(&'a [u8], u32, u32, usize, color::FormatCow<'a>) -> core::result::Result<Self, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::row(&self, u32) -> &'a [u8]
@@ -2417,7 +2413,7 @@ pub fn buffer::PixelView<'a>::sub_rows(&self, u32, u32) -> core::result::Result<
 pub fn buffer::PixelView<'a>::to_contiguous_bytes(&self) -> core::result::Result<alloc::borrow::Cow<'a, [u8]>, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::to_tight_buf(&self) -> core::result::Result<buffer::PixelBuf, whereat::at::At<buffer::BufferError>>
 pub fn buffer::PixelView<'a>::visit_rows_with_packing<S, Norm, F>(&self, buffer::BitPackingRead<Norm>, F) -> core::result::Result<(), whereat::at::At<buffer::BufferError>> where S: storage::StorageSample, Norm: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &[S]) -> core::result::Result<(), whereat::at::At<buffer::BufferError>>
-pub fn buffer::PixelView<'a>::with_assumed_facts(self, facts::SampleFacts) -> Self
+pub fn buffer::PixelView<'a>::with_assumed_claims(self, claims::SampleClaims) -> Self
 pub fn buffer::PixelView<'a>::with_hdr(self, color::HdrMetadata) -> Self
 pub fn buffer::PixelView<'a>::with_hdr_ref(self, &'a color::HdrMetadata) -> Self
 pub struct PixelViewMut<'a> [also: buffer]
@@ -2601,15 +2597,15 @@ pub Rgbx::b: u8
 pub Rgbx::g: u8
 pub Rgbx::r: u8
 pub Rgbx::x: u8
+#[non_exhaustive] pub struct SampleClaims [also: claims]
+pub SampleClaims::all_grayscale: bool
+pub SampleClaims::all_opaque: bool
+pub SampleClaims::binary_alpha: bool
+pub SampleClaims::depth: core::option::Option<ExactDepth>
+pub SampleClaims::float: claims::FloatClaims
+pub const claims::SampleClaims::NONE: Self
+pub fn claims::SampleClaims::with_depth(self, impl core::convert::Into<core::option::Option<ExactDepth>>) -> Self
 pub struct SampleEncoding [also: sample]
-#[non_exhaustive] pub struct SampleFacts [also: facts]
-pub SampleFacts::all_grayscale: bool
-pub SampleFacts::all_opaque: bool
-pub SampleFacts::binary_alpha: bool
-pub SampleFacts::depth: core::option::Option<ExactDepth>
-pub SampleFacts::float: facts::FloatFacts
-pub const facts::SampleFacts::NONE: Self
-pub fn facts::SampleFacts::with_depth(self, impl core::convert::Into<core::option::Option<ExactDepth>>) -> Self
 #[non_exhaustive] pub struct SampleLayout [also: layout]
 pub const layout::SampleLayout::BGR8: Self
 pub const layout::SampleLayout::BGRA8: Self
@@ -2664,15 +2660,15 @@ pub fn ByteStorage::as_bytes(&self) -> &[u8]
 pub trait ByteStorageMut: storage::ByteStorage [also: storage]
 pub fn ByteStorageMut::as_bytes_mut(&mut self) -> &mut [u8]
 pub trait PixelSink [also: buffer]
-pub fn PixelSink::sink_finish(&mut self, facts::SampleFacts, color::HdrMetadata)
+pub fn PixelSink::sink_finish(&mut self, claims::SampleClaims, color::HdrMetadata)
 pub fn PixelSink::sink_format(&self) -> &color::PixelFormat
 pub fn PixelSink::sink_height(&self) -> u32
-pub fn PixelSink::sink_row_mut(&mut self, u32) -> &mut [u8]
+pub fn PixelSink::sink_row_mut(&mut self, u32) -> core::result::Result<&mut [u8], whereat::at::At<buffer::BufferError>>
 pub fn PixelSink::sink_set_orientation(&mut self, orientation::Orientation)
 pub fn PixelSink::sink_set_origin(&mut self, color::ColorOrigin)
 pub fn PixelSink::sink_width(&self) -> u32
 pub trait PixelSource [also: buffer]
-pub fn PixelSource::source_facts(&self) -> facts::SampleFacts
+pub fn PixelSource::source_claims(&self) -> claims::SampleClaims
 pub fn PixelSource::source_format(&self) -> &color::PixelFormat
 pub fn PixelSource::source_hdr(&self) -> color::HdrMetadata
 pub fn PixelSource::source_height(&self) -> u32
@@ -2750,6 +2746,8 @@ cicp::CicpError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 cicp::CicpProjectionError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 cicp::CicpTag: Clone, Copy, Debug, Display, Eq, From<cicp::Cicp>, Hash, PartialEq
 cicp::MatrixCoefficients: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+claims::FloatClaims: BitAnd, BitOr, Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+claims::SampleClaims: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 color::AlphaMode: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 color::Chromaticity: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::Color: Clone, Copy, Debug, PartialEq
@@ -2781,8 +2779,6 @@ color::UnsignedFraction: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::WhitePoint: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 f32: From<pixel_types::F16Sample>, buffer::TypedElement, storage::StorageSample
 f64: From<pixel_types::F16Sample>, buffer::TypedElement, storage::StorageSample
-facts::FloatFacts: BitAnd, BitOr, Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-facts::SampleFacts: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 hdr::ClliCodes: Clone, Copy, Debug, Eq, Hash, PartialEq
 hdr::ContentLightLevel: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 hdr::DiffuseWhite: Clone, Copy, Debug, Default, Eq, Hash, PartialEq

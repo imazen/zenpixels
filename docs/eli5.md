@@ -30,9 +30,9 @@ Think of a shipping box:
 3. **`PixelFormat`** = **the complete shipping label** (`layout: SampleLayout` + `color: ColorSpace`).
    - Use owned presets like `PixelFormat::RGB8_SRGB` when constructing buffers, `&formats::RGB8_SRGB` (`&'static PixelFormat`) for zero-allocation views and plans, and `const SUPPORTED: &[PixelFormat]` for static codec capability tables.
    - **Gotcha:** `buf.relabel_color(...)` or `buf.relabel_format(...)` **only replaces the sticker on the box** — it never converts a single pixel byte. To change sample values, use `zenpixels-convert`.
-4. **`ColorOrigin`** = **what the original file claimed on disk** (for example a PNG or AVIF carrying both an ICC chunk and a CICP chunk). It is history for encoder provenance (`OutputSignaling::SameAsOrigin` / `Auto`) and never overrides the active `ColorSpace`.
+4. **`ColorOrigin`** = **what the original file claimed on disk** (for example a PNG or AVIF carrying both an ICC chunk and a CICP chunk). It is history for encoder provenance (`OutputSignaling::PreserveOrigin` / `Auto`) and never overrides the active `ColorSpace`.
 5. **Carriers (`PixelBuf`, `PixelView`, `BandedBuf`, `PlanarBuf`, `DualLayerHdrBuf`)**:
-   - `PixelBuf` owns one alignment-exact, stride-preserving 2D image allocation (or adopts zero-copy external `Arc<[u8]>` / FFI memory with fallible copy-on-write via `try_cow_view_mut()`), carrying `Orientation`, `HdrMetadata`, `ColorOrigin`, and `SampleFacts`.
+   - `PixelBuf` owns one alignment-exact, stride-preserving 2D image allocation (or adopts zero-copy external `Arc<[u8]>` / FFI memory with fallible copy-on-write via `try_cow_view_mut()`), carrying `Orientation`, `HdrMetadata`, `ColorOrigin`, and `SampleClaims`.
    - `PixelView<'a>` / `PixelViewMut<'a>` is a zero-copy borrowed strided view or rectangular crop (`PixelRect`). **Width and height count pixels; `stride_bytes()` counts bytes.** Crops preserve the parent stride, so read active pixels with `row(y)`.
    - `BandedBuf` owns a gigapixel-safe image split into capped-size horizontal `PixelBuf` bands (`BandSizing`).
    - `PlanarBuf` / `PlanarView<'a>` carries multi-plane YCbCr / GBR / planar RGB (`PlaneFormat`, `MatrixCoefficients`, `ChromaSiting`) plus zero-copy `CodePlane` access.
@@ -87,36 +87,36 @@ assert!(!accelerators::resolve(Some(Accelerators::SCALAR)).has_byte_layout());
 
 See **[Balancing speed and light compilation](speed-and-size.md)** for feature budgets and recipes by workload.
 
-## 5. `SampleFacts` & `FloatFacts`: proven bounds without guesswork
+## 5. `SampleClaims` & `FloatClaims`: proven bounds without guesswork
 
 Untrusted `f32` buffers can contain `NaN`, `±inf`, subnormals, negatives, or values above `1.0`, and `RGBA8` buffers may secretly be 100% opaque or grayscale.
 
-`SampleFacts` bundles content invariants on buffers, views, and policies:
-- `float: FloatFacts` — bitflags (`NO_NAN`, `NO_INFINITE`, `NO_SUBNORMALS`, `NON_NEGATIVE`, `POSITIVE`, `AT_MOST_ONE`, `FINITE`, `UNIT_INTERVAL`, `NORMAL_UNIT_INTERVAL`).
+`SampleClaims` bundles content invariants on buffers, views, and policies:
+- `float: FloatClaims` — bitflags (`NO_NAN`, `NO_INFINITE`, `NO_SUBNORMALS`, `NON_NEGATIVE`, `POSITIVE`, `AT_MOST_ONE`, `FINITE`, `UNIT_INTERVAL`, `NORMAL_UNIT_INTERVAL`).
 - `depth: Option<ExactDepth>` — proven bit-grid precision (e.g. U16 samples that actually came from 8-bit data).
 - `all_opaque: bool`, `all_grayscale: bool`, `binary_alpha: bool` — unlocks lossless `AlphaPolicy::DiscardIfOpaque` and `compact_to_buf`.
 
 ```rust
 use zenpixels_convert::{
-    ConvertPolicy, DepthPolicy, FloatFacts, PixelBuf, PixelFormat, SampleFacts, PixelConvertExt,
-    PixelFactsExt, formats,
+    ConvertPolicy, DepthPolicy, FloatClaims, PixelBuf, PixelFormat, SampleClaims, PixelConvertExt,
+    PixelScanExt, formats,
 };
 
 let mut buf = PixelBuf::new(4, 1, PixelFormat::RGBF32_LINEAR)?;
-let facts = buf.measure_facts();
-assert!(facts.float.contains(FloatFacts::UNIT_INTERVAL));
+let claims = buf.measure_claims();
+assert!(claims.float.contains(FloatClaims::UNIT_INTERVAL));
 
-// Attach proven facts to the buffer or policy:
-buf.assume_facts(facts);
+// Attach proven claims to the buffer or policy:
+buf.assume_claims(claims);
 let policy = ConvertPolicy::lossless()
     .with_depth(DepthPolicy::Round)
-    .with_source_facts(facts);
+    .with_source_claims(claims);
 let srgb = buf.convert_to(&formats::RGB8_SRGB, &policy)?;
 assert_eq!(srgb.row(0), &[0; 12]);
 
-// Any mutable borrow automatically clears cached facts so stale proofs never lie:
+// Any mutable borrow automatically clears cached claims so stale proofs never lie:
 let _mut_view = buf.as_view_mut();
-assert_eq!(buf.attached_facts(), SampleFacts::NONE);
+assert_eq!(buf.attached_claims(), SampleClaims::NONE);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

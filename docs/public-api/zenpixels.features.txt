@@ -65,14 +65,14 @@ pub fn buffer::PlaneView<'_>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn buffer::PlaneViewMut<'_>::hash_with(&self, hashing::HashInclusions) -> u64
 pub mod hashing
 pub hashing::HashInclusions::PixelsAndColor
-pub hashing::HashInclusions::PixelsColorAndFacts
+pub hashing::HashInclusions::PixelsColorAndClaims
 pub hashing::HashInclusions::SamplesAndLayout
 pub const interop::PixelType::LAYOUT: layout::SampleLayout
 pub fn CodePlane<'_>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn CodePlaneMut<'_>::hash_with(&self, hashing::HashInclusions) -> u64
 #[non_exhaustive] pub enum HashInclusions [also: hashing]
 pub HashInclusions::PixelsAndColor
-pub HashInclusions::PixelsColorAndFacts
+pub HashInclusions::PixelsColorAndClaims
 pub HashInclusions::SamplesAndLayout
 pub fn buffer::PixelCow<'_>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn buffer::BandedBuf::hash_with(&self, hashing::HashInclusions) -> u64
