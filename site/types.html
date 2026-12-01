@@ -1,0 +1,2346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Structures &amp; Type Atlas · zenpixels 0.5</title>
+<meta name="description" content="Interactive visual introduction to zenpixels 0.5 data structures: PixelFormat, PixelBuf, PixelView, PlanarBuf, BandedBuf, DualLayerHdrBuf, ConvertPolicy, RowPlan, OutputPlan, ColorServices, and PlanarCapturePlan — their meaning, contracts, gotchas, and connections.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Martian+Mono:wght@400;600&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --night: #0d1020;
+  --night-2: #131733;
+  --panel: #181d3a;
+  --panel-2: #1f254a;
+  --line: #2b3260;
+  --line-bright: #455094;
+  --text: #eef0f8;
+  --muted: #a8b0cf;
+  --gold: #f6c85f;
+  --gold-ink: #1a1405;
+  --l1: #f6c85f; /* Format & Color */
+  --l2: #35d893; /* Packed Carriers */
+  --l3: #5b8dff; /* Planar & Bit-Packed */
+  --l4: #c27bff; /* Metadata, Evidence & HDR */
+  --l5: #ff5a9c; /* Conversion & Codec Engine */
+  --font-display: "Unbounded", "Arial Black", system-ui, sans-serif;
+  --font-body: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Martian Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--night); color: var(--text); font: 16px/1.6 var(--font-body); }
+body {
+  background:
+    radial-gradient(1100px 560px at 88% -8%, rgba(246,200,95,.13), transparent 68%),
+    radial-gradient(960px 540px at -12% 28%, rgba(91,141,255,.13), transparent 70%),
+    radial-gradient(840px 500px at 50% 95%, rgba(255,90,156,.08), transparent 70%),
+    var(--night);
+  min-height: 100%;
+}
+body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .055; z-index: 0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+.wrap { position: relative; z-index: 1; max-width: 1340px; margin: 0 auto; padding: 0 28px 72px; }
+@media (max-width: 700px) { .wrap { padding: 0 16px 52px; } }
+.site-nav { display: flex; flex-wrap: wrap; gap: 10px 20px; padding: 22px 0 8px; font-size: .88rem; }
+.site-nav a { color: var(--gold); text-underline-offset: 3px; }
+.site-nav a[aria-current="page"] { color: #fff; font-weight: 600; text-decoration-thickness: 2px; }
+a { color: var(--gold); text-underline-offset: 3px; }
+a:hover { color: #fff; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 4px; }
+h1, h2, h3 { font-family: var(--font-display); margin: 0; text-wrap: balance; letter-spacing: -.015em; }
+h2 { font-size: clamp(1.22rem, 2.2vw, 1.72rem); font-weight: 700; }
+h3 { font-size: .96rem; font-weight: 600; }
+p { margin: 0; max-width: 72ch; }
+code, pre, .mono { font-family: var(--font-mono); font-size: .82em; }
+code { overflow-wrap: anywhere; }
+pre code { overflow-wrap: normal; }
+p code, li code, td code, span code { color: #add9ff; }
+
+/* Inline clickable type references everywhere (underline on hover only) */
+.tref {
+  display: inline; padding: 0; margin: 0; border: 0; background: transparent;
+  font-family: var(--font-mono); font-size: .92em; font-weight: 500;
+  color: #9ad4ff; cursor: pointer; text-decoration: none;
+  text-underline-offset: 3px; text-decoration-thickness: 1.5px;
+  border-radius: 3px; transition: color .12s ease;
+}
+.tref:hover, .tref:focus-visible { color: var(--gold); text-decoration: underline; }
+.anat-k .tref { color: var(--gold); font-size: inherit; }
+.anat-k .tref:hover, .anat-k .tref:focus-visible { color: #fff; text-decoration: underline; }
+pre.codebox .tref { font-size: inherit; font-weight: inherit; color: #8ad2ff; }
+pre.codebox .tref:hover, pre.codebox .tref:focus-visible { color: var(--gold); text-decoration: underline; }
+
+/* Rust syntax highlighting tokens */
+.tok-com { color: #8c98ba; font-style: italic; }
+.tok-kw { color: #c0b6ff; font-weight: 600; }
+.tok-str { color: #8ee3b6; }
+.tok-num { color: #f6c85f; }
+.tok-mac { color: #f5a6d4; }
+.tok-lt { color: #ffb97a; }
+.tok-ty { color: #8ad2ff; }
+
+/* ---------- hero ---------- */
+.hero { padding: 30px 0 26px; display: grid; gap: 22px; }
+.eyebrow { font-family: var(--font-mono); font-size: .74rem; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
+.hero h1 { font-size: clamp(1.85rem, 4.6vw, 3.45rem); font-weight: 800; line-height: 1.04; max-width: 22ch; }
+.hero-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 18px 28px; }
+.lede { color: var(--muted); font-size: 1.05rem; max-width: 68ch; }
+.hero-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill-link {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px;
+  background: var(--night-2); border: 1px solid var(--line); color: var(--text); text-decoration: none;
+  font-size: .84rem; font-weight: 500;
+}
+.pill-link:hover { border-color: var(--gold); color: var(--gold); }
+.pill-link.primary { background: var(--gold); color: var(--gold-ink); border-color: var(--gold); font-weight: 600; }
+.pill-link.primary:hover { background: #ffe08a; color: var(--gold-ink); }
+
+/* 4 core day-one cards */
+.dayone { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 980px) { .dayone { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 540px) { .dayone { grid-template-columns: 1fr; } }
+.core-card {
+  text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--c) 12%, var(--panel)), var(--night-2));
+  border: 1px solid color-mix(in srgb, var(--c) 40%, var(--line));
+  border-top: 3px solid var(--c); border-radius: 16px; padding: 15px 16px;
+  display: grid; gap: 6px; align-content: start; transition: transform .15s ease, border-color .15s ease;
+}
+.core-card:hover { transform: translateY(-2px); border-color: var(--c); }
+.core-card .tag { font-family: var(--font-mono); font-size: .66rem; letter-spacing: .1em; text-transform: uppercase; color: var(--c); }
+.core-card strong { font-family: var(--font-mono); font-size: 1rem; color: #fff; }
+.core-card span.meta { font-size: .86rem; color: var(--muted); line-height: 1.45; }
+
+/* ---------- sections ---------- */
+.story { display: grid; gap: 24px; }
+.sec {
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  border: 1px solid var(--line); border-radius: 22px; padding: 24px;
+  display: grid; gap: 16px; min-width: 0;
+}
+@media (max-width: 700px) { .sec { padding: 16px; border-radius: 16px; } }
+.sec > *, .story > *, .hero > *, .hero-top > *, .atlas-grid > *, .map-card > *, .inspector > *, .insp-head > *, .insp-block > *, .role-flow > *, .dir-controls > *, .dir-grid > *, .export-grid > * { min-width: 0; }
+.role-btn, .core-card, .tcard, .ecard, .pill-link, .conn-chip, .lpill { max-width: 100%; overflow-wrap: anywhere; }
+.sec-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: baseline; }
+.num { font-family: var(--font-mono); font-size: .78rem; color: var(--gold); }
+.sub { color: var(--muted); font-size: .95rem; }
+
+/* ---------- role finder ---------- */
+.roles { display: flex; flex-wrap: wrap; gap: 8px; }
+.role-btn {
+  font: 500 .86rem var(--font-body); color: var(--text); background: var(--night);
+  border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px;
+}
+.role-btn:hover { border-color: var(--gold); }
+.role-btn[aria-pressed="true"] { background: var(--gold); color: var(--gold-ink); border-color: var(--gold); font-weight: 600; }
+.role-flow {
+  background: var(--night); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px;
+  display: grid; gap: 12px;
+}
+.role-summary { font-size: .92rem; color: var(--muted); }
+.role-summary strong { color: var(--text); }
+.flow-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; }
+.flow-step {
+  background: var(--night-2); border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px;
+  display: grid; gap: 4px; align-content: start; text-align: left; cursor: pointer; color: var(--text); font: inherit;
+}
+.flow-step:hover { border-color: var(--gold); }
+.flow-step .sn { font-family: var(--font-mono); font-size: .66rem; color: var(--gold); letter-spacing: .08em; text-transform: uppercase; }
+.flow-step .st { font-family: var(--font-mono); font-weight: 600; font-size: .86rem; color: #fff; }
+.flow-step .sd { font-size: .82rem; color: var(--muted); line-height: 1.4; }
+
+/* ---------- interactive SVG atlas + inspector ---------- */
+.atlas-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1080px) { .atlas-grid { grid-template-columns: 1fr; } }
+
+.map-card {
+  background: var(--night); border: 1px solid var(--line); border-radius: 16px; padding: 14px;
+  display: grid; gap: 10px;
+}
+.map-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: .76rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.edge-sw { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--c); }
+.edge-sw.dashed { border-top-style: dashed; }
+.edge-sw.dotted { border-top-style: dotted; }
+.map-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.reset-btn {
+  font: 500 .78rem var(--font-mono); color: var(--text); background: var(--night-2);
+  border: 1px solid var(--line-bright); border-radius: 999px; padding: 5px 12px; cursor: pointer;
+}
+.reset-btn:hover { border-color: var(--gold); color: var(--gold); }
+.reset-btn[aria-pressed="true"] { background: var(--gold); color: var(--gold-ink); border-color: var(--gold); font-weight: 600; }
+
+.svg-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+svg#atlas-svg { width: 100%; height: auto; display: block; min-width: 620px; }
+@media (max-width: 680px) { svg#atlas-svg { min-width: 580px; } }
+
+.lane-bg { rx: 10; fill: rgba(24, 29, 58, .55); stroke: #242b52; stroke-width: 1; }
+.lane-title { font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; }
+.edge-path { fill: none; stroke-width: 1.5; opacity: .44; transition: opacity .18s ease, stroke-width .18s ease; }
+.edge-path.hi-in { opacity: .96; stroke-width: 2.4; }
+.edge-path.hi-out { opacity: .96; stroke-width: 2.4; }
+.edge-path.dim { opacity: .09; }
+
+.node-g { cursor: pointer; transition: opacity .18s ease; }
+.node-g rect.box { rx: 8; stroke-width: 1.4; transition: stroke-width .15s ease, filter .15s ease; }
+.node-g text.ntitle { font-family: var(--font-mono); font-size: 11px; font-weight: 600; fill: #f3f5fc; pointer-events: none; }
+.node-g text.nsub { font-family: var(--font-body); font-size: 9.4px; fill: #a8b0cf; pointer-events: none; }
+.node-g.dim { opacity: .24; }
+.node-g.neighbor rect.box { stroke-width: 2.1; }
+.node-g.selected rect.box { stroke-width: 2.6; filter: drop-shadow(0 0 8px rgba(246,200,95,.5)); }
+.node-g:hover rect.box { stroke-width: 2.4; }
+.node-g:focus-visible rect.box { stroke: #fff; stroke-width: 2.8; }
+.map-hint { font-size: .78rem; color: var(--muted); }
+
+/* ---------- inspector ---------- */
+.inspector {
+  background: linear-gradient(180deg, var(--panel-2), var(--night));
+  border: 1px solid var(--line-bright); border-radius: 16px; padding: 18px;
+  display: grid; gap: 14px; position: sticky; top: 16px;
+}
+@media (max-width: 1080px) { .inspector { position: static; } }
+.insp-head { display: grid; gap: 8px; }
+.insp-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+.insp-name { font-family: var(--font-mono); font-size: 1.2rem; font-weight: 600; color: #fff; overflow-wrap: anywhere; }
+.insp-layer { font-family: var(--font-mono); font-size: .68rem; text-transform: uppercase; letter-spacing: .09em; padding: 3px 9px; border-radius: 999px; border: 1px solid currentColor; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge {
+  font-family: var(--font-mono); font-size: .68rem; padding: 2px 8px; border-radius: 999px;
+  background: var(--night); border: 1px solid var(--line); color: var(--muted);
+}
+.badge.good { border-color: rgba(53,216,147,.45); color: #83efc0; }
+.badge.gold { border-color: rgba(246,200,95,.45); color: var(--gold); }
+.badge.crate { border-color: rgba(91,141,255,.45); color: #a7c5ff; }
+.insp-meaning { font-size: .94rem; color: var(--text); line-height: 1.56; }
+.insp-block { display: grid; gap: 6px; }
+.insp-lbl { font-family: var(--font-mono); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.anatomy {
+  background: var(--night); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; display: grid; gap: 7px; font-size: .84rem;
+}
+.anat-row { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.35fr); gap: 8px; border-bottom: 1px solid rgba(43,50,96,.55); padding-bottom: 6px; }
+.anat-row:last-child { border-bottom: 0; padding-bottom: 0; }
+@media (max-width: 520px) { .anat-row { grid-template-columns: 1fr; gap: 2px; } }
+.anat-k { font-family: var(--font-mono); font-size: .78rem; color: var(--gold); overflow-wrap: anywhere; }
+.anat-v { color: var(--muted); font-size: .83rem; overflow-wrap: anywhere; line-height: 1.45; }
+
+/* Distinct Contract(s) and Gotcha(s) callouts */
+.notes-split { display: grid; gap: 8px; }
+.callout {
+  font-size: .85rem; padding: 10px 12px; border-radius: 10px; color: var(--text);
+  display: grid; gap: 5px;
+}
+.callout.contracts {
+  border-left: 3px solid var(--l2);
+  background: rgba(53, 216, 147, .08);
+}
+.callout.gotchas {
+  border-left: 3px solid var(--gold);
+  background: rgba(246, 200, 95, .09);
+}
+.callout-title {
+  font-family: var(--font-mono); font-size: .68rem; font-weight: 600;
+  letter-spacing: .09em; text-transform: uppercase;
+}
+.callout.contracts .callout-title { color: var(--l2); }
+.callout.gotchas .callout-title { color: var(--gold); }
+.callout ul { margin: 0; padding-left: 17px; display: grid; gap: 4px; }
+.callout li { line-height: 1.45; }
+
+.conn-group { display: grid; gap: 8px; }
+.conn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.conn-chip {
+  font: 500 .76rem var(--font-mono); color: var(--text); background: var(--night);
+  border: 1px solid var(--line-bright); border-radius: 999px; padding: 4px 10px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.conn-chip:hover { border-color: var(--gold); color: var(--gold); }
+.conn-chip small { font-family: var(--font-body); font-size: .7rem; color: var(--muted); }
+
+.code-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.copy-btn {
+  font: 600 .74rem var(--font-mono); color: var(--gold); background: transparent;
+  border: 1px solid var(--gold); border-radius: 999px; padding: 4px 10px; cursor: pointer;
+}
+.copy-btn:hover { background: var(--gold); color: var(--gold-ink); }
+pre.codebox {
+  margin: 0; padding: 13px; background: var(--night); border: 1px solid var(--line);
+  border-radius: 11px; overflow-x: auto; font: .76rem/1.55 var(--font-mono); color: #dce4ff;
+  max-width: 100%;
+}
+.insp-links { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: .82rem; padding-top: 2px; }
+
+/* ---------- searchable type directory ---------- */
+.dir-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.dir-controls .search-box { flex: 1 1 260px; display: grid; gap: 5px; }
+.dir-controls label { font-family: var(--font-mono); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+input[type="search"], select {
+  background: var(--night); color: var(--text); border: 1px solid var(--line); border-radius: 9px;
+  padding: 9px 11px; font: inherit; width: 100%; min-width: 0;
+}
+.layer-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.lpill {
+  font: 500 .8rem var(--font-body); background: var(--night); color: var(--text);
+  border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer;
+}
+.lpill:hover { border-color: var(--gold); }
+.lpill[aria-pressed="true"] { background: var(--gold); color: var(--gold-ink); border-color: var(--gold); font-weight: 600; }
+
+.dir-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 10px; }
+.tcard {
+  text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  background: var(--night); border: 1px solid var(--line); border-left: 3px solid var(--c);
+  border-radius: 12px; padding: 12px 13px; display: grid; gap: 5px; align-content: start;
+}
+.tcard:hover { border-color: var(--c); background: var(--night-2); }
+.tcard.active { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+.tcard-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.tcard-name { font-family: var(--font-mono); font-weight: 600; font-size: .86rem; color: #fff; overflow-wrap: anywhere; }
+.tcard-kind { font-family: var(--font-mono); font-size: .66rem; color: var(--c); }
+.tcard-desc { font-size: .83rem; color: var(--muted); line-height: 1.42; }
+.tcard-meta { font-family: var(--font-mono); font-size: .68rem; color: #8c95ba; }
+
+/* ---------- API & doc exports strip ---------- */
+.export-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.ecard {
+  background: var(--night); border: 1px solid var(--line); border-radius: 14px; padding: 15px;
+  display: grid; gap: 7px; align-content: start; text-decoration: none; color: var(--text);
+}
+.ecard:hover { border-color: var(--gold); }
+.ecard .ek { font-family: var(--font-mono); font-size: .66rem; letter-spacing: .1em; text-transform: uppercase; color: var(--gold); }
+.ecard strong { font-family: var(--font-display); font-size: .95rem; }
+.ecard span { font-size: .85rem; color: var(--muted); }
+
+footer { color: var(--muted); font-size: .82rem; padding-top: 28px; display: grid; gap: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="site-nav" aria-label="Documentation">
+  <a href="index.html">Quick starts</a>
+  <a href="types.html" aria-current="page">Data structures</a>
+  <a href="explorer.html">Explore bytes</a>
+  <a href="guide.html">Guide</a>
+  <a href="types-and-relationships.html">Type drilldown</a>
+  <a href="transfers.html">Transfer functions</a>
+  <a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a>
+  <a href="kernels.html">Kernel browser</a>
+  <a href="speed-and-size.html">Speed &amp; light builds</a>
+  <a href="eli5.html">ELI5</a>
+  <a href="rustdoc/zenpixels/index.html">Rustdoc API</a>
+</nav>
+
+<header class="hero">
+  <div class="hero-top">
+    <div style="display:grid;gap:12px">
+      <p class="eyebrow">zenpixels 0.5 · interactive data structures &amp; type atlas</p>
+      <h1>Every type, its meaning, and how they connect</h1>
+      <p class="lede"><code>zenpixels</code> separates <strong>what bytes are in memory</strong> from <strong>what color they mean</strong>, <strong>who owns them</strong>, and <strong>what lossy changes a conversion allows</strong>. Every type name on this page — inside prose, anatomy fields, chips, and code blocks — is clickable (underlined on hover).</p>
+    </div>
+    <div class="hero-links">
+      <a class="pill-link primary" href="#h-atlas">Open interactive map</a>
+      <a class="pill-link" href="types-and-relationships.html">Full prose drilldown</a>
+      <a class="pill-link" href="rustdoc/zenpixels/index.html">Rustdoc (zenpixels)</a>
+      <a class="pill-link" href="public-api/zenpixels.txt">Public API snapshots</a>
+    </div>
+  </div>
+
+  <div class="dayone" aria-label="The 4 types you need on day one">
+    <button type="button" class="core-card" style="--c:var(--l1)" data-pick="PixelFormat">
+      <span class="tag">1 · Shipping label</span>
+      <strong>PixelFormat</strong>
+      <span class="meta">Pairs physical <code>SampleLayout</code> (bytes, order, bit packing) with algebraic <code>ColorSpace</code> (RGB, Gray, Oklab, CMYK, ICC).</span>
+    </button>
+    <button type="button" class="core-card" style="--c:var(--l2)" data-pick="PixelBuf">
+      <span class="tag">2 · Owned box</span>
+      <strong>PixelBuf</strong>
+      <span class="meta">Owned, stride-preserving 2D image buffer (or zero-copy external <code>Arc</code>/FFI) carrying orientation, HDR metadata, origin &amp; facts.</span>
+    </button>
+    <button type="button" class="core-card" style="--c:var(--l2)" data-pick="PixelView">
+      <span class="tag">3 · Zero-copy window</span>
+      <strong>PixelView&lt;'a&gt;</strong>
+      <span class="meta">Borrowed strided 2D image or rectangular <code>PixelRect</code> crop. Borrows <code>&amp;formats::*</code> with 0 heap allocations.</span>
+    </button>
+    <button type="button" class="core-card" style="--c:var(--l5)" data-pick="ConvertPolicy">
+      <span class="tag">4 · Permission rules</span>
+      <strong>ConvertPolicy</strong>
+      <span class="meta">Defaults to <code>lossless()</code> — refuses silent depth narrowing, alpha loss, gamut clipping, or range scaling until you opt in.</span>
+    </button>
+  </div>
+</header>
+
+<main class="story">
+  <section class="sec" aria-labelledby="h-roles">
+    <div class="sec-head"><span class="num">01</span><h2 id="h-roles">Start from what you're building</h2></div>
+    <p class="sub">Pick a role to highlight its subgraph in the architecture map below and trace the step-by-step dataflow from input bytes to output.</p>
+    <div class="roles" id="role-buttons" role="group" aria-label="Filter by workflow"></div>
+    <div class="role-flow" id="role-flow"></div>
+  </section>
+
+  <section class="sec" aria-labelledby="h-atlas">
+    <div class="sec-head"><span class="num">02</span><h2 id="h-atlas">Interactive architecture map &amp; type inspector</h2></div>
+    <p class="sub">Hover any node to illuminate its upstream inputs and downstream targets. Click any node (or any type name inside the inspector) to trace its fields, contracts, gotchas, connections, and syntax-highlighted 0.5 Rust snippet.</p>
+
+    <div class="atlas-grid">
+      <div class="map-card">
+        <div class="map-bar">
+          <div class="legend" aria-label="Layer and edge legend">
+            <span><i class="sw" style="background:var(--l1)"></i>1 Format &amp; Color</span>
+            <span><i class="sw" style="background:var(--l2)"></i>2 Packed Carriers</span>
+            <span><i class="sw" style="background:var(--l3)"></i>3 Planar &amp; Codes</span>
+            <span><i class="sw" style="background:var(--l4)"></i>4 Metadata &amp; HDR</span>
+            <span><i class="sw" style="background:var(--l5)"></i>5 Convert Engine</span>
+            <span><i class="edge-sw" style="--c:#f6c85f"></i>owns / contains</span>
+            <span><i class="edge-sw dashed" style="--c:#35d893"></i>borrows / 0-copy</span>
+            <span><i class="edge-sw" style="--c:#ff5a9c"></i>plans / converts</span>
+          </div>
+          <div class="map-actions">
+            <button type="button" class="reset-btn" id="reset-role" aria-pressed="true">Show all</button>
+            <button type="button" class="reset-btn" id="focus-selected" aria-pressed="false">Focus selected</button>
+          </div>
+        </div>
+        <div class="svg-wrap">
+          <svg id="atlas-svg" viewBox="0 0 880 630" role="img" aria-label="Interactive zenpixels 0.5 type architecture diagram"></svg>
+        </div>
+        <p class="map-hint" id="map-hint">Showing all 5 layers and all connections. Hover or click any box to isolate its neighbors.</p>
+      </div>
+
+      <aside class="inspector" id="inspector" aria-live="polite" aria-label="Selected type inspector"></aside>
+    </div>
+  </section>
+
+  <section class="sec" aria-labelledby="h-dir">
+    <div class="sec-head"><span class="num">03</span><h2 id="h-dir">Complete 0.5 type directory</h2></div>
+    <p class="sub">Search across all core types in <code>zenpixels</code> and <code>zenpixels-convert</code> by name, field, or concept (e.g. <code>ColorSpace</code>, <code>crop</code>, <code>ICC</code>, <code>YCbCr</code>, <code>10-bit</code>, <code>zero-copy</code>, <code>dither</code>, <code>CMYK</code>, <code>gain map</code>). Click any card to inspect it above.</p>
+    <div class="dir-controls">
+      <div class="search-box">
+        <label for="dir-q">Search types, fields, or concepts</label>
+        <input type="search" id="dir-q" placeholder="Try: ColorSpace, YCbCr, crop, ICC, zero-copy, HDR, CMYK, BandedBuf, ColorServices...">
+      </div>
+      <div style="display:grid;gap:5px;min-width:170px">
+        <label for="dir-crate">Crate</label>
+        <select id="dir-crate">
+          <option value="">Both crates</option>
+          <option value="zenpixels">zenpixels (core)</option>
+          <option value="zenpixels-convert">zenpixels-convert (engine)</option>
+        </select>
+      </div>
+    </div>
+    <div class="layer-pills" id="layer-pills" role="group" aria-label="Filter by architecture layer"></div>
+    <p class="sub" id="dir-count"></p>
+    <div class="dir-grid" id="dir-grid"></div>
+  </section>
+
+  <section class="sec" aria-labelledby="h-exports">
+    <div class="sec-head"><span class="num">04</span><h2 id="h-exports">0.5 API signature exports &amp; reference docs</h2></div>
+    <p class="sub">Inspect the exact machine-verified public API snapshots (generated by <code>just api-doc</code>), zero-warning HTML Rustdoc for every workspace crate, and the full prose guides.</p>
+    <div class="export-grid">
+      <a class="ecard" href="rustdoc/zenpixels/index.html">
+        <span class="ek">Rustdoc · Core crate</span>
+        <strong>zenpixels 0.5 API docs</strong>
+        <span>Full searchable HTML docs for formats, buffers, views, planar carriers, CICP, HDR metadata, and storage.</span>
+      </a>
+      <a class="ecard" href="rustdoc/zenpixels_convert/index.html">
+        <span class="ek">Rustdoc · Engine crate</span>
+        <strong>zenpixels-convert 0.5 API docs</strong>
+        <span>Full searchable HTML docs for ConvertPolicy, RowPlan, ImagePlan, OutputPlan, ColorServices, PlanarCapturePlan, gain maps, and compaction.</span>
+      </a>
+      <a class="ecard" href="rustdoc/zenpsy_api/index.html">
+        <span class="ek">Rustdoc · IQA satellite</span>
+        <strong>zenpsy-api docs</strong>
+        <span>Zero-codec-dependency perceptual quality metric contract built on zenpixels 0.5 views.</span>
+      </a>
+      <a class="ecard" href="public-api/zenpixels.txt">
+        <span class="ek">API signature snapshot</span>
+        <strong>zenpixels.txt</strong>
+        <span>Complete flat + per-module public API signature export checked by <code>just api-doc-check</code>.</span>
+      </a>
+      <a class="ecard" href="public-api/zenpixels-convert.txt">
+        <span class="ek">API signature snapshot</span>
+        <strong>zenpixels-convert.txt</strong>
+        <span>Complete public API signature export including <code>ColorServices</code>, <code>CmsBinding</code>/<code>CmsQuote</code>, and <code>PlanarCapturePlan</code>.</span>
+      </a>
+      <a class="ecard" href="public-api/zenpixels-convert.features.txt">
+        <span class="ek">Feature-gated API snapshot</span>
+        <strong>zenpixels-convert.features.txt</strong>
+        <span>Exact delta added by optional features (<code>bt2446a</code>, <code>cms-moxcms</code>, <code>cms-lcms</code>, <code>perceptual</code>, <code>oklab</code>, <code>hdr-transfers</code>, <code>gainmap</code>).</span>
+      </a>
+      <a class="ecard" href="types-and-relationships.html">
+        <span class="ek">Prose reference</span>
+        <strong>Type Atlas &amp; Visual Drilldown</strong>
+        <span>Long-form text + ASCII anatomy trees covering every constructor, stride rule, and contract table.</span>
+      </a>
+      <a class="ecard" href="migration-0.2-to-0.5.html">
+        <span class="ek">Upgrade guide</span>
+        <strong>0.2 / 0.4 → 0.5 Migration</strong>
+        <span>Side-by-side mapping from <code>PixelBuffer</code>, <code>PixelDescriptor</code>, and <code>ConvertPlan</code> to 0.5 types.</span>
+      </a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p><a href="index.html">Quick starts</a> · <a href="explorer.html">Explore bytes</a> · <a href="guide.html">Guide</a> · <a href="types-and-relationships.html">Type drilldown</a> · <a href="migration-0.2-to-0.5.html">Migration 0.2→0.5</a> · <a href="transfers.html">Transfer functions</a> · <a href="color-hdr.html">Primaries &amp; HDR</a> · <a href="kernels.html">Kernel browser</a> · <a href="speed-and-size.html">Speed &amp; size</a> · <a href="eli5.html">ELI5</a></p>
+  <p>Every Rust snippet in the Type Inspector is exported to <code>scripts/check-guide.py</code> and compiled + executed against this checkout's real <code>zenpixels</code> and <code>zenpixels-convert</code> 0.5 crates.</p>
+</footer>
+</div>
+
+<script>
+const LAYERS = {
+  1: { name: 'Format & Color', short: '1 · Format & Color', color: '#f6c85f' },
+  2: { name: 'Packed Carriers', short: '2 · Packed Carriers', color: '#35d893' },
+  3: { name: 'Planar & Bit-Packed', short: '3 · Planar & Codes', color: '#5b8dff' },
+  4: { name: 'Metadata, Evidence & HDR', short: '4 · Metadata & HDR', color: '#c27bff' },
+  5: { name: 'Conversion & Codec Engine', short: '5 · Convert Engine', color: '#ff5a9c' },
+};
+
+const TYPES = [
+  // ---------- LAYER 1: FORMAT & COLOR ----------
+  {
+    id: 'PixelFormat', name: 'PixelFormat', kind: 'struct', crate: 'zenpixels', layer: 1,
+    node: { x: 24, y: 40, w: 150, h: 48, sub: 'layout + ColorSpace' },
+    badges: ['Clone + Eq + Hash', 'May hold Arc<[u8]> ICC', 'const presets'],
+    summary: 'The complete shipping label for a packed image: pairs physical memory shape (SampleLayout) with algebraic color interpretation (ColorSpace). Use owned PixelFormat::RGB8_SRGB for buffers, or &formats::RGB8_SRGB (&\'static) for zero-allocation views and plans.',
+    anatomy: [
+      ['layout() → SampleLayout', 'Physical SampleType, ChannelOrder, and BitPacking (U8/U16/F16/F32, RGB/RGBA/BGR/Gray/CMYK, Full/U10_LSB/RGB565)'],
+      ['color() → &ColorSpace', 'Algebraic color space (Rgb, RgbCustom { Arc<CustomPrimaries> }, Gray, Oklab, Xyz, Perceptual, Cmyk, Icc { Arc<[u8]> }, Untagged)'],
+      ['new_const(layout, color)', 'Validates a format for a constant or static codec capability table'],
+      ['formats::*', '&\'static PixelFormat statics (&formats::RGB8_SRGB, &formats::RGBF32_LINEAR) so PixelView never allocates'],
+    ],
+    contracts: [
+      'PixelFormat construction checks alpha slots, channel layout, sample type, and active ICC structure. Carriers check buffer geometry and plans check conversion feasibility.',
+      'Standard presets exist both as owned const PixelFormat::* and borrowed &\'static formats::* (0 heap alloc).',
+    ],
+    gotchas: [
+      'PixelFormat::new checks layout, color, and active ICC structure. PixelFormat::new_const supports checked construction in constants.',
+      'Declare codec capability tables as const slices of PixelFormat.',
+      'Relabeling a PixelBuf\'s format (relabel_color / relabel_format) never converts pixel bytes.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.PixelFormat.html',
+    drilldown: 'types-and-relationships.html#drilldown-1-pixelformat-formatcow-samplelayout-colorspace',
+    keywords: 'descriptor format preset formats static srgb linear p3 bt2020 icc label',
+    code: `use zenpixels::{AlphaMode, PixelFormat, formats};
+
+let p3_premul = PixelFormat::RGBA8_DISPLAY_P3.with_alpha(AlphaMode::Premultiplied)?;
+assert_eq!(p3_premul.color().alpha(), AlphaMode::Premultiplied);
+assert_eq!(formats::RGB8_SRGB, PixelFormat::RGB8_SRGB);`,
+  },
+  {
+    id: 'SampleLayout', name: 'SampleLayout', kind: 'struct', crate: 'zenpixels', layer: 1,
+    node: { x: 204, y: 40, w: 152, h: 48, sub: 'SampleType + Order + Pack' },
+    badges: ['Copy + const', '0 heap alloc', 'Physical bytes only'],
+    summary: 'Describes only how bytes and bits sit in memory: scalar element type (SampleType), channel sequence (ChannelOrder), and bit placement inside words (BitPacking).',
+    anatomy: [
+      ['sample() → SampleType', 'U8, U16, U32, U64, I8..I64, F16, F32, F64 (native CPU endianness)'],
+      ['order() → ChannelOrder', 'Rgb, Rgba, Bgr, Bgra, Rgbx, Bgrx, Gray, GrayAlpha, Cmyk*, Oklab*, Xyz*, Perceptual*, Generic(u8)'],
+      ['packing() → BitPacking', 'Full, Lsb { bits }, Msb { bits }, Shifted { bits, shift }, Bitfields (U10_LSB, P010, RGB565, RGB10A2)'],
+      ['min_alignment() / bytes_per_pixel()', 'Required sample alignment (1/2/4/8 B) and pixel byte width'],
+    ],
+    contracts: [
+      'Pure Copy + const value type; every validated PixelBuf and PixelView guarantees row pointers and strides are multiples of min_alignment().',
+      'Always represents CPU native-endian samples — wire byte swaps happen only at codec boundaries.',
+    ],
+    gotchas: [
+      'SampleLayout cannot authorize a color conversion by itself — pair it with ColorSpace in PixelFormat, or opt in explicitly with PixelFormat::from_layout_assuming_color(layout).',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.SampleLayout.html',
+    drilldown: 'types-and-relationships.html#anatomy-of-pixelformat',
+    keywords: 'bytes bpp channel order bitpacking rgb565 p010 u10 lsb msb stride layout alignment',
+    code: `use zenpixels::{BitPacking, ChannelOrder, SampleLayout, SampleType};
+
+let pq10 = SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
+    .try_with_packing(BitPacking::U10_LSB)?;
+assert_eq!(pq10.bytes_per_pixel(), 6);
+assert_eq!(pq10.min_alignment(), 2);`,
+  },
+  {
+    id: 'ColorSpace', name: 'ColorSpace', kind: 'enum', crate: 'zenpixels', layer: 1,
+    node: { x: 386, y: 40, w: 146, h: 48, sub: 'Rgb | Gray | Oklab | Icc' },
+    badges: ['Algebraic enum', 'No impossible states', 'Primaries + Transfer'],
+    summary: 'Algebraic enum stating what pixel numbers mean right now. Primaries live only on Rgb, white point lives on Xyz, ICC bytes live on Icc/Cmyk, and HLG separates Scene vs Display(HlgRendering).',
+    anatomy: [
+      ['Rgb { primaries, transfer, range, alpha, white }', '1-byte named Primaries (BT.709/P3/BT.2020/Adobe/...) + Transfer, SignalRange, AlphaMode, optional DiffuseWhite'],
+      ['RgbCustom { primaries: Arc<CustomPrimaries>, ... }', 'Arbitrary CIE xy chromaticities boxed in Arc so ColorSpace stays 32 B and Primaries stays 1 B Copy+const'],
+      ['Gray { transfer, range, alpha, white }', 'Single-channel luminance with Transfer, SignalRange, AlphaMode, optional DiffuseWhite'],
+      ['Oklab / Xyz / Perceptual', 'CIE XYZ D65-anchored Oklab, CIE XYZ (WhitePoint), and PerceptualSpace (CieLab/Lch/Oklch/Jzazbz/HSL/HSV)'],
+      ['Cmyk / Icc / Untagged', 'CMYK inks, arbitrary ICC profile (Arc<[u8]> + RenderingIntent), or untagged raw channels'],
+    ],
+    contracts: [
+      'Illegal combinations (like Primaries on Gray or ICC profile on Oklab) are unrepresentable by construction.',
+      'Projects losslessly to 4-byte Cicp or 44-byte CicpTag via project_cicp() / project_cicp_tag() when representable.',
+    ],
+    gotchas: [
+      'ColorSpace is what the pixels mean NOW; ColorOrigin is what the original file declared on disk.',
+      '.with_primaries(...) is a no-op on non-RGB variants; use .try_with_primaries(...) when you want Option<ColorSpace>.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.ColorSpace.html',
+    drilldown: 'types-and-relationships.html#anatomy-of-pixelformat',
+    keywords: 'primaries transfer srgb linear pq hlg oklab cmyk icc alpha range white',
+    code: `use zenpixels::{AlphaMode, ColorSpace, DiffuseWhite, Primaries, Transfer};
+
+let p3_lin = ColorSpace::SRGB
+    .with_primaries(Primaries::DisplayP3)
+    .with_transfer(Transfer::Linear)
+    .with_diffuse_white(DiffuseWhite::BT2408);
+assert_eq!(p3_lin.alpha(), AlphaMode::None);
+assert!(ColorSpace::GRAY_SRGB.try_with_primaries(Primaries::DisplayP3).is_none());`,
+  },
+  {
+    id: 'FormatCow', name: 'FormatCow<\'a>', kind: 'enum', crate: 'zenpixels', layer: 1,
+    node: { x: 730, y: 40, w: 128, h: 48, sub: 'Borrowed | Arc' },
+    badges: ['0-alloc borrowed', 'Arc for dynamic ICC', 'Inside views'],
+    summary: 'Borrow-or-share PixelFormat wrapper stored inside PixelView and PixelViewMut. Standard presets borrow &\'static formats::* with zero heap allocation; dynamically constructed ICC formats share an Arc<PixelFormat>.',
+    anatomy: [
+      ['Borrowed(&\'a PixelFormat)', 'Zero-allocation reference (default path for PixelView::from_bytes / PixelView::new)'],
+      ['Owned(Arc<PixelFormat>)', 'Shared owned format when no static reference exists (via FormatCow::from_owned)'],
+    ],
+    contracts: [
+      'size_of::<FormatCow<\'static>>() <= 16 bytes; Borrowed touches zero reference counts and allocates 0 bytes.',
+      'FormatCow::from_owned lifts standard presets to Borrowed(&formats::*) with 0 heap allocation.',
+    ],
+    gotchas: [
+      'Prefer passing &formats::RGB8_SRGB directly to PixelView::from_bytes/new; only use PixelView::new_with_format_cow when a view must outlive a dynamically built custom/ICC PixelFormat.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.FormatCow.html',
+    drilldown: 'types-and-relationships.html#pixelformat-formatcow-and-formats',
+    keywords: 'cow borrowed owned arc zero allocation static view format',
+    code: `use zenpixels::{FormatCow, PixelFormat, PixelView};
+
+let raw = [10u8, 20, 30];
+let view = PixelView::new_with_format_cow(
+    &raw, 1, 1, 3,
+    FormatCow::from_owned(PixelFormat::RGB8_SRGB),
+)?;
+assert_eq!(view.row(0), &[10, 20, 30]);`,
+  },
+  {
+    id: 'SampleType', name: 'SampleType / ChannelOrder / BitPacking', kind: 'enum', crate: 'zenpixels', layer: 1, hub: 'SampleLayout',
+    badges: ['Copy + const', 'Native endian', 'Packed & bitfield words'],
+    summary: 'The three physical building blocks of SampleLayout: scalar storage type (SampleType), interleaved channel sequence (ChannelOrder), and bit placement inside words (BitPacking).',
+    anatomy: [
+      ['SampleType', 'U8, U16, U32, U64, I8, I16, I32, I64, F16, F32, F64 (byte_size(), min_alignment())'],
+      ['ChannelOrder', 'Rgb, Rgba, Bgr, Bgra, Rgbx, Bgrx, Gray, GrayAlpha, Cmyk*, Oklab*, Xyz*, Perceptual3/4, Generic(u8)'],
+      ['BitPacking', 'Full, Lsb { bits } (U10_LSB, U12_LSB), Msb { bits } (P010), Shifted { bits, shift }, Bitfields (RGB565, RGB10A2)'],
+    ],
+    contracts: [
+      'All multi-byte sample types use CPU native endianness so zero-copy &[u16] / &[f32] casts work without per-row byte swapping.',
+      'BitPacking::pack_code / unpack_code provide exact const bit-level packing for 10/12-bit and packed-word formats.',
+    ],
+    gotchas: [
+      'Rgbx/Bgrx carry an ignored padding lane and require AlphaMode::Undefined (not AlphaMode::None or AlphaMode::Opaque).',
+      'Signed integers (I8..I64) and U32/U64/F64 support lossless identity carriage and CodePlane access, while numeric color conversion refuses unsupported sample types explicitly.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.SampleType.html',
+    drilldown: 'types-and-relationships.html#anatomy-of-pixelformat',
+    keywords: 'sampletype channelorder bitpacking u8 u16 f16 f32 f64 p010 u10 rgb565 rgb10a2 endian',
+    code: `use zenpixels::{BitPacking, ChannelOrder, SampleLayout, SampleType};
+
+let rgb565 = SampleLayout::new(SampleType::U16, ChannelOrder::Rgb)
+    .try_with_packing(BitPacking::RGB565)?;
+assert_eq!(rgb565.bytes_per_pixel(), 2);
+assert_eq!(SampleType::F32.byte_size(), 4);`,
+  },
+  {
+    id: 'Primaries', name: 'Primaries / CustomPrimaries', kind: 'enum', crate: 'zenpixels', layer: 1, hub: 'ColorSpace',
+    badges: ['Copy', 'H.273 Table 2', 'ACES / ProPhoto'],
+    summary: 'RGB chromaticity primaries: Bt709, DisplayP3, Bt2020, AdobeRgb, DciP3, Bt601, Bt470M/Bg, Smpte240M, GenericFilm, Xyz, Ebu3213, Unknown, and Custom(CustomPrimaries) with signed s15Fixed16 support and ICC D50 Bradford matrices.',
+    anatomy: [
+      ['Standard H.273 Primaries', 'Bt709 (1), DisplayP3 (12), Bt2020 (9), DciP3 (11), Bt601 (6), AdobeRgb, etc.'],
+      ['Custom(CustomPrimaries)', 'ACES_AP0, ACES_CG, PROPHOTO_RGB, or arbitrary (R, G, B, W) CIE xy Chromaticity'],
+      ['WhitePoint', 'D65, D50, Dci, C, E, Custom(Chromaticity)'],
+    ],
+    contracts: [
+      'CustomPrimaries::to_icc_d50_matrix_f64() computes the exact ICC Annex 1 Bradford-adapted D50 matrix (rows sum to [0.9642, 1.0, 0.8249]).',
+      'Supports negative chromaticities (like ACES AP0 blue y = -0.077) via signed s15Fixed16 in 44-byte CicpTag.',
+    ],
+    gotchas: [
+      'Wire serialization of CustomPrimaries into 44-byte CicpTag quantizes chromaticities to s15Fixed16 (1/65536), so compare .to_s15fixed16() or serialized bytes rather than raw f32 equality.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.Primaries.html',
+    drilldown: 'types-and-relationships.html#anatomy-of-pixelformat',
+    keywords: 'gamut primaries bt709 p3 bt2020 adobe aces prophoto chromaticity whitepoint',
+    code: `use zenpixels::{CustomPrimaries, Primaries};
+
+assert_eq!(Primaries::DisplayP3.to_cicp(), Some(12));
+let m = CustomPrimaries::ACES_AP0.to_icc_d50_matrix_f64().unwrap();
+assert!((m[1][0] + m[1][1] + m[1][2] - 1.0).abs() < 1e-4);`,
+  },
+  {
+    id: 'Transfer', name: 'Transfer / HlgMode', kind: 'enum', crate: 'zenpixels', layer: 1, hub: 'ColorSpace',
+    badges: ['Copy', 'H.273 Table 3', 'Explicit HLG mode'],
+    summary: 'Electro-optical transfer curve: Srgb, Linear, Pq (ST 2084), Hlg(HlgMode::Scene | HlgMode::Display(HlgRendering)), Bt709, Bt601, Gamma22, Gamma28, AdobeRgb, DciCinema, arbitrary Gamma, and H.273 log/xvYCC codes.',
+    anatomy: [
+      ['SDR curves', 'Srgb, Linear, Bt709, Bt601, Gamma22, Gamma28, AdobeRgb (563/256), DciCinema (2.6), Gamma(Gamma)'],
+      ['HDR curves', 'Pq (absolute 0..10,000 nits) and Hlg(HlgMode::Scene | HlgMode::Display(HlgRendering))'],
+    ],
+    contracts: [
+      'Scene-referred HLG and display-rendered HLG are distinct states on Transfer::Hlg so BT.2100-3 display OOTF is never silently skipped or double-applied.',
+    ],
+    gotchas: [
+      '4-byte Cicp can only signal Transfer::Hlg(HlgMode::Scene) — targeting HlgMode::Display(_) under OutputSignaling::CicpOnly fails eagerly with OutputSignalingUnavailable.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.Transfer.html',
+    drilldown: 'types-and-relationships.html#anatomy-of-pixelformat',
+    keywords: 'eotf oetf gamma srgb linear pq hlg bt709 adobe transfer curve hlgmode',
+    code: `use zenpixels::{HlgMode, HlgRendering, Transfer};
+
+let scene = Transfer::Hlg(HlgMode::Scene);
+let disp = Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT));
+assert!(scene.is_hdr() && disp.is_hdr());
+assert_ne!(scene, disp);`,
+  },
+  {
+    id: 'AlphaMode', name: 'AlphaMode & SignalRange', kind: 'enum', crate: 'zenpixels', layer: 1, hub: 'ColorSpace',
+    badges: ['Copy', 'Straight vs Premul', 'Full vs Narrow'],
+    summary: 'AlphaMode defines what a layout\'s 4th/2nd channel means; SignalRange defines integer code swing (Full 0..=255 vs Narrow studio 16..=235).',
+    anatomy: [
+      ['AlphaMode', 'None | Opaque | Straight | Premultiplied | Undefined (padding)'],
+      ['SignalRange', 'Full (0..=255 / 0..=65535) | Narrow (studio 16..=235 / 4096..=60160)'],
+    ],
+    contracts: [
+      'PixelFormat construction enforces exact agreement between AlphaMode and ChannelOrder (alpha slot vs padding slot vs color-only).',
+      'ConvertPolicy::lossless() refuses silent Full ↔ Narrow rescaling (RangeConversionForbidden).',
+    ],
+    gotchas: [
+      'RGBA8_SRGB defaults to AlphaMode::Straight, while RGBX8_SRGB / BGRX8_SRGB use AlphaMode::Undefined — never confuse Undefined padding bytes with Opaque alpha.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.AlphaMode.html',
+    drilldown: 'types-and-relationships.html#anatomy-of-pixelformat',
+    keywords: 'alpha straight premultiplied opaque undefined padding rgbx narrow full range studio',
+    code: `use zenpixels::{AlphaMode, PixelFormat, SignalRange};
+
+assert_eq!(PixelFormat::RGBA8_SRGB.color().alpha(), AlphaMode::Straight);
+assert_eq!(PixelFormat::BGRX8_SRGB.color().alpha(), AlphaMode::Undefined);
+assert_eq!(PixelFormat::RGB8_SRGB.color().range(), Some(SignalRange::Full));`,
+  },
+
+  // ---------- LAYER 2: PACKED CARRIERS ----------
+  {
+    id: 'PixelBuf', name: 'PixelBuf', kind: 'struct', crate: 'zenpixels', layer: 2,
+    node: { x: 24, y: 158, w: 156, h: 52, sub: 'Owned 2D + CoW + Meta' },
+    badges: ['Owned', 'O(1) into_crop', 'External + CoW'],
+    summary: 'Owned, sample-aligned, stride-preserving 2D image buffer. Owns typed Vecs, 64-byte AlignedSamples, or zero-copy external Arc<[u8]>/FFI memory (with fallible CoW on mutation), while carrying Orientation, HdrMetadata, ColorOrigin, and SampleFacts.',
+    anatomy: [
+      ['storage: PixelStorage', 'Typed Vec<S>, Aligned64, External (read-only CoW), or ExternalMut'],
+      ['width, height, stride_bytes, byte_offset', 'Active dimensions + byte stride + O(1) crop byte offset'],
+      ['format: PixelFormat', 'Active SampleLayout + ColorSpace'],
+      ['facts, hdr, origin, orientation', 'SampleFacts, Option<Arc<HdrMetadata>>, Option<Arc<ColorOrigin>>, Orientation'],
+    ],
+    contracts: [
+      'size_of::<PixelBuf>() <= 136 B (hdr and origin are Option<Arc<...>>, 0 heap alloc when None; ColorSpace::RgbCustom keeps common ColorSpace <= 32 B).',
+      'Every row start is guaranteed aligned to format.layout().min_alignment(); row_as::<P>(y) / row_samples::<S>(y) / try_cow_row_as_mut(y) validate sample type, channel order, and BitPacking::Full semantically (supporting rgb::Rgb<S>/Rgba<S>/Bgra<S>/GrayAlpha<S>).',
+      'into_crop(PixelRect) runs in O(1); mutate_with_facts() and transform_in_place() pass starting SampleFacts and commit updated facts atomically (panic- and error-safe).',
+    ],
+    gotchas: [
+      'PixelBuf::new_raw_zeroed skips alpha fill and refuses AlphaMode::Opaque on alpha-bearing layouts until you fill pixels and call into_opaque_verified() or assume_opaque().',
+      'Bare mutable borrows (as_view_mut() / row_mut()) clear cached SampleFacts upfront; use mutate_with_facts() or transform_in_place() whenever an in-place op needs starting facts.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.PixelBuf.html',
+    drilldown: 'types-and-relationships.html#drilldown-2-packed-image-carriers-pixelbuf-pixelview-pixelviewmut-pixelstorage-bandedbuf',
+    keywords: 'buffer owned image allocation crop external arc cow storage stride align',
+    code: `use std::sync::Arc;
+use zenpixels::{PixelBuf, PixelFormat, PixelRect};
+
+let shared: Arc<[u8]> = Arc::from(vec![42u8; 4 * 2 * 3]);
+let mut buf = PixelBuf::from_external(shared.clone(), 4, 2, 12, PixelFormat::RGB8_SRGB)
+    .map_err(|(err, _orig)| err)?;
+let tile = buf.crop_view(PixelRect::new(1, 0, 2, 2))?;
+assert_eq!(tile.stride_bytes(), 12);
+buf.try_cow_view_mut()?.row_mut(0)[0] = 99;
+assert_eq!(shared[0], 42);`,
+  },
+  {
+    id: 'PixelView', name: 'PixelView<\'a> / PixelViewMut<\'a>', kind: 'struct', crate: 'zenpixels', layer: 2,
+    node: { x: 212, y: 158, w: 184, h: 52, sub: 'Zero-copy strided / crop' },
+    badges: ['0 heap alloc', 'Sample-aligned', 'PixelRect crops'],
+    summary: 'Zero-copy borrowed strided 2D image or rectangular crop. Width and height count pixels; stride_bytes() counts bytes between row starts. Exposes raw &[u8] rows, semantically checked row_as::<P>(y) (including rgb::Rgb<S>/Rgba<S>/Bgra<S>/GrayAlpha<S>), sample-checked row_samples::<S>(y), explicit BitPackingAccess / BitPackingRead / BitPackingTransform handlers, and raw-POD row_transmute::<P>(y).',
+    anatomy: [
+      ['data: &\'a [u8] / &\'a mut [u8]', 'Raw strided slice starting at top-left active pixel (guaranteed min_alignment())'],
+      ['width, height, stride_bytes', 'Pixel dimensions and byte stride (>= width * bpp, multiple of min_alignment())'],
+      ['format: FormatCow<\'a>', 'Borrows &formats::* with 0 heap allocations'],
+      ['row_as / row_samples / row_transmute', 'Semantically validated TypedElement & StorageSample slices plus explicit raw-POD transmute'],
+      ['visit_rows_with_packing / mutate_rows_with_packing', 'Explicit BitPackingRead::{Fail, PassThrough, Norm} and BitPackingTransform::{Fail, PassThrough, PrePost}'],
+    ],
+    contracts: [
+      'Constructors validate pointer alignment AND stride alignment against SampleLayout::min_alignment() — misaligned views are rejected upfront with BufferError::AlignmentViolation.',
+      'Borrowing via PixelBuf::as_view(), BandedBuf::band_view(), crop(), or with_hdr_ref() performs 0 heap allocations and 0 Arc atomic refcount bumps (format, HdrMetadata, and ColorOrigin are borrowed directly).',
+      'row_as::<P>() validates TypedElement::matches_layout(layout) AND rejects non-Full BitPacking (catching BGRA vs RGBA, U16 vs F16, and P010/U10_LSB mismatches); use row_as_with(..., BitPackingAccess::PassThrough) or visit_rows_with_packing / mutate_rows_with_packing for bit-packed storage.',
+    ],
+    gotchas: [
+      'as_strided_bytes() includes inter-row padding bytes; use row(y), as_contiguous_bytes() (Option when tight), or to_contiguous_bytes() (copies only when padded).',
+      'Need raw bit-level POD reinterpretation (e.g. viewing F32 rows as &[u32] for bit-exact diffs)? Call row_transmute::<P>() / as_contiguous_transmute::<P>() explicitly — safe bytemuck::try_cast_slice with no semantic check.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.PixelView.html',
+    drilldown: 'types-and-relationships.html#constructing-borrowing-cropping--relabeling',
+    keywords: 'slice view borrow crop subimage stride row zero-copy mutable u16 f32 row_as alignment',
+    code: `use zenpixels::{PixelBuf, PixelFormat, PixelRect, PixelView, formats};
+
+let raw = [255u8, 0, 0,  0, 255, 0,  0, 0, 255,  255, 255, 255];
+let view = PixelView::from_bytes(&raw, 2, 2, &formats::RGB8_SRGB)?;
+let right = view.crop(PixelRect::new(1, 0, 1, 2))?;
+assert_eq!(right.stride_bytes(), 6);
+assert_eq!(right.row(0), &[0, 255, 0]);
+let u16_buf = PixelBuf::new_white(2, 1, PixelFormat::RGB16_SRGB)?;
+assert_eq!(u16_buf.as_view().row_as::<u16>(0)?, &[65535; 6]);`,
+  },
+  {
+    id: 'PixelStorage', name: 'PixelStorage / ByteStorage', kind: 'enum', crate: 'zenpixels', layer: 2,
+    node: { x: 428, y: 158, w: 154, h: 52, sub: 'Vec | Aligned64 | FFI' },
+    badges: ['Alignment-exact', 'Zero-copy FFI', '#![forbid(unsafe_code)]'],
+    summary: 'Alignment-exact owned backing memory behind PixelBuf and PlaneBuf. Preserves exact Rust GlobalAlloc deallocation alignment across typed Vec<S>, 64-byte AlignedSamples, and external ByteStorage / ByteStorageMut owners.',
+    anatomy: [
+      ['U8..F64 / F16', 'Typed Vec<S> keeping exact scalar alignment for zero-copy into_vec_zero_copy::<S>()'],
+      ['Aligned64(AlignedSamples)', '64-byte cache-line aligned storage for RowAlign::Cache64 / PixelCache64'],
+      ['External / ExternalMut', 'Zero-copy Arc<[u8]>, Box<[T]>, mmap, or C#/FFI owners via ByteStorage / ByteStorageMut'],
+    ],
+    contracts: [
+      'Zero unsafe code: respects GlobalAlloc layout-exact deallocation rules (Vec<u8> is never UB-cast to Vec<u16>, while Vec<Rgb<u16>> moves zero-copy to Vec<u16> when byte capacity matches).',
+      'Disassemble and reassemble losslessly via PixelBuf::into_parts() -> PixelBufParts and PixelBuf::from_parts().',
+    ],
+    gotchas: [
+      'Aligned64 allocates with align = 64, so into_vec_zero_copy::<u8>() returns Err(buf) (deallocation alignment differs); use into_vec::<u8>() to copy out.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.PixelStorage.html',
+    drilldown: 'types-and-relationships.html#anatomy-of-pixelbuf-and-pixelstorage',
+    keywords: 'vec aligned64 external ffi memory backing storage alignment parts bytestorage',
+    code: `use zenpixels::{PixelBuf, PixelFormat, RowAlign};
+
+let aligned = PixelBuf::new_aligned(10, 2, PixelFormat::RGB8_SRGB, RowAlign::Cache64)?;
+assert_eq!(aligned.stride_bytes() % 64, 0);
+let parts = aligned.into_parts();
+let rebuilt = PixelBuf::from_parts(parts)?;
+assert_eq!(rebuilt.width(), 10);`,
+  },
+  {
+    id: 'BandedBuf', name: 'BandedBuf', kind: 'struct', crate: 'zenpixels', layer: 2,
+    node: { x: 604, y: 158, w: 118, h: 52, sub: 'Gigapixel bands' },
+    badges: ['~64 B/band', 'Bandwise SampleFacts', 'Send BandMut'],
+    summary: 'Gigapixel-safe 2D image partitioned into compact horizontal row bands (~64 B header/band, zero per-band Arc clones) capped by BandSizing (default DEFAULT_MAX_BAND_BYTES = 16 MiB). Shares one authoritative PixelFormat, HdrMetadata, ColorOrigin, and Orientation while tracking per-band SampleFacts for localized and parallel mutation.',
+    anatomy: [
+      ['band_view(i) / band_views() -> BandViews', 'Zero-allocation, zero-atomic-bump borrowed PixelView per band carrying that band’s SampleFacts'],
+      ['band_facts(i) / mutate_band_with_facts(i, f)', 'Localized panic- & error-safe band mutation; untouched bands keep proven SampleFacts'],
+      ['with_bands_mut(|bands: &mut [BandMut]| ...)', 'Disjoint Send band handles for parallel (rayon) mutation with automatic whole-image union_disjoint_regions'],
+      ['BandSizing / locate_row(y) -> BandRowLocation', 'MaxBandBytes(usize) (16 MiB) or RowsPerBand(u32); O(1) global y -> { band_index, local_y }'],
+    ],
+    contracts: [
+      'Implements both PixelSource and PixelSink so ImagePlan::convert / execute_into and apply_orientation_banded process gigapixel images cleanly.',
+      'Single authoritative PixelFormat / HdrMetadata / ColorOrigin / Orientation on BandedBuf (O(1) setters, zero per-band Arc clones); from_buf() / into_buf() move zero-copy for single-band images.',
+    ],
+    gotchas: [
+      'BandedBuf::new allocates all bands upfront — MaxBandBytes caps each contiguous allocation (preventing fragmentation/single-alloc limits), not total image RAM residency.',
+      'Inside with_bands_mut, bands default to SampleFacts::NONE until explicitly finalized via band.commit_facts(...) or band.keep_starting_facts() so partial panics never leave stale proofs.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.BandedBuf.html',
+    drilldown: 'types-and-relationships.html#bandedbuf-for-gigapixel-images',
+    keywords: 'gigapixel huge image strip band tiled memory limit bandsizing bandmut bandviews parallel facts',
+    code: `use zenpixels::{BandRowLocation, BandSizing, BandedBuf, PixelFormat};
+
+let mut big = BandedBuf::new(64, 64, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(16))?;
+assert_eq!(big.band_count(), 4);
+let BandRowLocation { band_index, local_y } = big.locate_row(20).unwrap();
+assert_eq!((band_index, local_y), (1, 4));
+big.mutate_band_with_facts(1, |mut view, old| {
+    view.row_mut(0)[0..3].copy_from_slice(&[255, 0, 0]);
+    Ok(old.with_all_grayscale(false))
+})?;
+assert!(big.band_facts(0).unwrap().all_grayscale);
+assert!(!big.attached_facts().all_grayscale);`,
+  },
+  {
+    id: 'PixelCow', name: 'PixelCow<\'a>', kind: 'enum', crate: 'zenpixels', layer: 2,
+    node: { x: 738, y: 158, w: 120, h: 52, sub: 'View | Buf' },
+    badges: ['Borrowed | Owned', '0-copy identity', 'In EncodeReady'],
+    summary: 'Copy-on-write carrier holding either Borrowed(PixelView<\'a>) or Owned(PixelBuf). Returned inside EncodeReady so identity encoder adaptations borrow caller pixels with zero copy while conversions return owned storage.',
+    anatomy: [
+      ['Borrowed(PixelView<\'a>)', 'Zero-copy reference when source pixels already match target format'],
+      ['Owned(PixelBuf)', 'Newly allocated converted buffer'],
+      ['as_view() / into_owned()', 'Uniform PixelView access or owned promotion'],
+    ],
+    contracts: [
+      'Zero heap allocation on the Borrowed path (identity encoder routes).',
+    ],
+    gotchas: [
+      'Call ready.pixels().as_view() to inspect dimensions and rows uniformly across Borrowed and Owned.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.PixelCow.html',
+    drilldown: 'types-and-relationships.html#ownership-and-borrowing-relationships',
+    keywords: 'cow borrowed owned encodeready zero copy identity',
+    code: `use zenpixels::{PixelBuf, PixelCow, PixelFormat};
+
+let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+let cow = PixelCow::Borrowed(buf.as_view());
+assert_eq!(cow.as_view().width(), 2);`,
+  },
+  {
+    id: 'PixelRect', name: 'PixelRect', kind: 'struct', crate: 'zenpixels', layer: 2, hub: 'PixelView',
+    badges: ['Copy + const', 'Pixel coords', 'Every crop*'],
+    summary: 'Rectangular region { x, y, width, height } in pixels passed uniformly to PixelBuf::crop_view, crop_view_mut, into_crop, PixelView::crop, PlanarView::crop, and PlanarCaptureSpec::visible_rect.',
+    anatomy: [
+      ['x, y: u32', 'Top-left pixel origin'],
+      ['width, height: u32', 'Active rectangle extent in pixels'],
+    ],
+    contracts: [
+      'All crop methods validate x + width <= parent_width and y + height <= parent_height with overflow-checked arithmetic.',
+    ],
+    gotchas: [
+      'PixelRect always measures pixels (never bytes), and crops preserve the parent\'s stride_bytes().',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.PixelRect.html',
+    drilldown: 'types-and-relationships.html#constructing-borrowing-cropping--relabeling',
+    keywords: 'rect crop region roi subimage x y width height',
+    code: `use zenpixels::{PixelBuf, PixelFormat, PixelRect};
+
+let buf = PixelBuf::new(16, 12, PixelFormat::RGB8_SRGB)?;
+let roi = PixelRect::new(4, 2, 8, 6);
+let view = buf.crop_view(roi)?;
+assert_eq!((view.width(), view.height()), (8, 6));`,
+  },
+  {
+    id: 'PixelSource', name: 'PixelSource / PixelSink', kind: 'trait', crate: 'zenpixels', layer: 2, hub: 'BandedBuf',
+    badges: ['Row traits', 'Uniform dispatch', 'Buf / View / Banded'],
+    summary: 'Row-by-row source and sink traits implemented uniformly by PixelBuf, PixelView (source), PixelViewMut (sink), and BandedBuf (both), letting ImagePlan operate seamlessly across contiguous and gigapixel images.',
+    anatomy: [
+      ['PixelSource', 'source_width(), source_height(), source_format(), source_row(y), source_facts(), source_hdr(), source_origin(), source_orientation()'],
+      ['PixelSink', 'sink_width(), sink_height(), sink_format(), sink_row_mut(y), sink_finish(facts, hdr), sink_set_orientation(), sink_set_origin()'],
+    ],
+    contracts: [
+      'Any algorithm generic over &impl PixelSource automatically works on PixelView, PixelBuf, and BandedBuf with zero adapters.',
+    ],
+    gotchas: [
+      'Trait methods are prefixed source_* / sink_* specifically to avoid colliding with inherent width()/height()/row() methods.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/trait.PixelSource.html',
+    drilldown: 'types-and-relationships.html#ownership-and-borrowing-relationships',
+    keywords: 'trait source sink generic row banded view buffer',
+    code: `use zenpixels::{PixelBuf, PixelFormat, PixelSource};
+
+fn count_rows(src: &impl PixelSource) -> u32 { src.source_height() }
+let buf = PixelBuf::new(4, 3, PixelFormat::RGB8_SRGB)?;
+assert_eq!(count_rows(&buf), 3);
+assert_eq!(count_rows(&buf.as_view()), 3);`,
+  },
+  {
+    id: 'RowAlign', name: 'RowAlign / BandSizing / PixelBufParts', kind: 'enum', crate: 'zenpixels', layer: 2, hub: 'PixelStorage',
+    badges: ['Copy + const', 'Cache-line strides', 'Lossless disassemble'],
+    summary: 'Allocation and disassembly helpers for packed buffers: RowAlign controls stride padding, BandSizing partitions BandedBuf, and PixelBufParts exposes all 10 fields of PixelBuf for lossless into_parts()/from_parts().',
+    anatomy: [
+      ['RowAlign', 'Tight | Cache64 | PixelCache64 (lcm(bpp, 64)) | Samples(u16)'],
+      ['BandSizing', 'MaxBandBytes(usize) (DEFAULT = 16 MiB) | RowsPerBand(u32)'],
+      ['PixelBufParts', 'storage: PixelStorage, byte_offset, width, height, stride_bytes, format: PixelFormat, facts, hdr, origin, orientation'],
+    ],
+    contracts: [
+      'PixelBuf::from_parts(buf.into_parts()) round-trips with zero pixel copies and validates alignment + bounds.',
+      'RowAlign::PixelCache64 guarantees stride is divisible by both 64 and bytes_per_pixel() (needed by pixel-strided APIs like imgref).',
+    ],
+    gotchas: [
+      'RowAlign::Cache64 aligns row byte strides to 64 B, which for 3-byte RGB8 (bpp = 3) is NOT pixel-aligned for imgref; use RowAlign::PixelCache64 when you need both 64-byte SIMD alignment and whole-pixel strides.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.RowAlign.html',
+    drilldown: 'types-and-relationships.html#choosing-a-pixelbuf-constructor',
+    keywords: 'rowalign cache64 tight bandsizing parts disassemble stride imgref',
+    code: `use zenpixels::{PixelBuf, PixelFormat, RowAlign};
+
+let buf = PixelBuf::new_aligned(5, 2, PixelFormat::RGB8_SRGB, RowAlign::PixelCache64)?;
+assert_eq!(buf.stride_bytes() % 64, 0);
+assert_eq!(buf.stride_bytes() % 3, 0);`,
+  },
+
+  // ---------- LAYER 3: PLANAR & BIT-PACKED ----------
+  {
+    id: 'PlanarBuf', name: 'PlanarBuf / PlanarView<\'a>', kind: 'struct', crate: 'zenpixels', layer: 3,
+    node: { x: 24, y: 274, w: 176, h: 52, sub: 'YCbCr / P010 / Planar RGB' },
+    badges: ['Always compiled', 'Inline <= 4 planes', 'Chroma phase crop'],
+    summary: 'Owned (PlanarBuf) and borrowed (PlanarView / PlanarViewMut) multi-plane image carriers for YCbCr 4:2:0/4:2:2/4:4:4, semi-planar NV12/P010, YCgCo, Identity GBR, planar RGB+A, and monochrome.',
+    anatomy: [
+      ['planes: [PlaneBuf / PlaneView]', '1..=MAX_PLANES planes with independent PlaneFormat, dimensions, and byte strides'],
+      ['color + matrix_coefficients', 'Frame ColorSpace + lossless 1-byte H.273 MatrixCoefficients'],
+      ['chroma_siting + crop_origin', 'Exact ChromaSiting and luma-grid crop origin (preserves subsampled chroma phase)'],
+      ['range_override / alpha_override', 'Read consistently via effective_range() and effective_alpha()'],
+    ],
+    contracts: [
+      'Planar carriers are always compiled in 0.5 (no `planar` Cargo feature).',
+      'PlanarView stores up to 4 planes inline on the stack (0 heap allocation).',
+    ],
+    gotchas: [
+      'PlaneView::from_samples takes 4 args (tight); padded sample strides require SampleStride(n) via from_samples_strided so byte strides and sample strides can never be confused.',
+      'There is no BandedPlanarBuf in 0.5 — stream planar strips via borrowed PlanarView/PlanarViewMut with crop_origin and PlanarCapturePlan\'s O(width) ring scratch.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.PlanarBuf.html',
+    drilldown: 'types-and-relationships.html#drilldown-3-planar-and-bit-packed-types',
+    keywords: 'yuv ycbcr nv12 p010 i420 420 422 444 planar planes video av1 hevc jpeg',
+    code: `use zenpixels::{
+    BitPacking, ChromaSiting, ColorSpace, MatrixCoefficients, PlanarView, PlaneFormat,
+    PlaneRole, PlaneView, SampleType, SignalRange,
+};
+
+let y = [512u16; 16];
+let cb = [512u16; 4];
+let cr = [512u16; 4];
+let py = PlaneView::from_samples(&y, 4, 4, PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?)?;
+let pcb = PlaneView::from_samples(&cb, 2, 2, PlaneFormat::new(PlaneRole::Cb, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?.with_subsampling(2, 2))?;
+let pcr = PlaneView::from_samples(&cr, 2, 2, PlaneFormat::new(PlaneRole::Cr, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?.with_subsampling(2, 2))?;
+let frame = PlanarView::new(4, 4, &[py, pcb, pcr])?
+    .with_color(ColorSpace::SRGB)
+    .with_matrix_coefficients(MatrixCoefficients::BT709)
+    .with_range_override(SignalRange::Narrow)
+    .with_chroma_siting(ChromaSiting::Left);
+assert_eq!(frame.planes().len(), 3);`,
+  },
+  {
+    id: 'PlaneFormat', name: 'PlaneFormat / PlaneRole', kind: 'struct', crate: 'zenpixels', layer: 3,
+    node: { x: 230, y: 274, w: 162, h: 52, sub: 'Role + Sample + Subsample' },
+    badges: ['Copy + const', 'Per-plane spec', 'Semi-planar CbCr'],
+    summary: 'Describes one plane inside PlanarBuf / PlanarView: its semantic PlaneRole (Y, Cb, Cr, CbCr, R, G, B, Alpha, Depth, GainMap, ...), SampleType, component count (1 or 2), BitPacking, and (hx, vy) subsampling.',
+    anatomy: [
+      ['role: PlaneRole', 'Y, Cb, Cr, CbCr, CrCb, R, G, B, Alpha, Cyan..Key, Depth, GainMap, Matte, Thermal, Packed(PlaneComponents), Extra { id, components }'],
+      ['sample: SampleType (components() from role)', '1 component for Y/Cb/Cr/R/G/B; 2 components for semi-planar CbCr/CrCb; 1..=4 for Packed/Extra'],
+      ['packing() → BitPacking', 'Full, U10_LSB, U12_LSB, P010, etc. (NonZeroU8 active bits)'],
+      ['subsampling: (NonZeroU8, NonZeroU8)', '(1, 1) = 4:4:4, (2, 1) = 4:2:2, (2, 2) = 4:2:0 — zero divisors unrepresentable'],
+    ],
+    contracts: [
+      'PlaneBuf / PlaneView / PlaneViewMut expose typed row_as::<S: StorageSample>(y) and row_as_mut::<S>(y) directly, validating S::SAMPLE_TYPE == format.sample.',
+    ],
+    gotchas: [
+      'Width and height on PlaneView/PlaneBuf are THAT plane\'s post-subsampling dimensions (e.g. width/2 × height/2 for 4:2:0 Cb/Cr), whereas PlanarView::width()/height() are the full luma dimensions.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.PlaneFormat.html',
+    drilldown: 'types-and-relationships.html#anatomy-of-planarbuf-and-planeformat',
+    keywords: 'plane format role subsampling cbcr nv12 p010 luma chroma',
+    code: `use zenpixels::{BitPacking, PlaneFormat, PlaneRole, SampleType};
+
+let p010_uv = PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
+    .try_with_packing(BitPacking::P010)?
+    .with_subsampling(2, 2);
+assert_eq!(p010_uv.components(), 2);
+assert_eq!(p010_uv.subsampling_divisors(), (2, 2));`,
+  },
+  {
+    id: 'CodePlane', name: 'CodePlane / SampleEncoding', kind: 'struct', crate: 'zenpixels', layer: 3,
+    node: { x: 420, y: 274, w: 166, h: 52, sub: 'Raw N-bit codes + CodeMap' },
+    badges: ['Zero-copy', 'No color math', '10/12-bit exact'],
+    summary: 'Zero-copy borrowed reader (CodePlane) and writer (CodePlaneMut) for raw N-bit integer codes (like 10-bit 0..=1023 inside U10_LSB or P010 words) without running color conversion. Pair with CodeMap to remap bit depths or shifts.',
+    anatomy: [
+      ['SampleEncoding', '(storage: SampleType, code_bits: u8, bit_shift: u8) — e.g. U16 10-bit LSB or shift 6 P010'],
+      ['PlaneView::as_code_plane(comp)', 'Borrows component 0 (or 0/1 for CbCr) directly as CodePlane'],
+      ['CodeMap (zenpixels-convert)', 'Exact N-bit -> M-bit integer code remapping for Intensity / Chroma / Alpha'],
+    ],
+    contracts: [
+      'Reads/writes exact coded integers zero-copy from native-endian storage without floating-point rounding.',
+    ],
+    gotchas: [
+      'CodePlane operates on raw coded integers only — no matrix, transfer curve, or range scaling is applied.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.CodePlane.html',
+    drilldown: 'types-and-relationships.html#codeplane-and-sampleencoding',
+    keywords: 'codeplane 10bit 12bit raw integer code p010 codemap bitshift sampleencoding',
+    code: `use zenpixels_convert::{
+    BitPacking, CodeMap, CodeRole, PlaneFormat, PlaneRole, PlaneView, SampleEncoding,
+    SampleType, SignalRange,
+};
+
+let y = [512u16; 4];
+let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?;
+let plane = PlaneView::from_samples(&y, 2, 2, fmt)?;
+let cp = plane.as_code_plane(0)?;
+assert_eq!(cp.code(0, 0), Some(512));
+let map = CodeMap::new(
+    SampleEncoding::new(SampleType::U16, 10, 0)?,
+    SampleEncoding::new(SampleType::U16, 16, 0)?,
+    CodeRole::Intensity,
+    SignalRange::Full,
+)?;
+assert!(map.map_code(512) > 32000);`,
+  },
+  {
+    id: 'PlanarCapturePlan', name: 'PlanarCapturePlan', kind: 'struct', crate: 'zenpixels-convert', layer: 3,
+    node: { x: 616, y: 274, w: 242, h: 52, sub: 'Packed -> Planar YCbCr/RGB' },
+    badges: ['Send + Sync', 'O(width) ring scratch', 'Phase-exact chroma'],
+    summary: 'Compiled, reusable forward packed-to-planar capture engine (new in 0.5). Converts strided interleaved RGB/RGBA/Gray into subsampled YCbCr, YCgCo, GBR, planar RGB, or monochrome using a Stage-1 RowPlan + Stage-2 exact f64/rational H.273 matrix + siting-aware chroma downsampler.',
+    anatomy: [
+      ['PlanarCaptureSpec', 'coded_extent, visible_rect: PixelRect, planes: Box<[PlaneFormat]>, chroma_siting, signal: Cicp, alpha, diffuse_white'],
+      ['PlanarCaptureOptions', 'downsample: ChromaDownsample::{SitingAware | BoxAverage | Nearest}, unknown_siting_fallback'],
+      ['CaptureScratch<\'a>', 'Reusable O(width) f64 workspace (~5 rows for 4:2:0; from_f64_slice for 0-heap capture)'],
+      ['execute / capture_to_buf', 'Writes directly into PlanarViewMut or allocates PlanarBuf (both have _with_stop variants)'],
+    ],
+    contracts: [
+      'Stage 1 compiles a real RowPlan so color, transfer, HDR white/peak, HLG OOTF, matte, gamut, and CMS rules match RowPlan identically.',
+      'Uses an O(width) ring buffer (5 rows = ~230 KiB at 4K 4:2:0) rather than a full intermediate float frame.',
+    ],
+    gotchas: [
+      'ChromaDownsample::SitingAware refuses ChromaSiting::Unknown on subsampled axes unless you supply unknown_siting_fallback — preventing silent half-pixel chroma shifts.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.PlanarCapturePlan.html',
+    drilldown: 'types-and-relationships.html#forward-packed-to-planar-capture-planarcaptureplan',
+    keywords: 'planar capture encode ycbcr downsample 420 p010 scratch chroma siting',
+    code: `use zenpixels_convert::{
+    CaptureScratch, ChromaSiting, Cicp, ConvertPolicy, PixelBuf, PixelFormat,
+    PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec, PlaneFormat, PlaneRole,
+    SampleType, formats,
+};
+
+let src = PixelBuf::new_white(4, 4, PixelFormat::RGB8_SRGB)?;
+let planes = [
+    PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
+    PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
+];
+let spec = PlanarCaptureSpec::full_frame(4, 4, planes, ChromaSiting::Center, Cicp::new(1, 13, 1, false));
+let plan = PlanarCapturePlan::build_with_options(
+    &formats::RGB8_SRGB, spec, &ConvertPolicy::permissive(), PlanarCaptureOptions::siting_aware(), None,
+)?;
+let mut scratch = CaptureScratch::with_capacity_f64s(plan.required_scratch_f64s())?;
+let yuv = plan.capture_to_buf(src.as_view(), &mut scratch)?;
+assert_eq!(yuv.planes().len(), 3);`,
+  },
+  {
+    id: 'SampleStride', name: 'SampleStride / ChromaSiting / MatrixCoefficients', kind: 'struct', crate: 'zenpixels', layer: 3, hub: 'PlaneFormat',
+    badges: ['Copy + const', 'Type-safe stride', '1-byte H.273 matrix'],
+    summary: 'Planar metadata primitives: SampleStride(usize) distinguishes element strides from byte strides, ChromaSiting declares subsampled sample positions, and MatrixCoefficients wraps lossless 1-byte H.273 Table 4 matrix codes.',
+    anatomy: [
+      ['SampleStride(usize)', 'Row stride in scalar elements S (e.g. u16 count) for Plane*::from_samples_strided'],
+      ['ChromaSiting', 'Unknown | Center (JPEG) | Left (H.264/HEVC/AV1) | TopLeft (BT.2020) | Top | BottomLeft | Bottom'],
+      ['MatrixCoefficients', '1-byte lossless H.273 Table 4 wrapper: BT709, BT601, BT2020_NCL, IDENTITY, YCGCO, ICTCP, from_code(u8)'],
+    ],
+    contracts: [
+      'size_of::<MatrixCoefficients>() == 1; round-trips arbitrary unknown H.273 codes without data loss.',
+      'SampleStride makes byte-vs-sample stride mixups a compile-time type error.',
+    ],
+    gotchas: [
+      'PlaneView::new takes raw byte stride; PlaneView::from_samples_strided takes SampleStride(samples); PlaneView::from_samples takes 4 args for tight slices.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.SampleStride.html',
+    drilldown: 'types-and-relationships.html#plane-stride-rules-bytes-vs-samples',
+    keywords: 'stride samples bytes siting chroma center left topleft phase matrix coefficients bt709 bt601 bt2020',
+    code: `use zenpixels::{MatrixCoefficients, PlaneFormat, PlaneRole, PlaneView, SampleStride, SampleType};
+
+let padded_y = [0u16; 4 * 2]; // width=3, stride=4 u16 samples (= 8 bytes)
+let plane = PlaneView::from_samples_strided(
+    &padded_y, 3, 2, SampleStride(4), PlaneFormat::new(PlaneRole::Y, SampleType::U16),
+)?;
+assert_eq!(plane.stride_bytes(), 8);
+assert_eq!(MatrixCoefficients::BT709.code(), 1);`,
+  },
+  {
+    id: 'PlanarReconstruction', name: 'PlanarReconstructionOptions', kind: 'struct', crate: 'zenpixels-convert', layer: 3, hub: 'PlanarBuf',
+    badges: ['Copy + const', 'Nearest / Bilinear', 'Planar -> Packed'],
+    summary: 'Settings for planar YCbCr / GBR / RGB / monochrome reconstruction via PlanarConvertExt methods reconstruct_to_buf, reconstruct_into, and reconstruct_f32.',
+    anatomy: [
+      ['upsample: ChromaUpsample', 'Nearest or Bilinear (siting-aware phase reconstruction honoring crop_origin)'],
+      ['unknown_siting_fallback', 'Optional fallback ChromaSiting when source declares Unknown'],
+    ],
+    contracts: [
+      'reconstruct_into writes directly into a pre-allocated PixelViewMut with zero output allocation and validates that dst.format().color() matches the derived color space.',
+    ],
+    gotchas: [
+      'All reconstruction methods place &PlanarReconstructionOptions LAST: src.reconstruct_to_buf(dst_layout, &opts) and src.reconstruct_into(&mut dst, &opts).',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.PlanarReconstructionOptions.html',
+    drilldown: 'types-and-relationships.html#constructing-and-reconstructing-planar-images',
+    keywords: 'reconstruct planar ycbcr rgb bilinear nearest upsample decode',
+    code: `use zenpixels_convert::{
+    ChromaSiting, ColorSpace, MatrixCoefficients, PlanarReconstructionOptions, PlanarView,
+    PlaneFormat, PlaneRole, PlaneView, SampleLayout, SampleType, PlanarConvertExt,
+};
+
+let y = [128u8; 4]; let cb = [128u8; 1]; let cr = [128u8; 1];
+let planes = [
+    PlaneView::from_samples(&y, 2, 2, PlaneFormat::new(PlaneRole::Y, SampleType::U8))?,
+    PlaneView::from_samples(&cb, 1, 1, PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2))?,
+    PlaneView::from_samples(&cr, 1, 1, PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2))?,
+];
+let pv = PlanarView::new(2, 2, &planes)?.with_color(ColorSpace::SRGB).with_matrix_coefficients(MatrixCoefficients::BT709).with_chroma_siting(ChromaSiting::Center);
+let rgb = pv.reconstruct_to_buf(SampleLayout::RGB8, &PlanarReconstructionOptions::bilinear())?;
+assert_eq!(rgb.width(), 2);`,
+  },
+  {
+    id: 'CaptureScratch', name: 'PlanarCaptureSpec / CaptureScratch', kind: 'struct', crate: 'zenpixels-convert', layer: 3, hub: 'PlanarCapturePlan',
+    badges: ['Reusable scratch', '0-heap borrowed mode', 'Crop-origin exact'],
+    summary: 'Target geometry/signal specification (PlanarCaptureSpec) and reusable O(width) f64 workspace (CaptureScratch) paired with PlanarCapturePlan.',
+    anatomy: [
+      ['PlanarCaptureSpec', 'coded_extent, visible_rect: PixelRect, planes: Box<[PlaneFormat]>, chroma_siting, signal: Cicp, alpha, diffuse_white'],
+      ['CaptureScratch::from_f64_slice(&mut [f64])', 'Borrows caller or budget-pool slice — 0 heap allocations during native capture'],
+      ['CaptureScratch::owned() / with_capacity_f64s(n)', 'Fallibly pre-allocated owned scratch reused across frames'],
+    ],
+    contracts: [
+      'plan.required_scratch_f64s() / required_scratch_bytes() report exact workspace needs before executing a single row.',
+      'Local integer crop coordinates avoid large-offset floating-point phase drift on visible_rect crops.',
+    ],
+    gotchas: [
+      'Passing a borrowed CaptureScratch slice shorter than required_scratch_f64s() fails explicitly with ConvertError::DimensionMismatch rather than growing silently.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.CaptureScratch.html',
+    drilldown: 'types-and-relationships.html#forward-packed-to-planar-capture-planarcaptureplan',
+    keywords: 'capturescratch planarcapturespec planarcaptureoptions chromadownsample ring buffer zero heap',
+    code: `use zenpixels_convert::{
+    CaptureScratch, ChromaSiting, Cicp, ConvertPolicy, PlanarCapturePlan, PlanarCaptureSpec,
+    PlaneFormat, PlaneRole, SampleType, formats,
+};
+
+let spec = PlanarCaptureSpec::full_frame(
+    4, 4, [PlaneFormat::new(PlaneRole::Y, SampleType::U8)], ChromaSiting::Center, Cicp::new(1, 13, 1, false),
+);
+let plan = PlanarCapturePlan::build(&formats::GRAY8_SRGB, spec, &ConvertPolicy::permissive())?;
+let mut backing = vec![0.0f64; plan.required_scratch_f64s()];
+let scratch = CaptureScratch::from_f64_slice(&mut backing);
+assert_eq!(scratch.len_f64s(), plan.required_scratch_f64s());`,
+  },
+
+  // ---------- LAYER 4: METADATA, EVIDENCE & HDR ----------
+  {
+    id: 'ColorOrigin', name: 'ColorOrigin / Cicp / CicpTag', kind: 'struct', crate: 'zenpixels', layer: 4,
+    node: { x: 24, y: 392, w: 186, h: 52, sub: 'File provenance + H.273' },
+    badges: ['Provenance only', '4B CICP + 44B CicpTag', 'CustomPrimaries'],
+    summary: 'ColorOrigin records what the source container originally declared (CICP, ICC, both, or assumed) without overriding active pixels. Cicp is the 4-byte H.273 tuple; CicpTag also encodes the 44-byte ICC.1 custom-primaries amendment.',
+    anatomy: [
+      ['ColorOrigin::from_icc_cicp(icc, cicp)', 'Combine the optional raw ICC and CICP declarations; returns None when both are absent'],
+      ['ColorOrigin::kind(), cicp(), icc()', 'OriginKind::{Assumed, Cicp, Icc, IccAndCicp, GamaChrm}, Option<Cicp>, Option<Arc<[u8]>>'],
+      ['Cicp', '(color_primaries, transfer_characteristics, matrix_coefficients, full_range) — presets SRGB, DISPLAY_P3, BT2100_PQ_RGB'],
+      ['CicpTag', '12-byte base or 44-byte extended ICC.1 cicpType with signed s15Fixed16 CustomPrimaries'],
+    ],
+    contracts: [
+      'ColorOrigin never overrides active ColorSpace — it exists purely for encoder signaling policies (OutputSignaling::SameAsOrigin / Auto).',
+      'Cicp::to_color_space(AlphaMode) rejects non-identity YCbCr matrix codes instead of misinterpreting YCbCr as RGB.',
+    ],
+    gotchas: [
+      'ColorOrigin preserves raw declarations, including unrecognized CICP codes and incomplete ICC bytes.',
+      'CICP cannot represent Transfer::Hlg(HlgMode::Display(_)) — OutputPlan refuses CicpOnly eagerly with OutputSignalingUnavailable.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.ColorOrigin.html',
+    drilldown: 'types-and-relationships.html#colororigin-cicp-and-cicptag',
+    keywords: 'cicp origin provenance icc chunk h273 custom primaries aces tag',
+    code: `use zenpixels::{AlphaMode, Cicp, CicpTag, ColorOrigin, CustomPrimaries};
+
+let cs = Cicp::DISPLAY_P3.to_color_space(AlphaMode::None)?;
+let origin = ColorOrigin::from_icc_cicp(None, Some(Cicp::DISPLAY_P3))
+    .unwrap_or_else(ColorOrigin::assumed);
+let tag = CicpTag::with_custom_primaries(CustomPrimaries::ACES_AP0, 16, 0, true);
+assert_eq!(tag.encoded_len(), 44);
+assert!(origin.cicp().is_some() && cs.project_cicp().is_ok());`,
+  },
+  {
+    id: 'HdrMetadata', name: 'HdrMetadata / Nits / White', kind: 'struct', crate: 'zenpixels', layer: 4,
+    node: { x: 236, y: 392, w: 188, h: 52, sub: 'CLL + Mastering + HLG' },
+    badges: ['Copy', 'Validated Nits > 0', 'DiffuseWhite::BT2408'],
+    summary: 'Static HDR metadata (ContentLightLevel + MasteringDisplay) plus validated positive luminance units: Nits (cd/m²), DiffuseWhite (SDR paper-white anchor, BT.2408 = 203 nits), and HlgRendering (BT.2100-3 display OOTF).',
+    anatomy: [
+      ['HdrMetadata', 'content_light_level: Option<ContentLightLevel> + mastering: Option<MasteringDisplay>'],
+      ['Nits / DiffuseWhite', 'Nits::new_positive(1000.0) -> Option; DiffuseWhite::BT2408 = 203.0 nits (Option<Nits> is 4 B niche!)'],
+      ['HlgRendering', 'peak: Nits, black_nits: f32, system_gamma: f32 (REFERENCE_1000_NIT; HlgRenderingParams)'],
+    ],
+    contracts: [
+      'Nits and DiffuseWhite validate finite > 0.0 at construction and niche-optimize to 4 bytes inside Option.',
+      'Carried on PixelBuf / BandedBuf as Option<Arc<HdrMetadata>> (8 B inline, 0 heap alloc for SDR images).',
+    ],
+    gotchas: [
+      'PQ ↔ relative-light routes refuse with MissingHdrAnchor unless DiffuseWhite is provided on ColorSpace or ConvertPolicy (only working_linear() defaults to BT.2408).',
+      'HlgRendering::peak() is the display luminance Lw, NOT the HDR content peak (supply PeakSource separately for BT.2446A).',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.HdrMetadata.html',
+    drilldown: 'types-and-relationships.html#hdrmetadata-nits-diffusewhite-and-hlgrendering',
+    keywords: 'hdr nits diffuse white bt2408 cll maxcll mastering display hlg ootf pq',
+    code: `use zenpixels::{ContentLightLevel, DiffuseWhite, HdrMetadata, HlgRendering, MasteringDisplay, Nits};
+
+let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1000, 400)), Some(MasteringDisplay::HDR10_REFERENCE));
+let peak = Nits::new_positive(1000.0).unwrap();
+assert_eq!(DiffuseWhite::BT2408.nits(), 203.0);
+assert_eq!(HlgRendering::REFERENCE_1000_NIT.peak(), peak);
+assert!(hdr.content_light_level.is_some());`,
+  },
+  {
+    id: 'SampleFacts', name: 'SampleFacts / FloatFacts / ExactDepth', kind: 'struct', crate: 'zenpixels', layer: 4,
+    node: { x: 450, y: 392, w: 170, h: 52, sub: 'Opaque / Gray / NaN-free' },
+    badges: ['Copy', 'Cleared on mut', 'measure_facts()'],
+    summary: 'Proven or caller-asserted content invariants carried on buffers, views, and ConvertPolicy: alpha opacity, grayscale neutrality, binary alpha, exact integer bit-grid depth (ExactDepth), and FloatFacts finiteness/range bitflags.',
+    anatomy: [
+      ['float: FloatFacts', 'Bitflags: NO_NAN, NO_INFINITE, NO_SUBNORMALS, NON_NEGATIVE, POSITIVE, AT_MOST_ONE, UNIT_INTERVAL'],
+      ['depth: Option<ExactDepth>', 'Proven (storage, range, color_bits, alpha_bits) — e.g. U16 holding exact 8-bit values'],
+      ['all_opaque / all_grayscale / binary_alpha', 'Unlocks lossless AlphaPolicy::DiscardIfOpaque and lossless compact_to_buf'],
+    ],
+    contracts: [
+      'Stored inline with buffer or view metadata. Fill constructors seed known facts, and measure_facts() returns fresh evidence from the active samples.',
+      'verify_facts(required) identifies the failed claim. validate_samples(bounds) locates the offending pixel in view-relative coordinates.',
+      'Automatically reset to SampleFacts::NONE on mutable pixel borrows so stale proofs can never silently miscompile downstream SIMD or lossless checks.',
+    ],
+    gotchas: [
+      'Taking as_view_mut() or row_mut() clears facts immediately — use PixelBuf::mutate_with_facts() or transform_in_place() whenever an in-place operation needs starting SampleFacts to optimize work (both pass starting facts and commit updated facts atomically, panic- and error-safe).',
+      'Use ExactDepth::intersect_same_buffer for two facts about the SAME buffer vs union_disjoint_regions across disjoint strips.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.SampleFacts.html',
+    drilldown: 'types-and-relationships.html#samplefacts-exactdepth-and-floatfacts',
+    keywords: 'facts floatfacts exactdepth opaque grayscale nan unit interval scan',
+    code: `use zenpixels_convert::{FloatFacts, PixelBuf, PixelFactsExt, PixelFormat, SampleFacts};
+
+let mut buf = PixelBuf::from_typed(vec![0.0f32, 0.25, 1.0], 1, 1, PixelFormat::RGBF32_LINEAR)?;
+let facts = buf.measure_and_attach_facts();
+assert!(facts.float.contains(FloatFacts::UNIT_INTERVAL));
+let prev = buf.attached_facts(); // snapshot before mutating in place
+let _ = buf.as_view_mut(); // clears cached facts automatically
+assert_eq!(buf.attached_facts(), SampleFacts::NONE);
+assert!(prev.float.is_unit_interval());`,
+  },
+  {
+    id: 'DualLayerHdrBuf', name: 'DualLayerHdrBuf / Orientation', kind: 'struct', crate: 'zenpixels', layer: 4,
+    node: { x: 644, y: 392, w: 214, h: 52, sub: 'ISO 21496-1 + EXIF D4' },
+    badges: ['UltraHDR / ISO 21496-1', 'Rational metadata', 'O(1) EXIF'],
+    summary: 'DualLayerHdrBuf (and borrowed DualLayerHdrView) bundles a base PixelBuf, a 1ch/3ch gain-map PixelBuf, rational GainMapMetadata, optional alternate ColorSpace, and shared EXIF Orientation.',
+    anatomy: [
+      ['base + gain_map: PixelBuf', 'Base SDR/HDR rendition + 1-channel Gray or 3-channel RGB gain map'],
+      ['metadata: GainMapMetadata', 'Exact rational SignedFraction / UnsignedFraction stops, gamma, offsets, headroom'],
+      ['orientation: Orientation', 'EXIF 1..=8 D4 group metadata (O(1) compose_orientation; physical bake via bake_orientation_owned)'],
+    ],
+    contracts: [
+      'GainMapApplier operates in O(width) memory with padded SIMD scratch rows and exposes pending_orientation() for streaming callers.',
+      'Orientation forms the exact 8-element D4 dihedral group with associative .then() composition and .inverse().',
+    ],
+    gotchas: [
+      'apply_gain_map_with defaults to GainMapOrientation::Bake — a 4×2 Rotate90 image outputs 2×4 with Orientation::Identity; pass GainMapOrientation::Passthrough to apply_gain_map_oriented to keep stored dimensions.',
+      'Core data types live in zenpixels; extraction and rendering live under zenpixels_convert::gainmap.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/struct.DualLayerHdrBuf.html',
+    drilldown: 'types-and-relationships.html#duallayerhdrbuf-and-gainmapmetadata',
+    keywords: 'gainmap ultrahdr iso 21496 dual layer hdr orientation exif rotate flip',
+    code: `use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapExtractConfig, apply_gain_map_with, extract_gain_map_only};
+use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat, Unstoppable};
+
+let sdr = PixelBuf::new_white(4, 2, PixelFormat::RGB8_SRGB)?;
+let hdr = PixelBuf::from_typed(vec![2.0f32; 4 * 2 * 3], 4, 2, PixelFormat::RGBF32_LINEAR)?;
+let (gm, meta) = extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &GainMapExtractConfig::default(), &Unstoppable)?;
+let dual = DualLayerHdrBuf::new(sdr, gm, meta)?.compose_orientation(Orientation::Rotate90);
+let out = apply_gain_map_with(&dual.as_view(), &GainMapApplyConfig::from_display_boost_linear(2.0), &Unstoppable)?;
+assert_eq!((out.width(), out.height()), (2, 4));`,
+  },
+  {
+    id: 'Orientation', name: 'Orientation & GainMapMetadata', kind: 'enum', crate: 'zenpixels', layer: 4, hub: 'DualLayerHdrBuf',
+    badges: ['Copy', 'D4 dihedral group', 'ISO 21496-1 rationals'],
+    summary: 'Orientation represents the 8 EXIF transforms (1..=8) with O(1) metadata composition and SIMD transpose baking; GainMapMetadata stores ISO 21496-1 gain-map math in exact SignedFraction / UnsignedFraction rationals.',
+    anatomy: [
+      ['Orientation', 'Identity (1), FlipH (2), Rotate180 (3), FlipV (4), Transpose (5), Rotate90 (6), Transverse (7), Rotate270 (8)'],
+      ['GainMapMetadata', 'channels (Shared | PerChannel([GainMapComponent; 3])), base_hdr_headroom(), alternate_hdr_headroom(), application_space()'],
+      ['bake_orientation_owned / apply_orientation', 'Physical pixel transforms in zenpixels-convert (zero-copy when Identity)'],
+    ],
+    contracts: [
+      'Orientation::then(delta) and Orientation::inverse() satisfy full D4 group laws (o.then(o.inverse()) == Identity).',
+      'GainMapComponent::new checks gamma and gain bounds. GainMapMetadata checks exact headroom ordering and any explicit direction flag.',
+    ],
+    gotchas: [
+      'buf.with_orientation(o) replaces pending orientation; buf.compose_orientation(delta) composes old.then(delta). Neither moves pixels — call bake_orientation_owned(buf) to bake physically.',
+    ],
+    rustdoc: 'rustdoc/zenpixels/enum.Orientation.html',
+    drilldown: 'types-and-relationships.html#orientation',
+    keywords: 'exif orientation rotate transpose flip gainmapmetadata rational headroom stops',
+    code: `use zenpixels::Orientation;
+
+let rot = Orientation::Rotate90;
+assert_eq!(rot.then(rot.inverse()), Orientation::Identity);
+assert_eq!(rot.output_dimensions(4, 2), (2, 4));`,
+  },
+
+  // ---------- LAYER 5: CONVERSION & CODEC ENGINE ----------
+  {
+    id: 'ConvertPolicy', name: 'ConvertPolicy', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
+    node: { x: 24, y: 512, w: 146, h: 52, sub: 'Default = lossless()' },
+    badges: ['Safe by default', 'Loss gates + HDR', 'Borrowed by plans'],
+    summary: 'Single cohesive policy governing every conversion rule: depth/alpha/gamut/range loss gates, RGB→Gray luma weights & domain, HDR diffuse white & HLG rendering, tone mapper, CMS backend, source facts, and SIMD Accelerators.',
+    anatomy: [
+      ['depth / alpha / gamut / range', 'DepthPolicy, AlphaPolicy, GamutPolicy, RangePolicy (default lossless() forbids silent loss)'],
+      ['luma / luma_domain', 'LumaCoefficients + LumaDomain::{Encoded Y\', LinearLight Y}'],
+      ['sdr_white / sdr_peak / hlg_rendering / tone_mapper', 'Explicit HDR anchors and ToneMapper (enabled in display_sdr())'],
+      ['cms / accelerators / source_facts', 'Stamped via .with_color_services(&ColorServices) and .with_accelerators(Accelerators)'],
+    ],
+    contracts: [
+      'ConvertPolicy::default() == ConvertPolicy::lossless() — silent precision narrowing, alpha loss, gamut clipping, and range scaling are refused with typed ConvertError variants.',
+      'All planners borrow &ConvertPolicy without mutating it.',
+    ],
+    gotchas: [
+      'RGB → Gray defaults to LumaDomain::Encoded (Y\' on encoded samples, matching JPEG/video); pass .with_luma_domain(LumaDomain::LinearLight) for physical luminance Y.',
+      'allow_approximate defaults to false (0-bit scalar/SIMD parity); opt in with .with_allow_approximate(true) for the Q14 sRGB8 matrix fast path.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.ConvertPolicy.html',
+    drilldown: 'types-and-relationships.html#convertpolicy-anatomy-and-presets',
+    keywords: 'policy lossless permissive display_sdr working_linear depth alpha gamut range dither matte',
+    code: `use zenpixels_convert::{
+    Accelerators, AlphaPolicy, ConvertPolicy, DepthPolicy, GamutPolicy, LumaDomain,
+};
+
+let policy = ConvertPolicy::lossless()
+    .with_depth(DepthPolicy::OrderedDither)
+    .with_alpha(AlphaPolicy::DiscardIfOpaque)
+    .with_gamut(GamutPolicy::SoftCompress)
+    .with_luma_domain(LumaDomain::LinearLight)
+    .with_accelerators(Accelerators::WEB_SDR);
+assert!(!policy.tone_map_hdr_to_sdr);`,
+  },
+  {
+    id: 'ColorServices', name: 'ColorServices / CmsChoice', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
+    node: { x: 188, y: 512, w: 174, h: 52, sub: 'CMS + Quote + ToneMap' },
+    badges: ['New in 0.5', 'Hierarchical resolve', 'StrictNoIcc'],
+    summary: 'Shared host bundle pairing a CmsChoice (Inherit, StrictNoIcc, or Use(CmsBinding)) with an optional ToneMapper. Configure once at startup, resolve per-request overrides, and stamp onto ConvertPolicy::with_color_services.',
+    anatomy: [
+      ['cms: CmsChoice', 'Inherit | StrictNoIcc | Use(CmsBinding)'],
+      ['tone_mapper: Option<Arc<dyn ToneMapper>>', 'Optional shared HDR -> SDR tone mapper'],
+      ['resolve_against(&parent) / freeze_or_strict(default)', 'Resolves Inherit against host defaults into a concrete run configuration'],
+    ],
+    contracts: [
+      'Swap MoxCms, pure-Rust Lcms, C lcms2, or a custom CmsBackend across the entire workspace by changing one ColorServices / CmsBinding.',
+      'Stamping CmsChoice::StrictNoIcc clears BOTH policy.cms and policy.allow_icc_substitution (validated profile carriage still works).',
+    ],
+    gotchas: [
+      'Enabling Cargo features cms-moxcms or cms-lcms never auto-installs a CMS — you must explicitly bind MoxCms::binding() or Lcms::binding().',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.ColorServices.html',
+    drilldown: 'types-and-relationships.html#colorservices-and-named-cms-bindings',
+    keywords: 'cms icc cmyk moxcms lcms binding quote colorservices strict no icc cache',
+    code: `use zenpixels_convert::{CmsChoice, ColorServices, ConvertPolicy, MoxCms};
+
+let host = ColorServices::with_cms_binding(MoxCms::binding());
+let run = ColorServices::inherit().resolve_against(&host);
+assert!(matches!(run.cms_choice(), CmsChoice::Use(_)));
+let policy = ConvertPolicy::permissive().with_color_services(&run);
+assert!(policy.cms.is_some());`,
+  },
+  {
+    id: 'CmsBinding', name: 'CmsBinding / CmsQuote / CmsBackend', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'ColorServices',
+    badges: ['New in 0.5', 'Cache key (id, rev)', 'Memory/stack quote'],
+    summary: 'Named, versioned CmsBackend binding carrying a stable provider id, revision string for deterministic cache keys, Arc<dyn CmsBackend>, and conservative CmsQuote capability/resource bounds.',
+    anatomy: [
+      ['id() / revision() / cache_key()', 'Stable reverse-DNS provider id (e.g. "org.imazen.cms.moxcms") + revision for route caches'],
+      ['backend() -> &Arc<dyn CmsBackend>', 'Pluggable row-transform builder producing Send + Sync Arc<dyn CmsTransform>'],
+      ['quote() -> CmsQuote', 'supports_u8/u16/f16/f32/cmyk/abs_col/float_mpe + build/transform/scratch/stack byte bounds + small_stack_qualified'],
+    ],
+    contracts: [
+      'CmsQuote uses Option<u64>/Option<u32> where None explicitly means unproven — hard host budgets never guess unknown bounds.',
+      'MoxCms::binding() and Lcms::binding() publish exact conservative capability quotes (e.g. MoxCms declines AbsoluteColorimetric and float MPE rather than silently degrading).',
+    ],
+    gotchas: [
+      'Use Lcms::binding() (feature cms-lcms) when you need RenderingIntent::AbsoluteColorimetric or ICC v4 float D2B*/B2D* MPE pipelines.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.CmsBinding.html',
+    drilldown: 'types-and-relationships.html#colorservices-and-named-cms-bindings',
+    keywords: 'cmsbinding cmsquote cmsbackend cmstransform moxcms lcms stack memory cmyk mpe',
+    code: `use zenpixels_convert::MoxCms;
+
+let binding = MoxCms::binding();
+assert_eq!(binding.id(), "org.imazen.cms.moxcms");
+let q = binding.quote();
+assert!(q.supports_u8 && q.supports_u16 && q.supports_f32 && q.supports_cmyk);
+assert!(!q.supports_absolute_colorimetric);`,
+  },
+  {
+    id: 'ImagePlan', name: 'ImagePlan / PixelConvertExt', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
+    node: { x: 382, y: 512, w: 126, h: 52, sub: 'Whole-image plan' },
+    badges: ['Send + Sync', 'PeakSource', 'View / Buf / Banded'],
+    summary: 'Compiled, reusable whole-image conversion plan plus unified one-shot associated functions (ImagePlan::convert, ImagePlan::convert_into, ImagePlan::to_rgba8) and method syntax via PixelConvertExt. Internally type-erased over &dyn PixelSource / &mut dyn PixelSink so calling across PixelBuf, PixelView, PixelViewMut, and BandedBuf incurs zero monomorphization bloat.',
+    anatomy: [
+      ['ImagePlan::convert(&src, dst, &policy) / src.convert_into(&mut dst, &policy)', 'Unified one-shot conversion over any PixelSource (PixelBuf, PixelView, BandedBuf) — no .as_view() needed'],
+      ['PixelConvertExt', 'Blanket extension trait adding .convert_to(...), .convert_into(&mut dst, ...), .to_rgba8(), .to_rgb8_if_opaque() directly on every PixelSource'],
+      ['ImagePlan::build(src, dst, &policy, peak)', 'Reusable compiled plan validating formats, loss gates, HDR anchors, and CMS upfront'],
+      ['execute(&src) / execute_into(&src, &mut dst)', 'Executes a built plan into a new PixelBuf or existing PixelSink with O(1) row scratch'],
+    ],
+    contracts: [
+      'PeakSource::Measured scans pixels only when HDR → SDR tone mapping actually requires a peak (0 extra passes for SDR routes).',
+      'Every ImagePlan and PixelConvertExt entry point forwards via a 1-line inline shim into a single non-generic &dyn PixelSource / &mut dyn PixelSink execution core.',
+    ],
+    gotchas: [
+      'ImagePlan::build cannot run on an unanchored PQ ↔ SDR route without DiffuseWhite (fails with MissingHdrAnchor).',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.ImagePlan.html',
+    drilldown: 'types-and-relationships.html#choosing-a-conversion-entry-point',
+    keywords: 'imageplan pixelconvertext convert convert_to convert_into whole image peaksource execute hdr tonemap',
+    code: `use std::sync::Arc;
+use zenpixels_convert::{
+    Bt2446A, ConvertPolicy, DiffuseWhite, ImagePlan, Nits, PeakSource, PixelBuf,
+    PixelConvertExt, PixelFormat, formats,
+};
+
+let pq = PixelBuf::new_white(2, 2, PixelFormat::RGB16_BT2100_PQ)?;
+let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap())
+    .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()));
+// Unified method syntax via PixelConvertExt (or ImagePlan::convert / ImagePlan::build):
+let sdr = pq.convert_to(&formats::RGB8_SRGB, &policy)?;
+assert_eq!(sdr.format(), &formats::RGB8_SRGB);
+let reused = ImagePlan::build(&formats::RGB16_BT2100_PQ, &formats::RGB8_SRGB, &policy, PeakSource::Measured)?;
+assert_eq!(reused.execute(&pq)?.as_contiguous_bytes(), sdr.as_contiguous_bytes());`,
+  },
+  {
+    id: 'RowPlan', name: 'RowPlan', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
+    node: { x: 526, y: 512, w: 118, h: 52, sub: '0-alloc streaming' },
+    badges: ['Send + Sync', '0 heap per row', '1 KiB stack StripBuf'],
+    summary: 'Stateless, thread-safe streaming row converter. Executes ByteFastPath, contiguous FastRow kernels, or arbitrary multi-stage MicroOp pipelines over a 1 KiB stack-allocated 64-pixel SoA StripBuf with zero per-row heap allocation.',
+    anatomy: [
+      ['RowPlan::build(src, dst, &policy, Option<Nits>)', 'Takes pre-resolved source peak (row loops cannot scan a whole image)'],
+      ['convert_row(src, dst, width_px)', 'Converts one strided row with 0 heap allocations'],
+      ['convert_row_at(row_idx, src, dst, width_px)', 'Passes row index for deterministic 4×4 Bayer ordered dithering'],
+    ],
+    contracts: [
+      'Send + Sync and immutable during execution — share one compiled RowPlan across worker threads with zero locks.',
+      'Guaranteed 0-bit parity between Accelerators::SCALAR and every SIMD tier (unless allow_approximate is opted in).',
+    ],
+    gotchas: [
+      'RowPlan cannot see image content at build time, so lossless() refuses U16 → U8 unless source_facts carries ExactDepth proof on ConvertPolicy.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.RowPlan.html',
+    drilldown: 'types-and-relationships.html#choosing-a-conversion-entry-point',
+    keywords: 'rowplan streaming row loop zero alloc stripbuf dither parallel thread',
+    code: `use zenpixels_convert::{Accelerators, ConvertPolicy, PixelBuf, PixelFormat, RowPlan, formats};
+
+let src = PixelBuf::new_white(4, 2, PixelFormat::RGB8_SRGB)?;
+let mut dst = PixelBuf::new(4, 2, PixelFormat::RGBF32_LINEAR)?;
+let plan = RowPlan::build(
+    &formats::RGB8_SRGB,
+    &formats::RGBF32_LINEAR,
+    &ConvertPolicy::lossless().with_accelerators(Accelerators::WEB_SDR),
+    None,
+)?;
+for y in 0..src.height() {
+    plan.convert_row_at(y, src.row(y), dst.row_mut(y), src.width())?;
+}`,
+  },
+  {
+    id: 'OutputPlan', name: 'OutputPlan / EncodeReady', kind: 'struct', crate: 'zenpixels-convert', layer: 5,
+    node: { x: 662, y: 512, w: 196, h: 52, sub: 'Negotiate + CICP/ICC' },
+    badges: ['Atomic metadata', '0-copy identity', 'OutputSignaling'],
+    summary: 'Encoder-side bridge combining format negotiation (Negotiate), pixel conversion, and container signaling (OutputSignaling). Returns EncodeReady so emitted CICP/ICC chunks match the encoded pixels.',
+    anatomy: [
+      ['OutputPlan::build(src, dst, &policy, peak, signaling)', 'Validates destination signaling capability eagerly at plan time'],
+      ['OutputPlan::adapt_for_encode(...)', 'One-shot Negotiate + OutputPlan over &[PixelFormat]'],
+      ['EncodeReady<\'a>', 'pixels(), cicp(), icc(), hdr(), and into_parts() for ownership'],
+    ],
+    contracts: [
+      'Identity routes return PixelCow::Borrowed (or zero-copy move in execute_buf) with 0 pixel copies.',
+      'Pixels, CICP tuple, and ICC bytes on EncodeReady are guaranteed mutually consistent.',
+    ],
+    gotchas: [
+      'OutputPlan checks destination signaling eagerly — e.g. targeting RGB16_BT2100_HLG_1000 under OutputSignaling::CicpOnly fails immediately with OutputSignalingUnavailable.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.OutputPlan.html',
+    drilldown: 'types-and-relationships.html#outputplan-negotiate-and-encodeready',
+    keywords: 'outputplan encodeready negotiate encoder cicp icc signaling adapt',
+    code: `use zenpixels_convert::{
+    ConvertPolicy, OutputSignaling, PeakSource, PixelBuf, PixelCow,
+    PixelFormat, OutputPlan,
+};
+
+const SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
+let buf = PixelBuf::new_white(2, 2, PixelFormat::RGB8_SRGB)?;
+let (chosen, ready) = OutputPlan::adapt_for_encode(
+    buf.as_view(), buf.origin(), SUPPORTED,
+    &ConvertPolicy::permissive(), PeakSource::Measured, OutputSignaling::Auto,
+)?;
+assert_eq!(chosen.index(), 0);
+assert!(matches!(ready.pixels(), PixelCow::Borrowed(_)));`,
+  },
+  {
+    id: 'Negotiate', name: 'Negotiate / OutputSignaling', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'OutputPlan',
+    badges: ['Lowest-loss picker', 'PixelFormat slice', 'Signaling policy'],
+    summary: 'Negotiate picks the lowest-loss, lowest-cost encoder format from &[PixelFormat] under a ConvertPolicy; OutputSignaling declares how OutputPlan emits CICP/ICC container metadata.',
+    anatomy: [
+      ['Negotiate::select(src, &[PixelFormat], &policy)', 'Returns the selected NegotiatedFormat with index(), format(), loss(), and cost()'],
+      ['OutputSignaling', 'Auto | SameAsOrigin | CicpOnly | EmbedIcc | CustomIcc(Arc<[u8]>) | Strip'],
+    ],
+    contracts: [
+      'Respects ConvertPolicy loss gates and checks CmsBackend::supports_formats() so unbuildable candidates are never chosen.',
+    ],
+    gotchas: [
+      'Returns None when every candidate violates ConvertPolicy (e.g. lossless() with an RGBA8 source and only RGB8 encoder targets).',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.Negotiate.html',
+    drilldown: 'types-and-relationships.html#outputplan-negotiate-and-encodeready',
+    keywords: 'negotiate select parametric outputsignaling cost loss encoder',
+    code: `use zenpixels_convert::{ConvertPolicy, Negotiate, PixelFormat, formats};
+
+const CAPS: &[PixelFormat] = &[PixelFormat::GRAY8_SRGB, PixelFormat::RGB8_SRGB];
+let pick = Negotiate::select(&formats::RGB8_SRGB, CAPS, &ConvertPolicy::lossless()).unwrap();
+assert_eq!(pick.index(), 1);`,
+  },
+  {
+    id: 'Accelerators', name: 'Accelerators', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'RowPlan',
+    badges: ['Copy + const', '0-bit SIMD/scalar parity', 'Dead-strips to 0 B'],
+    summary: 'Compile-time function-pointer bundle of optional SIMD kernels (SCALAR, LAYOUT, WEB_SDR, WEB_HDR, HDR, OKLAB, GAINMAP, ROW_PIPELINE, ALL). Any slot left None is never referenced so LTO dead-strips unused SIMD tables to 0 bytes.',
+    anatomy: [
+      ['SCALAR / LAYOUT / WEB_SDR / WEB_HDR / HDR', 'Focused const bundles (WEB_HDR covers modern AVIF/JXL/UltraHDR = WEB_SDR + HDR + GAINMAP)'],
+      ['ROW_PIPELINE / ALL', 'ROW_PIPELINE accelerates RowPlan/ImagePlan (+0 B gainmap); ALL adds gainmap SIMD'],
+      ['Accelerators::WEB_HDR.install_global() / Accelerators::WEB_SDR.install_global() / Accelerators::ALL.install_global()', 'One-line process-wide startup opt-in for binaries (never call in library crates)'],
+    ],
+    contracts: [
+      'Every SIMD slot matches Accelerators::SCALAR bit-for-bit (0-bit parity).',
+      'Passing .with_accelerators(Accelerators::SCALAR) on ConvertPolicy overrides global registration hermetically.',
+    ],
+    gotchas: [
+      'Never enable the `fast` Cargo feature or call Accelerators::ALL.install_global() inside reusable library/codec crates — let the top-level binary choose its SIMD/size budget.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.Accelerators.html',
+    drilldown: 'speed-and-size.html',
+    keywords: 'simd avx2 avx512 neon wasm dead strip binary size scalar web_sdr fast',
+    code: `use zenpixels_convert::{Accelerators, ConvertPolicy};
+
+const CUSTOM: Accelerators = Accelerators::SCALAR
+    .with_byte_layout()
+    .with_strip_simd()
+    .with_srgb();
+let policy = ConvertPolicy::lossless().with_accelerators(CUSTOM);
+assert!(policy.accelerators.unwrap().has_byte_layout());`,
+  },
+  {
+    id: 'ToneMapper', name: 'ToneMapper / Bt2446A / SoftCompress', kind: 'trait', crate: 'zenpixels-convert', layer: 5, hub: 'ImagePlan',
+    badges: ['Pluggable HDR->SDR', 'ITU-R BT.2446A', 'OKLch soft knee'],
+    summary: 'Two-phase pluggable HDR→SDR tone-mapping trait (ToneMapper -> PreparedMapper -> StripMapper) with built-in ITU-R BT.2446 Method A (Bt2446A::pipeline_managed() or fixed-peak Bt2446A::with_peaks), plus OKLch SoftCompress for GamutPolicy::SoftCompress.',
+    anatomy: [
+      ['Bt2446A::pipeline_managed()', 'Adapts automatically to ImagePlan\'s resolved source peak and policy.sdr_peak'],
+      ['SoftCompress (oklab feature)', 'Hue-preserving OKLch rational-knee gamut compression for wide-gamut -> sRGB'],
+    ],
+    contracts: [
+      'Two-phase preparation keeps per-strip execution allocation-free and thread-safe.',
+    ],
+    gotchas: [
+      'Built-in BT.2446A requires features = ["bt2446a"] on zenpixels-convert; without it, tone_map_hdr_to_sdr returns ConvertError::HdrFeatureRequired unless you pass a custom ToneMapper.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/trait.ToneMapper.html',
+    drilldown: 'color-hdr.html',
+    keywords: 'tonemap bt2446a hdr sdr softcompress oklch gamut compress',
+    code: `use std::sync::Arc;
+use zenpixels_convert::{Bt2446A, ConvertPolicy, DiffuseWhite, Nits};
+
+let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap())
+    .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()));
+assert!(policy.tone_map_hdr_to_sdr);`,
+  },
+  {
+    id: 'CompactionReport', name: 'CompactionReport & LightLevelHistogram', kind: 'struct', crate: 'zenpixels-convert', layer: 5, hub: 'OutputPlan',
+    badges: ['Lossless shrink', 'In-place RGBA->RGB', 'MaxCLL / MaxFALL'],
+    summary: 'Content analysis and HDR measurement helpers: CompactionReport::measure + compact_to_buf / compact_in_place shrink opaque/gray/8-bit-in-16 buffers losslessly; measure_histogram / measure_content_light_level compute HDR MaxCLL, MaxFALL, and robust quantiles.',
+    anatomy: [
+      ['CompactionReport', 'requires_alpha(), requires_chroma(), requires_u16_precision(), and candidate_format()'],
+      ['compact_in_place', 'RetagOpaque or DropUnusedLanes reusing the exact same allocation'],
+      ['LightLevelHistogram', 'quantile_nits(fraction 0.0..=1.0), to_content_light_level(), to_robust_content_light_level()'],
+    ],
+    contracts: [
+      'compact_to_buf and compact_in_place never discard real alpha, chroma, or >8-bit precision.',
+    ],
+    gotchas: [
+      'LightLevelHistogram::quantile_nits(quantile) expects a fraction in 0.0..=1.0 (e.g. 0.999), not a percentage 0..=100.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/struct.CompactionReport.html',
+    drilldown: 'types-and-relationships.html#gain-maps-compaction-and-measurement',
+    keywords: 'compact shrink opaque gray histogram maxcll maxfall measure hdr quantile',
+    code: `use zenpixels_convert::{PixelBuf, PixelFormat, SampleLayout, CompactionReport, compact_to_buf};
+
+let neutral = PixelBuf::new_white(2, 2, PixelFormat::RGBA16_SRGB)?;
+let report = CompactionReport::measure(&neutral.as_view());
+assert_eq!(report.requires_chroma(), Some(false));
+let small = compact_to_buf(&neutral.as_view())?.unwrap();
+assert_eq!(small.format().layout(), SampleLayout::GRAY8);`,
+  },
+  {
+    id: 'ConvertError', name: 'ConvertError / BufferError (At<E>)', kind: 'enum', crate: 'zenpixels-convert', layer: 5, hub: 'ConvertPolicy',
+    badges: ['whereat::At<E>', 'Explicit refusal', 'Never silent loss'],
+    summary: 'All pipeline and carrier operations return Result<_, whereat::At<E>> with exact source-location traces (match via *err.error() or err.decompose()). Const layout, storage, code-plane, and CICP-projection primitives return bare E.',
+    anatomy: [
+      ['Loss-gate refusals', 'DepthReductionForbidden, AlphaLossForbidden, GamutLossForbidden, RangeConversionForbidden'],
+      ['Missing config refusals', 'CmsRequired, MissingHdrAnchor, HlgRenderingRequired, HdrFeatureRequired, FeatureRequired(&str)'],
+      ['Signaling & bounds', 'OutputSignalingUnavailable, OutputSignalingMismatch, DimensionMismatch, AllocationFailed'],
+    ],
+    contracts: [
+      'Every fallible allocation uses try_reserve_exact (no OOM aborts); recovery constructors return Err((At<BufferError>, OriginalInput)).',
+    ],
+    gotchas: [
+      'Match *err.error() (not err directly) because carrier/converter errors are wrapped in whereat::At<E>.',
+    ],
+    rustdoc: 'rustdoc/zenpixels_convert/enum.ConvertError.html',
+    drilldown: 'guide.html#2-error-handling-3-exact-shapes',
+    keywords: 'error whereat at refusal buffererror converterror recover result',
+    code: `use zenpixels_convert::{ConvertError, ConvertPolicy, PixelBuf, PixelFormat, PixelConvertExt, formats};
+
+let rgba = PixelBuf::new(2, 2, PixelFormat::RGBA8_SRGB)?;
+let err = rgba.convert_to(&formats::RGB8_SRGB, &ConvertPolicy::lossless()).unwrap_err();
+assert_eq!(*err.error(), ConvertError::AlphaLossForbidden);`,
+  },
+];
+
+// Visual SVG edges between diagram hub nodes: [from, to, kind, label]
+const EDGES = [
+  ['PixelFormat', 'SampleLayout', 'owns', 'layout field'],
+  ['PixelFormat', 'ColorSpace', 'owns', 'color field'],
+  ['PixelFormat', 'FormatCow', 'borrows', '&formats::*'],
+  ['PixelBuf', 'PixelFormat', 'owns', 'format()'],
+  ['PixelBuf', 'PixelStorage', 'owns', 'storage'],
+  ['PixelBuf', 'PixelView', 'borrows', 'as_view / crop_view'],
+  ['PixelView', 'FormatCow', 'owns', '0-alloc format'],
+  ['BandedBuf', 'PixelBuf', 'owns', 'Vec<PixelBuf>'],
+  ['PixelView', 'PixelCow', 'borrows', 'Borrowed'],
+  ['PixelBuf', 'PixelCow', 'owns', 'Owned'],
+  ['PlanarBuf', 'PlaneFormat', 'owns', 'PlaneBuf[]'],
+  ['PlanarBuf', 'ColorSpace', 'owns', 'frame color'],
+  ['PlanarBuf', 'CodePlane', 'borrows', 'as_code_plane()'],
+  ['PlanarBuf', 'PixelBuf', 'converts', 'reconstruct_planar_*'],
+  ['PixelView', 'PlanarCapturePlan', 'converts', 'packed input'],
+  ['PlanarCapturePlan', 'PlanarBuf', 'converts', 'capture_to_buf'],
+  ['PixelBuf', 'ColorOrigin', 'owns', 'origin()'],
+  ['PixelBuf', 'HdrMetadata', 'owns', 'hdr()'],
+  ['PixelBuf', 'SampleFacts', 'owns', 'attached_facts()'],
+  ['DualLayerHdrBuf', 'PixelBuf', 'owns', 'base + gain_map'],
+  ['ColorServices', 'ConvertPolicy', 'bridges', 'with_color_services()'],
+  ['ConvertPolicy', 'ImagePlan', 'converts', 'governs'],
+  ['ConvertPolicy', 'RowPlan', 'converts', 'governs'],
+  ['ConvertPolicy', 'OutputPlan', 'converts', 'governs'],
+  ['ConvertPolicy', 'PlanarCapturePlan', 'converts', 'governs'],
+  ['PixelView', 'ImagePlan', 'converts', 'execute()'],
+  ['PixelView', 'RowPlan', 'converts', 'convert_row()'],
+  ['PixelView', 'OutputPlan', 'converts', 'adapt_for_encode'],
+  ['ColorOrigin', 'OutputPlan', 'bridges', 'OutputSignaling'],
+  ['OutputPlan', 'PixelCow', 'converts', 'EncodeReady'],
+  ['HdrMetadata', 'ImagePlan', 'bridges', 'PeakSource::Declared'],
+  ['SampleFacts', 'ConvertPolicy', 'bridges', 'with_source_facts()'],
+];
+
+// Additional complete structural relationships
+const EXTRA_RELATIONS = [
+  ['ColorSpace', 'Primaries', 'Rgb.primaries'],
+  ['ColorSpace', 'Transfer', 'Rgb/Gray.transfer'],
+  ['ColorSpace', 'AlphaMode', 'alpha & range'],
+  ['ColorSpace', 'HdrMetadata', 'DiffuseWhite'],
+  ['ColorSpace', 'ColorOrigin', 'project_cicp()'],
+  ['SampleLayout', 'SampleType', 'sample / order / packing'],
+  ['PixelView', 'PixelRect', 'crop(PixelRect)'],
+  ['PixelBuf', 'PixelRect', 'crop_view / into_crop'],
+  ['PixelBuf', 'RowAlign', 'new_aligned / into_parts'],
+  ['PixelBuf', 'Orientation', 'orientation()'],
+  ['PixelBuf', 'PixelSource', 'impl PixelSource + PixelSink'],
+  ['PixelView', 'PixelSource', 'impl PixelSource'],
+  ['BandedBuf', 'RowAlign', 'BandSizing + RowAlign'],
+  ['BandedBuf', 'PixelSource', 'impl PixelSource + PixelSink'],
+  ['PlaneFormat', 'SampleType', 'sample + BitPacking'],
+  ['PlaneFormat', 'SampleStride', 'from_samples_strided'],
+  ['PlanarBuf', 'SampleStride', 'ChromaSiting + MatrixCoefficients'],
+  ['PlanarBuf', 'PlanarReconstruction', 'reconstruct_planar_*'],
+  ['PlanarCapturePlan', 'CaptureScratch', 'spec + scratch'],
+  ['PlanarCapturePlan', 'RowPlan', 'Stage 1 RowPlan'],
+  ['CaptureScratch', 'PlaneFormat', 'planes: Box<[PlaneFormat]>'],
+  ['CaptureScratch', 'PixelRect', 'visible_rect'],
+  ['CaptureScratch', 'ColorOrigin', 'signal: Cicp'],
+  ['DualLayerHdrBuf', 'Orientation', 'Orientation + GainMapMetadata'],
+  ['ColorServices', 'CmsBinding', 'CmsChoice::Use(CmsBinding)'],
+  ['ColorServices', 'ToneMapper', 'tone_mapper'],
+  ['ConvertPolicy', 'Accelerators', 'with_accelerators()'],
+  ['ConvertPolicy', 'ToneMapper', 'with_tone_mapper()'],
+  ['ConvertPolicy', 'ConvertError', 'refusal gates'],
+  ['RowPlan', 'Accelerators', 'bound SIMD slots'],
+  ['OutputPlan', 'Negotiate', 'format selection + signaling'],
+  ['OutputPlan', 'CompactionReport', 'analyze & measure'],
+];
+
+const ALL_RELATIONS = [
+  ...EDGES.map(([from, to, , lbl]) => [from, to, lbl]),
+  ...EXTRA_RELATIONS,
+];
+
+// Global alias table so EVERY referenced Rust type name anywhere is clickable!
+const ALIASES = {
+  PixelFormat: 'PixelFormat', SampleLayout: 'SampleLayout', ColorSpace: 'ColorSpace',
+  FormatCow: 'FormatCow',
+  SampleType: 'SampleType', ChannelOrder: 'SampleType', BitPacking: 'SampleType',
+  Primaries: 'Primaries', CustomPrimaries: 'Primaries', WhitePoint: 'Primaries', Chromaticity: 'Primaries',
+  Transfer: 'Transfer', HlgMode: 'Transfer', Gamma: 'Transfer',
+  AlphaMode: 'AlphaMode', SignalRange: 'AlphaMode', RenderingIntent: 'ColorSpace', PerceptualSpace: 'ColorSpace',
+  PixelBuf: 'PixelBuf', PixelView: 'PixelView', PixelViewMut: 'PixelView', PixelRect: 'PixelRect',
+  PixelStorage: 'PixelStorage', ByteStorage: 'PixelStorage', ByteStorageMut: 'PixelStorage', AlignedSamples: 'PixelStorage',
+  BandedBuf: 'BandedBuf', BandSizing: 'RowAlign', BandRowLocation: 'BandedBuf', BandViews: 'BandedBuf', BandMut: 'BandedBuf', RowAlign: 'RowAlign', PixelBufParts: 'RowAlign',
+  PixelCow: 'PixelCow', PixelSource: 'PixelSource', PixelSink: 'PixelSource',
+  PlanarBuf: 'PlanarBuf', PlanarView: 'PlanarBuf', PlanarViewMut: 'PlanarBuf', PlaneBuf: 'PlaneFormat', PlaneView: 'PlaneFormat', PlaneViewMut: 'PlaneFormat',
+  PlaneFormat: 'PlaneFormat', PlaneRole: 'PlaneFormat',
+  CodePlane: 'CodePlane', CodePlaneMut: 'CodePlane', SampleEncoding: 'CodePlane', CodeMap: 'CodePlane', CodeRole: 'CodePlane',
+  SampleStride: 'SampleStride', ChromaSiting: 'SampleStride', ChromaSubsampling: 'SampleStride', MatrixCoefficients: 'SampleStride',
+  PlanarReconstructionOptions: 'PlanarReconstruction', ChromaUpsample: 'PlanarReconstruction',
+  PlanarCapturePlan: 'PlanarCapturePlan', PlanarCaptureSpec: 'CaptureScratch', PlanarCaptureOptions: 'CaptureScratch',
+  CaptureScratch: 'CaptureScratch', ChromaDownsample: 'CaptureScratch',
+  ColorOrigin: 'ColorOrigin', OriginKind: 'ColorOrigin', Cicp: 'ColorOrigin', CicpTag: 'ColorOrigin',
+  HdrMetadata: 'HdrMetadata', ContentLightLevel: 'HdrMetadata', MasteringDisplay: 'HdrMetadata',
+  Nits: 'HdrMetadata', DiffuseWhite: 'HdrMetadata', HlgRendering: 'HdrMetadata', HlgRenderingParams: 'HdrMetadata', PeakSource: 'ImagePlan',
+  SampleFacts: 'SampleFacts', FloatFacts: 'SampleFacts', ExactDepth: 'SampleFacts',
+  DualLayerHdrBuf: 'DualLayerHdrBuf', DualLayerHdrView: 'DualLayerHdrBuf',
+  Orientation: 'Orientation', GainMapMetadata: 'Orientation', GainMapComponent: 'Orientation', GainMapChannels: 'Orientation',
+  GainMapApplier: 'DualLayerHdrBuf', GainMapApplyConfig: 'DualLayerHdrBuf', GainMapExtractConfig: 'DualLayerHdrBuf', GainMapOrientation: 'DualLayerHdrBuf',
+  ConvertPolicy: 'ConvertPolicy', DepthPolicy: 'ConvertPolicy', AlphaPolicy: 'ConvertPolicy', GamutPolicy: 'ConvertPolicy', RangePolicy: 'ConvertPolicy',
+  LumaCoefficients: 'ConvertPolicy', LumaDomain: 'ConvertPolicy',
+  ColorServices: 'ColorServices', CmsChoice: 'ColorServices',
+  CmsBinding: 'CmsBinding', CmsQuote: 'CmsBinding', CmsBackend: 'CmsBinding', CmsTransform: 'CmsBinding', MoxCms: 'CmsBinding', Lcms: 'CmsBinding',
+  ImagePlan: 'ImagePlan', PixelConvertExt: 'ImagePlan', RowPlan: 'RowPlan',
+  TypedElement: 'PixelView', BitPackingAccess: 'SampleType', BitPackingRead: 'SampleType', BitPackingTransform: 'SampleType',
+  OutputPlan: 'OutputPlan', EncodeReady: 'OutputPlan', OutputSignaling: 'Negotiate', ResolvedSignaling: 'Negotiate',
+  Negotiate: 'Negotiate', NegotiatedFormat: 'Negotiate', FormatCost: 'Negotiate', LossKind: 'Negotiate',
+  Accelerators: 'Accelerators',
+  ToneMapper: 'ToneMapper', Bt2446A: 'ToneMapper', Bt2446APipelineManaged: 'ToneMapper', SoftCompress: 'ToneMapper', PreparedMapper: 'ToneMapper', StripMapper: 'ToneMapper',
+  CompactionReport: 'CompactionReport', AlphaCompaction: 'CompactionReport', CompactOutcome: 'CompactionReport', LightLevelHistogram: 'CompactionReport', LightLevelMethod: 'CompactionReport',
+  ConvertError: 'ConvertError', BufferError: 'ConvertError',
+};
+
+const TYPE_REGEX = new RegExp(
+  '\\b(' + Object.keys(ALIASES).sort((a, b) => b.length - a.length).join('|') + ')\\b',
+  'g'
+);
+
+const ROLES = [
+  {
+    id: 'all', label: 'All types (overview)',
+    summary: '<strong>Full 5-layer overview:</strong> Format &amp; Color descriptions (top) feed Packed, Planar, and Dual-Layer carriers (middle), which flow into the Conversion &amp; Codec Engine (bottom).',
+    nodes: null,
+    steps: [
+      { n: 'Layer 1', t: 'PixelFormat', d: 'Describe bytes (SampleLayout) + meaning (ColorSpace).' },
+      { n: 'Layer 2–3', t: 'PixelBuf', d: 'Own or borrow packed 2D pixels, BandedBuf strips, or PlanarBuf YCbCr planes.' },
+      { n: 'Layer 4', t: 'ColorOrigin', d: 'Carry provenance, HdrMetadata, EXIF Orientation & SampleFacts.' },
+      { n: 'Layer 5', t: 'ConvertPolicy', d: 'Compile ImagePlan, RowPlan, OutputPlan, or PlanarCapturePlan.' },
+    ],
+  },
+  {
+    id: 'decoder', label: 'Writing a Decoder',
+    summary: '<strong>Decoder flow:</strong> Allocate raw bytes with PixelBuf::new_raw_zeroed (or PlanarBuf for YCbCr), record file signaling in ColorOrigin / HdrMetadata, and verify opaque alpha zero-copy.',
+    nodes: ['PixelFormat', 'SampleLayout', 'ColorSpace', 'PixelBuf', 'PixelStorage', 'PlanarBuf', 'ColorOrigin', 'HdrMetadata', 'SampleFacts'],
+    steps: [
+      { n: 'Step 1', t: 'PixelFormat', d: 'Build format from decoded SampleLayout + Cicp/ICC ColorSpace.' },
+      { n: 'Step 2', t: 'PixelBuf', d: 'Allocate via new_raw_zeroed() or adopt decoded Vec via from_typed().' },
+      { n: 'Step 3', t: 'ColorOrigin', d: 'Attach original CICP/ICC chunks, HdrMetadata, and EXIF Orientation.' },
+      { n: 'Step 4', t: 'SampleFacts', d: 'Call into_opaque_verified() or return PlanarBuf directly for YCbCr.' },
+    ],
+  },
+  {
+    id: 'encoder', label: 'Writing an Encoder',
+    summary: '<strong>Encoder flow:</strong> Declare supported formats in a const &[PixelFormat] table, call OutputPlan::adapt_for_encode (or reusable OutputPlan), and emit EncodeReady pixels + matching CICP/ICC atomically.',
+    nodes: ['SampleLayout', 'PixelFormat', 'PixelView', 'PixelCow', 'ColorOrigin', 'ConvertPolicy', 'OutputPlan'],
+    steps: [
+      { n: 'Step 1', t: 'PixelFormat', d: 'Declare encoder capabilities in a const PixelFormat slice.' },
+      { n: 'Step 2', t: 'PixelView', d: 'Accept caller pixels as a strided PixelView + ColorOrigin.' },
+      { n: 'Step 3', t: 'OutputPlan', d: 'Negotiate format & resolve OutputSignaling (Auto / CicpOnly / EmbedIcc).' },
+      { n: 'Step 4', t: 'PixelCow', d: 'Encode ready.pixels() (zero-copy Borrowed on identity!) + ready.cicp() and ready.icc().' },
+    ],
+  },
+  {
+    id: 'filter', label: 'Resize / Filter / Crop',
+    summary: '<strong>Image-processing flow:</strong> Crop zero-copy via PixelRect, linearize row-by-row with a reusable zero-alloc RowPlan (or whole-image ImagePlan), and opt into SIMD via Accelerators.',
+    nodes: ['PixelFormat', 'FormatCow', 'PixelBuf', 'PixelView', 'SampleFacts', 'ConvertPolicy', 'RowPlan', 'ImagePlan'],
+    steps: [
+      { n: 'Step 1', t: 'PixelView', d: 'Borrow input & crop zero-copy with crop_view(PixelRect::new(...)).' },
+      { n: 'Step 2', t: 'ConvertPolicy', d: 'Pick ConvertPolicy::working_linear() + Accelerators::WEB_SDR.' },
+      { n: 'Step 3', t: 'RowPlan', d: 'Compile once; run convert_row() in parallel with 0 heap scratch.' },
+      { n: 'Step 4', t: 'SampleFacts', d: 'Scan opaque/float invariants once with view.measure_facts().' },
+    ],
+  },
+  {
+    id: 'hdr', label: 'HDR & Wide Gamut',
+    summary: '<strong>HDR → SDR / wide-gamut flow:</strong> Preserve exact PQ/HLG + Primaries in ColorSpace, carry MaxCLL/mastering in HdrMetadata, anchor paper white with DiffuseWhite::BT2408, and tone-map via ImagePlan + Bt2446A.',
+    nodes: ['PixelFormat', 'ColorSpace', 'PixelBuf', 'PixelView', 'HdrMetadata', 'ConvertPolicy', 'ImagePlan', 'OutputPlan'],
+    steps: [
+      { n: 'Step 1', t: 'ColorSpace', d: 'Tag RGB16_BT2100_PQ or Transfer::Hlg(HlgMode::Scene | Display).' },
+      { n: 'Step 2', t: 'HdrMetadata', d: 'Attach ContentLightLevel, MasteringDisplay, and DiffuseWhite::BT2408.' },
+      { n: 'Step 3', t: 'ConvertPolicy', d: 'Use display_sdr(white, peak) + Bt2446A::pipeline_managed().' },
+      { n: 'Step 4', t: 'ImagePlan', d: 'Run with PeakSource::Measured (streaming O(1) peak scan).' },
+    ],
+  },
+  {
+    id: 'cms', label: 'ICC & CMYK (ColorServices)',
+    summary: '<strong>Host CMS flow:</strong> Bind MoxCms::binding() or Lcms::binding() once in ColorServices, inspect CmsQuote bounds, resolve per-request overrides, and stamp onto ConvertPolicy::with_color_services.',
+    nodes: ['PixelFormat', 'ColorSpace', 'ColorOrigin', 'PixelBuf', 'ColorServices', 'ConvertPolicy', 'ImagePlan', 'OutputPlan'],
+    steps: [
+      { n: 'Step 1', t: 'ColorSpace', d: 'Carry arbitrary ICC profiles (Arc<[u8]>) or CMYK inks in PixelFormat.' },
+      { n: 'Step 2', t: 'ColorServices', d: 'Configure MoxCms::binding() / Lcms::binding() once with CmsQuote.' },
+      { n: 'Step 3', t: 'ConvertPolicy', d: 'Stamp frozen services via .with_color_services(&run_services).' },
+      { n: 'Step 4', t: 'OutputPlan', d: 'Convert and emit matching destination ICC/CICP atomically.' },
+    ],
+  },
+  {
+    id: 'planar', label: 'Planar YCbCr ↔ Packed',
+    summary: '<strong>Bidirectional planar flow:</strong> Decode YCbCr / P010 into PlanarView → reconstruct to RGB with reconstruct_planar_*; encode packed RGB → YCbCr planes with phase-exact PlanarCapturePlan + CaptureScratch.',
+    nodes: ['ColorSpace', 'PixelBuf', 'PixelView', 'PlanarBuf', 'PlaneFormat', 'CodePlane', 'PlanarCapturePlan', 'ConvertPolicy'],
+    steps: [
+      { n: 'Step 1', t: 'PlaneFormat', d: 'Declare Y/Cb/Cr or P010 PlaneRole, BitPacking, and (hx, vy) subsampling.' },
+      { n: 'Step 2', t: 'PlanarBuf', d: 'Reconstruct planar -> packed via PlanarReconstructionOptions.' },
+      { n: 'Step 3', t: 'CodePlane', d: 'Read raw 10/12-bit integer codes zero-copy when skipping color math.' },
+      { n: 'Step 4', t: 'PlanarCapturePlan', d: 'Capture packed RGB -> YCbCr planes with siting-aware downsampling.' },
+    ],
+  },
+  {
+    id: 'gigapixel', label: 'Gigapixel & Dual-Layer HDR',
+    summary: '<strong>Large &amp; dual-layer flow:</strong> Split gigapixel images into capped-RAM BandedBuf strips, or pair SDR base + ISO 21496-1 gain map in DualLayerHdrBuf for streaming HDR reconstruction.',
+    nodes: ['PixelFormat', 'PixelBuf', 'BandedBuf', 'DualLayerHdrBuf', 'ConvertPolicy', 'ImagePlan', 'RowPlan'],
+    steps: [
+      { n: 'Step 1', t: 'BandedBuf', d: 'Cap contiguous allocations via BandSizing::MaxBandBytes.' },
+      { n: 'Step 2', t: 'ImagePlan', d: 'Convert BandedBuf -> BandedBuf via PixelSource / PixelSink.' },
+      { n: 'Step 3', t: 'DualLayerHdrBuf', d: 'Pair base + gain map + rational GainMapMetadata + Orientation.' },
+      { n: 'Step 4', t: 'RowPlan', d: 'Stream rows with GainMapApplier or RowPlan in O(width) memory.' },
+    ],
+  },
+];
+
+const BY_ID = Object.fromEntries(TYPES.map(t => [t.id, t]));
+const NODE_TYPES = TYPES.filter(t => t.node);
+const EDGE_STYLE = {
+  owns: { color: '#f6c85f', dash: '' },
+  borrows: { color: '#35d893', dash: '5 4' },
+  converts: { color: '#ff5a9c', dash: '' },
+  bridges: { color: '#7ea6ff', dash: '2 4' },
+};
+
+let selectedId = 'PixelFormat';
+let hoveredNodeId = null;
+let activeRoleId = 'all';
+let overviewAll = true;
+let activeLayerFilter = 0;
+
+window.TYPE_ATLAS_EXAMPLES = TYPES.map(t => ({ id: t.id, name: t.name, code: t.code }));
+
+const $ = id => document.getElementById(id);
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+// Convert plain text into HTML with every known zenpixels type name turned into a hover-underlined clickable ref.
+function linkTypes(text, skipId) {
+  let out = '', last = 0;
+  TYPE_REGEX.lastIndex = 0;
+  let m;
+  while ((m = TYPE_REGEX.exec(text)) !== null) {
+    out += esc(text.slice(last, m.index));
+    const tok = m[0];
+    const target = ALIASES[tok];
+    if (target && target !== skipId) {
+      out += `<button type="button" class="tref" data-jump="${target}" title="Inspect ${esc(BY_ID[target].name)}">${esc(tok)}</button>`;
+    } else {
+      out += esc(tok);
+    }
+    last = m.index + tok.length;
+  }
+  out += esc(text.slice(last));
+  return out;
+}
+
+// Link type names inside safe pre-formatted HTML (only touches text outside tags).
+function linkTypesHtml(html) {
+  return html.replace(/(<[^>]+>)|([^<]+)/g, (full, tag, txt) => tag ? tag : linkTypes(txt));
+}
+
+// Zero-dependency Rust syntax highlighter with clickable type references.
+const RUST_KW = new Set(['use', 'let', 'mut', 'const', 'fn', 'pub', 'struct', 'enum', 'impl', 'for', 'in', 'if', 'else', 'match', 'return', 'where', 'as', 'ref', 'move', 'true', 'false', 'Some', 'None', 'Ok', 'Err', 'Self']);
+function highlightRust(code, skipId) {
+  const tokenRe = /(\/\/[^\n]*|"(?:\\.|[^"\\])*"|'[a-zA-Z_]\w*|\b[a-zA-Z_]\w*!|\b\d+(?:\.\d+)?(?:u8|u16|u32|u64|usize|i32|f32|f64)?\b|\b[a-zA-Z_]\w*\b)/g;
+  let out = '', last = 0, m;
+  while ((m = tokenRe.exec(code)) !== null) {
+    out += esc(code.slice(last, m.index));
+    const t = m[0];
+    if (t.startsWith('//')) {
+      out += `<span class="tok-com">${esc(t)}</span>`;
+    } else if (t.startsWith('"')) {
+      out += `<span class="tok-str">${esc(t)}</span>`;
+    } else if (t.startsWith("'")) {
+      out += `<span class="tok-lt">${esc(t)}</span>`;
+    } else if (t.endsWith('!')) {
+      out += `<span class="tok-mac">${esc(t)}</span>`;
+    } else if (/^\d/.test(t)) {
+      out += `<span class="tok-num">${esc(t)}</span>`;
+    } else if (RUST_KW.has(t)) {
+      out += `<span class="tok-kw">${esc(t)}</span>`;
+    } else if (ALIASES[t]) {
+      const target = ALIASES[t];
+      if (target !== skipId) {
+        out += `<button type="button" class="tref tok-ty" data-jump="${target}" title="Inspect ${esc(BY_ID[target].name)}">${esc(t)}</button>`;
+      } else {
+        out += `<span class="tok-ty">${esc(t)}</span>`;
+      }
+    } else if (/^[A-Z]/.test(t)) {
+      out += `<span class="tok-ty">${esc(t)}</span>`;
+    } else {
+      out += esc(t);
+    }
+    last = m.index + t.length;
+  }
+  out += esc(code.slice(last));
+  return out;
+}
+
+function getHubId(id) {
+  const t = BY_ID[id];
+  return t && t.node ? t.id : (t && t.hub ? t.hub : 'PixelFormat');
+}
+
+function selectType(id, { focusMap = false, scrollToInspector = false } = {}) {
+  const resolved = BY_ID[id] ? id : (ALIASES[id] || 'PixelFormat');
+  selectedId = resolved;
+  if (focusMap) overviewAll = false;
+  renderInspector();
+  updateSvgHighlight();
+  renderDirectory();
+  if (scrollToInspector) {
+    $('inspector').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function showAllView() {
+  activeRoleId = 'all';
+  hoveredNodeId = null;
+  overviewAll = true;
+  activeLayerFilter = 0;
+  $('dir-q').value = '';
+  $('dir-crate').value = '';
+  renderAll();
+}
+
+function renderRoles() {
+  $('role-buttons').innerHTML = ROLES.map(r =>
+    `<button type="button" class="role-btn" data-role="${r.id}" aria-pressed="${r.id === activeRoleId}">${esc(r.label)}</button>`
+  ).join('');
+  $('role-buttons').querySelectorAll('.role-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeRoleId = btn.dataset.role;
+      const role = ROLES.find(r => r.id === activeRoleId);
+      if (activeRoleId === 'all') {
+        overviewAll = true;
+      } else {
+        overviewAll = false;
+        if (role && role.steps.length) selectedId = role.steps[0].t;
+      }
+      renderAll();
+    });
+  });
+
+  const role = ROLES.find(r => r.id === activeRoleId) || ROLES[0];
+  $('role-flow').innerHTML = `
+    <p class="role-summary">${linkTypesHtml(role.summary)}</p>
+    <div class="flow-steps">${role.steps.map(s => `
+      <div class="flow-step" data-pick="${s.t}" role="button" tabindex="0">
+        <span class="sn">${esc(s.n)}</span>
+        <span class="st">${esc(s.t)}</span>
+        <span class="sd">${linkTypes(s.d)}</span>
+      </div>`).join('')}
+    </div>`;
+  $('role-flow').querySelectorAll('.flow-step').forEach(card => {
+    card.addEventListener('click', e => {
+      const ref = e.target.closest('[data-jump]');
+      if (ref) { e.stopPropagation(); selectType(ref.dataset.jump, { focusMap: true }); return; }
+      selectType(card.dataset.pick, { focusMap: true });
+    });
+    card.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectType(card.dataset.pick, { focusMap: true }); }
+    });
+  });
+  $('role-flow').querySelectorAll('.role-summary [data-jump]').forEach(btn => {
+    btn.addEventListener('click', () => selectType(btn.dataset.jump, { focusMap: true }));
+  });
+}
+
+function edgePathD(a, b) {
+  const ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+  const bx = b.x + b.w / 2, by = b.y + b.h / 2;
+  const sameRow = Math.abs(ay - by) < 30;
+  if (sameRow) {
+    const dist = Math.abs(bx - ax);
+    if (dist > 220) {
+      const x1 = ax, x2 = bx;
+      const y1 = a.y + a.h, y2 = b.y + b.h;
+      const mx = (x1 + x2) / 2;
+      return `M ${x1} ${y1} Q ${mx} ${y1 + 26} ${x2} ${y2}`;
+    }
+    const x1 = ax < bx ? a.x + a.w : a.x;
+    const x2 = ax < bx ? b.x : b.x + b.w;
+    const y1 = ay, y2 = by;
+    const mx = (x1 + x2) / 2;
+    return `M ${x1} ${y1} Q ${mx} ${y1} ${x2} ${y2}`;
+  }
+  const goingDown = by > ay;
+  const y1 = goingDown ? a.y + a.h : a.y;
+  const y2 = goingDown ? b.y : b.y + b.h;
+  const x1 = ax, x2 = bx;
+  const dy = (y2 - y1) * 0.48;
+  return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+}
+
+function buildSvg() {
+  const svg = $('atlas-svg');
+  const laneBands = [
+    { layer: 1, y: 12, h: 92, label: '1 · FORMAT & COLOR DESCRIPTION  (zenpixels)' },
+    { layer: 2, y: 124, h: 102, label: '2 · PACKED IMAGE CARRIERS & STORAGE  (zenpixels)' },
+    { layer: 3, y: 242, h: 100, label: '3 · PLANAR & BIT-PACKED CARRIERS  (zenpixels + zenpixels-convert)' },
+    { layer: 4, y: 360, h: 100, label: '4 · METADATA, EVIDENCE, ORIENTATION & DUAL-LAYER HDR  (zenpixels)' },
+    { layer: 5, y: 478, h: 104, label: '5 · CONVERSION, CMS & CODEC ENGINE  (zenpixels-convert)' },
+  ];
+
+  let defs = '<defs>';
+  for (const [k, st] of Object.entries(EDGE_STYLE)) {
+    defs += `<marker id="arr-${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${st.color}"/></marker>`;
+  }
+  defs += '</defs>';
+
+  const lanesHtml = laneBands.map(l => `
+    <g>
+      <rect class="lane-bg" x="10" y="${l.y}" width="860" height="${l.h}"/>
+      <text class="lane-title" x="22" y="${l.y + 16}" fill="${LAYERS[l.layer].color}">${esc(l.label)}</text>
+    </g>`).join('');
+
+  const edgesHtml = EDGES.map(([from, to, kind], i) => {
+    const a = BY_ID[from].node, b = BY_ID[to].node;
+    const st = EDGE_STYLE[kind];
+    const dash = st.dash ? ` stroke-dasharray="${st.dash}"` : '';
+    return `<path class="edge-path" data-edge="${i}" data-from="${from}" data-to="${to}" d="${edgePathD(a, b)}" stroke="${st.color}"${dash} marker-end="url(#arr-${kind})"/>`;
+  }).join('');
+
+  const nodesHtml = NODE_TYPES.map(t => {
+    const c = LAYERS[t.layer].color;
+    const n = t.node;
+    const shortName = t.name.length > 22 ? t.id : t.name;
+    return `<g class="node-g" data-node="${t.id}" role="button" tabindex="0" aria-label="${esc(t.name)}: ${esc(n.sub)}">
+      <rect class="box" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" fill="#121630" stroke="${c}"/>
+      <rect x="${n.x}" y="${n.y}" width="4" height="${n.h}" rx="2" fill="${c}"/>
+      <text class="ntitle" x="${n.x + 11}" y="${n.y + 20}">${esc(shortName)}</text>
+      <text class="nsub" x="${n.x + 11}" y="${n.y + 36}">${esc(n.sub)}</text>
+    </g>`;
+  }).join('');
+
+  svg.innerHTML = `${defs}<g id="lanes">${lanesHtml}</g><g id="edges">${edgesHtml}</g><g id="nodes">${nodesHtml}</g>`;
+
+  svg.querySelectorAll('.node-g').forEach(g => {
+    const id = g.dataset.node;
+    g.addEventListener('click', () => selectType(id, { focusMap: true }));
+    g.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectType(id, { focusMap: true }); }
+    });
+    g.addEventListener('mouseenter', () => { hoveredNodeId = id; updateSvgHighlight(); });
+    g.addEventListener('mouseleave', () => { hoveredNodeId = null; updateSvgHighlight(); });
+  });
+}
+
+function updateSvgHighlight() {
+  const selectedHub = getHubId(selectedId);
+  const focusId = hoveredNodeId || selectedHub;
+  const role = ROLES.find(r => r.id === activeRoleId);
+  const roleSet = role && role.nodes ? new Set(role.nodes) : null;
+  const isOverview = overviewAll && !hoveredNodeId && !roleSet;
+
+  $('reset-role').setAttribute('aria-pressed', String(isOverview));
+  $('focus-selected').setAttribute('aria-pressed', String(!isOverview && !roleSet));
+
+  const connectedNodes = new Set([focusId]);
+  document.querySelectorAll('#edges .edge-path').forEach(p => {
+    const from = p.dataset.from, to = p.dataset.to;
+    p.classList.remove('hi-in', 'hi-out', 'dim');
+    if (isOverview) {
+      if (from === selectedHub) p.classList.add('hi-out');
+      else if (to === selectedHub) p.classList.add('hi-in');
+      return;
+    }
+    const touchesFocus = from === focusId || to === focusId;
+    if (touchesFocus) {
+      connectedNodes.add(from);
+      connectedNodes.add(to);
+      p.classList.add(from === focusId ? 'hi-out' : 'hi-in');
+    } else if (roleSet && roleSet.has(from) && roleSet.has(to)) {
+      // keep role-internal edges visible at default opacity
+    } else {
+      p.classList.add('dim');
+    }
+  });
+
+  document.querySelectorAll('#nodes .node-g').forEach(g => {
+    const id = g.dataset.node;
+    g.classList.remove('selected', 'neighbor', 'dim');
+    if (id === selectedHub) g.classList.add('selected');
+    if (isOverview) return;
+    if (hoveredNodeId) {
+      if (connectedNodes.has(id)) { if (id !== focusId) g.classList.add('neighbor'); }
+      else g.classList.add('dim');
+    } else if (roleSet) {
+      if (!roleSet.has(id) && id !== focusId) g.classList.add('dim');
+      else if (connectedNodes.has(id) && id !== focusId) g.classList.add('neighbor');
+    } else {
+      if (connectedNodes.has(id)) { if (id !== focusId) g.classList.add('neighbor'); }
+      else g.classList.add('dim');
+    }
+  });
+
+  const selName = (BY_ID[selectedId] || TYPES[0]).name;
+  if (isOverview) {
+    $('map-hint').textContent = `Showing all 5 layers and all connections (inspecting ${selName}). Click a node or "Focus selected" to isolate neighbors.`;
+  } else if (roleSet) {
+    $('map-hint').textContent = `Filtered to "${role.label}" workflow (inspecting ${selName}). Click "Show all" to restore all layers.`;
+  } else {
+    $('map-hint').textContent = `Focused on ${selName} and its direct neighbors. Click "Show all" to restore all layers.`;
+  }
+}
+
+function dedupeRels(pairs) {
+  const seen = new Set();
+  const out = [];
+  for (const [id, lbl] of pairs) {
+    if (!BY_ID[id]) continue;
+    const key = id + '|' + lbl;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push([id, lbl]);
+  }
+  return out;
+}
+
+function renderInspector() {
+  const t = BY_ID[selectedId] || TYPES[0];
+  const layer = LAYERS[t.layer];
+  const outgoing = dedupeRels(ALL_RELATIONS.filter(([f]) => f === t.id).map(([, to, lbl]) => [to, lbl]));
+  const incoming = dedupeRels(ALL_RELATIONS.filter(([, to]) => to === t.id).map(([f, , lbl]) => [f, lbl]));
+  const hub = getHubId(t.id);
+  const children = TYPES.filter(x => x.hub === hub && x.id !== t.id);
+
+  const chip = (id, rel) => `<button type="button" class="conn-chip" data-jump="${id}">${esc(id)}${rel ? ` <small>${esc(rel)}</small>` : ''}</button>`;
+
+  $('inspector').innerHTML = `
+    <div class="insp-head">
+      <div class="insp-top">
+        <span class="insp-name">${esc(t.name)}</span>
+        <span class="insp-layer" style="color:${layer.color}">${esc(layer.short)}</span>
+      </div>
+      <div class="badges">
+        <span class="badge crate">${esc(t.crate)}</span>
+        <span class="badge gold">${esc(t.kind)}</span>
+        ${t.badges.map(b => `<span class="badge good">${esc(b)}</span>`).join('')}
+      </div>
+    </div>
+
+    <p class="insp-meaning">${linkTypes(t.summary, t.id)}</p>
+
+    <div class="insp-block">
+      <span class="insp-lbl">Anatomy (clickable type names)</span>
+      <div class="anatomy">
+        ${t.anatomy.map(([k, v]) => `<div class="anat-row"><span class="anat-k">${linkTypes(k, t.id)}</span><span class="anat-v">${linkTypes(v, t.id)}</span></div>`).join('')}
+      </div>
+    </div>
+
+    <div class="notes-split">
+      <div class="callout contracts">
+        <span class="callout-title">Contract${t.contracts.length > 1 ? 's' : ''}</span>
+        <ul>${t.contracts.map(c => `<li>${linkTypes(c, t.id)}</li>`).join('')}</ul>
+      </div>
+      <div class="callout gotchas">
+        <span class="callout-title">Gotcha${t.gotchas.length > 1 ? 's' : ''}</span>
+        <ul>${t.gotchas.map(g => `<li>${linkTypes(g, t.id)}</li>`).join('')}</ul>
+      </div>
+    </div>
+
+    <div class="conn-group">
+      ${outgoing.length ? `<div class="insp-block"><span class="insp-lbl">Contains / produces →</span><div class="conn-row">${outgoing.map(([to, lbl]) => chip(to, lbl)).join('')}</div></div>` : ''}
+      ${incoming.length ? `<div class="insp-block"><span class="insp-lbl">Used by / receives from ←</span><div class="conn-row">${incoming.map(([from, lbl]) => chip(from, lbl)).join('')}</div></div>` : ''}
+      ${children.length ? `<div class="insp-block"><span class="insp-lbl">Related companion types</span><div class="conn-row">${children.map(c => chip(c.id, c.kind)).join('')}</div></div>` : ''}
+      ${t.hub ? `<div class="insp-block"><span class="insp-lbl">Primary diagram hub</span><div class="conn-row">${chip(t.hub, 'diagram node')}</div></div>` : ''}
+    </div>
+
+    <div class="insp-block">
+      <div class="code-head">
+        <span class="insp-lbl">Verified 0.5 Rust snippet</span>
+        <button type="button" class="copy-btn" id="copy-snippet">Copy Rust</button>
+      </div>
+      <pre class="codebox" id="insp-code"><code>${highlightRust(t.code, t.id)}</code></pre>
+    </div>
+
+    <div class="insp-links">
+      <a href="${esc(t.rustdoc)}">Rustdoc API →</a>
+      <a href="${esc(t.drilldown)}">Prose drilldown →</a>
+      <a href="public-api/${t.crate}.txt">Raw API snapshot →</a>
+    </div>`;
+
+  $('inspector').querySelectorAll('[data-jump]').forEach(btn => {
+    btn.addEventListener('click', () => selectType(btn.dataset.jump, { focusMap: !overviewAll }));
+  });
+
+  $('copy-snippet').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(t.code);
+      $('copy-snippet').textContent = 'Copied!';
+      setTimeout(() => { if ($('copy-snippet')) $('copy-snippet').textContent = 'Copy Rust'; }, 1400);
+    } catch (_) {
+      $('copy-snippet').textContent = 'Select & copy';
+    }
+  });
+}
+
+function renderLayerPills() {
+  const pills = [[0, 'All layers'], ...Object.entries(LAYERS).map(([k, v]) => [Number(k), v.short])];
+  $('layer-pills').innerHTML = pills.map(([k, label]) =>
+    `<button type="button" class="lpill" data-layer="${k}" aria-pressed="${k === activeLayerFilter}">${esc(label)}</button>`
+  ).join('');
+  $('layer-pills').querySelectorAll('.lpill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeLayerFilter = Number(btn.dataset.layer);
+      renderLayerPills();
+      renderDirectory();
+    });
+  });
+}
+
+function renderDirectory() {
+  const q = $('dir-q').value.trim().toLowerCase();
+  const cr = $('dir-crate').value;
+  const filtered = TYPES.filter(t => {
+    if (activeLayerFilter && t.layer !== activeLayerFilter) return false;
+    if (cr && t.crate !== cr) return false;
+    if (q) {
+      const hay = `${t.id} ${t.name} ${t.kind} ${t.crate} ${t.summary} ${t.contracts.join(' ')} ${t.gotchas.join(' ')} ${t.keywords} ${t.anatomy.map(a => a.join(' ')).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  $('dir-count').textContent = `Showing ${filtered.length} of ${TYPES.length} documented type families in zenpixels 0.5.`;
+  $('dir-grid').innerHTML = filtered.map(t => {
+    const c = LAYERS[t.layer].color;
+    return `<button type="button" class="tcard${t.id === selectedId ? ' active' : ''}" style="--c:${c}" data-pick="${t.id}">
+      <div class="tcard-top">
+        <span class="tcard-name">${esc(t.name)}</span>
+        <span class="tcard-kind">${esc(t.kind)}</span>
+      </div>
+      <span class="tcard-desc">${esc(t.summary.slice(0, 138))}${t.summary.length > 138 ? '…' : ''}</span>
+      <span class="tcard-meta">${esc(t.crate)} · ${esc(LAYERS[t.layer].short)}</span>
+    </button>`;
+  }).join('');
+
+  $('dir-grid').querySelectorAll('.tcard').forEach(card => {
+    card.addEventListener('click', () => selectType(card.dataset.pick, { focusMap: !overviewAll, scrollToInspector: true }));
+  });
+}
+
+function renderAll() {
+  renderRoles();
+  renderInspector();
+  updateSvgHighlight();
+  renderLayerPills();
+  renderDirectory();
+}
+
+document.querySelectorAll('.core-card').forEach(btn => {
+  btn.addEventListener('click', () => {
+    selectType(btn.dataset.pick, { focusMap: false });
+    $('h-atlas').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+});
+
+$('reset-role').addEventListener('click', showAllView);
+$('focus-selected').addEventListener('click', () => {
+  activeRoleId = 'all';
+  overviewAll = false;
+  renderRoles();
+  updateSvgHighlight();
+});
+$('dir-q').addEventListener('input', renderDirectory);
+$('dir-crate').addEventListener('change', renderDirectory);
+
+const initHash = location.hash.replace(/^#/, '');
+if (initHash && (BY_ID[initHash] || ALIASES[initHash])) {
+  selectedId = BY_ID[initHash] ? initHash : ALIASES[initHash];
+}
+
+buildSvg();
+renderAll();
+</script>
+</body>
+</html>
