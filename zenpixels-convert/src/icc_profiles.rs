@@ -49,8 +49,9 @@
 //! compatibility rebalancing: the adapted red primary's negative Z is set to
 //! zero, with other colorants and `chad` adjusted to compensate. This changes
 //! the represented colorimetry, and these constants carry no `cicp` tag.
-//! ICC.1:2022 permits negative PCSXYZ in signed encodings; retaining such a
-//! value can be correct. Older ICC wording and reader behavior motivated the
+//! ICC.1:2022 permits negative PCSXYZ in signed `s15Fixed16Number` `XYZType`
+//! colorant tags (and float32 `multiProcessElementsType`); retaining such a
+//! value is spec-conformant. Older ICC wording and reader behavior motivated the
 //! separate compatibility variants. See the linked correctness overview below.
 //! Some readers identify a gamut by colorant tags within a tolerance:
 //! our libultrahdr colorant-matching regression (0.001 tolerance) rejects
@@ -69,26 +70,19 @@
 
 use alloc::borrow::Cow;
 
-use crate::Cicp;
-#[cfg(any(not(feature = "icc-db"), test))]
-use crate::ColorPrimaries;
-#[cfg(any(not(feature = "icc-db"), test))]
-use crate::TransferFunction;
+use zenpixels::{Cicp, Primaries, Transfer};
 
-// Bundled, transfer-grouped CICP→ICC blob: a build-time-generated index
-// (`cicp_bundle_index`) over an LZ4-compressed asset, decoded lazily per
-// transfer group at runtime (`cicp_bundle`). This gives `synthesize_icc_for_cicp`
-// supported H.273 coverage with no runtime CMS dependency. The build-time
-// recipe and independently checked definitions govern future regeneration. Both submodules are internal implementation detail.
-#[cfg(all(test, feature = "cms-moxcms"))]
-pub(crate) mod canonical;
 #[cfg(feature = "icc-db")]
 mod cicp_bundle;
-#[cfg(all(test, feature = "cms-moxcms"))]
-pub(crate) mod synthesis;
 #[cfg(feature = "icc-db")]
 #[rustfmt::skip]
 mod cicp_bundle_index;
+#[cfg(test)]
+mod canonical;
+#[cfg(all(test, feature = "icc-db"))]
+mod colourimetry_tests;
+#[cfg(all(test, feature = "cms-moxcms", feature = "cms-lcms"))]
+mod synthesis;
 
 // ---------------------------------------------------------------------------
 // Embedded ICC profiles (CC0 license from Compact-ICC-Profiles)
@@ -106,9 +100,7 @@ pub const DISPLAY_P3_V4: &[u8] = include_bytes!("profiles/DisplayP3Compat-v4.icc
 
 // Small qualified exports: exact bytes of the current generated bundle.
 // Historical constants remain unchanged for explicit compatibility/recognition.
-#[cfg(any(not(feature = "icc-db"), test))]
 const P3_EXPORT_SRGB: &[u8] = include!("icc_profiles/p3_export_13.inc");
-#[cfg(any(not(feature = "icc-db"), test))]
 const P3_EXPORT_BT709: &[u8] = include!("icc_profiles/p3_export_1.inc");
 
 /// Display P3 Compatible ICC profile, v2 format (736 bytes).
@@ -153,46 +145,54 @@ pub(crate) const REC2020_V4: &[u8] = include_bytes!("profiles/Rec2020Compat-v4.i
 ///
 /// | Primaries | Transfer | Returned profile |
 /// |-----------|----------|------------------|
-/// | [`Bt709`](ColorPrimaries::Bt709) | [`Srgb`](crate::TransferFunction::Srgb) | `None` — sRGB is the assumed default |
-/// | [`DisplayP3`](ColorPrimaries::DisplayP3) | [`Srgb`](crate::TransferFunction::Srgb) or [`Bt709`](crate::TransferFunction::Bt709) | compact generated export |
-/// | [`Bt2020`](ColorPrimaries::Bt2020) | [`Bt709`](crate::TransferFunction::Bt709) | `REC2020_V4` |
-/// | [`AdobeRgb`](ColorPrimaries::AdobeRgb) | [`Gamma22`](crate::TransferFunction::Gamma22) | [`ADOBE_RGB`] |
+/// | [`Primaries::Bt709`] | [`Transfer::Srgb`] | `None` — sRGB is the assumed default |
+/// | [`Primaries::DisplayP3`] | [`Transfer::Srgb`] or [`Transfer::Bt709`] | compact generated export |
+/// | [`Primaries::Bt2020`] | [`Transfer::Bt709`] | `REC2020_V4` |
+/// | [`Primaries::AdobeRgb`] | [`Transfer::AdobeRgb`] | [`ADOBE_RGB`] |
 ///
 /// # Not bundled (returns `None`)
 ///
-/// - HDR transfers ([`Pq`](crate::TransferFunction::Pq), [`Hlg`](crate::TransferFunction::Hlg))
+/// - HDR transfers ([`Transfer::Pq`], [`Transfer::Hlg`])
 ///   on any primaries. Ultra HDR / HDR10 / HLG broadcast workflows that need
 ///   a PQ- or HLG-tagged profile should either generate one via a CMS crate
 ///   (e.g., `moxcms::ColorProfile::new_bt2020_pq().encode()`) or signal color
 ///   via CICP instead of ICC.
-/// - [`Linear`](crate::TransferFunction::Linear) on any primaries. Linear-light
+/// - [`Transfer::Linear`] on any primaries. Linear-light
 ///   working spaces are typically expressed with CICP transfer code 8
 ///   rather than an ICC profile.
-/// - Adobe RGB with any transfer other than `Gamma22`.
+/// - Adobe RGB with any transfer other than [`Transfer::AdobeRgb`] (`563/256`).
 /// - Display P3 with any transfer other than `Srgb` or `Bt709`, and BT.2020 with any
 ///   transfer other than `Bt709`.
 ///
 /// [`SynthesizedIcc::for_cicp`] serves every assigned pair (these included)
 /// from the `icc-db` blob; this table is its fallback without that feature.
-// Used by `synthesize_icc_for_cicp` only without `icc-db`.
-#[cfg(any(not(feature = "icc-db"), test))]
 #[inline]
-pub(crate) const fn bundled_icc_profile(
-    primaries: ColorPrimaries,
-    transfer: TransferFunction,
+pub const fn bundled_icc_profile(
+    primaries: Primaries,
+    transfer: Transfer,
 ) -> Option<&'static [u8]> {
     match (primaries, transfer) {
-        // Qualified generated P3 exports; compatibility constants remain explicit.
-        (ColorPrimaries::DisplayP3, TransferFunction::Srgb) => Some(P3_EXPORT_SRGB),
-        (ColorPrimaries::DisplayP3, TransferFunction::Bt709) => Some(P3_EXPORT_BT709),
-        // BT.2020 + BT.709: saucecontrol's Rec2020Compat carries the
-        // paraType-3 BT.709 TRC.
-        (ColorPrimaries::Bt2020, TransferFunction::Bt709) => Some(REC2020_V4),
-        // Adobe RGB + Gamma22: bundled v2 pure-gamma variant.
-        (ColorPrimaries::AdobeRgb, TransferFunction::Gamma22) => Some(ADOBE_RGB),
-        // Everything else: no bundled profile with that exact TRC.
+        (Primaries::DisplayP3, Transfer::Srgb) => Some(P3_EXPORT_SRGB),
+        (Primaries::DisplayP3, Transfer::Bt709) => Some(P3_EXPORT_BT709),
+        (Primaries::Bt2020, Transfer::Bt709) => Some(REC2020_V4),
+        (Primaries::AdobeRgb, Transfer::AdobeRgb) => Some(ADOBE_RGB),
         _ => None,
     }
+}
+
+/// Whether `p` is an assigned H.273 colour-primaries code in the CICP export grid.
+#[inline]
+const fn is_assigned_primaries(p: u8) -> bool {
+    matches!(p, 1 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 22)
+}
+
+/// Whether `t` is an assigned H.273 transfer-characteristics code in the CICP export grid.
+#[inline]
+const fn is_assigned_transfer(t: u8) -> bool {
+    matches!(
+        t,
+        1 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18
+    )
 }
 
 /// Outcome of [`SynthesizedIcc::for_cicp`] — what ICC profile (if any) to embed for a
@@ -218,18 +218,21 @@ pub enum SynthesizedIcc {
     /// asks to synthesize for sRGB (its `synth_worthwhile` test excludes it) — but
     /// it's surfaced explicitly rather than masquerading as a missing profile.
     NotNeeded,
-    /// A CMS would be required to produce a profile for this CICP.
+    /// The requested assigned H.273 pair is covered by the `icc-db` bundle, which is
+    /// disabled in this build (and no curated compact fallback exists for it).
     ///
-    /// Retained for API stability: [`SynthesizedIcc::for_cicp`] no longer returns
-    /// this — the bundled blob serves supported assigned H.273 pairs with no
-    /// CMS, so a no-CMS build reports [`CmsUnsupported`](Self::CmsUnsupported) for an
-    /// unassigned / reserved code rather than `NeedsCms`.
-    NeedsCms,
+    /// Note that enabling a transform backend (`cms-moxcms` / `cms-lcms`) does **not**
+    /// synthesize export bytes here — enable the `icc-db` feature to serve the full grid.
+    /// Unassigned / reserved code points, CIE XYZ RGB (`CP=10`), and HLG (`TC=18`)
+    /// always return [`Unsupported`](Self::Unsupported) regardless of `icc-db`.
+    #[doc(alias = "NeedsCms")]
+    IccDbDisabled,
     /// This export path cannot supply a qualified profile for the CICP.
-    /// This includes unsupported code points and HLG without a rendering target.
-    /// Preserve native CICP where the container permits it; an ICC-only caller
-    /// must report the limitation or explicitly convert to a supported output.
-    CmsUnsupported,
+    /// This includes unsupported/reserved code points, CIE XYZ RGB (`CP=10`), and HLG
+    /// without a rendering target. Preserve native CICP where the container permits it;
+    /// an ICC-only caller must report the limitation or explicitly convert to a supported output.
+    #[doc(alias = "CmsUnsupported")]
+    Unsupported,
 }
 
 impl SynthesizedIcc {
@@ -241,7 +244,7 @@ impl SynthesizedIcc {
     /// the matrix and expanded range. It must not be attached to raw YCbCr or
     /// limited-range code values as though synthesis had converted them.
     /// See the variants and precision caveats for supported combinations.
-    /// HLG returns [`CmsUnsupported`](Self::CmsUnsupported) without a rendering target.
+    /// HLG returns [`Unsupported`](Self::Unsupported) without a rendering target.
     #[must_use]
     pub fn for_cicp(cicp: Cicp) -> Self {
         synthesize_icc_for_cicp(cicp)
@@ -261,7 +264,7 @@ impl SynthesizedIcc {
 /// transfer), returning a [`SynthesizedIcc`] that says exactly what happened.
 ///
 /// Resolve primaries and transfer together. Reserved/unsupported code points
-/// return [`CmsUnsupported`](SynthesizedIcc::CmsUnsupported). HLG also refuses:
+/// return [`Unsupported`](SynthesizedIcc::Unsupported). HLG also refuses:
 /// CICP alone provides no rendering target for its full RGB OOTF. Preserve native
 /// CICP where permitted; ICC-only output requires an explicit supported choice.
 ///
@@ -273,7 +276,7 @@ impl SynthesizedIcc {
 /// Without `icc-db`, compact generated P3/sRGB and P3/BT.709 exports plus the
 /// curated BT.2020/BT.709 and Adobe RGB constants
 /// serve their respective combinations; other eligible pairs return
-/// [`NeedsCms`](SynthesizedIcc::NeedsCms). The constants have compatibility-adjusted
+/// [`IccDbDisabled`](SynthesizedIcc::IccDbDisabled). The constants have compatibility-adjusted
 /// colorimetry and are distinct from the generated definitions.
 ///
 /// sRGB and unspecified defaults return [`NotNeeded`](SynthesizedIcc::NotNeeded).
@@ -301,7 +304,7 @@ pub(crate) fn synthesize_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
     // CICP alone does not supply the target display/OOTF. A fixed neutral
     // gamma is not a faithful substitute for a complete HLG RGB transform.
     if cicp.transfer_characteristics == 18 {
-        return SynthesizedIcc::CmsUnsupported;
+        return SynthesizedIcc::Unsupported;
     }
     // sRGB / unspecified defaults need no embedded ICC. BT.709 transfer
     // with specified BT.709 primaries (1,1) is a different curve from sRGB.
@@ -323,8 +326,11 @@ pub(crate) fn synthesize_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
     // H.273 primaries 10 denotes CIE XYZ. The generator's RGB model
     // collapses its colorants to rank 1; never serve those bytes, including
     // in builds without the database.
-    if cicp.color_primaries == 10 {
-        return SynthesizedIcc::CmsUnsupported;
+    if cicp.color_primaries == 10
+        || !is_assigned_primaries(cicp.color_primaries)
+        || !is_assigned_transfer(cicp.transfer_characteristics)
+    {
+        return SynthesizedIcc::Unsupported;
     }
 
     // Stored export bytes are keyed on raw code points, independent of the
@@ -340,16 +346,17 @@ pub(crate) fn synthesize_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
 
         // The supported table has no entry. Transform backends are separate
         // from export synthesis and cannot silently invent a replacement here.
-        SynthesizedIcc::CmsUnsupported
+        SynthesizedIcc::Unsupported
     }
     // Without the database: a curated const whose curve is exactly the
-    // requested transfer, else NeedsCms ("enable `icc-db`"), the variant's
-    // documented build-dependent meaning.
+    // requested transfer, else IccDbDisabled ("enable `icc-db`") for eligible assigned pairs.
     #[cfg(not(feature = "icc-db"))]
     {
-        match bundled_icc_profile(cicp.color_primaries_enum(), cicp.transfer_function_enum()) {
+        let cp = Primaries::from_cicp(cicp.color_primaries).unwrap_or(Primaries::Unknown);
+        let tf = Transfer::from_cicp(cicp.transfer_characteristics).unwrap_or(Transfer::Unknown);
+        match bundled_icc_profile(cp, tf) {
             Some(bytes) => SynthesizedIcc::Profile(Cow::Borrowed(bytes)),
-            None => SynthesizedIcc::NeedsCms,
+            None => SynthesizedIcc::IccDbDisabled,
         }
     }
 }
@@ -365,16 +372,18 @@ pub(crate) fn synthesize_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
 /// variant. Matrix coefficients are ignored for gray; H.273 primaries select
 /// its native white rather than an RGB gamut.
 ///
+/// Unspecified primaries (`CP=2`) on a known non-default transfer (such as
+/// `(2, 8)` linear gray or `(2, 4)` gamma-2.2 gray) default explicitly to D65
+/// white (`CP=1`), matching standard sRGB/H.273 grayscale display white.
+///
 /// After HLG refusal, 164 non-default gray pairs remain eligible with `icc-db`.
 /// Primaries 10 is valid here because only its equal-energy white is needed.
-/// The current stored asset's native-white `wtpt` and quantized curves are known
-/// limitations; the staged correction uses PCS D50 display media white and full
-/// native-white adaptation. See `docs/corrected-icc-export.md` for status.
-/// No database means no GRAY synthesis; off-grid/HLG returns
-/// [`CmsUnsupported`](SynthesizedIcc::CmsUnsupported).
+/// Without `icc-db`, eligible assigned pairs return [`IccDbDisabled`](SynthesizedIcc::IccDbDisabled);
+/// unassigned/reserved codes and HLG return [`CmsUnsupported`](SynthesizedIcc::Unsupported)
+/// in every build.
 pub(crate) fn synthesize_gray_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
     if cicp.transfer_characteristics == 18 {
-        return SynthesizedIcc::CmsUnsupported;
+        return SynthesizedIcc::Unsupported;
     }
     // Same raw-code-point default gate as the RGB variant (see its comment
     // for why the enum mapping must not be used here).
@@ -384,31 +393,37 @@ pub(crate) fn synthesize_gray_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
         return SynthesizedIcc::NotNeeded;
     }
 
+    // B13: Gray images with CP=2 (Unspecified) + a known non-default assigned transfer
+    // (e.g., Linear TC=8, Gamma 2.2 TC=4) explicitly assume D65 white (CP=1).
+    let eff_cp = if cicp.color_primaries == 2 {
+        1
+    } else {
+        cicp.color_primaries
+    };
+    if !is_assigned_primaries(eff_cp) || !is_assigned_transfer(cicp.transfer_characteristics) {
+        return SynthesizedIcc::Unsupported;
+    }
+
     // The bundle's gray table covers the full assigned grid (`icc-db`);
     // there are no curated `&'static` gray consts (nothing in the wild to
     // byte-match).
     #[cfg(feature = "icc-db")]
     {
-        if let Some(bytes) = cicp_bundle::bundled_gray_profile_for_cicp(
-            cicp.color_primaries,
-            cicp.transfer_characteristics,
-        ) {
+        if let Some(bytes) =
+            cicp_bundle::bundled_gray_profile_for_cicp(eff_cp, cicp.transfer_characteristics)
+        {
             return SynthesizedIcc::Profile(bytes);
         }
 
         // Outside the assigned grid — same terminal state as the RGB
         // variant.
-        SynthesizedIcc::CmsUnsupported
+        SynthesizedIcc::Unsupported
     }
     #[cfg(not(feature = "icc-db"))]
     {
-        SynthesizedIcc::NeedsCms
+        SynthesizedIcc::IccDbDisabled
     }
 }
-
-#[cfg(test)]
-#[path = "icc_profiles/colourimetry_tests.rs"]
-mod colourimetry_tests;
 
 #[cfg(test)]
 mod tests {
@@ -529,33 +544,41 @@ mod tests {
 
     #[test]
     fn bundled_icc_profile_hits_combinations() {
-        // Each const serves only the pair whose curve it carries.
         assert_eq!(
-            bundled_icc_profile(ColorPrimaries::DisplayP3, TransferFunction::Srgb),
+            bundled_icc_profile(Primaries::DisplayP3, Transfer::Srgb),
             Some(P3_EXPORT_SRGB)
         );
         assert_eq!(
-            bundled_icc_profile(ColorPrimaries::Bt2020, TransferFunction::Bt709),
+            bundled_icc_profile(Primaries::Bt2020, Transfer::Bt709),
             Some(REC2020_V4)
         );
-        // Adobe RGB: pure-gamma-2.2 TRC.
         assert_eq!(
-            bundled_icc_profile(ColorPrimaries::AdobeRgb, TransferFunction::Gamma22),
+            bundled_icc_profile(Primaries::AdobeRgb, Transfer::AdobeRgb),
             Some(ADOBE_RGB)
+        );
+        assert_eq!(
+            bundled_icc_profile(Primaries::AdobeRgb, Transfer::Gamma22),
+            None
         );
     }
 
     #[test]
     fn bundled_icc_profile_rejects_hdr_transfers() {
-        // HDR PQ / HLG profiles aren't bundled; callers should use CICP or
-        // a CMS-side generator.
-        assert!(bundled_icc_profile(ColorPrimaries::Bt2020, TransferFunction::Pq).is_none());
-        assert!(bundled_icc_profile(ColorPrimaries::Bt2020, TransferFunction::Hlg).is_none());
-        assert!(bundled_icc_profile(ColorPrimaries::DisplayP3, TransferFunction::Pq).is_none());
-        assert!(bundled_icc_profile(ColorPrimaries::DisplayP3, TransferFunction::Hlg).is_none());
-        // Linear likewise isn't bundled — CICP 8 is the canonical signal.
-        assert!(bundled_icc_profile(ColorPrimaries::Bt2020, TransferFunction::Linear).is_none());
-        assert!(bundled_icc_profile(ColorPrimaries::DisplayP3, TransferFunction::Linear).is_none());
+        assert!(bundled_icc_profile(Primaries::Bt2020, Transfer::Pq).is_none());
+        assert!(
+            bundled_icc_profile(Primaries::Bt2020, Transfer::Hlg(zenpixels::HlgMode::Scene))
+                .is_none()
+        );
+        assert!(bundled_icc_profile(Primaries::DisplayP3, Transfer::Pq).is_none());
+        assert!(
+            bundled_icc_profile(
+                Primaries::DisplayP3,
+                Transfer::Hlg(zenpixels::HlgMode::Scene)
+            )
+            .is_none()
+        );
+        assert!(bundled_icc_profile(Primaries::Bt2020, Transfer::Linear).is_none());
+        assert!(bundled_icc_profile(Primaries::DisplayP3, Transfer::Linear).is_none());
     }
 
     #[test]
@@ -627,13 +650,23 @@ mod tests {
                 // Unknown while the profile identifies as Gamma22: a mapping
                 // gap, not a profile error, so Unknown fields are skipped.)
                 if let Some(id) = zenpixels::icc::IccIdentification::from_icc(&bytes) {
-                    let (want_p, want_t) =
-                        (asked.color_primaries_enum(), asked.transfer_function_enum());
-                    if want_p != ColorPrimaries::Unknown {
-                        assert_eq!(id.primaries, want_p, "({p}, {t}): identified primaries");
+                    if let Some(want_p) = Primaries::from_cicp(asked.color_primaries) {
+                        assert!(
+                            id.primaries().same_chromaticity(want_p),
+                            "({p}, {t}): identified primaries {:?} vs {want_p:?}",
+                            id.primaries()
+                        );
                     }
-                    if want_t != TransferFunction::Unknown {
-                        assert_eq!(id.transfer, want_t, "({p}, {t}): identified transfer");
+                    if let Some(want_t) = Transfer::from_cicp(asked.transfer_characteristics) {
+                        // ICC v4 TRC tags only encode `[0, 1]`, where BT.1361 (TC=12) is
+                        // identical to BT.709 (TC=1); only negative extended values differ.
+                        let unit_trc_match = id.transfer().same_curve(want_t)
+                            || (id.transfer() == Transfer::Bt709 && want_t == Transfer::Bt1361);
+                        assert!(
+                            unit_trc_match,
+                            "({p}, {t}): identified transfer {:?} vs {want_t:?}",
+                            id.transfer()
+                        );
                     }
                 }
                 checked += 1;
@@ -696,10 +729,11 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "icc-db")]
     fn synthesize_icc_for_cicp_hdr_pq_is_bundled_in_every_build() {
         // BT.2020 PQ: an HDR transfer with no `&'static` const, but it IS in the
         // full-grid blob now — so a profile comes back in BOTH builds, never a
-        // mis-tagged SDR profile and never `NeedsCms`. (The bytes are the
+        // mis-tagged SDR profile and never `IccDbDisabled`. (The bytes are the
         // blob's; byte-equality with moxcms is verified by the roundtrip test.)
         let bt2020_pq = Cicp::new(9, 16, 9, false); // primaries 9, transfer 16 (PQ)
         match synthesize_icc_for_cicp(bt2020_pq) {
@@ -712,20 +746,22 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "icc-db")]
     fn synthesize_icc_for_cicp_reserved_transfer_is_unsupported_not_mistagged() {
         // Recognized primaries (BT.2020) but a *reserved* transfer code (0). It's
         // outside the assigned H.273 grid, so it isn't in the blob — synthesis
         // must refuse rather than mis-tag. The blob is the coverage source now,
-        // so a no-CMS build reports `CmsUnsupported` (not `NeedsCms`): there is
+        // so a no-CMS build reports `CmsUnsupported` (not `IccDbDisabled`): there is
         // no CMS that could add what the blob lacks for an unassigned code.
         let bt2020_reserved_trc = Cicp::new(9, 0, 9, false);
         assert_eq!(
             synthesize_icc_for_cicp(bt2020_reserved_trc),
-            SynthesizedIcc::CmsUnsupported
+            SynthesizedIcc::Unsupported
         );
     }
 
     #[test]
+    #[cfg(feature = "icc-db")]
     fn synthesize_icc_for_cicp_real_gamut_not_assumed_srgb() {
         // BT.601 primaries (code 6) + gamma-2.2 transfer (code 4): a real, non-sRGB
         // colour description that zenpixels' enum folds into `Unknown`/`Unknown`.
@@ -746,6 +782,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "icc-db")]
     fn synthesize_icc_for_cicp_full_grid_coverage_without_cms() {
         // The headline property: the blob gives a profile for every assigned-grid
         // combo except primaries 10 and the sRGB-default `NotNeeded` pair — with no dependence
@@ -779,7 +816,7 @@ mod tests {
                         assert!(p == 1 && t == 13, "({p}, {t}) unexpectedly NotNeeded");
                         not_needed += 1;
                     }
-                    SynthesizedIcc::CmsUnsupported if p == 10 || t == 18 => unsupported += 1,
+                    SynthesizedIcc::Unsupported if p == 10 || t == 18 => unsupported += 1,
                     other => panic!("({p}, {t}) gave {other:?} — expected full blob coverage"),
                 }
             }

@@ -1,44 +1,39 @@
-//! Integer sample interpretation for native codec and video planes.
+//! Integer sample interpretation, exact code-depth evidence, and native code planes.
 //!
-//! Storage width, code depth and bit placement are independent. An unshifted
-//! ten-bit code in a `u16` sample is not a normalized sixteen-bit value.
-//! This description does not change [`crate::PixelDescriptor`] or the existing
-//! RGB/gray U16 numerical contract. A raw plane must retain this encoding with
-//! its storage and obtain component roles, range and color from its enclosing
-//! signal. Original source precision is separate provenance.
+//! Storage width, code depth, and bit placement are independent: an unshifted
+//! 10-bit code in a `u16` sample is not a normalized 16-bit value.
 //!
-//! [`ExactDepth`] is different from both: evidence that the *current* samples
-//! of an ordinary U8/U16 image survive re-quantization to a lower depth. Native
-//! codes become canonical samples through `zenpixels_convert::codes`.
-//!
-//! Stored samples use native endianness. A byte-backed adapter must decode its
-//! declared byte order before applying the bit placement. Each description selects
-//! one component; multiple views can select different bitfields of a shared word.
-//! Floating point is not described by this representation.
-//! Signed integer payloads use two's complement within the declared code bits.
+//! - [`SampleEncoding`] describes the integer storage type, significant bit
+//!   depth, and low-bit shift of one coded component without implying range or
+//!   color meaning.
+//! - [`ExactDepth`] carries proven evidence that the *current* samples of a
+//!   canonical `U8`/`U16` image survive re-quantization to a lower depth under
+//!   either the full-range (divisibility-nesting) or narrow-range (power-of-two)
+//!   canonical mapping, tracking color and alpha depths independently.
+//! - [`CodePlane`] reads unpacked integer codes from borrowed native codec
+//!   planes (`u8` or `u16`, planar or interleaved) without copying or allocating.
+//! - [`ChromaSiting`] and [`ChromaSubsampling`] describe declared chroma sample
+//!   locations and subsampling ratios without silently assuming defaults.
 
-use crate::ChannelType;
+use crate::layout::SampleType;
 use core::fmt;
 
 mod exact;
 mod plane;
-pub use exact::{ExactDepth, ExactDepthError};
-pub use plane::{ChromaSiting, ChromaSubsampling, CodePlane, CodePlaneError};
+
+pub use exact::{ExactDepth, ExactDepthError, full_range_grid_nests, narrow_range_grid_nests};
+pub use plane::{
+    ChromaSiting, ChromaSubsampling, CodePlane, CodePlaneError, CodePlaneMut, InterleavedCodeLayout,
+};
 
 /// Checked interpretation of one integer code in a stored sample.
 ///
-/// Extract a code with `(sample >> bit_shift) & ((1 << code_bits) - 1)`, using
-/// sufficiently wide arithmetic. Bits outside that payload are padding: ignore
-/// them on read and write zero padding on output. Strict format-conformance
-/// checks may additionally require zero padding, but are separate sample scans.
-/// This value validates the description, not every sample in a pixel allocation.
-///
-/// No range, normalization or transfer conversion is implied. For example,
-/// packing code 1023 at shift 6 produces 65472, whereas rescaling full-range
-/// ten-bit intensity into the full sixteen-bit domain produces 65535.
+/// Extract a code with `(sample >> bit_shift) & ((1 << code_bits) - 1)` using
+/// sufficiently wide arithmetic. Bits outside that payload are padding: ignored
+/// on read and written as zero on output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SampleEncoding {
-    storage: ChannelType,
+    storage: SampleType,
     code_bits: u8,
     bit_shift: u8,
 }
@@ -46,28 +41,20 @@ pub struct SampleEncoding {
 impl SampleEncoding {
     /// Describe an integer component without examining or changing samples.
     ///
-    /// `storage` must be an integer type. Code depth must be positive and fit in the
-    /// storage type; adding the low padding bits must also fit. The check accepts
-    /// all such placements, including 8-bit codes in U16 and 10/12-bit codes
-    /// aligned to either end of U16. A consuming codec can support a narrower
-    /// subset and must check that capability separately.
+    /// `storage` must be an integer [`SampleType`]. `code_bits` must be in
+    /// `1..=storage.bits()`, and `code_bits + bit_shift <= storage.bits()`.
     pub const fn new(
-        storage: ChannelType,
+        storage: SampleType,
         code_bits: u8,
         bit_shift: u8,
     ) -> Result<Self, SampleEncodingError> {
-        let storage_bits = match storage {
-            ChannelType::U8 | ChannelType::I8 => 8,
-            ChannelType::U16 | ChannelType::I16 => 16,
-            ChannelType::U32 | ChannelType::I32 => 32,
-            ChannelType::U64 | ChannelType::I64 => 64,
-            _ => return Err(SampleEncodingError::UnsupportedStorage),
-        };
+        if !storage.is_integer() {
+            return Err(SampleEncodingError::UnsupportedStorage);
+        }
+        let storage_bits = storage.bits();
         if code_bits == 0 || code_bits > storage_bits {
             return Err(SampleEncodingError::InvalidBitDepth);
         }
-        // Subtract after checking depth instead of overflowing an unchecked
-        // `code_bits + bit_shift` supplied by an external format description.
         if bit_shift > storage_bits - code_bits {
             return Err(SampleEncodingError::InvalidBitShift);
         }
@@ -79,18 +66,52 @@ impl SampleEncoding {
     }
 
     /// Integer storage type; this does not determine the code depth.
-    pub const fn storage(self) -> ChannelType {
+    #[inline]
+    #[must_use]
+    pub const fn storage(self) -> SampleType {
         self.storage
     }
 
-    /// Number of code bits in the current sample representation.
+    /// Number of significant code bits in the sample representation.
+    #[inline]
+    #[must_use]
     pub const fn code_bits(self) -> u8 {
         self.code_bits
     }
 
     /// Number of low padding bits below the code in its stored sample.
+    #[inline]
+    #[must_use]
     pub const fn bit_shift(self) -> u8 {
         self.bit_shift
+    }
+
+    /// Convert to [`crate::BitPacking`] when `storage` is unsigned (`U8`, `U16`, `U32`).
+    #[inline]
+    #[must_use]
+    pub const fn to_bit_packing(self) -> Option<crate::BitPacking> {
+        if !matches!(
+            self.storage,
+            SampleType::U8 | SampleType::U16 | SampleType::U32
+        ) {
+            return None;
+        }
+        let storage_bits = self.storage.bits();
+        let Some(bits) = core::num::NonZeroU8::new(self.code_bits) else {
+            return None;
+        };
+        if self.code_bits == storage_bits && self.bit_shift == 0 {
+            Some(crate::BitPacking::Full)
+        } else if self.bit_shift == 0 {
+            Some(crate::BitPacking::Lsb { bits })
+        } else if self.bit_shift == storage_bits - self.code_bits {
+            Some(crate::BitPacking::Msb { bits })
+        } else {
+            let Some(shift) = core::num::NonZeroU8::new(self.bit_shift) else {
+                return None;
+            };
+            Some(crate::BitPacking::Shifted { bits, shift })
+        }
     }
 }
 

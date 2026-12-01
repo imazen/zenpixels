@@ -2,165 +2,129 @@
 
 # zenpixels-convert
 
-Convert pixel samples while keeping their description and output metadata in
-agreement. This crate re-exports zenpixels, so most applications need just this
-one dependency.
+Transfer-function-aware pixel conversion, HDR tone mapping, gamut compression,
+ICC/CMS routing, gain-map reconstruction, EXIF orientation, planar YCbCr/RGB/monochrome
+reconstruction, and codec format negotiation for [`zenpixels`](https://github.com/imazen/zenpixels).
+Re-exports `zenpixels::*` at the crate root with zero module name collisions.
 
-New to the types? Start with the [image and subimage guide](https://imazen.github.io/zenpixels/guide.html).
-Use the [interactive explorer](https://imazen.github.io/zenpixels/) to inspect
-bytes and try actual conversion routes.
+This is the **0.5.0 greenfield candidate**. Start with the
+[Type Atlas & Visual Drilldown](../docs/types-and-relationships.md),
+[docs/guide.md](../docs/guide.md), or [docs/migration-0.2-to-0.5.md](../docs/migration-0.2-to-0.5.md).
 
-## Install
+## Which API should I pick?
 
-These examples follow the **unpublished 0.3.1 candidate**. The
-[published reference](https://docs.rs/zenpixels-convert) may describe an earlier API.
-
-```toml
-zenpixels-convert = "0.3.1"
-```
+| Need | API |
+|---|---|
+| Unified one-shot conversion (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::convert(&src, dst, &policy)`, `ImagePlan::convert_into(&src, &mut dst, &policy)`, or method syntax via `PixelConvertExt` (`src.convert_to(...)`, `src.convert_into(&mut dst, ...)`, `src.to_rgba8()`, `src.to_rgb8_if_opaque()`) — add `_with_peak` for explicit `PeakSource` |
+| Evidence for a conversion or diagnostics | Use `verify_facts(required)` to check a claim, `validate_samples(bounds)` to locate an invalid pixel, or `measure_and_attach_facts()` to refresh the attached evidence. These methods come from `PixelFactsExt`. See the [runnable examples](../docs/guide.md#validate-and-measure-an-image). |
+| Quick 8-bit sRGB output | `ImagePlan::to_rgb8_if_opaque(&src)`, `ImagePlan::to_gray8_if_opaque(&src)` (refuse unproven alpha discard), `ImagePlan::to_rgba8(&src)`, `ImagePlan::to_bgra8(&src)` (also available through `PixelConvertExt`) |
+| Reusable whole-image plan (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::build(src, dst, &policy, peak)` → `.execute(&src)` / `.execute_into(&src, &mut dst)` |
+| Streaming row loop (zero per-row heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` → `.convert_row(src_row, dst_row, width_pixels)` (or `.convert_row_at(row_index, ...)` for ordered dithering) |
+| Planar YCbCr / GBR / RGB / monochrome reconstruction | `planar.reconstruct_to_buf(layout, &opts)` / `planar.reconstruct_into(&mut dst, &opts)` / `planar.reconstruct_f32(&opts)` |
+| ISO 21496-1 / UltraHDR gain maps (`gainmap` module) | `gainmap::apply_gain_map_with`, `gainmap::apply_gain_map_oriented`, `gainmap::extract_gain_map_only`, `gainmap::GainMapApplier`, `gainmap::GainMapRowExtractor` |
+| Content compaction (alpha, chroma, U16→U8) | `CompactionReport::measure(&view)`, `compact_to_buf(&view)`, `compact_in_place(&mut buf, mode)?` |
+| Encoder negotiation + CICP/ICC signaling | `OutputPlan::adapt_for_encode(view, origin, &[PixelFormat], &policy, peak, signaling)` or reusable `OutputPlan::build(...)` |
 
 ## Quick start
 
-For known descriptor-based color, convert an image or a borrowed subimage:
-
 ```rust
-use zenpixels_convert::{PixelBuffer, PixelDescriptor, PixelSliceConvertExt};
+use zenpixels_convert::{ConvertPolicy, PixelBuf, PixelConvertExt, PixelFormat, formats};
 
-let image = PixelBuffer::from_vec(
-    vec![255, 0, 0, 0, 255, 0], 2, 1, PixelDescriptor::RGB8_SRGB,
+let src = PixelBuf::from_typed(
+    vec![255u8, 0, 0, 0, 255, 0], 2, 1, PixelFormat::RGB8_SRGB,
 )?;
-let green = image.crop_view(1, 0, 1, 1);
-let linear = green.convert_to(PixelDescriptor::RGBF32_LINEAR)?;
 
-assert_eq!(linear.width(), 1);
-assert_eq!(linear.descriptor(), PixelDescriptor::RGBF32_LINEAR);
+// 1. One-call 8-bit sRGB conversion (works uniformly on PixelBuf, PixelView, and BandedBuf):
+let rgba = src.to_rgba8()?;
+assert_eq!(rgba.row(0), &[255, 0, 0, 255, 0, 255, 0, 255]);
+
+// 2. Arbitrary destination with safe-by-default lossless policy (widening RGB8 -> linear F32):
+let linear = src.convert_to(&formats::RGBF32_LINEAR, &ConvertPolicy::lossless())?;
+assert_eq!(linear.format(), &formats::RGBF32_LINEAR);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-The crop borrows the parent's storage and stride. The conversion creates a new
-output buffer. Changing a descriptor alone would not perform this conversion.
+### Safe-by-default `ConvertPolicy`
 
-## Convert rows with explicit options
+`ConvertPolicy::default()` equals **`ConvertPolicy::lossless()`** — a strict
+loss-permission preset that refuses unprovable depth narrowing, alpha removal,
+and range scaling, and preserves extended float gamut. Opt in explicitly to
+`ConvertPolicy::permissive()`, `ConvertPolicy::working_linear()`, or
+`ConvertPolicy::display_sdr(white, peak)` when lossy conversion is desired.
+`ImagePlan::convert` / `PixelConvertExt::convert_to` / `convert_into` default to
+`PeakSource::Measured` (measured only when HDR tone mapping actually needs a peak);
+use `*_with_peak` for explicit `PeakSource::Declared` / `Fixed`.
 
-Build the converter once. `prepare` reserves built-in scratch and initializes
-selected tables before the loop. Rows may come from a crop or padded storage:
+## Streaming rows (`RowPlan`)
 
 ```rust
-use zenpixels_convert::{ConvertOptions, PixelBuffer, PixelDescriptor, RowConverter};
+use zenpixels_convert::{ConvertPolicy, PixelFormat, PixelBuf, RowPlan};
 
-let source = PixelBuffer::from_vec(
-    vec![64, 128, 192, 255, 0, 0], 2, 1, PixelDescriptor::RGB8_SRGB,
-)?;
-let mut output = PixelBuffer::try_new(2, 1, PixelDescriptor::RGBF32_LINEAR)?;
-let options = ConvertOptions::retain_channels().with_clip_out_of_gamut(false);
-let mut converter = RowConverter::new_explicit(
-    source.descriptor(), output.descriptor(), &options,
-)?;
-converter.prepare(source.width())?;
-
-for y in 0..source.height() {
-    converter.try_convert_row(
-        source.as_slice().row(y),
-        output.as_slice_mut().row_mut(y),
-        source.width(),
-    )?;
+let src = PixelBuf::from_typed(vec![64u8, 128, 192, 255, 0, 0], 2, 1, PixelFormat::RGB8_SRGB)?;
+let mut dst = PixelBuf::new(2, 1, PixelFormat::RGBF32_LINEAR)?;
+let plan = RowPlan::build(src.format(), dst.format(), &ConvertPolicy::lossless(), None)?;
+for y in 0..src.height() {
+    plan.convert_row_at(y, src.row(y), dst.row_mut(y), src.width())?;
 }
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Within prepared capacity, built-in row execution needs no new scratch
-allocation. CMS backends have their own preparation contract. Execution validates
-row extents/alignment before writes; a backend failure may leave partial output.
-Use `try_clone()` for a fallible independent converter worker.
+## Opt-in SIMD (`accelerators` & `const Accelerators`)
 
-## Choose what may change
+By default, every native pair runs on a compact scalar core with 0-bit parity
+against x86-64/AArch64 SIMD kernels so libraries and Wasm builds stay small.
+Enable SIMD globally (`Accelerators::WEB_SDR.install_global()`, `Accelerators::WEB_HDR.install_global()`, or `Accelerators::ALL.install_global()`) or
+per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
 
-- `RowConverter::new` keeps legacy permissive defaults, including unchecked
-  alpha discard. Naming a target is not a general lossless guarantee.
-- `ConvertOptions::retain_channels()` forbids alpha/depth loss, but defaults
-  to gamut clipping. Add `.with_clip_out_of_gamut(false)` for extended floats.
-- Use explicit alpha/depth/luma policies when requesting lossy operations.
-  RGB-to-gray requires chosen luma coefficients.
-- `ConvertPlan::new_preserving_samples` accepts proven representation changes
-  or refuses. It does not infer preservation from original source depth.
-- `compose` may remove incidental intermediate quantization;
-  `compose_preserving` retains intentional stage boundaries.
+## Key capabilities (see [docs/guide.md](../docs/guide.md) for recipes)
 
-## Keep encoder metadata with the result
-
-`EncodeReady::finalize` creates independent owned output and its matching color
-metadata together:
-
-```rust
-use zenpixels_convert::{
-    Cicp, ColorOrigin, EncodeReady, OutputProfile,
-    PixelBuffer, PixelDescriptor, PixelFormat,
-};
-
-let source = PixelBuffer::from_vec(vec![64, 128, 192], 1, 1, PixelDescriptor::RGB8_SRGB)?;
-let ready = EncodeReady::finalize(
-    &source, &ColorOrigin::assumed(), OutputProfile::Named(Cicp::SRGB),
-    PixelFormat::Rgb16, None,
-)?;
-assert_eq!(ready.pixels().descriptor().pixel_format(), PixelFormat::Rgb16);
-assert_eq!(ready.metadata().cicp, Some(Cicp::SRGB));
-# Ok::<(), Box<dyn std::error::Error>>(())
-```
-
-Use `OutputPlan` when an encoder can borrow unchanged rows or you supply the
-output storage. `borrow_rows` can avoid identity pixel copies; `convert_rows`
-writes to the supplied destination. Configure the encoder from the plan's
-metadata. Original `ColorOrigin` declarations cannot override converted current
-pixels. [Output contracts](https://github.com/imazen/zenpixels/blob/main/docs/design-reference.md).
-
-## Color profiles and HDR
-
-Named descriptor-based primaries/transfer pairs use the built-in paths.
-Arbitrary ICC profiles need a selected `PluggableCms`: enable `cms-moxcms` for
-`MoxCms` or `cms-lcms` for `Lcms`. Enabling a feature does not select a backend
-for you. Metadata-only ICC recognition does not authorize substitution.
-
-`SynthesizedIcc::for_cicp` describes already-decoded RGB; it does not apply
-YCbCr matrices or expand limited-range codes. Unsupported synthesis reports
-its refusal. HLG ICC synthesis remains unsupported.
-
-Relative/absolute light conversions need an explicit white anchor. Display HLG
-rendering needs explicit display peak, black and effective gamma; an opt-in
-named reference preset is available. Tone mapping also needs an explicit
-rendering policy and appropriate peak inputs. Source metadata does not silently
-select a display. [HDR contract](https://github.com/imazen/zenpixels/blob/main/docs/hdr-anchor-api-design.md).
-
-Native integer code extraction is separate from color conversion.
-`codes::to_canonical` handles supported component encodings; generic signed/wide
-storage does not grant numerical conversion support.
+- **Orientation & `DualLayerHdrBuf`:** `compose_orientation` updates metadata in
+  O(1); `apply_orientation*` physically applies an explicit transform;
+  `bake_orientation*` / `gainmap::bake_dual_layer_orientation*` bake pending
+  orientation (zero-copy when already `Identity`). Apply gain maps via
+  `gainmap::apply_gain_map_with` or `gainmap::apply_gain_map_oriented` with
+  explicit `gainmap::GainMapApplyConfig::from_headroom_stops` (log₂ stops) or
+  `from_display_boost_linear` (linear multiplier) and `&Unstoppable`.
+- **Planar YCbCr, GBR, RGB & monochrome:** `reconstruct_planar_to_buf`,
+  zero-alloc `reconstruct_planar_into`, and `reconstruct_planar_f32` all read
+  source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`,
+  `effective_alpha()`) identically from `PlanarView`, supporting all 9 H.273 NCL
+  matrices and siting-exact `PlanarReconstructionOptions::bilinear()`.
+- **HDR & ICC/CMS:** `Bt2446A::pipeline_managed()` (or explicit typed
+  `Bt2446A::with_peaks(hdr_peak, sdr_peak)`) with streaming `PeakSource::Measured`,
+  plus pure-Rust `MoxCms` and `Lcms` CMS backends (`with_icc_substitution(false)`
+  forces CMS execution).
+- **Content compaction (`compact`):** `CompactionReport::measure(&view)` returns
+  `CompactionReport { requires_alpha, requires_chroma, requires_u16_precision }`,
+  with `compact_to_buf(&view)` and fallible zero-reallocation
+  `compact_in_place(&mut buf, AlphaCompaction::RetagOpaque | DropUnusedLanes)?`.
+- **Encoder signaling (`OutputPlan` & `EncodeReady`):** validates destination
+  signaling eagerly (`OutputSignaling::{Auto, SameAsOrigin, CicpOnly, EmbedIcc, CustomIcc, Strip}`),
+  refuses `HlgMode::Display` on `dst` under `CicpOnly`/`Auto`, and stays
+  zero-copy on identity.
 
 ## Features
 
 | Feature | Effect |
 |---|---|
-| `std` | Default; omit for `no_std + alloc` |
-| `icc-db` | Default; qualified CICP-to-ICC recipes with lazy group decoding |
-| `cms-moxcms`, `cms-lcms` | Explicitly selected CMS implementations |
-| `rgb`, `imgref` | Core typed-pixel and imgref interop |
-| `fast-transpose` | Additional runtime-dispatched orientation kernels |
-| `avx512` | Opt-in wider row-kernel tiers |
-| `hdr-experimental`, `bt2446a` | HDR measurement/rendering and BT.2446A |
-| `planar`, `serde`, `estimation-experimental` | Retained compatibility spellings |
-
-Disabling `icc-db` retains supported compact exports and explicit synthesis
-refusal elsewhere. It does not restore the legacy P3 fallback. Resource-estimation
-APIs are retired.
+| `std` | Default; disable default features for `no_std + alloc` |
+| `fast-transpose` | Default; runtime-dispatched SIMD orientation kernels |
+| `oklab` | Default; CIE XYZ D65 Oklab conversions and OKLch soft gamut compression |
+| `hdr-transfers` | Default; PQ (ST 2084) and HLG (ARIB STD-B67 + BT.2100-3 display OOTF) |
+| `gainmap` | Default; ISO 21496-1 / UltraHDR gain-map extraction & reconstruction |
+| `perceptual` | Default-off; Oklch, CIE Lab/Lch, Jzazbz/Jzczhz, HSL, HSV |
+| `bt2446a` | Built-in ITU-R BT.2446 Method A HDR→SDR tone mapper |
+| `icc-db` | Committed LZ4-compressed CICP→ICC profile bundle |
+| `cms-moxcms`, `cms-lcms` | Pure-Rust `MoxCms` and `Lcms` ICC CMS backends |
+| `fast` | Default-off (binaries only); defaults plans to `Accelerators::ROW_PIPELINE` (all row-pipeline SIMD without gainmap bloat) |
+| `avx512` | Opt-in AVX-512F F16C & vector tiers |
+| `precise-portable` | Portable bit-exact FMA on strict WASM engines |
+| `rgb`, `imgref` | Core `PixelType` and `imgref` interop |
 
 ## MSRV
 
-Rust 1.89, edition 2024. `no_std + alloc`; unsafe code is forbidden.
-
-## See also
-
-[Pixel types guide](https://imazen.github.io/zenpixels/guide.html) ·
-[Core types](https://github.com/imazen/zenpixels) ·
-[API reference](https://docs.rs/zenpixels-convert) ·
-[Design contracts](https://github.com/imazen/zenpixels/blob/main/docs/design-reference.md)
+Rust 1.89, edition 2024. `#![forbid(unsafe_code)]`; supports `no_std + alloc`
+(disable default `std` feature).
 
 ## License
 
