@@ -173,7 +173,10 @@ upgrade guide and side-by-side code examples.
     is_pixel_aligned, cell_bounds, clipped_cell_bounds}`, `MapView::{width, height, is_pixel_aligned,
     row_as, row_f32, rows_as, rows_f32, sample_f64}`, `ReferenceMemory` estimates on packed/planar/erased
     preparation traits, repeatability flags (`is_deterministic` / `is_planar_deterministic`), `headline_score_key` /
-    `primary_map_key` discovery on `Metric` and `NoReferenceMetric`, `EvalOpts::{with_max_threads,
+    `primary_map_key` / `preferred_input_domain` (`InputDomain`) discovery on `Metric` and `NoReferenceMetric`,
+    `halo_radius_px` / `planar_halo_radius_px`, concurrent `&self` crop preparation (`PrepareCrop`,
+    `PreparePlanarCrop`, `DynWarmCrop`, `DynPlanarWarmCrop`, `DynPrepareCrop`, `DynPreparePlanarCrop`,
+    `PreparedReference::prepare_crop`, `PreparedPlanarReference::prepare_crop`), `EvalOpts::{with_max_threads,
     max_threads, with_all_maps}` / `MapRequest::All`, and `0.5` bound-metadata getters on
     `PreparedReference` and `PreparedPlanarReference`.
 

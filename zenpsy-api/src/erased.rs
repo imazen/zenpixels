@@ -1,11 +1,11 @@
 //! Optional erasure at collection boundaries, preserving native results.
 use crate::{
-    EvalOpts, Evaluation, MapView, Metric, MetricId, MetricResult, NoReferenceMetric,
-    PrepareReference, PreparedReference, ReferenceMemory, Score, WarmReference,
+    EvalOpts, Evaluation, InputDomain, MapView, Metric, MetricId, MetricResult, NoReferenceMetric,
+    PrepareCrop, PrepareReference, PreparedReference, ReferenceMemory, Score, WarmReference,
 };
 use alloc::boxed::Box;
 use core::any::{Any, TypeId};
-use zenpixels::PixelView;
+use zenpixels::{PixelRect, PixelView};
 
 trait NativeEvaluation: crate::eval::EvaluationAccess {
     fn scores(&self) -> Box<dyn Iterator<Item = Score<'_>> + '_>;
@@ -105,6 +105,9 @@ where
     fn primary_map_key(&self) -> Option<&str> {
         self.0.primary_map_key()
     }
+    fn preferred_input_domain(&self) -> Option<InputDomain> {
+        self.0.preferred_input_domain()
+    }
     fn evaluate(
         &mut self,
         r: &PixelView<'_>,
@@ -122,8 +125,31 @@ where
     fn is_deterministic(&self) -> bool {
         self.0.is_deterministic()
     }
+    fn halo_radius_px(&self) -> Option<u32> {
+        self.0.halo_radius_px()
+    }
     fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
         self.0.evaluate(d, opts).map(ErasedEvaluation::new)
+    }
+}
+impl<P: PrepareCrop> PrepareCrop for Erased<P>
+where
+    P::Output: 'static,
+{
+    type CropPrepared<'a>
+        = Erased<P::CropPrepared<'a>>
+    where
+        Self: 'a;
+    fn warm_crop_memory(&self, crop_width: u32, crop_height: u32) -> Option<ReferenceMemory> {
+        self.0.warm_crop_memory(crop_width, crop_height)
+    }
+    fn warm_crop(
+        &self,
+        region: PixelRect,
+        crop: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::CropPrepared<'_>> {
+        self.0.warm_crop(region, crop, opts).map(Erased::new)
     }
 }
 impl<M: PrepareReference> PrepareReference for Erased<M>
@@ -162,16 +188,6 @@ pub trait DynPrepareReference: Metric<Output = ErasedEvaluation> {
         opts: EvalOpts<'_>,
     ) -> MetricResult<Box<dyn WarmReference<Output = ErasedEvaluation> + '_>>;
 }
-struct Checked<P>(PreparedReference<P>);
-impl<P: WarmReference> WarmReference for Checked<P> {
-    type Output = P::Output;
-    fn is_deterministic(&self) -> bool {
-        self.0.is_deterministic()
-    }
-    fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
-        self.0.score(d, opts)
-    }
-}
 impl<M: PrepareReference> DynPrepareReference for Erased<M>
 where
     M::Output: 'static,
@@ -185,7 +201,71 @@ where
         opts: EvalOpts<'_>,
     ) -> MetricResult<Box<dyn WarmReference<Output = ErasedEvaluation> + '_>> {
         crate::prepare_reference(self, r, opts)
-            .map(|p| Box::new(Checked(p)) as Box<dyn WarmReference<Output = ErasedEvaluation> + '_>)
+            .map(|p| Box::new(p) as Box<dyn WarmReference<Output = ErasedEvaluation> + '_>)
+    }
+}
+
+/// Object-safe packed prepared reference supporting concurrent `&self` crop
+/// preparation.
+pub trait DynWarmCrop: WarmReference<Output = ErasedEvaluation> {
+    /// Optional pre-allocation memory estimate for preparing one
+    /// `crop_width × crop_height` packed crop.
+    fn prepare_packed_crop_memory(
+        &self,
+        _crop_width: u32,
+        _crop_height: u32,
+    ) -> Option<ReferenceMemory> {
+        None
+    }
+    /// Prepare a checked crop evaluator for `crop` at `region` within this
+    /// prepared reference.
+    fn prepare_packed_crop(
+        &self,
+        region: PixelRect,
+        crop: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn WarmReference<Output = ErasedEvaluation> + '_>>;
+}
+impl<P: PrepareCrop<Output = ErasedEvaluation>> DynWarmCrop for PreparedReference<P> {
+    fn prepare_packed_crop_memory(
+        &self,
+        crop_width: u32,
+        crop_height: u32,
+    ) -> Option<ReferenceMemory> {
+        self.crop_memory(crop_width, crop_height)
+    }
+    fn prepare_packed_crop(
+        &self,
+        region: PixelRect,
+        crop: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn WarmReference<Output = ErasedEvaluation> + '_>> {
+        PreparedReference::prepare_crop(self, region, crop, opts)
+            .map(|p| Box::new(p) as Box<dyn WarmReference<Output = ErasedEvaluation> + '_>)
+    }
+}
+/// Object-safe packed preparation yielding a crop-capable prepared reference.
+pub trait DynPrepareCrop: DynPrepareReference {
+    /// Prepare checked reference work whose returned object also supports
+    /// concurrent `&self` crop preparation.
+    fn prepare_croppable(
+        &mut self,
+        reference: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn DynWarmCrop + '_>>;
+}
+impl<M: PrepareReference> DynPrepareCrop for Erased<M>
+where
+    M::Output: 'static,
+    for<'a> M::Prepared<'a>: PrepareCrop,
+{
+    fn prepare_croppable(
+        &mut self,
+        reference: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn DynWarmCrop + '_>> {
+        crate::prepare_reference(self, reference, opts)
+            .map(|p| Box::new(p) as Box<dyn DynWarmCrop + '_>)
     }
 }
 
@@ -202,6 +282,9 @@ impl<M: Metric + ?Sized> Metric for Box<M> {
     fn primary_map_key(&self) -> Option<&str> {
         (**self).primary_map_key()
     }
+    fn preferred_input_domain(&self) -> Option<InputDomain> {
+        (**self).preferred_input_domain()
+    }
     fn evaluate(
         &mut self,
         r: &PixelView<'_>,
@@ -216,8 +299,28 @@ impl<P: WarmReference + ?Sized> WarmReference for Box<P> {
     fn is_deterministic(&self) -> bool {
         (**self).is_deterministic()
     }
+    fn halo_radius_px(&self) -> Option<u32> {
+        (**self).halo_radius_px()
+    }
     fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
         (**self).evaluate(d, opts)
+    }
+}
+impl<P: PrepareCrop + ?Sized> PrepareCrop for Box<P> {
+    type CropPrepared<'a>
+        = P::CropPrepared<'a>
+    where
+        Self: 'a;
+    fn warm_crop_memory(&self, crop_width: u32, crop_height: u32) -> Option<ReferenceMemory> {
+        (**self).warm_crop_memory(crop_width, crop_height)
+    }
+    fn warm_crop(
+        &self,
+        region: PixelRect,
+        crop: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::CropPrepared<'_>> {
+        (**self).warm_crop(region, crop, opts)
     }
 }
 impl<M: PrepareReference + ?Sized> PrepareReference for Box<M> {
@@ -254,6 +357,9 @@ where
     fn primary_map_key(&self) -> Option<&str> {
         self.0.primary_map_key()
     }
+    fn preferred_input_domain(&self) -> Option<InputDomain> {
+        self.0.preferred_input_domain()
+    }
     fn evaluate_image(
         &mut self,
         image: &PixelView<'_>,
@@ -274,6 +380,9 @@ impl<M: NoReferenceMetric + ?Sized> NoReferenceMetric for Box<M> {
     }
     fn primary_map_key(&self) -> Option<&str> {
         (**self).primary_map_key()
+    }
+    fn preferred_input_domain(&self) -> Option<InputDomain> {
+        (**self).preferred_input_domain()
     }
     fn evaluate_image(
         &mut self,
@@ -307,6 +416,9 @@ where
     fn is_planar_deterministic(&self) -> bool {
         self.0.is_planar_deterministic()
     }
+    fn planar_halo_radius_px(&self) -> Option<u32> {
+        self.0.planar_halo_radius_px()
+    }
     fn evaluate_planar(
         &mut self,
         d: &zenpixels::PlanarView<'_>,
@@ -321,6 +433,30 @@ where
         consumer: &mut dyn FnMut(crate::EvaluationRef<'_>),
     ) -> MetricResult<()> {
         self.0.with_evaluation(d, opts, consumer)
+    }
+}
+impl<P: crate::PreparePlanarCrop> crate::PreparePlanarCrop for Erased<P>
+where
+    P::Output: 'static,
+{
+    type PlanarCropPrepared<'a>
+        = Erased<P::PlanarCropPrepared<'a>>
+    where
+        Self: 'a;
+    fn warm_planar_crop_memory(
+        &self,
+        crop_width: u32,
+        crop_height: u32,
+    ) -> Option<ReferenceMemory> {
+        self.0.warm_planar_crop_memory(crop_width, crop_height)
+    }
+    fn warm_planar_crop(
+        &self,
+        region: PixelRect,
+        crop: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::PlanarCropPrepared<'_>> {
+        self.0.warm_planar_crop(region, crop, opts).map(Erased::new)
     }
 }
 impl<M: crate::PreparePlanarReference> crate::PreparePlanarReference for Erased<M>
@@ -354,6 +490,9 @@ impl<P: crate::PlanarWarmReference + ?Sized> crate::PlanarWarmReference for Box<
     fn is_planar_deterministic(&self) -> bool {
         (**self).is_planar_deterministic()
     }
+    fn planar_halo_radius_px(&self) -> Option<u32> {
+        (**self).planar_halo_radius_px()
+    }
     fn evaluate_planar(
         &mut self,
         d: &zenpixels::PlanarView<'_>,
@@ -368,6 +507,27 @@ impl<P: crate::PlanarWarmReference + ?Sized> crate::PlanarWarmReference for Box<
         consumer: &mut dyn FnMut(crate::EvaluationRef<'_>),
     ) -> MetricResult<()> {
         (**self).with_evaluation(d, opts, consumer)
+    }
+}
+impl<P: crate::PreparePlanarCrop + ?Sized> crate::PreparePlanarCrop for Box<P> {
+    type PlanarCropPrepared<'a>
+        = P::PlanarCropPrepared<'a>
+    where
+        Self: 'a;
+    fn warm_planar_crop_memory(
+        &self,
+        crop_width: u32,
+        crop_height: u32,
+    ) -> Option<ReferenceMemory> {
+        (**self).warm_planar_crop_memory(crop_width, crop_height)
+    }
+    fn warm_planar_crop(
+        &self,
+        region: PixelRect,
+        crop: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::PlanarCropPrepared<'_>> {
+        (**self).warm_planar_crop(region, crop, opts)
     }
 }
 impl<M: crate::PreparePlanarReference + ?Sized> crate::PreparePlanarReference for Box<M> {
@@ -414,5 +574,72 @@ where
     ) -> MetricResult<Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + '_>> {
         crate::prepare_planar_reference(self, reference, opts)
             .map(|p| Box::new(p) as Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation>>)
+    }
+}
+
+/// Object-safe planar prepared reference supporting concurrent `&self` crop
+/// preparation.
+pub trait DynPlanarWarmCrop: crate::PlanarWarmReference<Output = ErasedEvaluation> {
+    /// Optional pre-allocation memory estimate for preparing one
+    /// `crop_width × crop_height` planar crop.
+    fn prepare_planar_crop_memory(
+        &self,
+        _crop_width: u32,
+        _crop_height: u32,
+    ) -> Option<ReferenceMemory> {
+        None
+    }
+    /// Prepare a checked planar crop evaluator for `crop` at `region` within
+    /// this prepared reference.
+    fn prepare_planar_crop(
+        &self,
+        region: PixelRect,
+        crop: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + '_>>;
+}
+impl<P: crate::PreparePlanarCrop<Output = ErasedEvaluation>> DynPlanarWarmCrop
+    for crate::PreparedPlanarReference<P>
+{
+    fn prepare_planar_crop_memory(
+        &self,
+        crop_width: u32,
+        crop_height: u32,
+    ) -> Option<ReferenceMemory> {
+        self.crop_memory(crop_width, crop_height)
+    }
+    fn prepare_planar_crop(
+        &self,
+        region: PixelRect,
+        crop: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + '_>> {
+        crate::PreparedPlanarReference::prepare_crop(self, region, crop, opts).map(|p| {
+            Box::new(p) as Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + '_>
+        })
+    }
+}
+/// Object-safe planar preparation yielding a crop-capable prepared reference.
+pub trait DynPreparePlanarCrop: DynPreparePlanarReference {
+    /// Prepare actual owned native work whose returned object also supports
+    /// concurrent `&self` crop preparation.
+    fn prepare_planar_croppable(
+        &mut self,
+        reference: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn DynPlanarWarmCrop + '_>>;
+}
+impl<M: crate::PreparePlanarReference> DynPreparePlanarCrop for Erased<M>
+where
+    M::Output: 'static,
+    M::PlanarPrepared: crate::PreparePlanarCrop,
+{
+    fn prepare_planar_croppable(
+        &mut self,
+        reference: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn DynPlanarWarmCrop + '_>> {
+        crate::prepare_planar_reference(self, reference, opts)
+            .map(|p| Box::new(p) as Box<dyn DynPlanarWarmCrop + '_>)
     }
 }

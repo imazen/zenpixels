@@ -98,23 +98,30 @@ callback's temporary assessment. Commit consumer side effects after success.
 No encoder block reduction, normalization or target calibration is imposed.
 
 Metrics may additionally expose optional loop-integration metadata without
-changing scoring semantics: `headline_score_key` and `primary_map_key` on
-`Metric` and `NoReferenceMetric` (forwarded by `PairedNoReference` and
-`Erased`) name the primary scalar and common map without implying a specific
-encoder steering policy; `PrepareReference::warm_reference_memory`,
+changing scoring semantics: `headline_score_key`, `primary_map_key`, and
+`preferred_input_domain` (`InputDomain`) on `Metric` and `NoReferenceMetric`
+(forwarded by `PairedNoReference` and `Erased`) name the primary scalar, common
+map, and preferred native pixel domain without implying a specific encoder
+steering policy; `PrepareReference::warm_reference_memory`,
 `PreparePlanarReference::warm_planar_reference_memory`,
 `DynPrepareReference::prepare_memory` and
 `DynPreparePlanarReference::prepare_planar_memory` report optional
 `ReferenceMemory` estimates (`persistent_bytes` plus optional
 `eval_scratch_bytes`) for caller memory budgets; and
-`WarmReference::is_deterministic` / `PlanarWarmReference::is_planar_deterministic`
-(forwarded as `PreparedReference::is_deterministic` and
-`PreparedPlanarReference::is_deterministic`) opt repeatable prepared scorers
-into fixed-point early stops. `ScoreSpec::loss` / `Score::loss`, zero-allocation
-keyed accessors on `Evaluation` and `EvaluationRef`, `MapGrid::is_unit_grid` /
-`is_pixel_aligned` / `cell_bounds` / `clipped_cell_bounds`, and `MapView::row_f32`
-/ `rows_f32` / `row_as` / `rows_as` / `sample_f64` let encoder loops consume
-native maps and both quality polarities directly on `zenpixels 0.5` views.
+`WarmReference::{is_deterministic, halo_radius_px}` /
+`PlanarWarmReference::{is_planar_deterministic, planar_halo_radius_px}`
+(forwarded on `PreparedReference` and `PreparedPlanarReference`) opt repeatable
+prepared scorers into fixed-point early stops and report optional spatial
+receptive-field radii. Prepared references may also implement `PrepareCrop` /
+`PreparePlanarCrop` (and object-safe `DynWarmCrop` / `DynPlanarWarmCrop`,
+`DynPrepareCrop` / `DynPreparePlanarCrop`), taking `&self` so outer-parallel
+tile/group loops can derive independent or parent-borrowing crop evaluators
+concurrently while inheriting full-frame scale context. `ScoreSpec::loss` /
+`Score::loss`, zero-allocation keyed accessors on `Evaluation` and
+`EvaluationRef`, `MapGrid::is_unit_grid` / `is_pixel_aligned` / `cell_bounds` /
+`clipped_cell_bounds`, and `MapView::row_f32` / `rows_f32` / `row_as` /
+`rows_as` / `sample_f64` let encoder loops consume native maps and both quality
+polarities directly on `zenpixels 0.5` views.
 
 `MetricId` records the effective configuration and actual implementation.
 Persistence columns, fingerprint algorithms, registries, scheduling,

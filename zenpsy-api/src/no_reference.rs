@@ -1,7 +1,7 @@
 //! One-image scoring and explicit reference/candidate pairing.
 use crate::{
-    EvalOpts, Evaluation, Metric, MetricId, MetricResult, PrepareReference, Score, ScoreSpec,
-    WarmReference, score_image,
+    EvalOpts, Evaluation, InputDomain, Metric, MetricId, MetricResult, PrepareReference, Score,
+    ScoreSpec, WarmReference, score_image,
 };
 use alloc::{format, sync::Arc, vec::Vec};
 use zenpixels::PixelView;
@@ -20,6 +20,11 @@ pub trait NoReferenceMetric {
     /// Optional stable key of the primary common spatial map requestable via
     /// [`EvalOpts::with_map`].
     fn primary_map_key(&self) -> Option<&str> {
+        None
+    }
+    /// Optional preferred native input domain, for callers coordinating
+    /// multiple metrics over shared candidate buffers.
+    fn preferred_input_domain(&self) -> Option<InputDomain> {
         None
     }
     /// Score one image; use [`crate::score_image`] for checked calls.
@@ -100,6 +105,9 @@ impl<M: NoReferenceMetric> Metric for PairedNoReference<M> {
     }
     fn primary_map_key(&self) -> Option<&str> {
         self.0.primary_map_key()
+    }
+    fn preferred_input_domain(&self) -> Option<InputDomain> {
+        self.0.preferred_input_domain()
     }
     fn evaluate(
         &mut self,

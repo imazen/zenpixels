@@ -5,7 +5,7 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use how_far::{Complete, NoPulse, Pulse, Stop};
 use whereat::ResultAtExt as _;
-use zenpixels::PixelView;
+use zenpixels::{PixelRect, PixelView};
 /// Explicit native diagnostic request. Named and all-map requests require
 /// matching common [`crate::MapView`]s; absence is an error, never successful
 /// empty output.
@@ -189,6 +189,29 @@ impl ReferenceMemory {
     }
 }
 
+/// Advisory hint naming a metric's preferred native input domain.
+///
+/// Multi-metric orchestrators (such as perceptual encoder loops) may use this
+/// to convert each candidate image at most once per domain and to avoid lossy
+/// 8-bit quantization for float-native metrics. Metrics must still validate
+/// and explicitly refuse unsupported inputs at evaluation time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum InputDomain {
+    /// Planar linear-light `f32` RGB (e.g. Butteraugli, Zensim, SSIMULACRA2).
+    LinearRgbF32Planar,
+    /// Packed interleaved linear-light `f32` RGB/RGBA.
+    LinearRgbF32Packed,
+    /// Planar continuous sRGB-encoded `f32` RGB (unquantized OETF).
+    SrgbF32Planar,
+    /// Packed interleaved continuous sRGB-encoded `f32` RGB/RGBA.
+    SrgbF32Packed,
+    /// Packed interleaved 8-bit sRGB RGB/RGBA.
+    SrgbU8Packed,
+    /// Planar YCbCr (any bit depth or subsampling).
+    YcbcrPlanar,
+}
+
 /// Configured full-reference metric over actual strided, colour-described
 /// inputs. Reject unsupported precision, alpha and HDR interpretation explicitly.
 pub trait Metric {
@@ -206,6 +229,11 @@ pub trait Metric {
     /// [`EvalOpts::with_map`]. Discovery does not by itself qualify a map for
     /// a particular encoder steering policy.
     fn primary_map_key(&self) -> Option<&str> {
+        None
+    }
+    /// Optional preferred native input domain, for callers coordinating
+    /// multiple metrics over shared candidate buffers.
+    fn preferred_input_domain(&self) -> Option<InputDomain> {
         None
     }
     /// Native comparison. Poll controls and join owned workers before return.
@@ -249,12 +277,53 @@ pub trait WarmReference {
     fn is_deterministic(&self) -> bool {
         false
     }
+    /// Optional spatial receptive-field radius (in full-resolution input
+    /// pixels) around a modified region needed for a cropped evaluation to
+    /// match local full-frame deltas.
+    ///
+    /// Returns `None` when unknown or when the metric has global data-dependent
+    /// coupling across the whole frame.
+    fn halo_radius_px(&self) -> Option<u32> {
+        None
+    }
     /// Score with fresh operation-local controls.
     fn evaluate(
         &mut self,
         candidate: &PixelView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output>;
+}
+/// Optional crop/region preparation derived from an already-prepared packed
+/// full-frame reference.
+///
+/// Taking `&self` allows outer-parallel callers (such as tile/group RDO loops)
+/// to prepare independent per-thread crop evaluators concurrently when
+/// `Self: Sync`, while inheriting full-frame scale or viewing context (such as
+/// an auto-selected downscale factor) or borrowing sliced precomputed buffers.
+pub trait PrepareCrop: WarmReference {
+    /// Prepared crop evaluator. Implementations that own independent crop state
+    /// ignore `'a`; implementations that slice parent precomputed buffers may
+    /// borrow `&'a self`.
+    type CropPrepared<'a>: WarmReference<Output = Self::Output>
+    where
+        Self: 'a;
+    /// Optional pre-allocation memory estimate for preparing one
+    /// `crop_width × crop_height` packed crop (for bounding concurrent crop
+    /// workers).
+    fn warm_crop_memory(&self, _crop_width: u32, _crop_height: u32) -> Option<ReferenceMemory> {
+        None
+    }
+    /// Prepare a warm evaluator for `crop` located at `region` within the
+    /// bound full-frame reference.
+    ///
+    /// Callers inside an outer parallel loop should pass
+    /// `EvalOpts::with_max_threads(NonZeroUsize::MIN)`.
+    fn warm_crop(
+        &self,
+        region: PixelRect,
+        crop: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::CropPrepared<'_>>;
 }
 /// Checked prepared work with retained geometry and no per-call identity copies.
 pub struct PreparedReference<P> {
@@ -270,6 +339,11 @@ impl<P: WarmReference> PreparedReference<P> {
     /// bit-identical outputs with no call-dependent side effects.
     pub fn is_deterministic(&self) -> bool {
         self.inner.is_deterministic()
+    }
+    /// Optional spatial receptive-field radius (in full-resolution input
+    /// pixels) around a modified region.
+    pub fn halo_radius_px(&self) -> Option<u32> {
+        self.inner.halo_radius_px()
     }
     /// Check candidate dimensions and return a validated native assessment.
     #[track_caller]
@@ -287,9 +361,103 @@ impl<P: WarmReference> PreparedReference<P> {
         })
     }
 }
+impl<P: PrepareCrop> PreparedReference<P> {
+    /// Optional pre-allocation memory estimate for preparing one
+    /// `crop_width × crop_height` packed crop.
+    pub fn crop_memory(&self, crop_width: u32, crop_height: u32) -> Option<ReferenceMemory> {
+        self.inner.warm_crop_memory(crop_width, crop_height)
+    }
+    /// Prepare a checked crop evaluator for `crop` located at `region` within
+    /// this prepared reference.
+    #[track_caller]
+    pub fn prepare_crop(
+        &self,
+        region: PixelRect,
+        crop: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<PreparedReference<P::CropPrepared<'_>>> {
+        operation(opts, "prepare image crop reference", |opts| {
+            admit_crop_region(self.size, region, crop.width(), crop.height(), opts)?;
+            let inner = self.inner.warm_crop(region, crop, opts).at()?;
+            opts.checkpoint()?;
+            Ok(PreparedReference {
+                size: (crop.width(), crop.height()),
+                inner,
+            })
+        })
+    }
+}
+impl<P: WarmReference> WarmReference for PreparedReference<P> {
+    type Output = P::Output;
+    fn is_deterministic(&self) -> bool {
+        self.inner.is_deterministic()
+    }
+    fn halo_radius_px(&self) -> Option<u32> {
+        self.inner.halo_radius_px()
+    }
+    fn evaluate(
+        &mut self,
+        candidate: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        self.score(candidate, opts)
+    }
+}
+impl<P: PrepareCrop> PrepareCrop for PreparedReference<P> {
+    type CropPrepared<'a>
+        = PreparedReference<P::CropPrepared<'a>>
+    where
+        Self: 'a;
+    fn warm_crop_memory(&self, crop_width: u32, crop_height: u32) -> Option<ReferenceMemory> {
+        self.crop_memory(crop_width, crop_height)
+    }
+    fn warm_crop(
+        &self,
+        region: PixelRect,
+        crop: &PixelView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::CropPrepared<'_>> {
+        PreparedReference::prepare_crop(self, region, crop, opts)
+    }
+}
 #[track_caller]
 fn admit(image: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
     admit_geometry(image.width(), image.height(), opts)
+}
+/// Validate a crop `region` against the parent frame size and crop view dims.
+#[track_caller]
+pub(crate) fn admit_crop_region(
+    parent_size: (u32, u32),
+    region: PixelRect,
+    crop_width: u32,
+    crop_height: u32,
+    opts: EvalOpts<'_>,
+) -> MetricResult<()> {
+    admit_geometry(crop_width, crop_height, opts)?;
+    if region.width == 0 || region.height == 0 {
+        return fail(MetricError::new(ErrorKind::InvalidInput).with_message("empty crop region"));
+    }
+    if (crop_width, crop_height) != (region.width, region.height) {
+        return fail(
+            MetricError::new(ErrorKind::DimensionMismatch)
+                .with_message("crop view dimensions do not match region"),
+        );
+    }
+    let fits_x = region
+        .x
+        .checked_add(region.width)
+        .is_some_and(|x1| x1 <= parent_size.0);
+    let fits_y = region
+        .y
+        .checked_add(region.height)
+        .is_some_and(|y1| y1 <= parent_size.1);
+    if !fits_x || !fits_y {
+        return fail(
+            MetricError::new(ErrorKind::DimensionMismatch)
+                .with_message("crop region exceeds prepared reference"),
+        );
+    }
+    Ok(())
 }
 /// Shared operation admission for packed and native planar views. Storage and
 /// interpretation have already been bound by the respective zenpixels view.
