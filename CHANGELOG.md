@@ -1,1432 +1,200 @@
-# zenpixels
-
-## [0.5.0] - Unreleased
-
-Greenfield 0.5 architecture unifying pixel layout, color authority, planar/banded
-buffers, external owned storage, and portable hashing into a compact, zero-unsafe
-core (`#![forbid(unsafe_code)]`, `no_std + alloc`, MSRV 1.85).
-
-See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the complete
-0.2/0.4 -> 0.5 migration guide.
-
-### Added
-
-- `PixelFactsExt` measures fresh `SampleFacts` on `PixelBuf` and `PixelView`,
-  verifies specific claims against storage, and validates format or nominal
-  sample bounds. It ignores row and unused-channel padding.
-- `check_pixels_nominal()` reports the pixel coordinates of a bounds failure
-  and locates the pixel only after the ordinary nominal scan finds a failure.
-- Use `diffuse_white` and `with_diffuse_white` for the luminance anchor.
-  For RGB and gray, `PixelBuf::new_white` fills the format's top signal code.
-- Duplicate free wrappers for conversions, encoder adaptation, compaction
-  analysis, ICC header detection, and facts scanning forward to the associated
-  or extension methods and are deprecated.
-
-- Full-range `RGB8_DISPLAY_P3` and `RGB16_DISPLAY_P3` presets for owned formats,
-  const capability tables, and allocation-free borrowed views. The matching
-  `RGBA8_DISPLAY_P3` and `RGBA16_DISPLAY_P3` presets use straight alpha.
-- `ColorOrigin::from_icc_cicp` preserves optional raw ICC and CICP declarations
-  from a container and returns `None` when both are absent.
-
-- Encoder capability tables use `&[PixelFormat]`. Build custom constant entries
-  with `PixelFormat::new_const`. Use `ColorSpace::from_icc` to validate active ICC
-  framing and infer the profile's channel count.
-
-- **Unified descriptor & buffer model:**
-  - `SampleLayout` (`SampleType`, `ChannelOrder`, `BitPacking`), `ColorSpace`
-    (`Rgb`, `Gray`, `Oklab`, `Xyz`, `Perceptual`, `Icc`, `Cmyk`, `Untagged`),
-    `ColorOrigin`, `PixelFormat` (full pixel format including `ColorSpace::Icc`,
-    with `const` presets `PixelFormat::RGB8_SRGB`, `RGBA8_SRGB`, `RGB16_BT2100_PQ`,
-    `RGBF32_LINEAR`, `'static` borrowed presets in `formats::*`,
-    `from_layout_assuming_color`, plus `try_with_*` checked builders), `Copy + const + !Drop`
-    `PlaneFormat`, and
-    `FormatCow<'a>` for zero-`Arc`-bump borrowed views and crops.
-  - Complete lossless ITU-T H.273 CICP: all 11 Table 2 primaries (with projective
-    `y == 0` matrix solver for `Primaries::Xyz` and custom primaries, `Chromaticity::C`
-    / `WhitePoint::C`, `same_chromaticity`), all 16 Table 3 transfers (`same_curve`),
-    all 9 Table 4 NCL matrix codes (`YcbcrMatrix::to_cicp_code`, `same_coefficients`),
-    ICC.1 `cicpType` 44-byte custom-primaries amendment (approved 2026-10-19:
-    `CicpTag`, signed `s15Fixed16Number` helpers on `Chromaticity`/`CustomPrimaries`,
-    `CustomPrimaries::ACES_CG`, `Primaries::to_custom`, Annex 1
-    `to_icc_d50_matrix_f64`, `IccColorSpace::Ycbcr`, `ColorSpace::project_cicp_tag`,
-    plus `compact` / `gainmap` / `Lcms` non-D65 white-point support),
-    exact `0.0001 cd/m²` `ClliCodes`, and ISO 15076-1 structural ICC validation
-    (`validate_icc_structure` / `IccValidationError`) wired into `PixelFormat::validate()`.
-  - `PixelBuf` (with direct `row`/`row_mut`, fallible `into_tight_rows`, O(1)
-    zero-copy `into_crop`, symmetric `crop_view`/`crop_view_mut`/`sub_rows`/
-    `sub_rows_mut` with fallible CoW on mutable crops, `new_for_interop`, explicit
-    `relabel_color`/`relabel_format`/`reinterpret_bytes`, `swizzle_in_place` /
-    `drop_unused_lane_in_place`, and `assume_facts`),
-    `PixelView`, `PixelViewMut`, `PixelCow`, `BandedBuf` (gigapixel row-banded
-    storage with `BandSizing::{MaxBandBytes, RowsPerBand}` and `RowAlign`),
-    `PlaneBuf`, `PlaneView`, `PlaneViewMut`, `PlanarBuf`,
-    `PlanarView`, and `PlanarViewMut` (symmetric `crop_view`/`crop_view_mut`/
-    `crop`/`crop_mut`/`into_crop`/`sub_rows*` across carriers) carrying pending
-    `Orientation`, `HdrMetadata` (`Option<Arc<HdrMetadata>>`, zero-alloc when empty),
-    `ColorOrigin` (`Option<Arc<ColorOrigin>>`, zero-alloc when assumed), `ChromaSiting`,
-    `new_with_crop_origin`, and optional color interpretation (`color`, 1-byte
-    lossless `MatrixCoefficients` via `matrix_coefficients`/`with_matrix_coefficients`,
-    `range_override`/`effective_range`, `alpha_override`/`effective_alpha`). Compact
-    stack footprints (`FormatCow`: 16 B, `PixelViewMut`: 64 B, `PixelView`: 80 B,
-    `PlanarBuf`: 64 B, `BandedBuf`: 144 B, `PixelBuf`: 168 B), explicit `PixelRect`
-    crops, `stride_bytes()` / `byte_offset()` / `height()` unit-explicit accessors,
-    `BandRowLocation`, `InPlaceTransformInput` / `InPlaceTransformOutput` /
-    `InPlaceTransformDecision`, `CompactOutcome`, `InterleavedCodeLayout`,
-    fallible `Nits::new_positive` / `DiffuseWhite::new` /
-    `GainMapMetadata::sdr_to_hdr_stops` (with const `*_or_panic`),
-    `PixelBuf::try_image_srgb_default_color`, `try_cow_view_mut` / `try_cow_bytes_mut`,
-    `Chromaticity::new_unbounded_primary` / `from_s15fixed16_unbounded_primary`,
-    `ExactDepth::{new_opaque, intersect_same_buffer, union_disjoint_regions}`,
-    `HlgRenderingParams`, `IccFingerprint`, `IccMatchTolerance::{StrictTrc, RelaxedTrc}`,
-    `SynthesizedIcc::Unsupported`, `GainMapApplier::pending_orientation`,
-    `HashInclusions::default() == PixelsAndColor`, `Bt2446APipelineManaged`,
-    `LinearInputChannels`, descriptive
-    `whereat::At` context on `BufferError::IncompatibleLayout` element mismatches,
-    and top-level `zenpixels_convert::{Stop, StopReason, Unstoppable}` re-exports.
-  - Sound `AlphaMode::Opaque` construction and fast fill-then-retag: `BufFill::{Black, White}`,
-    `PixelBuf::new_white`, `PixelBuf::new_with_fill`, `PixelBuf::new_raw_zeroed` /
-    `new_raw_zeroed_aligned` (refusing `AlphaMode::Opaque` on alpha-bearing layouts with
-    `BufferError::UnverifiedOpaqueAlpha`), `into_opaque_verified`, `into_opaque_filled`,
-    `assume_opaque`, and recovery constructors `from_bytes_recover` /
-    `from_typed_recover` / `from_parts_recover`.
-  - Seamless zero-copy planar codec API: tight 4-arg `Plane{View,ViewMut,Buf}::from_samples`,
-    strided 5-arg `from_samples_strided` taking typed `SampleStride(n)`, `row_as` / `row_as_mut`,
-    `PlaneView::code_u32`, `as_code_plane` / `into_code_plane_mut`, `plane_by_role`,
-    `PlanarBuf::new_aligned`, `PlaneRole::{Depth, Matte, Thermal}`, and strict
-    cross-family plane role set validation.
-  - `SampleEncoding`, `CodePlane`, and `CodePlaneMut` (sub-byte / P010 / bit-packed
-    component readers and writers, unconditional without a `planar` feature gate).
-  - `SampleFacts` (`FloatFacts` + `ExactDepth` via unified `with_depth(impl Into<Option<ExactDepth>>)` + `all_opaque` + `all_grayscale`),
-    `HdrMetadata`, `DiffuseWhite` / `Nits` / `Gamma` (`NonZeroU32` 4-byte niches),
-    `SignedFraction` / `UnsignedFraction` (`numerator`/`denominator`),
-    `HlgMode`, `HlgRendering`, `Orientation`, `GainMapMetadata` / `GainMapComponent` /
-    `DualLayerHdrBuf` (`new_with_alternate_color`) / `DualLayerHdrView` /
-    `DualLayerHdrBufParts` (with `BufferError::InvalidGainMapMetadata` and layer
-    orientation consistency enforcement), and `PixelStorage::allocation_alignment`.
-- **First-class external owned storage:**
-  - `ByteStorage` / `ByteStorageMut`, `ExternalStorage` / `ExternalMutStorage`,
-    `PixelBuf::from_external`, `PixelBuf::from_external_mut`,
-    `PlaneBuf::from_external`, and `PlaneBuf::from_external_mut` allow codecs,
-    FFI buffers, `Arc<[u8]>`, `Box<[T]>`, `Vec<T>`, `mmap` regions, and pooled
-    arenas to move directly into `PixelBuf` / `PlaneBuf` with zero copies and
-    fallible copy-on-write (`make_mut`, `try_make_view_mut`).
-- **Symmetric zero-copy interop:**
-  - `imgref` feature: `PixelView::as_imgref`, `PixelViewMut::as_imgref_mut`,
-    `PixelBuf::from_imgvec` / `into_imgvec` / `into_imgvec_zero_copy`,
-    `PixelView::from_imgref`, and `PixelViewMut::from_imgref_mut`.
-  - `image` feature (`image 0.25`): `PixelBuf::from_dynamic_image` /
-    `from_dynamic_image_with_color` / `from_image_buffer` /
-    `from_rgb8_image_with_color` / `from_rgba8_image_with_color` /
-    `into_dynamic_image` / `into_image_buffer`.
-- **Portable content hashing (`hash` feature):**
-  - Endian- and stride-independent XXH3-64 digests (`xxhash-rust`) on `PixelView`,
-    `PixelBuf`, `BandedBuf`, `PlaneView`, `PlaneBuf`, `PlanarView`, `PlanarBuf`,
-    and `CodePlane` with `HashInclusions` and `PixelHasher`.
-
-### Breaking Changes (vs 0.2 / 0.4)
-
-- Read attached sample claims with `attached_facts()` on `PixelBuf`,
-  `PixelView`, and `BandedBuf`.
-- Read recognized ICC information through `IccIdentification` getters. Read
-  encoder pixels and signaling through `EncodeReady` and `ResolvedSignaling`
-  accessors, or use `into_parts` to take ownership.
-- Construct exact gain-map components with `GainMapComponent::new`. Checked
-  updates to gain-map gamma, headrooms, and explicit direction return `Option`.
-- Construct HDR metadata with `HdrMetadata::new` and gain-map configs with
-  their builders. Matches on `StorageError` and `BandSizing` need a fallback.
-- Replaces `PixelDescriptor` / layout-only `PixelFormat` / `ColorContext` with `PixelFormat` /
-  `SampleLayout` / `ColorSpace` / `ColorOrigin`.
-- Replaces `PixelBuffer<P, S>` / `PixelSlice` / `PixelSliceMut` with type-erased
-  `PixelBuf` / `PixelView` / `PixelViewMut` plus `ByteStorage` external ownership.
-- Removes the `planar` Cargo feature (planar, banded, and `CodePlane` types are now
-  always compiled in `zenpixels`).
-- Removes legacy `rgb-interop` / `perceptual` core feature aliases (use `rgb`,
-  `imgref`, `image`, `icc`, `hash`, `std`).
-
-## [Unreleased]
-
-### Added
-
-- Gate opt-in perceptual/cylindrical descriptor variants (`Oklch`, `OklchAlpha`,
-  `Lch`, `LchAlpha`, `Jzazbz`, `JzazbzAlpha`, `Jzczhz`, `JzczhzAlpha`, `Hsl`,
-  `HslAlpha`, `Hsv`, `HsvAlpha` on `ChannelLayout`, and `Oklch`, `Lch`, `Jzazbz`,
-  `Jzczhz`, `Hsl`, `Hsv` on `ColorModel`) behind the default-off `perceptual`
-  Cargo feature (automatically forwarded by `zenpixels-convert/perceptual`).
-- Add `sample::{FloatFacts, FloatFactsError}` for tracking verified or trusted
-  floating-point sample invariants (`NO_NAN`, `NO_INFINITE`, `NO_SUBNORMALS`,
-  `NON_NEGATIVE`, `POSITIVE`, `AT_MOST_ONE`, with `NO_SUBNORMALS` orthogonal to
-  positivity and no combo presets) across `PixelSlice`, `PixelBuffer`, and
-  `BandedPixelBuffer`, sharing 2-byte internal `SampleEvidence` with
-  `ExactDepth` so `PixelBuffer` stays 64 bytes and `PixelSlice` stays 48 bytes.
-
-- Add bounded row-band allocations (`BandedPixelBuffer`, `BandedPlane`,
-  `BandedPlanarBuffer`) for gigapixel (`> 10^9` px) packed and planar images with
-  `u64` picture geometry, configurable `RowAlign`, `ExactDepth` preservation,
-  address-space preflight on 32-bit targets, and band-independent sample hashes.
-  Re-export `BandLayout`, `BandedPixelBuffer`, and `DEFAULT_MAX_BAND_BYTES` at
-  the `zenpixels` crate root; axis-swapping banded orientation lives in
-  `zenpixels-convert` (`orient_into` / `BandedPixelBufferConvertExt::oriented_into`)
-  so scalar fallback cannot shadow cache-blocked SIMD transpose.
-
-- Generalize planar ownership over `PlaneStorage` / `PlaneStorageMut`, preserving
-  aligned, pooled and shared owners. Add recoverable planar parts transfer
-  (`2ce00f93`).
-- Unify `StorageSample` and `PlaneSample`: typed/aligned and runtime plane storage
-  carry all ten native sample types, including signed/wide integers and F64.
-  Numerical CodePlane support remains U8/U16. Wide/signed planar hashes mask
-  unused payload bits while retaining existing portable goldens (`2ce00f93`).
-
-- Owned `PlanarBuffer` / `AnyPlaneBuf` and writable `PlanarSliceMut` /
-  `AnyPlaneMut` adopt or borrow independently strided planes. Shared layout,
-  geometry and alpha checks; no allocation when adopting existing owners or
-  borrowing views. Layout remains Vec-backed (`c8949ec2`).
-
-### QUEUED BREAKING CHANGES
-
-- Validate layout and color at `PixelFormat::new`. Add checked const
-  constructors for `SampleLayout` and `PixelFormat` and checked packing
-  for sample and plane layouts. Format changes that can violate compatibility
-  return `Result`. Read descriptor fields and `ColorOrigin` through accessors.
-  Raw color declarations remain available through `ColorOrigin` (`bf1d13be`).
-
-- `PlanarBuffer<P>` and `PlanarSliceMut<'a, P>` carry concrete plane owner types;
-  the latter replaces the initial two-lifetime-only review signature. Explicit
-  empty owner lists need a sample/owner type annotation. `PlaneSample` becomes
-  an alias of the shared `StorageSample` trait; plane enums gain native variants
-  (`2ce00f93`).
-
-- `PlanarSlice::planes()` returns an exact-size iterator of borrowed plane
-  values instead of a descriptor slice, allowing allocation-free views of
-  owned and writable storage. Use `plane(index)` for checked indexed access.
-  Existing constructor and interpretation accessors are unchanged (`c8949ec2`).
-
-# zenpixels-convert
-
-## [0.5.0] - Unreleased
-
-Greenfield 0.5 transfer-function-aware pixel converter, HDR tone mapper, ISO 21496-1
-gain-map engine, orientation/transpose suite, codec negotiation, and pluggable CMS
-adapter (`#![forbid(unsafe_code)]`, `no_std + alloc`, MSRV 1.89).
-
-See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the complete
-0.2/0.4 -> 0.5 migration guide.
-
-### Added
-
-- `PixelFactsExt::measure_and_attach_facts` refreshes attached sample claims
-  on a `PixelBuf` or `PixelView`.
-- **Cohesive planning & execution:**
-  - `ConvertPolicy` (`default() == lossless()`, `permissive()`, `working_linear()`,
-    `display_sdr()`) with `DepthPolicy`, `AlphaPolicy`, `GamutPolicy`, `RangePolicy`,
-    `LumaCoefficients`, `LumaDomain::{Encoded, LinearLight}`, `allow_icc_substitution`,
-    `allow_approximate`, `with_cms()`, and `with_accelerators()`.
-  - Stateless `Send + Sync` `RowPlan` (zero heap allocation per `convert_row` /
-    `convert_row_at`, `source_format()` / `destination_format()`), whole-image
-    `ImagePlan`, 3-arg `convert_to_buf`/`convert_into` (plus `*_with_peak`),
-    `OutputPlan` (`OutputSignaling`, `ResolvedSignaling`, `source_format()` /
-    `destination_format()`) + `adapt_for_encode`,
-    `Negotiate` (over `&[PixelFormat]` capability tables), and
-    ergonomic wrappers (`to_rgb8`, `to_rgba8`, `to_gray8`, `to_bgra8`). Planners
-    accept `impl AsRef<PixelFormat>` (zero-clone `&PixelFormat` or owned
-    `PixelFormat`) and exact math for all 16 H.273 Table 3 transfer functions with
-    0-bit SCALAR/SIMD parity.
-  - `compact`: free functions `analyze_compaction(&view)` → `CompactionReport`
-    (`requires_alpha`, `requires_chroma`, `requires_u16_precision`, `candidate_format`),
-    `compact_to_buf(&view)`, and zero-reallocation
-    `compact_in_place(&mut buf, AlphaCompaction::{RetagOpaque, DropUnusedLanes})`.
-- **Fast paths & SIMD acceleration:**
-  - Hybrid zero-scratch scalar core + opt-in `accelerators::Accelerators` (`fast` feature,
-    default-off for minimal library codegen).
-  - Direct encoded `U8` RGB/BGR/RGBA/BGRA -> Gray8 SIMD fast path (`LumaDomain::Encoded`
-    default, matching 0.2/0.4 semantics and neutral exactness at ~22 GiB/s on 4K).
-  - Integer `u16x16` / `u16x8` SIMD `RGBA8`/`BGRA8` straight -> premul (0-bit exact
-    in both `Round` and `Truncate` modes).
-  - Opt-in (`allow_approximate`) 4096-LUT `Linear F32 -> sRGB U8` fast path
-    (`<= 1 LSB` vs exact float, 0-bit identical across SIMD tiers) alongside 2×8
-    unrolled exact SIMD.
-- **HDR, Gain Maps, Orientation, Planar Reconstruction & Measurement:**
-  - `gainmap` feature (namespaced under `zenpixels_convert::gainmap::*`): ISO 21496-1 /
-    UltraHDR reconstruction, extraction, and resampling (`GainMapApplier`,
-    `GainMapApplyConfig::{from_headroom_stops, from_display_boost_linear}`,
-    `GainMapRowExtractor` with decoupled 1/3-ch image vs `Shared`/`PerChannel` metadata
-    arity, `apply_gain_map_with`, `apply_gain_map_oriented` propagating `Passthrough`
-    orientation onto the output `PixelBuf`, `extract_gain_map`, `extract_gain_map_only`,
-    `bake_dual_layer_orientation`, `bake_dual_layer_orientation_after`).
-  - `bt2446a` feature: `Bt2446A::pipeline_managed()` and explicit typed
-    `Bt2446A::with_peaks(hdr_peak: Nits, sdr_peak: Nits)`.
-  - `orient`: all 8 EXIF orientations (`apply_orientation`, `apply_orientation_into`,
-    `apply_orientation_owned`, `apply_orientation_banded`, zero-alloc
-    `apply_orientation_banded_into`, plus buffer-carried `bake_orientation`, zero-copy
-    `bake_orientation_owned`, and `bake_orientation_banded`) with cache-blocked SIMD
-    transpose (`fast-transpose`).
-  - `measure`: `measure_content_light_level`, `measure_histogram`,
-    `LightLevelHistogram::{new, bins, merge, quantile_nits, to_robust_content_light_level}`,
-    and `measure_max_smoothed` (3-tap mirror-padded box filter).
-  - `codes`: `CodeMap::{map_code, map_word}` and `unpack_code_planes_into`.
-  - `planar` & `ycbcr`: lossless ITU-T H.273 Table 4 `YcbcrMatrix` (`Identity`,
-    `Bt709`, `Fcc`, `Bt470Bg`, `Bt601`, `Smpte240M`, `YCgCo`, `Bt2020`,
-    `ChromaDerivedNcl`), siting-exact `ChromaUpsample::{Nearest, Bilinear}` +
-    `PlanarReconstructionOptions`, and unified `reconstruct_planar_to_buf`, zero-alloc
-    `reconstruct_planar_into` (validating destination color compatibility), and
-    `reconstruct_planar_f32` supporting YCbCr, GBR, planar RGB (`U8`/`U16`/`F32`),
-    and monochrome targeting `U8`/`U16`/`F32` `RGB`/`RGBA`/`BGR`/`BGRA`/`RGBX`/`BGRX`/
-    `Gray`/`GrayAlpha` with full `hdr`/`origin`/`orientation` propagation.
-- **Pluggable CMS (`CmsBackend` / `CmsTransform`):**
-  - `MoxCms` (`cms-moxcms`) with explicit refusal of `AbsoluteColorimetric`, float
-    `D2B*`/`B2D*` MPE tags per active intent, and unequal adjacent RGB TRCs, plus
-    `cicp`-cleared curve evaluation on both explicit ICC and synthetic Linear/Gamma22
-    profiles.
-  - `Lcms` / `LcmsUnoptimized` (`cms-lcms`) pure-Rust Little CMS adapter supporting
-    float MPE, `AbsoluteColorimetric`, CMYK, and Lab/XYZ ICC profiles.
-
-### Fixed
-
-- Fixed SMPTE ST 428-1 (`Transfer::DciCinema`) OETF clamping before multiplying by
-  `48.0 / 52.37` (and pre-OETF `[0, 1]` `ClampUnit` under `GamutPolicy::Clip`),
-  which previously truncated projector peak white (`52.37 / 48.0`) to `63375` instead
-  of `65535`.
-- Fixed `OutputPlan` bypassing `AlphaMode::Opaque` canonicalization when alpha was
-  unverified (stays zero-copy when `SampleFacts::all_opaque` is proven), and fixed
-  `RowPlan` `src == dst` unverified `Opaque` canonicalization on packed-word layouts
-  such as `RGB10A2`.
-- Fixed `OutputPlan` silently stripping `HlgMode::Display` rendering parameters under
-  `OutputSignaling::CicpOnly` and `OutputSignaling::Auto` (now returns
-  `ConvertError::OutputSignalingUnavailable`).
-- Fixed `OutputPlan` accepting `MetadataOnly` ICC profiles for structured RGB/Gray
-  destinations (now requires `IdentificationUse::MatrixTrcSubstitution`).
-- Fixed `MoxCms` vs `Lcms` colorimetry parity across U16, F32, and CMYK F32:
-  - `MoxCms` now disables Q2.13 fixed-point quantization on `U16` (`prefer_fixed_point`
-    on `U8` only), normalizes generated CICP RGB profiles to ICC PCS D50 white
-    (`with_pcs_white`), and runs CMYK F32 -> sRGB through linear + BPC + exact
-    `linear-srgb` encoding.
-  - `Lcms` disables 16-bit CLUT pipeline resampling (`NO_OPTIMIZE`) for `U16`/`F16`/`F32`
-    while retaining fast AVX2 optimization for `U8`.
-  - `RowPlan` CMS routes now enforce `GamutPolicy::Clip` on non-HDR `F32` color channels
-    (preserving alpha and leaving `GamutPolicy::PreserveExtended` unclipped).
-- Fixed `Negotiate` skipping scene-linear HDR pre-checks when `tone_map_hdr_to_sdr`
-  is enabled on unbounded float sources.
-
-### Breaking Changes (vs 0.2 / 0.4)
-
-- `PixelFactsExt::validate_samples` returns `PixelCheckError` with a
-  view-relative pixel for either bounds policy. `verify_facts` returns
-  `FactVerificationError` identifying the failed claim.
-- Replaces `ConvertPlan` / `RowConverter` / `ConvertOptions` / `ConversionSpec` with
-  `RowPlan` / `ImagePlan` / `ConvertPolicy`.
-- Replaces `PluggableCms` / `RowTransform` / `RowTransformMut` with `CmsBackend` /
-  `CmsTransform`.
-- `icc-db` is now **default-off** (opt-in when CICP -> ICC synthesis beyond bundled
-  compact profiles is required without a runtime CMS).
-- Removes legacy Cargo features `planar`, `hdr-experimental`, `introspection`, and
-  `zencms-lite` (use `oklab`, `hdr-transfers`, `gainmap`, `perceptual`, `bt2446a`,
-  `icc-db`, `cms-moxcms`, `cms-lcms`, `fast`, `fast-transpose`).
-
-## [Unreleased]
-
-### Added
-
-- Replace compile-time `caps` / `ConverterProfile<const CAPS: u64>` with a hybrid
-  universal fast-FMA scalar core + opt-in SIMD accelerator architecture (`accel` module,
-  `Accelerators` const struct, `ConversionSpec::fast`, `ConversionSpec::with_accelerators`,
-  and opt-in default-off `fast` Cargo feature):
-  - Every valid native pixel pair executes via a single-pass, zero-scratch fast-FMA
-    scalar engine (`universal.rs`) that matches the x86-64/AArch64 SIMD kernels
-    bit-for-bit (0-bit parity across the 1,000+ `row_partition` digest matrix; `+402 B`
-    on `wasm32 -Oz +simd128` for `precise-portable`).
-  - Unused SIMD kernels dead-strip cleanly (`0` SIMD conversion kernels linked by default;
-    `-64%` on x86-64 `-Os`, `-65%` on x86-64 `-O3`, `-61%` on `wasm32 -Oz +simd128`
-    compared to `enable_all()`).
-  - Top-level binaries can enable full SIMD in one line via `accel::enable_all()`,
-    `accel::enable_web_sdr()`, `ConversionSpec::fast(opts)`, or `features = ["fast"]`
-    (kept default-off so library crates never pull SIMD bloat via feature unification).
-- Bump `archmage` / `magetypes` to `0.9.33` and `magemath` to `0.1.1` (single-lane
-  `ScalarToken` `Powf`/`Expf`/`Logf` with `Portability::BitExact`).
-- Add `ConvertError::FeatureRequired { feature, from, to }` so builds with
-  `perceptual`, `oklab`, or `hdr-transfers` disabled report the exact Cargo
-  feature to enable (including cross-crate `zenpixels/perceptual` unification
-  and same-transfer PQ/HLG gamut or matte compositing), and preserve typed
-  `ConvertError` through `ZenCmsLite` instead of wrapping
-  it as an opaque `CmsBackend` string.
-- Add granular Cargo features (`oklab` default-on, `hdr-transfers` default-on, `perceptual`
-  default-off forwarding `zenpixels/perceptual`, with `hdr-experimental` implying
-  `oklab` + `hdr-transfers`) so SDR-only or custom-feature builds compile out unused
-  color models and HDR transfer kernels (`0a238b57`).
-- Add 129-path 4K UHD (`3840 × 2160`) conversion regression benchmark suite
-  (`benches/bench_4k_paths.rs`) and baseline (`benchmarks/baseline_4k_2026-11-21.md`,
-  `da787b7f`).
-
-### Changed
-
-- Eliminate scalar SIMD tail codegen via shared padded-chunk remainders across `float_simd`,
-  Oklab, `gamut_matrix_f32_tier`, `multiply_color_channels_tier`, and `f16_alpha_chunked`,
-  route `u16` luma through chunked `f32` SIMD (`7.3×` faster 4K `rgba8_to_graya8`), move
-  scalar fallback tiers `#[cold] #[inline(never)]`, optimize `step_matte_srgb_u8` /
-  `step_matte_f32` (`+13%` / `+75%` faster at 4K), and sync `linear-srgb` `ae83f194`
-  (`5.8×` faster 4K PQ decode; `01cf0bed`).
-- Replace `garb` floating-point depth and RGBA `f32` alpha kernels with `magetypes`
-  SIMD kernels (`garb 0.2.9`, `default-features = false`, no `experimental` or
-  `garb` float ops): 2-op 0-ULP binary geometric-series split for `u8 -> f32` and
-  `u16 -> f32` (0-ULP exact without hardware division or FMA), 1-FMA magic-bias
-  nearest half-up quantization (`12_582_912.0` / `0x4b40_0000`, 0 mismatches
-  across all `1,065,353,217` `f32` values in `[0.0, 1.0]`) with three-tier
-  `FloatFacts` clamp specialization (`UNIT_CLEAN` 0-op unclamped, `NO_NAN` 2-op
-  `max_fast`/`min_fast`, untrusted 3-op `simd_ge + and + min_fast`), outer-loop
-  WASM `relaxed-simd` sentinel FMA probe falling back to exact `f64x2` SIMD when
-  unfused, `to_i32_fast()` SIMD `DepthPolicy::Truncate`, and 0-ULP RGBA `f32`
-  premultiply/unpremultiply.
-- Adopt `magetypes 0.9.32` `min_fast`/`max_fast`/`to_i32_fast` across `fast_gamut`
-  and `hdr::measure` `NaN`-clean SIMD loops, and vectorize `PureGammaOutput` RGB/RGBA
-  transforms via 8-wide `magemath 0.1.0` `Powf` dispatched once per buffer under
-  `#[attune(dispatch)]` (`.caller()`, canonical bit-exact `highp`).
-- Inline the 8 non-core `u8` layout, BT.709 fixed-point luma, `u8 -> u16` depth, and
-  `u8` RGBA premultiply helpers directly into `zenpixels-convert` under
-  `#[attune(dispatch)]` so `zenpixels-convert` depends only on core `garb::bytes`
-  byte swizzles (`default-features = false`, zero `experimental` items).
-- Eliminate `-4,749` instructions (`135,518 -> 130,769` on `x86-64-v3`) and `-254`
-  `panic_bounds_check` / `-22` `slice_index_fail` sites across `fast_gamut`,
-  `convert_kernels`, and `scan` via fixed-array `&mut [f32; 24]` / `&mut [f32; 32]` /
-  `&[u8; 32]` `#[rite]` boundaries, nested `as_chunks::<CHANNELS>()` + `as_chunks::<8>()`
-  `gamut_matrix_f32_tier` deinterleave/re-interleave, pre-sliced `as_chunks` layout/luma/
-  alpha/Oklab loops, and fixed-window `first_chunk::<97>()` / `<49>()` / `<25>()` +
-  chunk-zipped `512 B` block predicates in `scan`.
-- Depend on published crates.io `archmage 0.9.32`, `magetypes 0.9.32`, and
-  `magemath 0.1.0` (forwarding `std` and `avx512` to `archmage`/`magetypes`/`magemath`),
-  sync `garb 0.2.9` (`457ff8b9`) and `linear-srgb 0.6.13` (`f2430c90`), and migrate
-  all `linear_srgb::tf` callers to `linear_srgb::default`.
-- Use the checked Magemath power profile for extended gamma.
-
-### Added
-
-- Add sealed `PackedSource` and `PackedSink` traits plus unified
-  `RowConverter::convert`, `OutputPlan::convert_into`, and `orient_into` at
-  `zenpixels_convert` root so `PixelSlice`, `PixelSliceMut`, `PixelBuffer`, and
-  `BandedPixelBuffer` work uniformly without extension-trait imports or
-  single-band overhead.
-
-- Add `ConversionSpec::with_float_facts`, `input_float_facts`/`output_float_facts`
-  on `ConvertPlan`, `RowConverter`, and `OutputPlan`,
-  `ConvertError::FloatFactsUnsatisfied`, automatic step-by-step floating-point
-  trust propagation, and bit-exact const-specialized Oklab, extended Gamma 2.2,
-  PQ, tone-map, matte, truncation, and perceptual kernels.
-
-- Add `BandedPixelBufferConvertExt` (`oriented_into` using cache-blocked SIMD
-  transpose across band intersections, `scan_source_precision`, and
-  `check_opaque`), `RowConverter::convert_bands` band zipper, typed
-  `RowConverter::convert_rows` alongside `convert_raw_rows`, and fallible
-  `LightLevelHistogram::try_merge`.
-
-### QUEUED BREAKING CHANGES
-
-- Read `NegotiatedFormat` and `CompactionReport` through accessors. The
-  compaction report describes the pixels it was measured from (`bf1d13be`).
-
-- Compile validated encodings with `ConvertPlan::build` or `select` (returning
-  unified `At<ConvertError>`), steer selection with optional `ConvertIntent` and
-  `Provenance`, prepare row workers via `ConvertPlan::prepare` or
-  `prepare_shared`, and compose materialized boundaries with `then`.
-- Use a fallible `PluggableCms` builder and row transform. Finalize through
-  `OutputPlan::build` and `EncodeReady::copy_from` or `from_owned`.
-- Choose a `GamutPolicy` and explicit permissions for unchecked alpha removal;
-  unverified `Unknown` ↔ known transfer changes require an authoritative
-  `ColorContext` or explicit `ConvertPlan::relabel_transfer`. Enable
-  `introspection` for `PlannedStepInfo`, `AccuracyContract`, `SemanticEffects`,
-  `KernelTier`, `ConversionCost`, and `LossBucket` diagnostics.
-
-# zenpsy-api
-
-## [Unreleased]
-
-- zenpsy-api: borrow native map planes and grid/semantics through typed and erased
-  assessments; add checked no-reference scoring and explicit paired/cached
-  composition (`71ab39be`).
-
-- Add stackable erased metric/results and an optional object-safe prepared-reference
-  extension for heterogeneous collections without an orchestrator dependency.
-
-- Simplify the unpublished IQA contract to typed native assessments, named score
-  views, configured identity, classified errors and optional prepared references.
-  Move runtime erasure, persistence policy and diagnostic processing to consumers.
-
-### QUEUED BREAKING CHANGES
-
-- Unpublished zenpsy-api metadata fields become private; use accessors/builders.
-  MapGrid construction is checked. The GPU variant uses `Backend::gpu`
-  (`e53e3ea1`).
-
-
-- Remove the duplicate `PixelFormat::create_from` constructor; use `from_parts(sample, layout, None)`. Remove root `at` and `ResultAtExt` reexports; import those from `whereat`. Retain the public encoder adaptation module and its raw-row/Cow entry points for existing codec consumers.
-
-This companion remains an unpublished review API; no release is authorized.
-
-### Added
-
-- Rework the planar IQA review on the unified main pixel interpretation contract
-  (`591d87a6`): use existing native code/layout readers and unchanged authoritative
-  color metadata; no normalization or inferred HLG rendering. Packed and planar
-  operation admission now share request and resource checks.
-
-- Optional standard planar ingress, owned reference preparation and checked
-  lending of structured assessments, including stacked erasure and heterogeneous
-  prepared collections (`e53e3ea1`, `20cbfe10`). Named map requests refuse missing
-  outputs; erased validation visits outputs without boxed iterators.
-
-- Still-image metric contracts with rich results, native plane validation,
-  persistent identity, map geometry/folds, real reference reuse and conformance
-  controls. No metric implementations or video session contracts are included.
-
-### Changed
-
-- Use a plain Vec for per-assessment borrowed output-key validation, retaining
-  fallible growth and empty/duplicate-key errors. Keys remain
-  owned by native descriptors; no static registry or copied name set is added.
-
-- Name the unpublished shared contract `zenpsy-api`, with the Rust
-  namespace `zenpsy_api`; retain `iqa` as a consumer-local alias.
-
-### Fixed
-
-- Refresh the explorer standalone lock after the converter's pastey migration;
-  retain its locked WASM lint gate and expose `just explorer-boundary-check`.
-
-## 0.3.1 cleanup — release reconciliation (2026-09-28)
-
-### Fixed
-
-- Restore efficient native-code hashing with contiguous reads and whole code
-  block serialization; preserve component strides and portable digests (`6ce0d349`).
-
-- Require normalized byte equality after paired-fingerprint filtering before
-  replacing ICC bytes with a bundled canonical profile (#150).
-
-- Reject Undefined interpretation for real planar Alpha roles; make current
-  ColorContext predicates follow the selected profile authority (#150).
-
-### QUEUED BREAKING CHANGES
-
-- ICC `normalized_hash` returns `(u64, u32)`: retained FNV-1a64 plus full MurmurHash3_x86_32. Both components are required for recognition and known-profile normalization (`8e1d9e47`).
-
-- Remove the unshipped speculative `NativeCodeSlice` / `NativeCodeError` and
-  `codes::{native_to_u16, u16_to_native, NativeConversionError, NativePadding}`.
-  Interleaved U8/U16 callers use `CodePlane::component` and `codes::to_canonical`;
-  shared encoding descriptions and exact ST2086 carriage remain (`92ef77ae`).
-
-- Unify native integer encoding in `SampleEncoding`; remove the unshipped
-  duplicate `NativeEncoding` (`c4c3352d`).
-- Remove infallible `RowConverter::clone`; use `try_clone` for workers that may
-  refuse cloning (`6be5db6f`).
-- Enforce alpha/layout consistency in every descriptor constructor (`9297c114`).
-- Return descriptive `DescriptorError` results from `PixelDescriptor::try_new`
-  and `try_new_full` instead of `Option` (`0cc49ab6`).
-
-### Fixed
-
-- Retain identification but remove CMS substitution permission for sRGB hash
-  `6a669bf1e1bf97d6`: requalification exceeds the existing colorimetric
-  tolerance. See [the retained-original audit](docs/icc-retention-audit.md).
-
-- Validate in-place adaptation targets before rewriting pixels; invalid alpha
-  descriptors return an error without changing storage. Apply one RGB/BGR-to-gray
-  luma-policy check before built-in or CMS construction (`f8d05990`).
-
-- Direct MoxCms HLG crossings decline instead of bypassing explicit display
-  rendering; qualify authority and allocation/extraction contracts
-  (`2cf54240`, `3b442ffd`).
-- Compile public adapter examples and correct sample-stride, P3 export and
-  typed-allocation guidance (`b64772c0`).
-- Preserve distinct error origins instead of routing them through shared
-  trace-producing closures. Inline error-mapping closures remain supported.
-- Keep each conversion operation with its descriptors and scale; preserve
-  policy across channel swizzles and compositing rewrites (`0e309692`).
-- Resolve output white/context consistently across allocating, into, adaptation
-  and finalization paths (`efe55343`).
-- Handle cropped final-row splits, empty channel swaps and wide integer channel
-  removal without assuming full padding or sixteen-byte pixels (`9297c114`).
-- Preserve F16 alpha payloads and share histogram binning between bodies/tails;
-  positive percentile ranks cannot select an empty bin (`e29bca51`).
-- ICC generation refuses missing qualification and truncated curves, evaluates
-  type-2 parametric curves and checks all RGB channel curves (`8309b21b`).
-
-
-Includes all 0.2.17 behavior fixes and `SampleEncoding`, then removes:
-
-- All estimation APIs and implementation, even with the compatibility feature.
-- Core HDR measurement and its percentile policy; root HDR type aliases.
-- Unwired `OutputMetadata::hdr`, legacy `HdrMetadata`, and naive global
-  Reinhard/exposure helpers. HDR types live under `zenpixels::hdr`.
-- Ambiguous `convert_to_sdr`; use `convert_to_sdr_measuring_peak` or supply a peak.
-- Previously selected planar/packed adaptation/into_vec/requires_cms APIs.
-
-Seal the concrete-type conversion extension traits and `CllMeasure`. Keep
-`Pixel` and CMS plugin traits open. Preserve no-op compatibility feature names.
-See `docs/finalization-release-contract.md` for semantics and release gates.
-
-## Release reconciliation — 0.2.17 bridge (2026-09-28)
-
-- Integrate checked native `sample::SampleEncoding` from #76.
-- Finalization attaches matching current color context on identity and converted
-  output; SameAsOrigin lowers original YUV signaling to full-range RGB output.
-- ICC premultiplied conversion uses prepared F32 rows around the CMS, avoiding
-  intermediate integer quantization. CMS paths cannot bypass HDR→SDR peak policy.
-- Add explicit `OutputProfile::normalize_known_icc`, sharing core's normalized
-  hash and recognizing exact bundled fingerprints only. No new dependencies.
-- Estimation always warns, even with `estimation-experimental`; remove it in 0.3.
-- Deprecate root HDR type aliases and core measurement percentile policy; use
-  `zenpixels::hdr` and explicit conversion-crate measurement.
-- Refuse SMPTE 240M TC7 as BT.709; retain unsupported CICP for a capable adapter.
-- Record finalization/release expectations and add a local interactive sample,
-  storage, color-authority and media scenario explorer.
-
 # Changelog
 
-## [Unreleased]
-
-- Upgrade `archmage` and `magetypes` to `0.9.33` across workspace crates and
-  active tools/benchmarks; migrate `tools/jzazbz-bench` `mul_add` calls to
-  `mul_add_relaxed`. Remove banned Intel macOS runner from `icc-profiles`
-  workflow and set `CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined`
-  on `i686` `cross` jobs.
-
-- Add explicit HLG display rendering with validated peak, black and system gamma,
-  an opt-in reference preset, coupled OOTF/inverse and shared row/buffer planning.
-  HLG compositing now requires rendering conditions and a white anchor.
-- Preserve unusable authoritative ICC declarations during grayscale reduction;
-  companion CICP no longer replaces them. Exact alpha/depth reductions and
-  qualified ICC gray replacement remain supported (`11266ff8`).
-- Add strided native integer code views, explicit U16 canonicalization and
-  encoding with padding policy, and exact raw ST2086 carriage. RGB565 requires
-  unpacking; signed/wide numerical conversion remains unsupported.
-- Use qualified compact P3/sRGB and P3/BT.709 exports without `icc-db`, preserving
-  historical compatibility constants. Add native libultrahdr and C LCMS gates.
-
-- Add checked plane byte-stride access and per-plane layout validation while
-  preserving `PlanarLayout::new(Vec<PlaneSpec>)` and growable ownership.
-
-- Integrate HDR luminance intent with one explicit-option/context/refusal rule.
-  Keep shared precision facts in core and move selection policy and chain
-  planning to `zenpixels-convert::precision`; the capacity predicate does not
-  promise lossless pixels.
-
-- Integrate the qualified CMS/export stack and ICC-authority guard. Run the
-  six-platform CMS workflow on main, retain all historical failure receipts,
-  and stop tracking Python bytecode (local caches remain intact).
-
-- Regenerate corrected H.273 exports after independent color qualification:
-  149 RGB and 164 gray mappings, explicit white/adaptation, accurate gamma,
-  logarithmic inverse endpoint and ST428 luminance. PQ has bidirectional
-  float and conventional pipelines with 10,000-nit luminance; targetless HLG
-  refuses synthesis. Preserve all historical recognition keys; fresh bundle
-  fingerprints remain metadata-only. Qualify the four-entry-only LCMS absolute-intent correction
-  on a frozen-source descendant.
-
-
-- Refuse HLG ICC export without a rendering target; keep native CICP where
-  permitted. Stage explicit H.273/PCS-D50 export definitions and dense analytic
-  controls. The final qualified bundle includes the subsequent PQ representation work;
-  `7dcc7166` and `2024ced4` preserve the intermediate investigation.
-- Keep historical bundle hashes as identification metadata, requiring a CMS
-  until complete substitution is qualified; honor that permission in the sRGB
-  shortcut. Decline unsupported float DToB/BToD ICC pipelines in MoxCMS so a
-  configured capable backend can handle them (`48eb12ea`, `a9da5a59`).
-
-- Add opt-in `cms-lcms` / `Lcms` alongside `MoxCms`, using the pinned pure-Rust LCMS port. Select either through `PluggableCms`; backend defaults are unchanged (`4b96fd7d`).
-
-- Correct the standalone Rust-LCMS contract adapter to request relative
-  colorimetric intent. Add a paper-white regression and exact Rust/C bundle
-  and CMYK controls; product conversion defaults and bundled ICC bytes are
-  unchanged (`9219c5de`).
-
-- Require released archmage/magetypes 0.9.31 and moxcms 0.9.2 in active
-  conversion tools. Retain the pure-gamma range/sign guards and existing
-  numerical source patches. The separately reviewed RGB ICC bundle proposal
-  records changed decoded color; no pixel threshold is relaxed.
-
-- Regenerate the CICP ICC bundle with a D50 PCS header and four-byte-aligned tags. Preserve every tag payload and retain identification of older profile bytes while adding the new hashes. All 334 generated profiles pass independent libpng/Little CMS container checks.
-
-- Preserve the standalone, unpublished moxcms gamma diagnostics and paired benches in `benchmarks/moxcms-gamma`, with pinned source reconstruction and hashes for all six original experiment arms.
-
-### Added
-
-- Opt-in `hash` feature: pixel/plane Hash and `hash_with(HashInclusions)`; see `docs/hashing.md` (`8e1d9e47`, `19077ac1`).
-
-- `icc::normalized_eq` provides exact equality under the shared metadata-header
-  normalization, used before canonical ICC replacement (`8e8c5c7c`).
-
-- CMYK native-layout and multi-CMS qualification tools; see [coverage and limitations](docs/cmyk-cms-qualification.md). No backend default or pixel expectation changes.
-
-### QUEUED BREAKING CHANGES
-
-- Rename `ConvertError::HlgOotfNotImplemented` to `HlgRenderingRequired`; the
-  implementation exists and callers must supply rendering conditions.
-
-- HDR transfer conversion now requires explicit or context-supplied SDR white; buffers measure source peak by default for tone mapping, while row plans require an explicit peak. HLG light-domain conversion refuses until its display OOTF is implemented. Quantization retains actual source primaries.
-
-See the 0.3.1 candidate entries below for the approved breaking release queue.
-
-### Added
-
-- `hdr::Nits`, `hdr::HdrPeak`, HDR intent on `ConvertOptions`, declared source peak on `ColorContext`, and `convert_to_with_options` on buffer/slice extension traits.
-
-- Pixel Format Explorer on GitHub Pages, with a CI-built WASM converter, conversion plans and byte comparisons (`5a97b0dd`).
-
-## [0.3.1] — unreleased candidate
-
-- `zenpixels::precision`: the rule for what a chosen format may drop, in `docs/precision-policy-design.md`. `SourcePrecision` says what a source really carried, `ConversionPolicy` and `ConversionResolver` decide among `ConversionOffer`s, and `plan_chain` does so across a job's nodes. `PixelSliceConvertExt::scan_source_precision` measures what a decoder couldn't state, so `zenpixels-convert` now depends on `enough`.
-- `adapt_for_encode` and `adapt_raw_rows_for_encode` pick a supported format that holds the source when one exists. RGB16 with `[RGB8, RGBF32]` on offer used to narrow to RGB8, because that's less work.
-
-- `MoxCms` at F32 no longer returns unrelated values from pure-gamma curves: ProPhoto (0.5, 0.5, 0) into sRGB was (1, 1, 0) with clipping on, and black was about -2.1e9 without it. The adapter now applies a single-value `curv` itself on RGB and gray sources and on gray routes, and keeps a negative sample's sign from a table source. Values the backend's fast power can represent keep their bits. See `benchmarks/pure_gamma_f32_2026-11-05.md`.
-- `MoxCms` 8-bit routes that go through F32 get the same fix: gray 1.8 of 0 into gray 2.2 was 255, and ProPhoto (128, 128, 0) into Adobe RGB was (255, 255, 0). Routes into sRGB's curve take the matrix kernels and don't change.
-
-- New test: premultiplied ICC samples keep every bit through `OutputPlan::new_preserving_samples`, with no CMS.
-
-- `Cmyk8` through `MoxCms` now gives `CmykF32`'s color, rounded, including its black-point compensation: on 49 real profiles to sRGB they differed by a mean of 17.8 codes. RGBA targets get the same transform as RGB. `Cmyk8` is 44% slower and `CmykF32` 6 times faster (`benchmarks/cmyk8_bpc_2026-11-05.md`).
-
-- **Breaking:** views and buffers accept any stride that is at least `width * bytes_per_pixel` and a multiple of the sample size, so RGB8 rows 8 bytes apart and f32 RGB with 16 bytes of padding are borrowed as they are. A stride off a sample boundary now returns `AlignmentViolation`; constructors no longer return `StrideNotPixelAligned`. Code that divides `stride()` by the pixel size must stop: it misreads these rows silently. Issue #91.
-- `PixelBuffer::try_as_imgref` and `try_as_imgref_mut` retain their `Option` signatures and return `None` for a stride that `imgref` cannot express or an incompatible descriptor. Failed mutable borrowing preserves exact-depth evidence. Typed `as_imgref` and `as_imgref_mut` reject an unrepresentable stride before reading anything.
-- `try_typed` also requires the stride to suit the pixel type's alignment, which only a custom over-aligned `Pixel` notices.
-
-- Docs: JPEG XL color authority cites ISO/IEC 18181-1, and AVIF lists its ICC encode.
-
-- `gamut_clamping_scenarios` runs again, with a resampling filter in the test file that matches zenresize to 2.3e-4 on its image. It also checks that unclipped F32 keeps what a kernel's lobes produce through an sRGB round trip, and that `RowConverter`'s U8 output clamps them.
-
-- README review callouts match the code: the authority rule, constructor geometry and in-place retag refusal exist, and output metadata no longer disagrees with pixels on the paths the review reproduced. The limits that remain true stay listed.
-
-- Fallible pixel-buffer constructors request allocator-zeroed bytes directly, retaining allocation errors.
-
-- **Breaking:** removed `cms::ColorManagement`, `finalize_for_output` and the colorant-based `identify_profile` with them. Use `PluggableCms` and `EncodeReady::finalize`; `zenpixels::icc::IccIdentification` identifies profiles. zenpipe's `IccTransformSource` and `job` need migrating at the pin bump. `builtin_profiles` stays: it's `pub(crate)`, and zenjpeg's XYB plan names it.
-
-- `SynthesizedIcc::for_gray_cicp` gives the GRAY-class profile for a gray image.
-- **Breaking:** `ColorPrimaries::white_point` returns `Option`, `None` for unknown primaries. `ColorAuthority` is `#[non_exhaustive]`. `PixelDescriptor::try_new` refuses a layout with alpha and no mode, or the reverse. Typed views of padding formats no longer read padding as alpha. `hdr::SoftCompress` needs `hdr-experimental`.
-- **Breaking:** removed `PixelSliceMut::{upgrade_to_rgba, upgrade_to_bgra, matte_to_rgbx, matte_to_bgrx, strip_alpha_to_rgbx, strip_alpha_to_bgrx}`, which relabeled pixels as sRGB and double-multiplied premultiplied alpha. Nothing used them. `zenpixels_convert`'s `AlphaPolicy::CompositeOnto` composites.
-- **Breaking:** removed the deprecated `ConvertOptions::forbid_lossy`. `retain_channels` has the same policy values; `new_preserving_samples` is the path that keeps samples exact.
-- Moved the garb patch to a rev that accepts archmage 0.9.31 and brings garb 0.2.9's rounding fixes. F32 and F16 to U16 now round to nearest, so 336 of the 2,172 digest conversions change by at most one U16 code; `row_partition::EXPECTED_DIGEST` is updated.
-- `RowConverter` implements `Debug`. `image_interop` maps `YCgCoRo`. `UnspecifiedMatrixError` implements `Error` without `std`. `GrayAlpha` pixel impls no longer need the `rgb` feature. `__trace_ops` is public only with its feature. Both crates package their license files.
-
-- New feature `bt2446a`, which implies `hdr-experimental`, holds the BT.2446 Method A curve. **Breaking for `hdr-experimental` users:** `hdr::Bt2446A` needs it, and `new_with_hdr_config`, `convert_to_sdr` and friends return `NoPath` without it unless a `ToneMapper` is injected. At opt-level 3 it adds 63,696 B; the machinery alone adds 24,920 B.
-
-- Fast U8 gamut kernels give each pixel the same result wherever it sits in a row. The tail used different arithmetic.
-- `ConvertPlan`: cross-gamut U8 from an unknown transfer encodes as the target says, instead of always as sRGB.
-- `PixelDescriptor::layout_compatible` separates `CmykF32` from `CmykF32Inverted`. `same_color` sees out-of-range channels. `try_as_imgref` no longer panics on empty buffers.
-
-- `ConvertPlan`: conversions to and from Oklab pass through linear RGB. A non-linear source skipped its transfer function, float sRGB ran it after Oklab and clamped a and b, and cross-gamut sources multiplied Oklab by an RGB matrix.
-- `ConvertPlan`: F16 cross-gamut conversion read samples as U8 and wrote half the row.
-- `ConvertPlan::new_with_tone_mapper`: a premultiplied source keeps the injected mapper, and a mapper receives the working primaries it asks for.
-- `hdr`: removed `LuminanceHistogram`, `ToneMapper::cost_ns_per_mp`, and the `log_avg_luminance` and `luminance_histogram` requests and context fields. Nothing used them, and the plan never supplied them. `ToneMapContext` no longer has a lifetime.
-- `PixelSliceConvertExt::adapt_for_encode` honors a current ICC profile, as `convert_to` does, instead of converting by descriptor and relabeling the result.
-- `PixelSliceConvertExt::convert_into` replaces the destination's color context. `oriented_into` refuses a destination of a different format with the same pixel size.
-- `RowConverter`: with a CMS, a conversion across depths, into gray, or compositing onto a background now gives a result where it refused or dropped alpha. `MoxCms` declines depth pairs the plan can convert.
-- `Color::try_new` refuses samples needing alignment above 4 bytes; `AnyColor` holds them. `adapt_raw_rows_for_encode` accepts a last row without padding, and returns an error for a short stride instead of panicking.
-
-- `MoxCms` rounds 8-bit samples to nearest. The backend's 8-bit path comes out low: on Display P3 to sRGB, 40% of its samples miss nearest, for a mean of -0.40 of a code. moxcms 0.9.1's `make_gamma_table_impl` truncates integer gamma table entries for sRGB and BT.709 target curves; its master has the fix, unreleased. Matrix-and-curve profiles now take this crate's kernels with the profiles' own curve and colorants, and the rest take the backend's F32 path. This changes 8-bit output and costs speed: on Zen 4, 1.05 G px/s becomes 416 M on a matrix profile, 396 M becomes 116 M on an RGB table and 216 M becomes 88.5 M on CMYK.
-- Fused U8 sRGB kernels round to nearest. A floor-indexed table with one threshold comparison replaces a 4096-entry table that was off by one on about 1.3% of inputs.
-- `MoxCms` keeps white between ICC profiles and generated ones: 8-bit white into generated sRGB was (255, 255, 254). Generated colorants now sum to the ICC PCS white.
-- `MoxCms` uses low barycentric weights at 16 bits. High weights turned every 16-bit pixel of a table profile into a constant.
-- `MoxCms` keeps the sign of out-of-gamut samples on pure-gamma matrix targets. The backend's evaluator lost it: Display P3 into Adobe RGB came out a mean of +2.35 of an 8-bit code high across every 8-bit input, and up to 66 on samples that clip to 0.
-- `MoxCms` ignores a CICP tag inside an explicitly requested ICC profile at 8 and 16 bits as it does at F32. The F32 route for 8-bit samples otherwise evaluated the tag's curves in place of the profile's.
-- `MoxCms` row transforms honor `width`, and return an error for a row shorter than it. They used to convert the whole slice.
-- `cms-contract/` runs each CMS backend through one behavioral contract and against the others: `just cms-contract`. It isn't a workspace member.
-
-- `MoxCms` converts `CmykF32` and `CmykF32Inverted` sources with `build_source_transform`, by the route JPEG XL decoders take through lcms2. To sRGB that is relative colorimetric with black-point compensation. Conversion into F32 CMYK still refuses.
-- `MoxCms` falls back to `A2B0` when a table-only profile has no `A2B1`, as ICC specifies. JPEG XL's PQ and HLG profiles need this, and they refused before. Such profiles also keep extended range. `benchmarks/jxl-cms-parity` measures all of this against lcms2 and `zenjxl-decoder`'s own wrapper.
-
-- `hdr::ToneMapper`, a two-phase tone-mapping trait with `Requirements`, `ToneMapContext`, `PreparedMapper` and `StripMapper`, and `ConvertPlan::new_with_tone_mapper` to inject one. `Bt2446A` implements it and stays the one built-in algorithm.
-- `Bt2446A` output no longer depends on where a row ends or splits: the tail ran exact `powf` while the lanes ran a polynomial. The lanes now use `pow_midp_unchecked`, so black is 0, not 5.88e-5, and the worst error falls from 49.8 16-bit codes to under 0.1. On 16,384-pixel rows, 70.5 µs becomes 75.1 µs on Zen 4.
-
-- `Color::same_color` (on `ColorConvertExt`) asks whether two colors match whatever their formats, as `==` stays exact.
-- BGR8 converts through RGB8, which every route to and from BGR8 used to refuse.
-
-### Fixed: conversions that change primaries
-
-- RGB into gray ran the gamut matrix on gray rows: P3 RGB8 `[200,100,50]` to Gray8 gave `117,117,117,128,0` instead of `114,114,114,114`, and GrayF32 panicked. RGB now changes primaries first. A gray source needs no matrix.
-- RGBA into RGB ran the RGBA matrix on RGB rows.
-- Across primaries, U16 rows other than PQ and HLG ran 8-bit steps, so RGBA16 P3 to sRGB gave garbage. U8 BT.709 used the sRGB curve, up to 3% off in the darks.
-- Narrowing no longer precedes the matrix, so only the last step rounds.
-- `ConvertScratch` could put its second half 2 bytes off a `u32` boundary, which panicked on F32 rows at odd widths.
-- The matrix kernel's tail rounded unlike its lanes, so `f32` output depended on how a row was split, by up to 28 ULP. `tests/row_partition_parity.rs` and `tests/gamut_across_layouts.rs` cover these.
-
-- API: free functions move onto the types that own them. See the table in
-  `docs/public-api/ABLATION-zenpixels-convert.md` for each old and new path.
-  - `PixelSliceConvertExt` (new): `convert_to`, `convert_into`, `adapt_for_encode`,
-    `check_opaque`, `quantize_to`, `oriented`, `oriented_into`.
-    `PixelBufferConvertExt::{into_oriented, try_adapt_in_place}`.
-  - `ConvertIntent::{best_match, negotiate}`, `ConversionCost::{between,
-    between_with_provenance}`, `EncodeReady::finalize`, `SynthesizedIcc::for_cicp`,
-    `Cicp::from_icc`, `IccIdentification::{from_icc, is_common_srgb}`, `ColorModel::from_icc`.
-  - `GamutMatrix` is a newtype with a private array, read through `rows()`, with `between`,
-    `then`, `inverse`, `apply`, and in-place `apply_row_rgb` and `apply_row_rgba`. `OklabSpace` (new) replaces the free Oklab
-    functions and holds both directions. `SoftCompress::new` takes it and can't panic.
-- API: removed most of `pipeline` and its feature, `ideal_format`, `best_match_with`,
-  `RenderingIntent`, `ColorPriority`, `GamutBoundaryLut`, `measure_exact_depth`,
-  `icc_profile_for_primaries`, `display_p3_icc`, `adapt_for_encode_cow`,
-  `adapt_for_encode_with_intent_cow`, and `CodesError::Unmeasurable`. `LossBucket` moves to
-  the crate root with renamed variants, and `QualityThreshold` becomes
-  `ConvertIntent::best_match_within`.
-- API: `ConvertOptions::gamut_mapping` with `GamutMapping::{Clip, SoftCompress}`.
-  `SoftCompress::compress_oklab_planes`. `AnyColor` for pixels wider than `Color` holds.
-  `ColorConvertExt::map_to_gamut`, the CSS Color 4 algorithm, and
-  `ColorConvertExt::parse_css`, checked against Color.js.
-- Fix: `SoftCompress` solves the boundary directly, without its table. In-gamut colors
-  below the knee stay bit-identical, and every SIMD tier gives identical bits.
-  `adapt_for_encode_explicit_cow` is now `adapt_raw_rows_for_encode`.
-- API: `crop_copy` and `compress_planes` return `Result`. Panicking accessors gain
-  `try_` forms: `try_row`, `try_row_mut`, `try_row_with_stride`, `try_sub_rows`,
-  `try_sub_rows_mut`, `try_rows`, `try_rows_mut`, `try_crop_view`, `try_with_descriptor`,
-  `try_with_alpha_mode`, `try_contiguous_bytes`, `try_copy_to_contiguous_bytes`,
-  `PixelDescriptor::{try_new, try_new_full}` and `DiffuseWhite::try_new`.
-- Fix: the two encode adapters shared no conversion route. `adapt_raw_rows_for_encode`
-  now always goes through `RowConverter::new_explicit`.
-- Fix `GamutBoundaryLut::max_chroma` just below hue zero, where a rounded-up hue
-  read the table with a blend weight of 256 and returned about a quarter of the
-  true bound. `SoftCompress` and zenfilters' soft gamut mapping desaturated those
-  colors too far, with a jump of up to 0.18 in OKLab chroma.
-
-Built on the 0.2.17 bridge, with identical migrated signatures and feature names.
-
-- Remove the deprecated legacy `planar` module/re-exports; retain `planar` as a
-  no-op feature. Zenfilters carries its own filter-channel mask.
-- Remove `requires_cms`, `Adapted` and the three packed `adapt_for_encode*`
-  compatibility wrappers; use planning errors and stride-aware `*_cow` adapters.
-- Remove `PixelBuffer::into_vec`; use `into_parts` to retain offset/stride/context.
-- Remove ambiguous `ColorContext::from_icc_and_cicp`; select current authority
-  explicitly. `ColorOrigin` may still retain both original metadata fields.
-- Remove estimation APIs, including with `estimation-experimental` enabled;
-  retain that feature name as a no-op compatibility flag.
-- Seal concrete-type conversion extension traits and `CllMeasure`; keep `Pixel`
-  and CMS plugin traits open. Legacy CMS methods/finalizer remain where migration
-  is incomplete.
-- Both converter versions accept core `>=0.2.17, <0.4.0`; a connected pipeline
-  must resolve one core version. Candidate archives are tested before publishing.
-- `sample::ChromaSubsampling` gains `Mono` and `chroma_size`; both enums gain
-  `Hash`, and `ChromaSiting` defaults to `Unknown`. This is the single
-  subsampling/siting vocabulary: `zencodec::frame` re-exports it instead of
-  defining its own. `YcbcrToRgbF32` refuses `Mono` as unsupported chroma.
-- Add `plane::AlignedSamples<T>` (a `Vec` of 64-byte aligned chunks: index 0 is always
-  on 64 bytes, with no `unsafe` and no custom allocator), `plane::AlignedPlane<T>`,
-  and `PixelBuffer::try_new_aligned`. `PlaneBuf::alloc` moves to `AlignedPlane::alloc`.
-- Rename `PlaneBuf::into_vec` to `try_into_vec`.
-- Add `ByteStorage` and `ByteStorageMut`, with `as_bytes` and `as_bytes_mut`, for any `SampleStorage` and `PixelStorage`.
-- Rename `plane::PlaneStorage` and `PlaneStorageMut` to `SampleStorage` and
-  `SampleStorageMut`.
-- Add feature `allocator_api`: `Vec<T, A>` and `Box<S, A>` are sample storage on Rust
-  1.100 or newer, gated with `rustversion`; no effect on older compilers.
-- Add feature `image` (needs Rust 1.88): `TryFrom` conversions with `image` 0.25 for gray,
-  gray-alpha, RGB and RGBA in `u8`, `u16`, `f32`, and every `DynamicImage` variant, without
-  copying, plus `PixelFormat` with `ColorType` (10 of 10) and `ExtendedColorType` (14 of 29; `A8` fits as an alpha plane). Color travels with
-  packed buffers, and a conversion that would relabel pixels refuses.
-- `PixelBuffer<P, S = PixelStorage>`, `PixelBufferParts<S = PixelStorage>` and
-  `FromPartsError<S = PixelStorage>`. `PixelStorage` holds a `Vec` of the format's sample
-  type, so a decoder's `Vec<u16>` or `Vec<f32>` moves through type-erased carriers. Any
-  `ByteStorage` also adopts through `try_from_parts`. `PixelBuffer` stays 72 bytes.
-- **Breaking from 0.2:** `PixelBufferParts::data` is `PixelStorage`, not `Vec<u8>`. Use
-  `try_into_vec::<u8>()`, or `PixelBuffer::try_into_tight_u8_vec`, which also checks the
-  offset and stride. Neither copies.
-- `from_vec` treats byte 0 as the first pixel. Before, a misaligned `Vec<u8>` holding wide
-  samples failed with `InsufficientData` when exact-length and silently read every sample
-  one byte late when longer. It now copies into typed storage in that case.
-- `from_pixels` and `from_imgvec` move `u16` and `f32` pixels instead of copying. Add
-  `TryFrom<PixelBuffer<P>> for ImgVec<P>`.
-- Add `PixelFormat::Bgr8` and `Cmyk16`, `ChannelLayout::Bgr`, and `PixelDescriptor::BGR8` and
-  `CMYK16`. They carry samples exactly; numeric conversion refuses with `NoPath`.
-- A single `Alpha` plane is a valid `PlanarLayout`.
-- Zeroed `PixelStorage` and `AlignedSamples` allocate through `alloc_zeroed`: at 64 MiB and up,
-  allocation alone goes from 21 ms to near zero, and allocating then writing is about 10% faster.
-- Add `PixelSlice::try_to_tight_buffer`, which copies rows into typed storage without zeroing first.
-- Remove `new_simd_aligned` and `try_new_simd_aligned`; `try_new_aligned` allocates aligned
-  storage. `offset` and `simd_aligned_stride` remain.
-- `ColorAuthority` is no longer `#[non_exhaustive]`, and gains `select`, so readers can't
-  disagree about which source wins.
-- Add `plane`: `Plane<C>` (strided samples over any owner, with `PlaneRef`,
-  `PlaneMut` and `PlaneBuf` aliases and `SampleStorage` for other owners),
-  `AnyPlane`, `PlaneRole` (one role per plane; `CbCr`/`CrCb` for semi-planar
-  chroma), per-plane `PlaneEncoding` (integer codes or scaled floats) and a
-  validated `PlanarLayout`. `AlignedPlane::alloc` starts rows on 64 bytes and
-  avoids strides on 4096 multiples. Design: `docs/planar-types.md`.
-- `plane` zero-copy interop: `into_strided_samples` / `into_strided_samples_mut` keep the
-  borrowed lifetime for adapters; with the `imgref` feature, `TryFrom` converts
-  `ImgRef`/`ImgRefMut` and `PlaneRef`/`PlaneMut` both ways and adopts an `ImgVec`
-  as a `PlaneBuf`, all without copying.
-- `PlaneBuf::into_vec` and `TryFrom<PlaneBuf<T>> for ImgVec<T>` hand the `Vec` over when
-  row 0 is at index 0, and return the plane unchanged otherwise.
-- `SampleStorage`/`SampleStorageMut` are implemented for `[T]`, `Vec<T>`, and for `&S`,
-  `&mut S` and `Box<S>` over any `S: ?Sized`, and stay dyn-compatible.
-- `sample::CodePlane` reads codes from a `plane::AnyPlane`: `CodePlane::new` for one
-  component per position, `CodePlane::component` for one of several interleaved
-  components (NV12/P010 chroma, interleaved RGB). Removes `from_u8`, `from_u16`,
-  `from_u8_interleaved`, `from_u16_interleaved` and `step_words`; geometry errors move
-  to `plane::PlaneError`, leaving `CodePlaneError::{StorageMismatch, Components,
-  OutsideActivePlane}`.
-
-### Extensibility before the 0.3 freeze
-
-- `ChannelType`, `ChannelLayout` and `PixelFormat` have no integer values: no
-  `repr`, no explicit discriminants, and `as` casts no longer compile (a hidden
-  uninhabited variant on the first two; `PixelFormat::Generic` on the third).
-  Later minor releases can add data-carrying variants. `AlphaMode`,
-  `TransferFunction`, `ColorPrimaries`, `SignalRange` and `ColorModel` get the
-  same hidden variant, so casts on them stop compiling too; use
-  `to_cicp`/`from_cicp` for numeric transfer and primaries codes, or a mapping
-  of your own for stored values. Only `Orientation` keeps numeric values
-  (`repr(u8)`, the EXIF codes). (2ab68259, df9a8ebd)
-- Remove `ByteOrder` and `PixelFormat::byte_order` /
-  `PixelDescriptor::byte_order`. They described RGB/BGR channel order, not
-  sample endianness, and duplicated `ChannelLayout::Bgra`. Use
-  `layout() == ChannelLayout::Bgra` or `PixelDescriptor::is_bgr()`; samples are
-  always host-endian. No zen crate outside zenpixels used them. (5f626fb0)
-- The 28 named native-sample formats (`RgbI8` … `GrayAF64`) become one
-  `PixelFormat::Generic(GenericFormat)`, returned by `PixelFormat::from_parts`.
-  `GenericFormat` has private fields and no public constructor; a combination
-  with a named variant never resolves generically. Names, sizes, alpha defaults,
-  carriage and conversion refusal are unchanged. Migrate `PixelFormat::RgbI16` to
-  `PixelFormat::create_from(ChannelType::I16, ChannelLayout::Rgb)`. (2ab68259)
-- `#[non_exhaustive]`: `ColorAuthority`, `ColorPriority`, `OpCategory`,
-  `LossBucket`, `QualityThreshold`, `MasteringDisplay`, `ConversionCost`,
-  `FormatOption`. Build the structs with their constructors. (2ab68259,
-  bd6b75b5)
-- Remove `adapt::convert_buffer` from the public API (use the `PixelBuffer`
-  conversion methods), `icc_profiles::{ADOBE_RGB_V4, PROPHOTO_V4}`, and every
-  public moxcms type: `cms_moxcms::{transform_opts, lut_transform_opts,
-  cicp_transform_opts}`. `MoxCmsError`'s field is private. (6e4c7ede)
-- archmage/magetypes requirements are `>=0.9.31-beta.2, <0.10.0`, for `#[attune]`. The
-  workspace patches garb and linear-srgb to their `main`. Don't publish until archmage 0.9.31
-  and those crates are released. Consumers capped at
-  `<=0.9.31-beta.1` must raise the cap.
-- Row kernels compile only for the tiers that pay for them. Stripped size added by
-  `RowConverter` on x86-64, fat LTO: 522,784 to 350,096 bytes at opt-level 3, and 401 KB to
-  198,920 at opt-level s. Default builds no longer have a v4 tier, so AVX-512 CPUs run some
-  kernels up to 2.1x slower (`premul rgba u16`). The `avx512` feature restores that through
-  `+v4x` on 12 kernels and linear-srgb's slices. Non-AVX2 x86-64 is up to 5.1x slower on the
-  slices' scalar tiers, which run fused math (near-black PQ; other kernels at most 3x). `benchmarks/row_kernel_tiers_2026-11-04.md`.
-- HLG, BT.709 and PQ rows use linear-srgb's slices, and PQ drops its vendored kernels. Output
-  changes: HLG and BT.709 by rounding, PQ toward ST 2084 (wrong `u16` decode values from 10.7%
-  to 1.1%, worst error from 4 codes to 1). PQ decode now has rare 1-code reversals, 5,185 of
-  every f32 in `[0, 1]`, where it had none; encode's fell from 886,928 to 17,934.
-- One matte kernel replaces the per-transfer copies, up to 32x faster at v3, though `matte f32
-  linear` is 1.3x slower. sRGB U8 output is unchanged for every gray, alpha and matte value;
-  other integer output stays within 1 code of the formula.
-- **BREAKING:** `AlphaPolicy::CompositeOnto` gains `reference_white: Option<DiffuseWhite>`. On
-  PQ and HLG sources the background sits there, not at the format's peak: white over PQ was
-  10,000 cd/m² and is now 203 cd/m² by default. Set it to the content's reference white.
-  `DiffuseWhite` gains `Hash`.
-- **BREAKING:** `AlphaPolicy::CompositeOnto`'s `r`, `g`, `b` become `background: Color`, so a matte can be any color
-  in any format. It is converted to the source's primaries before blending: sRGB red over a P3 source was read as P3's
-  red. Unknown source primaries take the background unconverted. A background with alpha, or an HDR background on
-  another transfer than the source, is refused at planning, as `ConvertError::NoPath`. Migrate with
-  `background: Color::srgb8(r, g, b)`.
-- New `zenpixels::Color`: one color with its `PixelDescriptor`, `Copy`, 24 bytes, holding up to 16 bytes of samples aligned for every sample type, so
-  casting its bytes can't fail. Comparison is bitwise. `ColorConvertExt::try_convert_to` converts one without a
-  one-pixel buffer, and keeps out-of-gamut values unless asked to clip. It refuses SDR to PQ or HLG, which would put white at the peak.
-- **BREAKING:** Oklab uses CSS Color 4's matrices, so `LMS_FROM_XYZ`, `XYZ_FROM_LMS`, `OKLAB_FROM_LMS_CBRT` and `LMS_CBRT_FROM_OKLAB` change value. Neutrals lose
-  their chroma, 1.25e-4 at white before. The largest move on a 52³ sRGB grid is 1.25e-4 ΔEOK, so expected values downstream may need refreshing.
-- A pixel's output no longer depends on where it sits in a row. `tests/row_partition.rs` checks
-  1792 conversions at every tier.
-- Output no longer depends on the CPU: every native tier gives the same bytes, so bit-exact tests hold across machines. A digest
-  test pins them. New feature `precise-portable` extends this to strict WASM, at up to about 18x cost there.
-- Gray from F16 goes through the F16C slice converters and the f32 kernel: 4x faster on x86-64
-  and 7x on aarch64. NaN stays NaN, but which input's payload survives can change.
-- `rgb_to_oklab`, `oklab_to_rgb` and `fast_cbrt` are `#[inline]`: without LTO, Oklab encode ran
-  6x slower and had no gain from any tier.
-- The `zenpixels` requirement is now `0.3.1`: this source uses its new storage API.
-
-## [0.2.17] — unreleased bridge
-
-### Native codes and current-precision evidence
-
-- Add `CodePlane::from_u8_interleaved` / `from_u16_interleaved`, `step_words` and
-  `read_codes`: one borrowed view type for planar, semi-planar (P010/P012 chroma)
-  and interleaved native codes, with checked geometry and row reads. New
-  `CodePlaneError::{ZeroStep, OutsideActivePlane}` variants (non-exhaustive enum).
-  (dfa3a2cd)
-- Add `zenpixels_convert::codes`: `CodeMap` converts one component between sample
-  encodings with role- and range-specific exact rules (nearest full scale for
-  intensity/alpha, power-of-two anchors for narrow range, full-range chroma depth
-  changes refused); `to_canonical` widens borrowed components into canonical
-  strided U8/U16 rows without allocating.
-  Exhaustive checks show full-range grids nest only when the depth divides (8-bit
-  content at 10 bits changes 252 of 256 levels). (75d2321f)
-- Add `sample::ExactDepth`, bounded evidence that current samples survive
-  re-quantization to a stated depth, carried by `PixelBuffer`/`PixelSlice`. Every
-  mutable accessor, in-place transform, range relabel and parts handoff ends it;
-  views, crops, clones and compaction keep it. (68e463bd) `convert_to` keeps it
-  through identity and sample-preserving conversions and orientation keeps it;
-  other conversions drop it. (22ae2f33) See `docs/sample-precision-evidence.md`.
-- Add `OutputPlan::output_color_context()`: the color context of the rows a plan
-  produces, known before any row and attached as the same `Arc` to every batch.
-  Rebuilding it from `metadata()` and the source's diffuse white is wrong for PQ
-  to linear output. (59c7708e)
-- Add `ExactDepth::measure`, the explicit scan (moved from the unreleased
-  `codes::measure_exact_depth`, kept as a deprecated forwarding wrapper; the scan
-  now skips RGBX/BGRX padding slots), and
-  `ExactDepth::holds_for`, which checks stated evidence against rows written
-  elsewhere, such as a row driver's strips. Both read only active samples and
-  allocate nothing. (9b7e77ee)
-- `convert_to` never carries `ExactDepth` across a narrow-range depth change or a
-  range crossing; both are refused today, and a regression test on narrow
-  descriptors pins that. (0d231160)
-
-### Provenance and effective_bits documentation
-
-- Document `Provenance` as ancestry, not current precision: it scores a return to
-  the origin depth as free, which understates the rounding after a resize or
-  filter. Document `effective_bits` for RGB rebuilt from 10-bit YCbCr as a cost
-  estimate, not a 10-bit grid. Docs and test comments only; no behavior change.
-  (ccf5fce8)
-
-### Unclipped Gamma22 execution
-
-- Honor `clip_out_of_gamut(false)` in F32 Gamma22 transfer steps. Preserve
-  negative and above-white values using a reflected extension of the existing
-  Adobe exponent. Default clipping and positive in-range results are unchanged;
-  alpha bits and row padding remain exact. No calibration is invented for the
-  new path; the retired estimator returns unknown.
-
-### Conversion preset migration
-
-- Deprecate `ConvertOptions::forbid_lossy()` immediately. Its replacement,
-  `retain_channels()`, preserves every existing option value and promises only
-  channel/depth restrictions. It still permits requested color arithmetic and
-  float clipping; use explicit clipping policy for conversion, or the exact
-  `new_preserving_samples` planners for reversible representation changes.
-
-### Exact output planning
-
-- Add `OutputPlan::new_preserving_samples`: require matching current/target
-  profiles and a proven reversible representation change without consulting a
-  CMS. Reuse checked strided execution and output signaling; reject color math,
-  alpha reassociation, sample removal and depth reduction before execution.
-
-### Borrowed native component conversion
-
-- Add `sample::CodePlane`, checked native word/stride borrowing, and explicit
-  chroma sampling/location facts. Add `ycbcr::YcbcrToRgbF32`, retaining those
-  borrows through checked strided region conversion and reporting actual refusal
-  facts. The first qualified route is unclipped BT.709/sRGB at 8/10/12 bits.
-  Native AV1 validates exact crops/batches and independent numerical agreement;
-  no new dependencies or features. See `docs/borrowed-ycbcr-contract.md`.
-
-### zenpixels-convert — native output-plan integration
-
-- Preserve sample bits when an unchanged current ICC supplies the unknown
-  descriptor primaries/transfer. `OutputPlan` borrows or copies the same samples
-  with the resolved output descriptor instead of invoking a same-profile CMS
-  round trip. The native TIFF render integration exposed a one-bit U8 change.
-  No public signature or dependency changes.
-
-- Add `OutputPlan::new_with_descriptor` for required output association and
-  interpretation. Return `OutputInterpretationMismatch` before CMS construction
-  when the descriptor conflicts with the selected profile. Keep the format-only
-  constructor's existing defaults and use one execution path. This addresses
-  the premultiplied native-output request gap in #94.
-
-- Keep the ICC generator buildable when workspace members enable additional
-  CMS features; its strict comparison options retain bounded evaluation.
-
-- Use float CMS arithmetic and available analytic ICC curves for F32 output.
-  `clip_out_of_gamut` selects bounded versus extended output; bounded execution
-  clamps color around the transform while retaining alpha bits. Explicit ICC
-  requests retain their curve authority over embedded CICP. Refuse the backend's
-  unqualified partially shared RGB curves before writes, preserving a concrete
-  `MoxCmsError` through `whereat`; that error now implements `core::error::Error`.
-
-- Preserve exact RGB/gray samples when adding opaque alpha under an unchanged
-  current ICC, without requiring or invoking a CMS. The native JXL consumer
-  exposed an unnecessary `NeedsCms` refusal. Changed profiles, depth policy,
-  compositing and other color-model work retain their existing paths.
-
-- Add `OutputPlan::borrow_rows` for checked identity execution over the original
-  strided storage. Return `None` when sample conversion is required, and retain
-  source-interpretation and prepared-width errors. This supports the native
-  zencodec caller without another output allocation or owner type.
-
-- Combine the output-plan and native sample review revisions. Qualify exact
-  profile-aware F32 CMYK identity rows in both polarities, including strided
-  padding and unusual float bits. No new conversion abstraction or arithmetic
-  route is added; native/admitted destination validation continues in zencodec.
-
-### zenpixels — native sample carriage
-
-- Add conventional and explicitly inverted F32 CMYK storage for the selected
-  JXL layer consumer. Existing
-  strided buffers preserve every sample bit and source ICC context; no numeric
-  conversion is implied. Both enum variants are appended after existing codes.
-
-- Add I8, I16, U32, I32, U64, I64 and F64 channel storage with gray,
-  gray-alpha, RGB and RGBA formats for native TIFF and IMIJ consumers (#83).
-  Existing buffer, stride, crop and owned-handoff APIs preserve sample bytes.
-  Released enum discriminants remain unchanged.
-- Add `PixelBufferParts::new` so external codecs can describe their native
-  strided allocation for checked adoption through `PixelBuffer::try_from_parts`.
-  The TIFF consumer exposed the missing external construction path.
-
-### zenpixels-convert — native sample refusal
-
-- Refuse unqualified F32 CMYK in the legacy moxcms constructor before its
-  unsupported-layout fallback can interpret four components as RGB. The
-  pluggable interface continues to decline this unmapped format.
-
-- Identity rows preserve signed and wide samples exactly. Built-in conversion,
-  HDR mapping and moxcms refuse unsupported sample arithmetic instead of
-  relabeling values or dispatching them through F32 kernels. The new types do
-  not imply numerical conversion support.
-
-### Dependency compatibility
-
-- Admit archmage/magetypes 0.9.31-beta.1 alongside compatible stable versions; explicit-token aliases are used where needed. Formatting, strict library lint and library tests pass (`cdaa3939`).
-
-### Added
-
-- `zenpixels-convert::OutputPlan` prepares profile-aware row conversion and its
-  output signaling before pixels arrive. It checks current source interpretation,
-  explicit sample-change policy, geometry and destination descriptor; returned
-  row views carry matching color context. `finalize_for_output_with` reuses the
-  same implementation and retains its owned-output and lazy-backend behavior.
-
-- `Cicp::resolve_matrix(hint)` and `UnspecifiedMatrixError`: resolve `matrix_coefficients`
-  per H.273 V4 (07/2024) Table 4. Self-contained codes (0, 1, 4–11, 14–17) resolve as
-  given; 12/13 need primaries with defined chromaticity; 2 and reserved codes take a
-  valid hint or fail. `Cicp::matrix_coefficients_name` now names 15–17 (IPT-C2,
-  YCgCo-Re, YCgCo-Ro). Resolving signalling does not imply the caller implements that
-  matrix (#55).
-
-### Checked CICP declarations
-
-- Add `Cicp::try_to_descriptor` for already-RGB/gray samples. It rejects
-  non-identity matrices, unrepresentable primaries/transfers, and CMYK/Oklab
-  layouts without inspecting pixels or allocating. Raw `Cicp::new` remains
-  permissive. Deprecate the lossy `to_descriptor` projection in 0.2.17.
-- Finalization uses this shared check before conversion/output allocation and
-  preserves `cicp::CicpDescriptorError` as `ConvertError::CicpDescriptor`, replacing
-  generic `NoPath` for these declaration failures. This does not add matrix
-  conversion, format precedence, or a generic CICP resolver.
-
-### Fixed
-
-- Prepared RGB gamut conversion warms kernels with one active pixel in each format, excluding alignment padding. Preparation no longer panics on the three-channel byte path; prepared and ordinary rows remain byte-identical with no row allocations in the regression matrix.
-- Recognize "Display P3 Gamut with sRGB Transfer", the 520-byte v4.3 profile in
-  Android phone screenshots (five in imazen-26). icc-gen's `--report` run gives
-  normalized hash `0x2dc2d3340af4d7c8`: Display P3 with the sRGB curve, maximum
-  u16 reference error 1, all rendering intents admitted, no Little CMS
-  disagreement. No public signatures change.
-- Gamut conversions from Gamma 2.2 (Adobe RGB) and BT.709-transfer U8/U16
-  sources now apply the primaries matrix in linear light. The planner labelled
-  the output of the naive U8/U16 → F32 depth steps as linear, so it inserted
-  the matrix before the linearize step. Adobe RGB `(59, 106, 90)` → sRGB gave
-  red 36 instead of 0; an Adobe RGB photo differed from LittleCMS by up to 36
-  code values. sRGB- and PQ/HLG-encoded sources were unaffected.
-- Recognize the Display P3/sRGB ICC profile carried by the Ultra HDR corpus's
-  `rgba_uhdr.jpg`. The existing ICC generator identifies its normalized hash
-  as `0x11c9534ccea885a0`, with maximum reference error 1 in u16 channel units
-  and all rendering intents admitted. No public signatures change.
-
-### Conversion follow-up
-
-- Correct PQ source-peak normalization, honor explicit linear luminance anchors,
-  and retain target luminance after HDR mapping. HLG display mapping refuses
-  until an OOTF is supplied; a peak alone is insufficient.
-- Retain all gamut tables across composed HDR rows after preparation; unassociate
-  premultiplied HDR samples before nonlinear mapping and reassociate afterwards.
-- Reject ambiguous current color signaling; replace stale current metadata after
-  conversion, and retain raw PQ-decoded linear units explicitly.
-- BGRA swaps stay at their U8 endpoints; Oklab remains F32 through model
-  conversion. A 7,744-case format/transfer matrix exercises accepted plans.
-- Initialize real alpha when converting padding formats; enforce alpha-loss
-  policy for RGBX/BGRX targets and reject unproven Opaque declarations.
-- Embedded ICC CICP alone no longer bypasses ICC TRCs/LUTs. Finalization emits
-  only the chosen current/output authority and tags non-sRGB fallback output.
-
-#### Changed (BREAKING, tolerated in 0.2.x)
-
-- `ConvertError` retains original arbitrary CMS backend errors instead of reducing
-  them to strings. Consequently it no longer promises `UnwindSafe` or
-  `RefUnwindSafe`; `Send`, `Sync`, `Clone`, and `PartialEq` remain. This is the
-  sole semver-check failure against post-#75 main, under the documented
-  mechanical auto-trait-loss exception. Primary zenavif/zensim unwind callers
-  already use `AssertUnwindSafe`; no observed caller required those error markers.
-  The ordinary row success path has no added error allocation. `RowConverter`
-  retains its published std `Send + Sync`, including prepared workers.
-
-### zenpixels — added
-
-- `sample::SampleEncoding` explicitly separates unsigned storage width, current
-  code depth, and low padding bits. Checked constant construction describes
-  native 10/12-bit U16 and shifted words without confusing packing with numerical
-  normalization. It does not change existing RGB/gray U16 descriptors. The
-  `zenmedia` native AV1 mapping is the current consumer; its 48-case lossless
-  corpus covers exact 8/10/12-bit samples, range, chroma layouts and odd sizes.
-
-- `PixelBuffer::into_contiguous()` packs rows in the existing allocation and
-  returns the same buffer type, preserving its descriptor and color context.
-  It never allocates or clones the context; padded rows move within the Vec,
-  while already packed rows need no pixel moves. Pointer/capacity and the
-  alignment offset are preserved; trailing storage is truncated from the length.
-- `PixelBuffer::into_parts()` moves out a destructurable `PixelBufferParts`
-  containing `data`, `offset`, `stride_bytes`, dimensions, descriptor and color
-  context. It preserves allocation length/capacity without copying or compaction.
-  Use `buffer.into_contiguous().into_parts()` for packed ownership handoff;
-  pixels still begin at `data[offset]`.
-- `PixelBuffer::try_from_parts()` validates and adopts strided storage without
-  copying or allocating, preserving offset, capacity and color context. A failed
-  adoption returns `FromPartsError` with the original parts; use `take_parts()`
-  to recover them, or `.map_err(|e| e.without_buffer())` before boxing/storing
-  the error when recovery is unnecessary.
-
-### zenpixels — deprecated (0.2.17 bridge)
-
-- The entire legacy `planar` module, including root/convert re-exports and inferred
-  methods. Keep the feature and implementations available while a video-oriented
-  replacement is designed. No replacement planar API is introduced in this batch.
-  Zenfilters' current use is the `PlaneMask` type, including public ChannelAccess
-  fields; its image planes use its own OklabPlanes representation.
-
-### zenpixels — fixed
-
-- Validate alpha declarations at buffer and conversion acceptance boundaries.
-  Reinterpretation checks destination alignment; typed views require explicit
-  erasure before changing physical layout. Empty views avoid unused offset
-  arithmetic. Typed constructors check stride overflow and preserve alignment.
-- Padded U8 typed exports compact in place and reuse compatible allocations;
-  legacy owned-cow adapters move their storage instead of copying it.
-- Named PQ/HLG RGB profiles emit identity-matrix CICP matching their resolution.
-
-- Preserve ImgVec storage/stride, color semantics through RGB/BGR swaps, and
-  format padding semantics through CICP descriptor construction. Empty-width
-  crop rows return empty slices. Gamut containment uses actual supported
-  containment relationships, not a scalar ranking (including P3 red outside
-  BT.2020). Clarify the existing Adobe RGB gamma convention, 563/256.
-
-### zenpixels-convert — added
-
-- `RowConverter::{prepare, try_convert_row, try_clone, compose_preserving}`;
-  `ConvertPlan::{compose_preserving, new_preserving_samples}`; explicit
-  `adapt::check_opaque` preflight. Preparation moves scratch/LUT costs ahead of
-  execution and sets a checked row-width capacity.
-- Additive CMS `prepare` / `try_transform_row` hooks preserve existing trait
-  implementations. Prepared mutable workers own independent state. `CmsBackend`
-  errors preserve the concrete backend error chain, including without std.
-- `convert_to_sdr_measuring_peak` names the extra measurement pass; the ambiguous
-  `convert_to_sdr` spelling is deprecated. `PixelBuffer::into_vec` now warns;
-  use `into_parts().data` for pool reuse or retain the full parts for pixel handoff.
-
-### zenpixels-convert — fixed
-
-- Refuse primaries-10 (CIE XYZ) RGB synthesis: the generated colorants were
-  singular. Profile BT.709 primaries with BT.709 transfer (1,1) for RGB and
-  gray instead of treating its curve as sRGB. Validate every generated RGB
-  matrix against independent H.273 primaries adapted to D50; retain the
-  valid equal-energy-white gray profiles (#88). (upstream commit: e3fab915)
-- `synthesize_icc_for_cicp` returned a profile with a different tone curve
-  for two pairs, and a Display P3 profile that libultrahdr does not
-  recognise (#86, #87). (BT.2020, sRGB) got `REC2020_V4`, whose curve is
-  BT.709's (13 code values apart at linear 0.18), and (Display P3, BT.709)
-  got the sRGB-curve `DISPLAY_P3_V4`. The curated `DISPLAY_P3_V4` has no
-  `cicp` tag and truncated red/blue Z, so libultrahdr's colorant matcher
-  (0.001 tolerance) reported an unspecified gamut and decoded Display P3
-  Ultra HDR bases as BT.709. With `icc-db` (default) synthesis now serves the
-  generated, `cicp`-tagged profile for every pair; the curated constants are
-  the fallback without `icc-db`, and only for the pair whose curve each
-  carries exactly. The constants themselves are unchanged and still
-  exported. Tests: every synthesized profile's `cicp` tag names the
-  requested pair over the full grid; Display P3 colorants are within
-  libultrahdr's tolerance. No public signatures change.
-
-- Correct RGBA→GrayAlpha, matte-to-gray and source-domain unassociation before
-  nonlinear transfer conversion. Preserve per-stage descriptors and PQ anchors
-  through composition; ordinary composition still removes avoidable quantization.
-- Explicit row planning rejects `DiscardIfOpaque` until the caller performs
-  `adapt::check_opaque` and selects `DiscardUnchecked`. Existing whole-image
-  explicit adaptation retains its opacity preflight. Floating opacity rejects
-  NaN/infinity and out-of-range values.
-- Reject missing layout/Oklab matrix routes and unsupported MoxCms cross-depth/F16
-  pairs before execution. HDR→encoded-SDR requires peak policy regardless of features.
-- Finalization converts SameAsOrigin correctly, includes alpha/range in identity,
-  forwards actual ICC profiles, and propagates backend row errors. No_std cloning
-  refuses uncloneable state instead of dropping its transform.
-- Fuse explicit U16 opacity/chroma/replication analysis in a single traversal.
-  The full-range narrowing kernel remains unchanged pending platform measurements.
-
-- Reject narrow-range channel-type changes (including U8↔U16) with
-  `ConvertError::NoPath` instead of using incorrect full-range scaling.
-  For example, narrow white 235 must widen to 60160, not 60395; sixteen-bit
-  white 60160 previously narrowed to 234 instead of 235. Validate range/depth
-  before CMS dispatch as well as in ordinary/explicit and HDR plan construction.
-- Keep narrow U16 at its original depth during allocating and in-place
-  load-bearing reduction. `uses_low_bits` still reports byte replication;
-  it cannot authorize narrow-range depth changes. Independently valid alpha
-  and grayscale reductions remain available. Full-range conversion arithmetic
-  is unchanged; these guards add no sample scan or conversion pass.
-
-- Known-transfer encoding adapters execute the requested transfer conversion;
-  strict in-place adaptation refuses unsupported color/range/association retags
-  before mutation. Allocating orientation preserves attached color context.
-- Scalar Gamma22 uses the existing Adobe gamma convention; F16 values below
-  half the minimum subnormal round to signed zero.
-- RowConverter composition refuses external CMS operations it cannot retain.
-  Ordinary composition still optimizes away avoidable intermediate quantization;
-  execute separate converters to retain intentional materialized stages.
-
-### zenpixels — earlier fixes
-
-- Owned buffer views and in-place transforms accept the minimum visible final-row
-  extent instead of indexing nonexistent trailing padding. Existing full padding
-  remains available when present; parts adoption uses the same view validation.
-
-- `DiffuseWhite::new(nits)` now panics for zero (including negative zero),
-  negative, NaN and infinite values, enforcing the finite positive anchor
-  contract. Valid inputs retain their exact value, and the constructor remains
-  `const`. Invalid constant construction fails at compile time. The existing
-  constructor remains supported; no deprecation or new constructor is introduced.
-
-### zenpixels-convert — deprecated (0.2.17 bridge)
-
-- `requires_cms`: plan the conversion and handle `ConvertError::NeedsCms`
-  instead. The old predicate only checks the color-model family and does not
-  establish conversion support. Its signature and behavior are retained.
-- Implicit resource-estimation exposure: enable the new, default-off
-  `estimation-experimental` feature to keep using `estimate`, its four types,
-  and `ConvertPlan::{estimate, estimate_in}` without deprecation warnings.
-  Without the feature, the existing API still compiles and behaves identically
-  in 0.2.x. The proposed 0.3.1 release requires the feature with the same opted-in
-  signatures. The opt-in is not a change to estimator accuracy or semantics.
-- `Adapted::as_pixel_slice` now explicitly warns, including calls on inferred
-  receivers. Use the `*_cow` adapters and `PixelCow::as_slice`; the existing
-  method is retained unchanged. Deprecating its containing type did not warn
-  at these inferred call sites.
-
-The three migrations are checked from an external consumer with default and
-minimal features, with estimation opt-in both enabled and disabled. This batch
-does not implement the broader proposed buffer/conversion contracts; see the
-[README review](docs/readme-contract-review.md).
-
-### Workspace — changed
-
-- **`Cargo.lock` refreshed within the existing requirements — third-party crates only.** 39 registry packages moved (`bytemuck 1.25.0 -> 1.25.2`, `palette 0.7.6 -> 0.7.7`, `imgref 1.12.2 -> 1.12.3`, `lcms2 6.1.1 -> 6.2.0`, `libc 0.2.186 -> 0.2.189`, `serde 1.0.228 -> 1.0.229`, `getrandom 0.3.4 -> 0.4.3` among them). No manifest requirement changed. `magetypes` and `zenbench` both had newer releases available and were deliberately held: zen-family requirements are governed separately, so the lock diff contains no `zenpixels`/`archmage`/`magetypes`/`linear-srgb`/`garb`/`whereat`/`zenbench` line at all. `palette 0.7.7` swaps its sRGB backend from `fast-srgb8` to the new `palette_math` crate, and `palette` is the oracle for the perceptual-loss suite, so it was the change to watch — every test result is byte-for-byte identical to the pre-update baseline across `cargo test --workspace`, and the ICC-bundle goldens (`golden_blob_sha256_is_pinned`, `gray_blob_decodes_byte_identical_to_moxcms`, `every_group_decodes_to_its_declared_length`) still pass. Also verified green: `--features fast-transpose`, `--features __trace_ops --test plan_validation`, `--features __trace_ops --test transfer_alpha`, `--features hdr-experimental`, `--no-default-features --features rgb`, `clippy --workspace --all-targets -D warnings`, and `fmt --check`.
-
-- **`[workspace.dependencies] zenpixels` now spans the published minor AND the
-  next one**: `">=0.2.16, <0.4.0"` (was `"0.2.16"`). This is the requirement
-  `zenpixels-convert` inherits via `workspace = true`, so it is what a *published*
-  `zenpixels-convert` declares against `zenpixels`. For a `0.x` crate Cargo treats
-  the minor as the major, so the plain requirement meant `^0.2.16` =
-  `>=0.2.16, <0.3.0` and a `zenpixels 0.3.0` release would have been invisible to
-  every consumer of a published `zenpixels-convert` until this line was
-  hand-edited. The `path =` binding is unchanged, so in-workspace builds are
-  unaffected and resolution is identical (`cargo metadata --all-features`
-  resolves exactly one `zenpixels` and one `zenpixels-convert`; the tracked
-  `Cargo.lock` is unchanged by this commit).
-
-  This is one line of a workspace-wide sweep (2026-08-29) that widened the same
-  four crates — `zencodec`, `zencodec-testkit`, `zenpixels`,
-  `zenpixels-convert` — across 19 consumer repos in one pass. Widening must be
-  uniform: if some consumers move and others do not, one dependency graph can
-  resolve **two copies** of a `0.x` crate whose types then fail to unify (this
-  workspace's own `[patch]` comments in zenpng and zentone document that exact
-  failure). The standing rule — current-plus-next, re-derived at each release —
-  is documented in the zencodec repo's `CLAUDE.md`.
-
-### Workspace — CI
-
-- **Pushes to `main` now cancel their superseded CI runs.** `ci.yml` keyed its
-  concurrency group on `${{ github.head_ref || github.run_id }}`.
-  `github.head_ref` is populated only for `pull_request` events, so on a push it
-  was empty and the group fell through to `github.run_id` — unique per run, so no
-  two pushes ever shared a group and `cancel-in-progress` could never fire. Every
-  push started a full matrix that ran to completion even when several commits
-  landed seconds apart. Now keyed on `${{ github.ref }}`, which is set for both
-  event types (`refs/heads/main` on push, `refs/pull/N/merge` on a PR), so PR
-  cancellation is unchanged and consecutive pushes supersede each other.
-- CI now runs `cargo test -p zenpixels-convert --no-default-features --features rgb`
-  — the exact configuration downstream no-`icc-db` consumers ship — so the
-  no-db gray-collapse suppress path and the feature-gated test helpers stay
-  green (the powerset job only `check`s). The other half of #40 was already
-  true: the self dev-dependency's `cms-moxcms` feature unifies into default
-  `cargo test` builds, so `gray_blob_decodes_byte_identical_to_moxcms` runs
-  in the existing workspace test step (now documented on the dev-dependency).
-  Fixes #40.
-
-### zenpixels-convert — changed
-
-- **`lz4_flex` 0.13.1 -> 0.14.0** in `zenpixels-convert` (the `icc-db` runtime decoder) and in `scripts/icc-gen` (the `cicp_bundle_gen` encoder), moved together so the compress and decompress sides of the committed CICP->ICC bundle stay one implementation. `lz4_flex` is internal — the only call site is `block::decompress_into` in `icc_profiles/cicp_bundle.rs` — so nothing in the public surface changes, and 0.14.0's MSRV (1.81) is well under this crate's 1.89. The bundle blob is a committed binary asset pinned by a sha256 golden, so the encoder side was verified explicitly rather than assumed: compressing every ICC profile under `zenpixels-convert/src/profiles/` (plus the 35,967-byte bundle blob itself) with both versions produces **byte-identical** output, and each version decodes the other's blocks byte-identically. A future `just`-driven blob regeneration therefore will not spuriously trip `golden_blob_sha256_is_pinned`. All 12 `cicp_bundle` goldens pass unchanged, including `blob_decodes_byte_identical_to_moxcms` and `gray_blob_decodes_byte_identical_to_moxcms`.
-- `PixelBufferHdrConvertExt::convert_to_sdr` no longer materializes a full
-  linear-F32 copy of the source (16 B/pixel — 4× an RGBA8 output) just to
-  measure MaxCLL: the peak is measured row-by-row through one reused scratch
-  row. Output is byte-identical (MaxCLL is a maximum, so per-row `measure_max`
-  composes exactly); peak allocation drops to the output buffer + O(row).
-  Gates: `tests/hdr_sdr_alloc.rs` (allocation ceiling via the dev-only
-  `allocation-counter` crate + parity with the materialize-then-measure
-  sequence it replaced). Partial for #69 — the consuming/borrowing
-  `finalize_for_output_with` / `EncodeReady` design is a public-API addition
-  and stays open; `finalize_for_output_with` now documents (in a new
-  *Allocation* section) that its result always owns one full output buffer,
-  no-conversion path included, so callers can budget for it.
-
-### zenpixels-convert — fixed
-
-- **Transfer functions no longer transform the alpha channel.** Every SDR
-  transfer kernel computed `count = width * channels` and handed that flat
-  span to a channel-agnostic EOTF/OETF, so on RGBA the alpha lane was pushed
-  through the curve along with colour. `PixelBuffer::linearize()` on an
-  `RGBA8_SRGB` buffer turned alpha 128 into 0.2158 instead of 0.502, and the
-  error compounded on the blend path: with `ConvertIntent::Blend`
-  `negotiate::ideal_format` asks for premultiplied, so the plan became
-  `[SrgbU8ToLinearF32, StraightToPremul]` and the colour channels were then
-  multiplied by the corrupted alpha, on top of a wrong stored alpha. The
-  premultiplied colour came out too dark by `(a/255) / srgb_to_linear(a/255)`,
-  which is 2.3× at alpha 128 but grows as alpha falls — 4.9× at alpha 64,
-  12.9× at alpha 1 — so the worst error lands exactly on the soft edges and
-  antialiased content that carry low alpha. `ConvertIntent::LinearLight` —
-  resize and blur — took the same path. Fixed in all 14 affected kernels: sRGB
-  (`u8↔linear f32`, `f32↔linear f32`, and both extended-range variants),
-  BT.709, Gamma 2.2 (Adobe RGB), and HLG (`u16↔linear f32` and
-  `f32↔linear f32`). Alpha is now carried linearly across the depth change
-  (`v/255`, `v/65535`, `clamp(v)*255 + 0.5`, `clamp(v)*65535 + 0.5`) — the
-  same scale factors the TF-free `garb` depth kernels use, so an alpha lane
-  lands on exactly the byte a naive conversion would have produced. The four
-  PQ kernels already restored alpha for RGBA/BGRA and are unchanged there;
-  they now share the one helper, which also fixes them for `GrayAlpha` (see
-  the next entry). Gate:
-  `tests/transfer_alpha.rs` covers **every** transfer kernel, asserting the
-  dispatched kernel by name under `__trace_ops`, at a width that is not a
-  multiple of the vector width (7 px = 28 RGBA lanes, so the SIMD body and
-  its scalar tail are both exercised) and with partially-transparent alpha
-  (0 and 255 are fixed points of every TF and witness nothing — which is why
-  the pre-existing `*_opaque_alpha_preserved` tests passed throughout).
-- **`GrayAlpha` alpha is no longer PQ-transferred either.** The alpha-lane
-  predicate is `ChannelLayout::has_alpha()`, not the PQ kernels' former
-  `channels == 4`, which was imprecise in both directions: `GrayAlpha`
-  carries alpha at index 1 of 2 and so was missed entirely, and `Cmyk` is
-  four channels with *no* alpha, so its K lane would be wrongly skipped.
-  The `GrayAlpha` half is a real behaviour change and is reachable —
-  `f32_tf_pair_steps` picks the transfer step from the transfer function
-  alone and never consults the layout, so `GrayAlphaF32 PQ → GrayAlphaF32
-  Linear` dispatches `PqF32ToLinearF32` with `channels == 2` (pinned by
-  `tests/transfer_alpha.rs::gray_alpha_pq_carries_alpha`). The `Cmyk` half is
-  defensive only: CMYK is a non-native colour model, so `requires_cms`
-  diverts it to the CMS path before the built-in planner runs.
-- Two tests named for this property asserted nothing about it and are now
-  real gates: `tests/transfer.rs::srgb_rgba_to_linear_preserves_alpha_semantics`
-  (whose trailing comment had rationalised the bug as "technically correct
-  for the raw conversion") and `ext.rs::linearize_preserves_alpha` (which
-  checked only that the descriptor still had an alpha channel, never the
-  alpha values).
-
-- `U16ToU8` narrowing is now correctly rounded (`round(v / 257)`, i.e.
-  `(v + 128) / 257`) instead of garb's `(v * 255 + 32768) >> 16`, which
-  divides by 65536 and floored 127 of the 65536 inputs by 1 LSB (e.g.
-  `33025 → 128`, exact `129`). The integer step and the f32 route
-  (`v * 255 + 0.5`) now agree byte-for-byte on every input, so any
-  conversion the planner reroutes between them is output-identical.
-  Exhaustive gate: `tests/ulp_exhaustive.rs::ulp_u16_to_u8_integer_and_f32_routes_agree`.
-  The replacement is a byte-lane formulation (`hi + [lo−hi ≥ 129] − [hi−lo ≥ 129]`)
-  that auto-vectorises 16 lanes wide: measured 4.5× faster than the garb
-  kernel it replaces (Apple M4 Pro, `benches/bench_u16_narrow.rs`,
-  `benchmarks/u16_narrow_2026-08-27.{txt,meta}`). Fixes #72.
-  The original fix is commit `1eb8c9b8`; the RGB16 rounding audit adds an
-  exhaustive public-`RowConverter` regression gate for RGB, RGBA, gray,
-  gray-alpha, straight/premultiplied alpha, three SDR transfers, and strides.
-  Real Linear/BT.709/sRGB u16→u8 transfer changes now compose in f64 before
-  one final quantisation, fixing 9–90 one-code errors per exhaustive pair;
-  the audit and transfer correction are `d019ae98`. The follow-up
-  `bc0e2467` caches each of the six f64 composites as a lazy 65,536-entry
-  u8 table, avoiding per-sample `powf`; the contended four-size A/B and
-  measured 4.0 GiB/s planner estimate are recorded in
-  `benchmarks/rgb16_round_2026-09-23.md`.
+All notable changes to `zenpixels` and `zenpixels-convert` are documented in this file.
+Versions `0.2.17`, `0.3.x`, and `0.4.x` were internal development milestones that were never
+published to crates.io; their surviving changes are consolidated below under `0.5.0`.
+
+## [0.5.0] - Unreleased
+
+Greenfield `0.5` release unifying pixel descriptors, color authority, zero-copy and
+external-storage buffers, planar/banded/bit-packed carriers, transfer-function-aware
+conversion, HDR tone mapping, ISO 21496-1 gain maps, orientation/transpose, and pluggable
+CMS backends across two zero-unsafe, `no_std + alloc` crates:
+
+- **`zenpixels 0.5.0`** — `#![forbid(unsafe_code)]`, `no_std + alloc`, MSRV **1.85** (`1.88` with `image`).
+- **`zenpixels-convert 0.5.0`** — `#![forbid(unsafe_code)]`, `no_std + alloc`, MSRV **1.89**.
+
+See [`docs/migration-0.2-to-0.5.md`](docs/migration-0.2-to-0.5.md) for the complete `0.2.16 -> 0.5.0`
+upgrade guide and side-by-side code examples.
+
+### Highlights & Breaking Changes (vs `0.2.16`)
+
+- **Unified format & color authority (`zenpixels`):**
+  - Layout-only `PixelFormat` becomes `SampleLayout` (`SampleType`, `ChannelOrder`, `BitPacking`).
+  - New `PixelFormat` pairs `SampleLayout` with `ColorSpace` (replacing `PixelDescriptor` + `ColorContext`).
+    Checked construction via `PixelFormat::new` / `PixelFormat::new_const` validates layout/color
+    compatibility; `PixelFormat::from_layout_assuming_color` is explicit when assuming default color.
+  - Owned presets live on `PixelFormat` (`RGB8_SRGB`, `RGBA8_SRGB`, `RGB8_DISPLAY_P3`, `RGBA8_DISPLAY_P3`,
+    `RGB16_DISPLAY_P3`, `RGBA16_DISPLAY_P3`, `RGB16_BT2100_PQ`, `RGBF32_LINEAR`, etc.) alongside `'static`
+    references in `formats::*` and zero-`Arc`-bump `FormatCow<'a>`.
+  - `TransferFunction` / `ColorPrimaries` become `Transfer` / `Primaries` + `CicpTag` / `CustomPrimaries`.
+  - Luminance anchors use `diffuse_white` / `with_diffuse_white` / `try_with_diffuse_white`, cleanly separated
+    from signal-endpoint fills (`PixelBuf::new_signal_white`, `BufFill::SignalWhite`).
+- **Type-erased, zero-copy buffers & external ownership (`zenpixels`):**
+  - Replaces `PixelBuffer<P, S>` / `PixelSlice` / `PixelSliceMut` with type-erased `PixelBuf`, `PixelView`,
+    `PixelViewMut`, and `PixelCow<'a>`.
+  - Typed byte ingestion uses `PixelBuf::from_pod_bytes` / `PixelView::from_pod_bytes`.
+  - External owners (`ByteStorage` / `ByteStorageMut`) move zero-copy into `PixelBuf` / `PlaneBuf` with
+    immutable inspection (`external_ref`), fixed-size mutation, fallible copy-on-write, and consuming owner
+    recovery (no mutable `&mut S` owner resizing handle).
+  - `PixelBufParts` holds detached storage, geometry, and descriptive metadata only — no cached claims.
+    `PixelBuf::from_parts` / `from_parts_recover` revalidate geometry and start without claims, leaving
+    storage and metadata untouched on error.
+  - `PixelSink::sink_row_mut(&mut self, y) -> Result<&mut [u8], At<BufferError>>` is fallible so
+    allocation/copy-on-write OOM propagates cleanly across sinks (`PixelBuf::row_mut` and
+    `BandedBuf::row_mut` delegate to it and remain panicking convenience wrappers).
+- **Explicit, lossless-by-default conversion planning (`zenpixels-convert`):**
+  - Replaces `ConvertPlan` / `RowConverter` / `ConvertOptions` with stateless, `Send + Sync` `RowPlan`
+    (zero heap allocation per row), whole-image `ImagePlan`, `OutputPlan`, `Negotiate`, and `ConvertPolicy`.
+  - `ConvertPolicy::default()` is **`ConvertPolicy::lossless()`** (never silently drops alpha, depth,
+    or extended range); opt into lossy conversions explicitly via `permissive()`, `working_linear()`, or
+    `display_sdr(white, sdr_peak)`.
+  - Alpha-dropping convenience helpers require proof of opacity: `PixelConvertExt::to_rgb8_if_opaque` and
+    `to_gray8_if_opaque` (alongside `to_rgba8`, `to_bgra8`, `convert_to`, `convert_into`, and `*_with_peak`).
+  - Replaces `PluggableCms` / `RowTransform` / `RowTransformMut` with stateless `Send + Sync`
+    `CmsBackend` / `CmsTransform` + `ColorServices` / `CmsBinding`.
+- **Sample claims & pixel diagnostics (`zenpixels` + `zenpixels-convert`):**
+  - Sample evidence uses `SampleClaims` (`FloatClaims`, `ExactDepth`, opacity, grayscale, binary alpha)
+    read via `attached_claims()` and trusted via `assume_claims()` / `with_assumed_claims()`.
+  - `PixelScanExt` provides `measure_claims()`, `measure_and_attach_claims()`, `verify_claims()`
+    (`ClaimVerificationError`), and pixel-locating `check_samples()` / `check_nominal_samples()`
+    (`PixelCheckError`).
+- **Cargo feature changes (vs `0.2.16`):**
+  - `zenpixels`: removes `planar` (planar, banded, and `CodePlane` types are now unconditional) and removes
+    the empty `serde` stub. Adds `image` (`image 0.25`) and `hash` (`xxhash-rust` XXH3-64). Default remains
+    `["std", "icc"]`.
+  - `zenpixels-convert`: default changes from `["std", "icc-db"]` to
+    `["std", "fast-transpose", "oklab", "hdr-transfers", "gainmap"]`. `icc-db` is now **default-off**
+    (compact Display P3 / Rec.2020 profiles remain built in). Adds `oklab`, `hdr-transfers`, `gainmap`,
+    `perceptual`, `bt2446a`, `cms-lcms`, `fast` (default-off global SIMD registration for dead-stripping),
+    and `precise-portable` (single-rounding WASM FMA). Removes `planar`, `pipeline`, `hdr-experimental`,
+    `serde`, and internal `__bench_*`/`__trace_ops` features.
+
+### Added — `zenpixels`
+
+- **Complete H.273 CICP & ICC authority:**
+  - Full ITU-T H.273 coverage: all 11 Table 2 primaries (including projective `y == 0` solver for
+    `Primaries::Xyz` and custom primaries, `Chromaticity::C` / `WhitePoint::C`, `same_chromaticity`),
+    all 16 Table 3 transfers (`same_curve`), and all 9 Table 4 NCL matrices (`YcbcrMatrix::to_cicp_code`,
+    `same_coefficients`).
+  - ICC.1 `cicpType` 44-byte custom-primaries amendment (`CicpTag`, signed `s15Fixed16Number` helpers on
+    `Chromaticity` / `CustomPrimaries`, `CustomPrimaries::{ACES_AP0, ACES_CG, PROPHOTO_RGB}`,
+    `Primaries::to_custom`, Annex 1 `to_icc_d50_matrix_f64`, `IccColorSpace::Ycbcr`,
+    `ColorSpace::project_cicp_tag`).
+  - ISO 15076-1 structural ICC validation (`validate_icc_structure`, `IccValidationError`) wired into
+    `ColorSpace::from_icc` and `PixelFormat::new`, validating active profile header signatures (`RGB `,
+    `GRAY`, `CMYK`, `Lab `, `XYZ `, `YCbr`) and channel/role agreement while rejecting unknown active
+    signatures.
+  - `ColorOrigin::from_icc_cicp` preserves optional container ICC/CICP provenance (zero-alloc when assumed);
+    `IccIdentification` exposes recognized profile metadata and `IccMatchTolerance::{StrictTrc, RelaxedTrc}`.
+- **Buffers, views, external storage & gigapixel banding:**
+  - `PixelBuf`, `PixelView`, `PixelViewMut`, `PixelCow<'a>` with O(1) zero-copy `into_crop`, symmetric
+    `crop_view` / `crop_view_mut` / `sub_rows` / `sub_rows_mut`, fallible `into_tight_rows`, `try_cow_view_mut` /
+    `try_cow_bytes_mut`, `new_for_interop`, `relabel_color` / `relabel_format` / `reinterpret_bytes`,
+    `swizzle_in_place` / `drop_unused_lane_in_place`, and `PixelRect`.
+  - First-class external storage (`ByteStorage`, `ByteStorageMut`, `ExternalStorage`, `ExternalMutStorage`,
+    `PixelBuf::from_external*`, `PlaneBuf::from_external*`) for `Arc<[u8]>`, `Box<[T]>`, `Vec<T>`, `mmap`,
+    and pooled arenas with fallible copy-on-write and `from_*_recover` constructors.
+  - Sound `AlphaMode::Opaque` construction: `BufFill::{Black, SignalWhite}`, `PixelBuf::new_signal_white`,
+    `PixelBuf::new_with_fill`, `PixelBuf::new_raw_zeroed*` (refusing unverified `AlphaMode::Opaque` on
+    alpha-bearing layouts with `BufferError::UnverifiedOpaqueAlpha`), `into_opaque_verified`,
+    `into_opaque_filled`, and `assume_opaque`.
+  - `BandedBuf` (`BandSizing::{MaxBandBytes, RowsPerBand}`, `RowAlign`, `BandMut`, `BandRowLocation`) for
+    bounded-memory gigapixel images with per-band claims and `Orientation` support.
+  - Compact stack footprints verified by layout tests (`FormatCow` <= 16 B, `PlaneFormat` <= 16 B,
+    `ColorSpace` <= 32 B, `PixelFormat` <= 48 B, `PixelViewMut` <= 64 B, `PlanarBuf` <= 64 B,
+    `PixelView` <= 80 B, `BandedBuf` <= 112 B, `PixelBuf` <= 136 B; 4-byte niches on
+    `Option<DiffuseWhite>`, `Option<Nits>`, `Option<Gamma>`).
+- **Unconditional planar & bit-packed storage:**
+  - `PlaneBuf` / `PlaneView` / `PlaneViewMut` and `PlanarBuf` / `PlanarView` / `PlanarViewMut` with typed
+    codec constructors (`from_samples`, `from_samples_strided` with `SampleStride`), `row_as` / `row_as_mut`,
+    `plane_by_role`, `PlaneRole::{Depth, Matte, Thermal}`, `ChromaSiting`, `MatrixCoefficients`,
+    `range_override` / `alpha_override`, `new_with_crop_origin`, and symmetric cropping.
+  - `SampleEncoding`, `CodePlane`, `CodePlaneMut`, and `InterleavedCodeLayout` for sub-byte, P010, and
+    bit-packed component access without any Cargo feature gate.
+- **HDR, gain maps, interop & portable hashing:**
+  - `HdrMetadata`, `St2086Codes`, `ClliCodes` (`0.0001 cd/m^2`), `DiffuseWhite`, `Nits`, `Gamma`,
+    `HlgMode`, `HlgRendering`, `HlgRenderingParams`, `SignedFraction` / `UnsignedFraction`, and
+    `DualLayerHdrBuf` / `DualLayerHdrView` / `DualLayerHdrBufParts` with `GainMapMetadata` / `GainMapComponent`.
+  - Symmetric `imgref` interop (`as_imgref*`, `from_imgref*`, `from_imgvec`, `into_imgvec*`) and `image`
+    (`image 0.25`) interop (`from_dynamic_image*`, `from_image_buffer`, `into_dynamic_image`,
+    `into_image_buffer`).
+  - Portable endian- and stride-independent XXH3-64 hashing (`hash` feature) across packed, banded, planar,
+    and code-plane types with `HashInclusions::{SamplesAndLayout, PixelsAndColor, PixelsColorAndClaims}`.
+
+### Added — `zenpixels-convert`
+
+- **Planning, execution & container output signaling:**
+  - `RowPlan` (stateless, `Send + Sync`, zero heap allocation per `convert_row` / `convert_row_at`),
+    `ImagePlan` (`convert`, `convert_into`, `*_with_peak` with `PeakSource`), `Negotiate::select` over
+    `&[PixelFormat]`, and `OutputPlan` (`adapt_for_encode`, `execute_view`, `execute_buf`) producing
+    `EncodeReady` + `ResolvedSignaling` with exact `OutputSignaling::{Auto, PreserveOrigin, CicpOnly,
+    IccOnly, CicpAndIcc, ExplicitIcc, Strip}`.
+  - Exact transfer math across all 16 H.273 Table 3 transfers with 0-bit scalar/SIMD parity.
+  - `compact`: `CompactionReport::measure`, `compact_to_buf`, and zero-reallocation `compact_in_place`
+    (`AlphaCompaction::{RetagOpaque, DropUnusedLanes}`, `CompactOutcome::{Compacted, Unchanged}`).
+- **Dead-strippable hybrid SIMD architecture:**
+  - Single-pass, zero-scratch fast-FMA scalar engine matches x86-64/AArch64/WASM SIMD kernels bit-for-bit;
+    opt-in `Accelerators` (`enable_all`, `enable_web_sdr`, `enable_web_hdr`, `enable_row_pipeline`,
+    `ConvertPolicy::with_accelerators`, or `fast` Cargo feature) keeps unused SIMD kernels out of library
+    builds.
+  - Fast paths for direct encoded `U8` RGB/BGR/RGBA/BGRA -> Gray8 (`LumaDomain::Encoded`), bit-exact integer
+    `U8` straight -> premul, and opt-in (`allow_approximate`) 4096-LUT Linear F32 -> sRGB U8 alongside
+    exact SIMD.
+- **HDR tone mapping, gain maps, perceptual spaces, orientation, planar & measurement:**
+  - `bt2446a`: ITU-R BT.2446 Method A (`Bt2446A::pipeline_managed`, `Bt2446A::with_peaks`) plus `ToneMapper`
+    / `StripMapper` traits and `SoftCompress` OKLch gamut compression (`oklab`).
+  - `perceptual` feature: Oklch, CIE Lab/Lch, Jzazbz/Jzczhz, HSL, and HSV transforms.
+  - `gainmap` feature (default-on): ISO 21496-1 / UltraHDR reconstruction, resampling, and extraction
+    (`GainMapApplier`, `GainMapApplyConfig`, `GainMapRowExtractor`, `GainMapExtractConfig`,
+    `apply_gain_map*`, `extract_gain_map*`, `bake_dual_layer_orientation*`).
+  - `orient`: all 8 EXIF orientations across views, owned buffers, and `BandedBuf` (`apply_orientation*`,
+    `bake_orientation*`) with cache-blocked SIMD transpose (`fast-transpose`, default-on).
+  - `planar`, `planar_capture`, `codes`, and `ycbcr`: `PlanarConvertExt` / `reconstruct_planar_*` (YCbCr,
+    GBR, planar RGB, monochrome with siting-exact `ChromaUpsample`), `PlanarCapturePlan` + `CaptureScratch`,
+    and `CodeMap` / `unpack_code_planes_into`.
+  - `measure`: `measure_content_light_level`, `measure_histogram` (`LightLevelHistogram`), `measure_peak`,
+    and 3-tap `measure_max_smoothed`.
+- **Pluggable CMS adapters (`CmsBackend` / `CmsTransform`):**
+  - `MoxCms` (`cms-moxcms`) with explicit refusal of `AbsoluteColorimetric`, float `D2B*`/`B2D*` MPE tags
+    per active intent, and unequal adjacent RGB TRCs, plus `cicp`-cleared curve evaluation.
+  - `Lcms` / `LcmsUnoptimized` (`cms-lcms`) pure-Rust Little CMS adapter supporting float MPE,
+    `AbsoluteColorimetric`, CMYK, and Lab/XYZ ICC profiles.
+- **Workspace tooling (`zenpsy-api`, `publish = false`):**
+  - Standalone perceptual-metric contract crate updated for `0.5` with `PreparedPlanarReference` binding
+    per-plane format, extent, and subsampling phase across `score` and `with_evaluation`, plus Linux,
+    MSRV `1.88`, and WASI CI gates.
+
+### Fixed (since `0.2.16`)
+
+- **Opaque alpha & buffer invariants:**
+  - Canonicalizes unverified `AlphaMode::Opaque` lanes on identical-format routes across `RowPlan`,
+    `ImagePlan`, and `OutputPlan` — including `F64`, wide/CMYKA/ICC/untagged layouts, `RGB10A2`, and `P010` —
+    while preserving color bits, row padding, and zero-copy bypass when `SampleClaims` proves opacity, and
+    refusing unsupported layouts instead of returning bad alpha.
+  - Propagates `PixelSink::sink_row_mut` allocation/CoW OOM errors cleanly through `ImagePlan` (including
+    `RefSink`), `GainMapApplier`, `BandedBuf`, and banded orientation writes instead of panicking.
+  - Removed `PixelBuf::external_mut` (preventing external-owner resizing out from under live geometry) and
+    stripped cached claims from `PixelBufParts` so editing bytes via `into_parts` cannot leave stale opacity
+    proofs behind.
+- **ICC & output signaling correctness:**
+  - `OutputPlan` now keys active ICC passthrough (`Lab `, `XYZ `, `YCbr`) on actual ICC header color space
+    rather than inferring RGB from channel count, rejects `MetadataOnly` ICC profiles and conflicting-TRC
+    companion profiles on structured `Rgb` / `RgbCustom` / `Gray` destinations (requiring qualified
+    `MatrixTrcSubstitution` agreement on both chromaticities and transfer), and refuses to silently drop
+    `HlgMode::Display` parameters under `CicpOnly` / `Auto`.
+  - `PlanarCapturePlan` validates declared matrix, range, alpha, and photometry against the source before
+    writing any destination plane bytes while preserving untagged borrowed outputs and explicit overrides.
+- **Transfer, quantization & CMS colorimetry parity:**
+  - Fixed `U16 -> U8` cross-transfer conversion (Linear / BT.709 / sRGB) to compose in `f64` via cached
+    65,536-entry tables before final rounding, eliminating 9–90 one-code errors per pair.
+  - Fixed SMPTE ST 428-1 (`Transfer::DciCinema`) OETF clamping before scaling by `48.0 / 52.37` so projector
+    peak white (`52.37 / 48.0`) reaches `65535` instead of truncating to `63375`.
+  - Aligned `MoxCms` and `Lcms` across `U16`, `F32`, and CMYK `F32`: disabled Q2.13 fixed-point quantization
+    on `U16` in `MoxCms` (`prefer_fixed_point` on `U8` only), normalized generated CICP RGB profiles to PCS
+    D50 white, disabled 16-bit CLUT pipeline resampling (`NO_OPTIMIZE`) for `U16`/`F16`/`F32` in `Lcms`,
+    enforced `GamutPolicy::Clip` on non-HDR `F32` CMS routes, and fixed `Negotiate` HDR pre-checks when
+    `tone_map_hdr_to_sdr` is enabled.
 
 ## [0.2.16] - 2026-07-24
 
