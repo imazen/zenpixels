@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -19,6 +20,7 @@ jobs:
   # Native testing (5-platform matrix — no macOS Intel)
   # ==========================================================================
   test:
+    if: github.repository_owner == 'imazen'
     name: Test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -68,6 +70,7 @@ jobs:
   # Cross-compiled 32-bit testing (i686 via QEMU)
   # ==========================================================================
   test-i686:
+    if: github.repository_owner == 'imazen'
     name: Test i686
     runs-on: ubuntu-latest
     env:
@@ -98,6 +101,7 @@ jobs:
   # Cross-compiled big-endian testing (s390x via QEMU)
   # ==========================================================================
   test-s390x:
+    if: github.repository_owner == 'imazen'
     name: Test s390x (big-endian)
     runs-on: ubuntu-latest
     steps:
@@ -154,6 +158,7 @@ jobs:
   # Isolated no-icc-db consumer gate
   # ==========================================================================
   icc-collapse-no-db:
+    if: github.repository_owner == 'imazen'
     name: No-DB ICC consumer gate
     runs-on: ubuntu-latest
     steps:
@@ -176,6 +181,7 @@ jobs:
   # Standalone zenpsy-api gate (excluded from root workspace)
   # ==========================================================================
   zenpsy-api:
+    if: github.repository_owner == 'imazen'
     name: Standalone zenpsy-api
     runs-on: ubuntu-latest
     steps:
@@ -201,6 +207,7 @@ jobs:
   # WASM check & WASI test
   # ==========================================================================
   wasm:
+    if: github.repository_owner == 'imazen'
     name: WASM (wasm32-wasip1)
     runs-on: ubuntu-latest
     steps:
@@ -237,6 +244,7 @@ jobs:
   # Clippy & Rustdoc
   # ==========================================================================
   clippy:
+    if: github.repository_owner == 'imazen'
     name: Clippy & Docs
     runs-on: ubuntu-latest
     steps:
@@ -265,6 +273,7 @@ jobs:
   # Format check
   # ==========================================================================
   fmt:
+    if: github.repository_owner == 'imazen'
     name: Format
     runs-on: ubuntu-latest
     steps:
@@ -282,6 +291,7 @@ jobs:
   # MSRV check
   # ==========================================================================
   msrv:
+    if: github.repository_owner == 'imazen'
     name: MSRV
     runs-on: ubuntu-latest
     steps:
@@ -312,6 +322,7 @@ jobs:
   # Feature powerset
   # ==========================================================================
   features:
+    if: github.repository_owner == 'imazen'
     name: Feature powerset
     runs-on: ubuntu-latest
     steps:

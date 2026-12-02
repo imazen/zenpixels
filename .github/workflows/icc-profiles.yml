@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   collect:
+    if: github.repository_owner == 'imazen'
     name: Collect (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -347,7 +348,7 @@ jobs:
   summarize:
     name: Summarize
     needs: collect
-    if: always()
+    if: always() && github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v5

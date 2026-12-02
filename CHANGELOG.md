@@ -4,9 +4,9 @@ All notable changes to `zenpixels` and `zenpixels-convert` are documented in thi
 Versions `0.2.17`, `0.3.x`, and `0.4.x` were internal development milestones that were never
 published to crates.io; their surviving changes are consolidated below under `0.5.0`.
 
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-12-02
 
-Greenfield `0.5` release unifying pixel descriptors, color authority, zero-copy and
+Major `0.5.0` release unifying pixel descriptors, color authority, zero-copy and
 external-storage buffers, planar/banded/bit-packed carriers, transfer-function-aware
 conversion, HDR tone mapping, ISO 21496-1 gain maps, orientation/transpose, and pluggable
 CMS backends across two zero-unsafe, `no_std + alloc` crates:

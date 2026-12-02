@@ -7,7 +7,7 @@ license.workspace = true
 readme = "../README.crates.md"
 repository.workspace = true
 categories.workspace = true
-description = "Greenfield pixel, color-space, and zero-copy buffer interchange types for Rust image pipelines"
+description = "Pixel, color-space, and zero-copy buffer interchange types for Rust image pipelines"
 keywords = ["image", "pixel", "color", "hdr", "codec"]
 include = [
     "/LICENSE-MIT",

@@ -1,12 +1,11 @@
-# zenpixels-convert [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenpixels-convert?style=flat-square)](https://crates.io/crates/zenpixels-convert) [![lib.rs](https://img.shields.io/crates/v/zenpixels-convert?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenpixels-convert) [![docs.rs](https://img.shields.io/docsrs/zenpixels-convert?style=flat-square)](https://docs.rs/zenpixels-convert) [![MSRV](https://img.shields.io/badge/MSRV-1.89-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![license](https://img.shields.io/crates/l/zenpixels-convert?style=flat-square)](#license)
+# zenpixels-convert [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenpixels-convert?style=flat-square)](https://crates.io/crates/zenpixels-convert) [![lib.rs](https://img.shields.io/crates/v/zenpixels-convert?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenpixels-convert) [![docs.rs](https://img.shields.io/docsrs/zenpixels-convert?style=flat-square)](https://docs.rs/zenpixels-convert) [![MSRV](https://img.shields.io/badge/MSRV-1.89-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![license](https://img.shields.io/crates/l/zenpixels-convert?style=flat-square)](#license)
 
 Transfer-function-aware pixel conversion, HDR tone mapping, gamut compression,
 ICC/CMS routing, gain-map reconstruction, EXIF orientation, planar YCbCr/RGB/monochrome
 reconstruction, and codec format negotiation for [`zenpixels`](https://github.com/imazen/zenpixels).
 Re-exports `zenpixels::*` at the crate root with zero module name collisions.
 
-This is the **0.5.0 greenfield candidate**. Start with the
-[Type Atlas & Visual Drilldown](../docs/types-and-relationships.md),
+Start with the [Type Atlas & Visual Drilldown](../docs/types-and-relationships.md),
 [docs/guide.md](../docs/guide.md), or [docs/migration-0.2-to-0.5.md](../docs/migration-0.2-to-0.5.md).
 
 ## Which API should I pick?
@@ -82,7 +81,8 @@ per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
   orientation (zero-copy when already `Identity`). Apply gain maps via
   `gainmap::apply_gain_map_with` or `gainmap::apply_gain_map_oriented` with
   explicit `gainmap::GainMapApplyConfig::from_headroom_stops` (log₂ stops) or
-  `from_display_boost_linear` (linear multiplier) and `&Unstoppable`.
+  `from_display_boost_linear` (linear multiplier) and an optional
+  `Option<&dyn Pulse>` (pass `None` when cancellation/progress is not needed).
 - **Planar YCbCr, GBR, RGB & monochrome:** `reconstruct_planar_to_buf`,
   zero-alloc `reconstruct_planar_into`, and `reconstruct_planar_f32` all read
   source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`,

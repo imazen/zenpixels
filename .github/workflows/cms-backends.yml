@@ -25,6 +25,7 @@ env:
 
 jobs:
   native:
+    if: github.repository_owner == 'imazen'
     name: CMS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -43,6 +44,7 @@ jobs:
         run: cargo clippy -p zenpixels-convert --features cms-lcms,cms-moxcms,icc-db --all-targets -- -D warnings
 
   i686:
+    if: github.repository_owner == 'imazen'
     name: CMS (i686)
     runs-on: ubuntu-latest
     timeout-minutes: 25

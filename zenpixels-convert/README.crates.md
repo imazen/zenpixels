@@ -7,8 +7,7 @@ ICC/CMS routing, gain-map reconstruction, EXIF orientation, planar YCbCr/RGB/mon
 reconstruction, and codec format negotiation for [`zenpixels`](https://github.com/imazen/zenpixels).
 Re-exports `zenpixels::*` at the crate root with zero module name collisions.
 
-This is the **0.5.0 greenfield candidate**. Start with the
-[Type Atlas & Visual Drilldown](../docs/types-and-relationships.md),
+Start with the [Type Atlas & Visual Drilldown](../docs/types-and-relationships.md),
 [docs/guide.md](../docs/guide.md), or [docs/migration-0.2-to-0.5.md](../docs/migration-0.2-to-0.5.md).
 
 ## Which API should I pick?
@@ -84,7 +83,8 @@ per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
   orientation (zero-copy when already `Identity`). Apply gain maps via
   `gainmap::apply_gain_map_with` or `gainmap::apply_gain_map_oriented` with
   explicit `gainmap::GainMapApplyConfig::from_headroom_stops` (log₂ stops) or
-  `from_display_boost_linear` (linear multiplier) and `&Unstoppable`.
+  `from_display_boost_linear` (linear multiplier) and an optional
+  `Option<&dyn Pulse>` (pass `None` when cancellation/progress is not needed).
 - **Planar YCbCr, GBR, RGB & monochrome:** `reconstruct_planar_to_buf`,
   zero-alloc `reconstruct_planar_into`, and `reconstruct_planar_f32` all read
   source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`,
