@@ -86,6 +86,36 @@ impl ScoreSpec {
         self.positive_infinity = value == f64::INFINITY;
         self
     }
+    /// Convert a finite ordered scalar with a finite identical-pair value into
+    /// a nonnegative lower-is-better distortion in native units (`+0.0` at
+    /// identity).
+    ///
+    /// Slight numerical overshoot beyond [`Self::perfect`] clamps to `+0.0`;
+    /// strict adapters that must reject out-of-domain samples (such as
+    /// negative lower-is-better scores) should inspect [`Score::value`]
+    /// directly.
+    ///
+    /// Returns `None` when [`Self::direction`] is [`Direction::Unordered`],
+    /// [`Self::perfect`] is absent or non-finite, `value` is not finite, or
+    /// the difference overflows to a non-finite float.
+    pub fn loss(&self, value: f64) -> Option<f64> {
+        if !value.is_finite() {
+            return None;
+        }
+        let perfect = self.perfect?;
+        if !perfect.is_finite() {
+            return None;
+        }
+        let diff = match self.direction {
+            Direction::Lower => value - perfect,
+            Direction::Higher => perfect - value,
+            Direction::Unordered => return None,
+        };
+        if !diff.is_finite() {
+            return None;
+        }
+        Some(if diff <= 0.0 { 0.0 } else { diff })
+    }
 }
 /// Unmodified scalar with borrowed semantics.
 #[derive(Clone, Copy, Debug)]
@@ -100,6 +130,10 @@ impl<'a> Score<'a> {
     /// Borrow a descriptor for a native value.
     pub const fn new(spec: &'a ScoreSpec, value: f64) -> Self {
         Self { spec, value }
+    }
+    /// Nonnegative lower-is-better distortion in native units via [`ScoreSpec::loss`].
+    pub fn loss(&self) -> Option<f64> {
+        self.spec.loss(self.value)
     }
 }
 /// Common access to a concrete assessment. Additional native fields remain
@@ -124,6 +158,49 @@ pub trait Evaluation {
     fn maps(&self) -> impl Iterator<Item = crate::MapView<'_>> {
         core::iter::empty()
     }
+    /// First named scalar in native output order (headline score when applicable),
+    /// without allocating an erased iterator.
+    fn primary_score(&self) -> Option<Score<'_>> {
+        let mut found = None;
+        self.visit_scores(&mut |score| {
+            if found.is_none() {
+                found = Some(score);
+            }
+        });
+        found
+    }
+    /// Borrow a specific named scalar without allocating an erased iterator.
+    fn score(&self, key: &str) -> Option<Score<'_>> {
+        let mut found = None;
+        self.visit_scores(&mut |score| {
+            if found.is_none() && score.spec.key() == key {
+                found = Some(score);
+            }
+        });
+        found
+    }
+    /// First borrowed native map in output order, without allocating an erased
+    /// iterator.
+    fn primary_map(&self) -> Option<crate::MapView<'_>> {
+        let mut found = None;
+        self.visit_maps(&mut |map| {
+            if found.is_none() {
+                found = Some(map);
+            }
+        });
+        found
+    }
+    /// Borrow a specific native map by key without allocating an erased
+    /// iterator.
+    fn map(&self, key: &str) -> Option<crate::MapView<'_>> {
+        let mut found = None;
+        self.visit_maps(&mut |map| {
+            if found.is_none() && map.spec.key() == key {
+                found = Some(map);
+            }
+        });
+        found
+    }
 }
 
 /// A temporary assessment borrowed during a lending comparison. The view
@@ -145,6 +222,46 @@ impl<'a> EvaluationRef<'a> {
     /// Visit every native map in output order.
     pub fn visit_maps(self, mut visitor: impl FnMut(crate::MapView<'a>)) {
         self.inner.visit_maps(&mut visitor);
+    }
+    /// First named scalar in native output order (headline score when applicable).
+    pub fn primary_score(self) -> Option<Score<'a>> {
+        let mut found = None;
+        self.visit_scores(|score| {
+            if found.is_none() {
+                found = Some(score);
+            }
+        });
+        found
+    }
+    /// Borrow a specific named scalar without allocating.
+    pub fn score(self, key: &str) -> Option<Score<'a>> {
+        let mut found = None;
+        self.visit_scores(|score| {
+            if found.is_none() && score.spec.key() == key {
+                found = Some(score);
+            }
+        });
+        found
+    }
+    /// First borrowed native map in output order.
+    pub fn primary_map(self) -> Option<crate::MapView<'a>> {
+        let mut found = None;
+        self.visit_maps(|map| {
+            if found.is_none() {
+                found = Some(map);
+            }
+        });
+        found
+    }
+    /// Borrow a specific native map by key without allocating.
+    pub fn map(self, key: &str) -> Option<crate::MapView<'a>> {
+        let mut found = None;
+        self.visit_maps(|map| {
+            if found.is_none() && map.spec.key() == key {
+                found = Some(map);
+            }
+        });
+        found
     }
 }
 pub(crate) trait EvaluationAccess {
