@@ -2,11 +2,13 @@
 use crate::{ErrorKind, Evaluation, MetricError, MetricId, MetricResult, fail};
 use alloc::vec::Vec;
 use core::fmt;
+use core::num::NonZeroUsize;
 use how_far::{Complete, NoPulse, Pulse, Stop};
 use whereat::ResultAtExt as _;
 use zenpixels::PixelView;
-/// Explicit native diagnostic request. A named request requires a common map
-/// with this exact key; absence is an error, never successful empty output.
+/// Explicit native diagnostic request. Named and all-map requests require
+/// matching common [`crate::MapView`]s; absence is an error, never successful
+/// empty output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MapRequest<'a> {
@@ -16,6 +18,9 @@ pub enum MapRequest<'a> {
     Native,
     /// A specific common map, in its native units and placement.
     Named(&'a str),
+    /// All common native maps published by the metric (such as multi-level
+    /// spatial pyramids), in their native units and placement.
+    All,
 }
 
 /// Operation-local controls. Diagnostic arrays are off by default.
@@ -26,6 +31,8 @@ pub struct EvalOpts<'a> {
     pulse: &'a dyn Pulse,
     /// Active-pixel ceiling per input, excluding native scratch.
     max_pixels: Option<u64>,
+    /// Optional upper bound on internal worker threads for this operation.
+    max_threads: Option<NonZeroUsize>,
     maps: MapRequest<'a>,
 }
 impl fmt::Debug for EvalOpts<'_> {
@@ -33,6 +40,7 @@ impl fmt::Debug for EvalOpts<'_> {
         f.debug_struct("EvalOpts")
             .field("maps", &self.maps)
             .field("max_pixels", &self.max_pixels)
+            .field("max_threads", &self.max_threads)
             .finish_non_exhaustive()
     }
 }
@@ -42,11 +50,13 @@ impl Default for EvalOpts<'_> {
     }
 }
 impl<'a> EvalOpts<'a> {
-    /// Score-only work, without a cancellation source or pixel ceiling.
+    /// Score-only work, without a cancellation source, pixel ceiling, or
+    /// thread cap.
     pub const fn new() -> EvalOpts<'static> {
         EvalOpts {
             pulse: &NoPulse,
             max_pixels: None,
+            max_threads: None,
             maps: MapRequest::None,
         }
     }
@@ -54,6 +64,13 @@ impl<'a> EvalOpts<'a> {
     /// and storage budget. Unsupported diagnostics must be refused.
     pub const fn with_native_map(mut self) -> Self {
         self.maps = MapRequest::Native;
+        self
+    }
+    /// Require all common native maps published by the metric (for example,
+    /// every scale of a multi-level spatial pyramid). Metrics that publish no
+    /// common maps fail with [`ErrorKind::NoMap`].
+    pub const fn with_all_maps(mut self) -> Self {
+        self.maps = MapRequest::All;
         self
     }
     pub(crate) const fn without_diagnostics(mut self) -> Self {
@@ -69,6 +86,7 @@ impl<'a> EvalOpts<'a> {
         EvalOpts {
             pulse: self.pulse,
             max_pixels: self.max_pixels,
+            max_threads: self.max_threads,
             maps: MapRequest::Named(key),
         }
     }
@@ -88,12 +106,20 @@ impl<'a> EvalOpts<'a> {
         EvalOpts {
             pulse,
             max_pixels: self.max_pixels,
+            max_threads: self.max_threads,
             maps: self.maps,
         }
     }
     /// Limit active pixels per input.
     pub const fn with_max_pixels(mut self, limit: u64) -> Self {
         self.max_pixels = Some(limit);
+        self
+    }
+    /// Cap internal worker parallelism for this operation (e.g.
+    /// `NonZeroUsize::MIN` for single-threaded execution inside an outer
+    /// parallel loop).
+    pub const fn with_max_threads(mut self, limit: NonZeroUsize) -> Self {
+        self.max_threads = Some(limit);
         self
     }
     /// Operation-local progress and cancellation source.
@@ -103,6 +129,10 @@ impl<'a> EvalOpts<'a> {
     /// Active-pixel limit, when configured.
     pub const fn max_pixels(&self) -> Option<u64> {
         self.max_pixels
+    }
+    /// Upper bound on internal worker threads, when configured.
+    pub const fn max_threads(&self) -> Option<NonZeroUsize> {
+        self.max_threads
     }
     /// Borrow cancellation for native kernels accepting only Stop.
     pub fn stop(&self) -> &'a dyn Stop {
@@ -116,6 +146,49 @@ impl<'a> EvalOpts<'a> {
             .map_err(|r| whereat::at(MetricError::stopped(r)))
     }
 }
+/// Pre-allocation memory estimate (in bytes) for preparing and evaluating a
+/// reusable reference at a given image size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ReferenceMemory {
+    /// Bytes retained by the prepared reference across candidate evaluations.
+    persistent_bytes: u64,
+    /// Optional peak transient scratch bytes during preparation or evaluation.
+    eval_scratch_bytes: Option<u64>,
+}
+impl ReferenceMemory {
+    /// Estimate with known persistent reference storage and unknown scratch.
+    pub const fn new(persistent_bytes: u64) -> Self {
+        Self {
+            persistent_bytes,
+            eval_scratch_bytes: None,
+        }
+    }
+    /// Record optional peak transient scratch bytes during preparation or
+    /// evaluation.
+    #[must_use]
+    pub const fn with_eval_scratch_bytes(mut self, bytes: u64) -> Self {
+        self.eval_scratch_bytes = Some(bytes);
+        self
+    }
+    /// Bytes retained by the prepared reference across candidate evaluations.
+    pub const fn persistent_bytes(self) -> u64 {
+        self.persistent_bytes
+    }
+    /// Optional peak transient scratch bytes during preparation or evaluation.
+    pub const fn eval_scratch_bytes(self) -> Option<u64> {
+        self.eval_scratch_bytes
+    }
+    /// Conservative peak bytes (`persistent + scratch`) using saturating
+    /// addition when transient scratch is known; `None` otherwise.
+    pub const fn peak_bytes(self) -> Option<u64> {
+        match self.eval_scratch_bytes {
+            Some(scratch) => Some(self.persistent_bytes.saturating_add(scratch)),
+            None => None,
+        }
+    }
+}
+
 /// Configured full-reference metric over actual strided, colour-described
 /// inputs. Reject unsupported precision, alpha and HDR interpretation explicitly.
 pub trait Metric {
@@ -123,6 +196,18 @@ pub trait Metric {
     type Output: Evaluation;
     /// Effective scoring configuration and actual implementation provenance.
     fn id(&self) -> MetricId;
+    /// Optional stable key of the headline scalar in [`Evaluation::scores`].
+    /// When `None`, callers may fall back to [`Evaluation::primary_score`] or
+    /// require an explicit key.
+    fn headline_score_key(&self) -> Option<&str> {
+        None
+    }
+    /// Optional stable key of the primary common spatial map requestable via
+    /// [`EvalOpts::with_map`]. Discovery does not by itself qualify a map for
+    /// a particular encoder steering policy.
+    fn primary_map_key(&self) -> Option<&str> {
+        None
+    }
     /// Native comparison. Poll controls and join owned workers before return.
     /// Use [`score`] for admission and returned-score checks.
     fn evaluate(
@@ -139,6 +224,11 @@ pub trait PrepareReference: Metric {
     type Prepared<'a>: WarmReference<Output = Self::Output>
     where
         Self: 'a;
+    /// Optional pre-allocation memory estimate for preparing a `width × height`
+    /// packed reference, for caller memory budgets.
+    fn warm_reference_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
+        None
+    }
     /// Prepare work preserving cold-result scalar bits.
     fn warm_reference(
         &mut self,
@@ -151,6 +241,14 @@ pub trait PrepareReference: Metric {
 pub trait WarmReference {
     /// Same structured result as the corresponding cold scorer.
     type Output: Evaluation;
+    /// Whether repeated evaluations of bit-identical candidate pixels return
+    /// bit-identical outputs with no call-dependent side effects.
+    ///
+    /// Defaults to `false` so stateful or non-deterministic backends never opt
+    /// into fixed-point early stops implicitly.
+    fn is_deterministic(&self) -> bool {
+        false
+    }
     /// Score with fresh operation-local controls.
     fn evaluate(
         &mut self,
@@ -164,6 +262,15 @@ pub struct PreparedReference<P> {
     inner: P,
 }
 impl<P: WarmReference> PreparedReference<P> {
+    /// Dimensions `(width, height)` bound at reference preparation.
+    pub const fn size(&self) -> (u32, u32) {
+        self.size
+    }
+    /// Whether repeated evaluations of bit-identical candidate pixels return
+    /// bit-identical outputs with no call-dependent side effects.
+    pub fn is_deterministic(&self) -> bool {
+        self.inner.is_deterministic()
+    }
     /// Check candidate dimensions and return a validated native assessment.
     #[track_caller]
     pub fn score(&mut self, image: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<P::Output> {
@@ -338,11 +445,13 @@ pub(crate) fn validate_map_views(
     }
     let mut names = Vec::new();
     let mut found = false;
+    let mut count = 0usize;
     let mut status = Ok(());
     result.visit_maps(|map| {
         if status.is_err() {
             return;
         }
+        count += 1;
         if map.values.width() == 0
             || map.values.height() == 0
             || map.grid.input_width() != width
@@ -360,6 +469,12 @@ pub(crate) fn validate_map_views(
         return fail(
             MetricError::new(ErrorKind::NoMap)
                 .with_message("requested common map was not returned"),
+        );
+    }
+    if matches!(opts.maps, MapRequest::All) && count == 0 {
+        return fail(
+            MetricError::new(ErrorKind::NoMap)
+                .with_message("requested common maps were not returned"),
         );
     }
     Ok(())

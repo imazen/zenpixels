@@ -32,10 +32,10 @@ pub use error::{
 pub use eval::{Direction, Evaluation, EvaluationRef, Score, ScoreSpec};
 pub use how_far;
 pub use identity::{Backend, Implementation, MetricId};
-pub use maps::{MapGrid, MapView};
+pub use maps::{CellBounds, MapGrid, MapView};
 pub use metric::{
-    EvalOpts, MapRequest, Metric, PrepareReference, PreparedReference, WarmReference,
-    prepare_reference, score, score_image,
+    EvalOpts, MapRequest, Metric, PrepareReference, PreparedReference, ReferenceMemory,
+    WarmReference, prepare_reference, score, score_image,
 };
 pub use no_reference::{NoReferenceMetric, PairedEvaluation, PairedNoReference, PairedReference};
 pub use whereat;

@@ -1,7 +1,8 @@
 //! Optional planar ingress and owned preparation with lending comparisons.
 use crate::metric::{admit_geometry, operation, validate_map_views, validate_scores};
 use crate::{
-    ErrorKind, EvalOpts, Evaluation, EvaluationRef, Metric, MetricError, MetricResult, fail,
+    ErrorKind, EvalOpts, Evaluation, EvaluationRef, Metric, MetricError, MetricResult,
+    ReferenceMemory, fail,
 };
 use alloc::vec::Vec;
 use whereat::ResultAtExt as _;
@@ -24,6 +25,11 @@ pub trait PlanarMetric: Metric {
 pub trait PreparePlanarReference: PlanarMetric {
     /// Actual owned reference work, suitable for storage in an encoder callback.
     type PlanarPrepared: PlanarWarmReference<Output = Self::Output>;
+    /// Optional pre-allocation memory estimate for preparing a `width × height`
+    /// planar reference, for caller memory budgets.
+    fn warm_planar_reference_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
+        None
+    }
     /// Build native reference work. Subsequent calls use fresh controls.
     fn warm_planar_reference(
         &mut self,
@@ -38,6 +44,14 @@ pub trait PreparePlanarReference: PlanarMetric {
 pub trait PlanarWarmReference {
     /// Complete owned native assessment.
     type Output: Evaluation;
+    /// Whether repeated evaluations of bit-identical candidate planes return
+    /// bit-identical outputs with no call-dependent side effects.
+    ///
+    /// Defaults to `false` so stateful or non-deterministic backends never opt
+    /// into fixed-point early stops implicitly.
+    fn is_planar_deterministic(&self) -> bool {
+        false
+    }
     /// Evaluate a candidate using actual prepared reference work.
     fn evaluate_planar(
         &mut self,
@@ -87,6 +101,47 @@ pub struct PreparedPlanarReference<P> {
     alpha: Option<AlphaMode>,
 }
 impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
+    /// Dimensions `(width, height)` bound at reference preparation.
+    pub const fn size(&self) -> (u32, u32) {
+        self.size
+    }
+    /// Number of planes bound at reference preparation.
+    pub fn plane_count(&self) -> usize {
+        self.planes.len()
+    }
+    /// Plane format bound at `index`, if within [`Self::plane_count`].
+    pub fn plane_format(&self, index: usize) -> Option<PlaneFormat> {
+        self.planes.get(index).map(|p| p.format)
+    }
+    /// Plane dimensions `(width, height)` bound at `index`, if within [`Self::plane_count`].
+    pub fn plane_size(&self, index: usize) -> Option<(u32, u32)> {
+        self.planes.get(index).map(|p| p.size)
+    }
+    /// Chroma sample siting bound at reference preparation.
+    pub const fn chroma_siting(&self) -> ChromaSiting {
+        self.chroma_siting
+    }
+    /// Optional colour interpretation bound at reference preparation.
+    pub fn color(&self) -> Option<&ColorSpace> {
+        self.color.as_ref()
+    }
+    /// Optional ITU-T H.273 matrix coefficients bound at reference preparation.
+    pub const fn matrix_coefficients(&self) -> Option<zenpixels::MatrixCoefficients> {
+        self.matrix_coefficients
+    }
+    /// Effective signal range bound at reference preparation.
+    pub const fn range(&self) -> Option<SignalRange> {
+        self.range
+    }
+    /// Effective alpha interpretation bound at reference preparation.
+    pub const fn alpha_mode(&self) -> Option<AlphaMode> {
+        self.alpha
+    }
+    /// Whether repeated evaluations of bit-identical candidate planes return
+    /// bit-identical outputs with no call-dependent side effects.
+    pub fn is_deterministic(&self) -> bool {
+        self.inner.is_planar_deterministic()
+    }
     fn admit(&self, candidate: &PlanarView<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
         admit(candidate, opts)?;
         if (candidate.width(), candidate.height()) != self.size {
@@ -254,6 +309,9 @@ pub fn prepare_planar_reference<M: PreparePlanarReference + ?Sized>(
 
 impl<P: PlanarWarmReference> PlanarWarmReference for PreparedPlanarReference<P> {
     type Output = P::Output;
+    fn is_planar_deterministic(&self) -> bool {
+        self.inner.is_planar_deterministic()
+    }
     fn evaluate_planar(
         &mut self,
         candidate: &PlanarView<'_>,
