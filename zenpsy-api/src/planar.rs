@@ -3,11 +3,9 @@ use crate::metric::{admit_geometry, operation, validate_map_views, validate_scor
 use crate::{
     ErrorKind, EvalOpts, Evaluation, EvaluationRef, Metric, MetricError, MetricResult, fail,
 };
+use alloc::vec::Vec;
 use whereat::ResultAtExt as _;
-use zenpixels::{
-    AlphaMode, ColorContext,
-    plane::{PlanarLayout, PlanarSlice},
-};
+use zenpixels::{AlphaMode, ChromaSiting, ColorSpace, PlanarView, PlaneFormat, SignalRange};
 
 /// Optional native planar input. The packed [`Metric`] contract stays usable
 /// independently; no implicit conversion or packed replay is supplied.
@@ -15,8 +13,8 @@ pub trait PlanarMetric: Metric {
     /// Score complete color-described planes, preserving native output.
     fn evaluate_planar(
         &mut self,
-        reference: &PlanarSlice<'_>,
-        candidate: &PlanarSlice<'_>,
+        reference: &PlanarView<'_>,
+        candidate: &PlanarView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output>;
 }
@@ -29,7 +27,7 @@ pub trait PreparePlanarReference: PlanarMetric {
     /// Build native reference work. Subsequent calls use fresh controls.
     fn warm_planar_reference(
         &mut self,
-        reference: &PlanarSlice<'_>,
+        reference: &PlanarView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::PlanarPrepared>;
 }
@@ -43,7 +41,7 @@ pub trait PlanarWarmReference {
     /// Evaluate a candidate using actual prepared reference work.
     fn evaluate_planar(
         &mut self,
-        candidate: &PlanarSlice<'_>,
+        candidate: &PlanarView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output>;
     /// Invoke `consumer` exactly once on success, while all borrowed native
@@ -51,7 +49,7 @@ pub trait PlanarWarmReference {
     /// can lend scratch directly. A failed operation need not invoke it.
     fn with_evaluation(
         &mut self,
-        candidate: &PlanarSlice<'_>,
+        candidate: &PlanarView<'_>,
         opts: EvalOpts<'_>,
         consumer: &mut dyn FnMut(EvaluationRef<'_>),
     ) -> MetricResult<()> {
@@ -60,28 +58,79 @@ pub trait PlanarWarmReference {
         Ok(())
     }
 }
-/// Checked owned planar work, binding image geometry, plane interpretation and
-/// color/luminance to preparation. Strides may differ for every candidate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BoundPlane {
+    format: PlaneFormat,
+    size: (u32, u32),
+    phase: (u8, u8),
+}
+
+fn plane_phase(format: PlaneFormat, crop_origin: (u32, u32)) -> (u8, u8) {
+    let (hx, vy) = format.subsampling_divisors();
+    (
+        (crop_origin.0 % u32::from(hx)) as u8,
+        (crop_origin.1 % u32::from(vy)) as u8,
+    )
+}
+
+/// Checked owned planar work, binding image geometry, per-plane extent and
+/// subsampling phase, plane interpretation, and color/luminance to preparation.
+/// Strides and phase-equivalent crop origins may differ for every candidate.
 pub struct PreparedPlanarReference<P> {
     inner: P,
     size: (u32, u32),
-    layout: PlanarLayout,
-    color: ColorContext,
+    planes: Vec<BoundPlane>,
+    chroma_siting: ChromaSiting,
+    color: Option<ColorSpace>,
+    matrix_coefficients: Option<zenpixels::MatrixCoefficients>,
+    range: Option<SignalRange>,
     alpha: Option<AlphaMode>,
 }
 impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
-    fn admit(&self, candidate: &PlanarSlice<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
+    fn admit(&self, candidate: &PlanarView<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
         admit(candidate, opts)?;
         if (candidate.width(), candidate.height()) != self.size {
             return fail(MetricError::new(ErrorKind::DimensionMismatch));
         }
-        if candidate.layout() != &self.layout
-            || candidate.color_context() != &self.color
-            || candidate.alpha_mode() != self.alpha
+        let formats_match = candidate.planes().len() == self.planes.len()
+            && candidate
+                .planes()
+                .iter()
+                .zip(self.planes.iter())
+                .all(|(p, expected)| p.format() == expected.format);
+        if !formats_match
+            || candidate.chroma_siting() != self.chroma_siting
+            || candidate.color() != self.color.as_ref()
+            || candidate.matrix_coefficients() != self.matrix_coefficients
+            || candidate.effective_range() != self.range
+            || candidate.effective_alpha() != self.alpha
         {
             return fail(
                 MetricError::new(ErrorKind::UnsupportedInput)
                     .with_message("prepared planar interpretation changed"),
+            );
+        }
+        let extents_match = candidate
+            .planes()
+            .iter()
+            .zip(self.planes.iter())
+            .all(|(p, expected)| (p.width(), p.height()) == expected.size);
+        if !extents_match {
+            return fail(
+                MetricError::new(ErrorKind::DimensionMismatch)
+                    .with_message("prepared plane extent changed"),
+            );
+        }
+        let origin = candidate.crop_origin();
+        let phases_match = candidate
+            .planes()
+            .iter()
+            .zip(self.planes.iter())
+            .all(|(p, expected)| plane_phase(p.format(), origin) == expected.phase);
+        if !phases_match {
+            return fail(
+                MetricError::new(ErrorKind::UnsupportedInput)
+                    .with_message("prepared planar subsampling phase changed"),
             );
         }
         Ok(())
@@ -89,7 +138,7 @@ impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
     /// Produce a checked owned native assessment.
     pub fn score(
         &mut self,
-        candidate: &PlanarSlice<'_>,
+        candidate: &PlanarView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<P::Output> {
         operation(opts, "score prepared planar image", |opts| {
@@ -107,7 +156,7 @@ impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
     /// once at most; callers commit side effects only after this call succeeds.
     pub fn with_evaluation<T>(
         &mut self,
-        candidate: &PlanarSlice<'_>,
+        candidate: &PlanarView<'_>,
         opts: EvalOpts<'_>,
         consume: impl FnOnce(EvaluationRef<'_>) -> MetricResult<T>,
     ) -> MetricResult<T> {
@@ -145,15 +194,15 @@ impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
         })
     }
 }
-fn admit(image: &PlanarSlice<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
+fn admit(image: &PlanarView<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
     admit_geometry(image.width(), image.height(), opts)
 }
 /// Checked native planar pair scoring. Color/encoding support is decided by
 /// the metric, which must refuse unsupported interpretation explicitly.
 pub fn score_planar<M: PlanarMetric + ?Sized>(
     metric: &mut M,
-    reference: &PlanarSlice<'_>,
-    candidate: &PlanarSlice<'_>,
+    reference: &PlanarView<'_>,
+    candidate: &PlanarView<'_>,
     opts: EvalOpts<'_>,
 ) -> MetricResult<M::Output> {
     operation(opts, "score planar image pair", |opts| {
@@ -173,19 +222,32 @@ pub fn score_planar<M: PlanarMetric + ?Sized>(
 /// Prepare owned planar work, binding candidate interpretation and geometry.
 pub fn prepare_planar_reference<M: PreparePlanarReference + ?Sized>(
     metric: &mut M,
-    reference: &PlanarSlice<'_>,
+    reference: &PlanarView<'_>,
     opts: EvalOpts<'_>,
 ) -> MetricResult<PreparedPlanarReference<M::PlanarPrepared>> {
     operation(opts, "prepare planar image reference", |opts| {
         admit(reference, opts)?;
         let inner = metric.warm_planar_reference(reference, opts).at()?;
         opts.checkpoint()?;
+        let origin = reference.crop_origin();
+        let planes = reference
+            .planes()
+            .iter()
+            .map(|p| BoundPlane {
+                format: p.format(),
+                size: (p.width(), p.height()),
+                phase: plane_phase(p.format(), origin),
+            })
+            .collect();
         Ok(PreparedPlanarReference {
             inner,
             size: (reference.width(), reference.height()),
-            layout: reference.layout().clone(),
-            color: reference.color_context().clone(),
-            alpha: reference.alpha_mode(),
+            planes,
+            chroma_siting: reference.chroma_siting(),
+            color: reference.color().cloned(),
+            matrix_coefficients: reference.matrix_coefficients(),
+            range: reference.effective_range(),
+            alpha: reference.effective_alpha(),
         })
     })
 }
@@ -194,14 +256,14 @@ impl<P: PlanarWarmReference> PlanarWarmReference for PreparedPlanarReference<P> 
     type Output = P::Output;
     fn evaluate_planar(
         &mut self,
-        candidate: &PlanarSlice<'_>,
+        candidate: &PlanarView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
         self.score(candidate, opts)
     }
     fn with_evaluation(
         &mut self,
-        candidate: &PlanarSlice<'_>,
+        candidate: &PlanarView<'_>,
         opts: EvalOpts<'_>,
         consume: &mut dyn FnMut(EvaluationRef<'_>),
     ) -> MetricResult<()> {

@@ -50,7 +50,10 @@ pub(crate) fn f16_bits_to_f32(h: u16) -> f32 {
 
     if exp == 0x1f {
         // Infinity or NaN: f32 exp becomes 0xff, mantissa shifted into f32 position.
-        return f32::from_bits(sign | 0x7f80_0000 | (mant << 13));
+        // Quiet signaling NaNs (bit 22 = 0x0040_0000) to match IEEE 754-2008 / F16C / NEON-fp16
+        // so SCALAR and SIMD tiers are 0-bit identical across all 65,536 f16 bit patterns.
+        let qbit = if mant != 0 { 0x0040_0000 } else { 0 };
+        return f32::from_bits(sign | 0x7f80_0000 | qbit | (mant << 13));
     }
 
     if exp == 0 {
@@ -185,7 +188,8 @@ pub(crate) fn f32_to_f16_bits(v: f32) -> u16 {
 // Rust ≥ 1.94 — below that, and on every other target, a branchless 4-lane
 // software kernel runs; our MSRV 1.89 is unaffected). It is verified
 // bit-identical to a scalar IEEE reference for all finite/subnormal/inf inputs
-// (NaN payloads may differ between HW and SW — both valid f32/f16 NaNs).
+// (the software decoder preserves the signaling bit, while hardware quiets it).
+// The decoder below normalizes the quiet bit while preserving sign and payload.
 //
 // We dispatch the best token at runtime with `incant!` over `#[rite]`
 // forwarders, then call the token's `F16Convert` slice method. This replaces
@@ -231,6 +235,19 @@ pub(crate) fn f32_to_f16_bits_slice(src: &[f32], dst: &mut [u16]) {
 #[magetypes(v3, neon, wasm128)]
 fn cvt_f16_to_f32(token: Token, src: &[u16], dst: &mut [f32]) {
     token.f16_to_f32_slice(src, dst);
+    // F16C already quiets NaNs in complete four-lane groups. Its software
+    // tail and other backends can leave signaling NaNs in the output.
+    #[cfg(target_arch = "x86_64")]
+    let dst = if core::any::Any::type_id(&token) == core::any::TypeId::of::<X64V3Token>() {
+        let tail_start = dst.len() & !3;
+        &mut dst[tail_start..]
+    } else {
+        dst
+    };
+    for bits in bytemuck::cast_slice_mut::<f32, u32>(dst) {
+        let is_nan = (*bits & 0x7fff_ffff) > 0x7f80_0000;
+        *bits |= u32::from(is_nan) << 22;
+    }
 }
 
 /// Token-keyed forwarder to `F16Convert::f32_to_f16_slice`. No `_v4` — the V3
@@ -378,9 +395,6 @@ mod tests {
         for i in 0..bits.len() {
             let a = via_slice[i];
             let b = via_scalar[i];
-            if a.is_nan() && b.is_nan() {
-                continue;
-            }
             assert_eq!(
                 a.to_bits(),
                 b.to_bits(),
@@ -392,6 +406,17 @@ mod tests {
                 b.to_bits()
             );
         }
+    }
+
+    #[test]
+    fn slice_f16_to_f32_quiets_signaling_nan_in_software_tail() {
+        let input = [0x3c00, 0xbc00, 0x7c00, 0xfc00, 0xfc01, 0x7c02, 0x7c03];
+        let mut output = [0.0; 7];
+        f16_bits_to_f32_slice(&input, &mut output);
+        assert_eq!(
+            output.map(f32::to_bits),
+            input.map(|v| f16_bits_to_f32(v).to_bits())
+        );
     }
 
     /// Cross-check f32 → f16 across sampled f32 values: the slice (SIMD)

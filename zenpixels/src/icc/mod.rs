@@ -2,8 +2,10 @@
 //!
 //! Two capabilities, no dependencies beyond `core`:
 //!
-//! - **CICP extraction**: [`Cicp::from_icc`] reads the `cicp` tag from ICC v4.4+
-//!   profiles (~100ns, no allocation).
+//! - **CICP extraction**: [`Cicp::from_icc`] and [`CicpTag::from_icc`] read the
+//!   `cicp` tag from ICC v4.4+ profiles (~100ns, no allocation), including the
+//!   44-byte custom-primaries `cicpType` extension (ICC amendment approved
+//!   2026-10-19).
 //!
 //! - **Hash-based identification**: [`IccIdentification::from_icc`] recognizes
 //!   retained profile fingerprints (sRGB, Display P3, BT.2020, Adobe RGB,
@@ -26,29 +28,24 @@
 //!
 //! # let icc_bytes: &[u8] = &[];
 //! if let Some(id) = IccIdentification::from_icc(icc_bytes) {
-//!     if id.valid_use == IdentificationUse::MatrixTrcSubstitution {
+//!     if id.valid_use() == IdentificationUse::MatrixTrcSubstitution {
 //!         // Eligible for matrix+TRC under the caller's approximation policy.
 //!     }
-//!     // id.primaries and id.transfer are always available for metadata
+//!     // id.primaries() and id.transfer() are always available for metadata
 //! }
 //! ```
 
-use crate::{Cicp, ColorPrimaries, TransferFunction};
+#[cfg(test)]
+use crate::IccColorSpace;
+pub use crate::cicp::CicpTag;
+pub use crate::color::{IccValidationError, validate_icc_structure};
+use crate::{Cicp, HlgMode, Primaries, Transfer};
 
 impl Cicp {
     /// Read the `cicp` tag of an ICC profile (ICC v4.4+), or `None` when absent.
     #[must_use]
     pub fn from_icc(icc_bytes: &[u8]) -> Option<Self> {
         extract_cicp(icc_bytes)
-    }
-}
-
-impl crate::ColorModel {
-    /// The data color space from an ICC profile's header (bytes 16 to 19), or
-    /// `None` when the profile is too short or has a signature with no model here.
-    #[must_use]
-    pub fn from_icc(icc_bytes: &[u8]) -> Option<Self> {
-        profile_color_space(icc_bytes)
     }
 }
 
@@ -111,52 +108,7 @@ const fn is_metadata_field(i: usize) -> bool {
 /// (see the GRAY-class synthesis in `zenpixels-convert`); this leniency only
 /// affects what we accept, never what we produce.
 pub(crate) fn extract_cicp(data: &[u8]) -> Option<Cicp> {
-    if data.len() < ICC_MIN_SIZE {
-        return None;
-    }
-    if data.get(ICC_SIGNATURE_OFFSET..ICC_SIGNATURE_OFFSET + 4)? != b"acsp" {
-        return None;
-    }
-
-    let tag_count = u32::from_be_bytes(
-        data[ICC_TAG_COUNT_OFFSET..ICC_TAG_COUNT_OFFSET + 4]
-            .try_into()
-            .ok()?,
-    ) as usize;
-    let tag_count = tag_count.min(ICC_MAX_TAG_COUNT);
-
-    for i in 0..tag_count {
-        let entry_offset = ICC_TAG_TABLE_OFFSET + i * ICC_TAG_ENTRY_SIZE;
-        let entry = data.get(entry_offset..entry_offset + ICC_TAG_ENTRY_SIZE)?;
-
-        if entry[..4] != *b"cicp" {
-            continue;
-        }
-
-        let data_offset = u32::from_be_bytes(entry[4..8].try_into().ok()?) as usize;
-        let data_size = u32::from_be_bytes(entry[8..12].try_into().ok()?) as usize;
-
-        if data_size < 12 {
-            return None;
-        }
-
-        let tag_data = data.get(data_offset..data_offset + 12)?;
-
-        // Tag data starts with type signature (should also be "cicp").
-        if tag_data[..4] != *b"cicp" {
-            return None;
-        }
-        // Bytes 4..8 are reserved (should be zero).
-        // Bytes 8..12 are the four CICP fields.
-        return Some(Cicp::new(
-            tag_data[8],
-            tag_data[9],
-            tag_data[10],
-            tag_data[11] != 0,
-        ));
-    }
-
-    None
+    crate::cicp::extract_cicp_tag(data).map(CicpTag::cicp)
 }
 
 // ── Profile inspection ───────────────────────────────────────────────────
@@ -189,6 +141,8 @@ pub(crate) struct ProfileFeatures {
     pub(crate) has_b2a1: bool,
     /// Has `B2A2` LUT (saturation PCS→device).
     pub(crate) has_b2a2: bool,
+    /// Has `D2B0..3` or `B2D0..3` float multi-processing element tags (ICC.1:2022 §8.10.2).
+    pub(crate) has_mpe_lut: bool,
     /// Has matrix-shaper tags (rXYZ + gXYZ + bXYZ + rTRC + gTRC + bTRC).
     pub(crate) has_matrix_shaper: bool,
 }
@@ -209,6 +163,7 @@ impl ProfileFeatures {
             && !self.has_b2a0
             && !self.has_b2a1
             && !self.has_b2a2
+            && !self.has_mpe_lut
             && (!self.has_chad || self.chad_is_bradford)
     }
 }
@@ -258,13 +213,14 @@ pub(crate) fn inspect_profile(data: &[u8]) -> Option<ProfileFeatures> {
     let mut has_rtrc = false;
     let mut has_gtrc = false;
     let mut has_btrc = false;
-    let mut chad_off = None;
+    let mut chad_span: Option<(usize, usize)> = None;
 
     for i in 0..tag_count {
         let entry_offset = ICC_TAG_TABLE_OFFSET + i * ICC_TAG_ENTRY_SIZE;
         let entry = data.get(entry_offset..entry_offset + ICC_TAG_ENTRY_SIZE)?;
         let sig = &entry[..4];
         let d_off = u32::from_be_bytes(entry[4..8].try_into().ok()?) as usize;
+        let d_size = u32::from_be_bytes(entry[8..12].try_into().ok()?) as usize;
         match sig {
             b"rXYZ" => has_rxyz = true,
             b"gXYZ" => has_gxyz = true,
@@ -278,7 +234,10 @@ pub(crate) fn inspect_profile(data: &[u8]) -> Option<ProfileFeatures> {
             b"B2A0" => feat.has_b2a0 = true,
             b"B2A1" => feat.has_b2a1 = true,
             b"B2A2" => feat.has_b2a2 = true,
-            b"chad" => chad_off = Some(d_off),
+            b"D2B0" | b"D2B1" | b"D2B2" | b"D2B3" | b"B2D0" | b"B2D1" | b"B2D2" | b"B2D3" => {
+                feat.has_mpe_lut = true;
+            }
+            b"chad" => chad_span = Some((d_off, d_size)),
             _ => {}
         }
     }
@@ -286,10 +245,13 @@ pub(crate) fn inspect_profile(data: &[u8]) -> Option<ProfileFeatures> {
     feat.has_matrix_shaper = has_rxyz && has_gxyz && has_bxyz && has_rtrc && has_gtrc && has_btrc;
 
     // Parse chad matrix if present
-    if let Some(off) = chad_off {
+    if let Some((off, d_size)) = chad_span {
         feat.has_chad = true;
-        // chad tag: "sf32" (signature) + 4 reserved + 9 × s15Fixed16 (f64 values)
-        if data.get(off..off + 8)? == b"sf32\0\0\0\0" && data.len() >= off + 8 + 36 {
+        // chad tag: "sf32" (signature) + 4 reserved + 9 × s15Fixed16 (44 bytes minimum)
+        if d_size >= 44
+            && off.checked_add(d_size).is_some_and(|end| end <= data.len())
+            && data.get(off..off + 8)? == b"sf32\0\0\0\0"
+        {
             let mut m = [0.0f64; 9];
             let mut ok = true;
             for (i, slot) in m.iter_mut().enumerate() {
@@ -322,7 +284,7 @@ pub(crate) fn inspect_profile(data: &[u8]) -> Option<ProfileFeatures> {
 /// Result of identifying a well-known ICC profile.
 ///
 /// Carries the recognized color primaries and transfer function.
-/// These may or may not have CICP equivalents — [`AdobeRgb`](ColorPrimaries::AdobeRgb)
+/// These may or may not have CICP equivalents — [`AdobeRgb`](Primaries::AdobeRgb)
 /// does not.
 ///
 /// Use [`to_cicp`](Self::to_cicp) to convert to CICP codes when available.
@@ -331,11 +293,120 @@ pub(crate) fn inspect_profile(data: &[u8]) -> Option<ProfileFeatures> {
 #[non_exhaustive]
 pub struct IccIdentification {
     /// Recognized color primaries.
-    pub primaries: ColorPrimaries,
+    primaries: Primaries,
     /// Recognized transfer function.
-    pub transfer: TransferFunction,
+    transfer: Transfer,
     /// What this identification can be used for.
-    pub valid_use: IdentificationUse,
+    valid_use: IdentificationUse,
+}
+
+/// TRC matching tolerance tier for [`IccIdentification::from_icc_for_intent`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IccMatchTolerance {
+    /// Strict ±1 `u16` TRC tolerance (exact parametric v4 profiles).
+    #[doc(alias = "Exact")]
+    StrictTrc,
+    /// Relaxed ±56 `u16` TRC tolerance for safe matrix+TRC substitution across legacy LUT TRCs.
+    #[doc(alias = "Intent")]
+    RelaxedTrc,
+}
+
+/// Pair of normalized ICC fingerprints returned by [`Self::from_icc`].
+///
+/// Combines FNV-1a64 and MurmurHash3_x86_32 (seed `3_242_157_231`, explicit little-endian
+/// words on every target) over the profile with non-colorimetric metadata header fields zeroed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct IccFingerprint {
+    /// 64-bit FNV-1a hash of the normalized profile bytes.
+    pub fnv1a64: u64,
+    /// 32-bit MurmurHash3_x86_32 (seed `3_242_157_231`) of the normalized profile bytes.
+    pub murmur3_32: u32,
+}
+
+impl IccFingerprint {
+    /// Construct a fingerprint from its `(fnv1a64, murmur3_32)` components.
+    #[inline]
+    #[must_use]
+    pub const fn new(fnv1a64: u64, murmur3_32: u32) -> Self {
+        Self {
+            fnv1a64,
+            murmur3_32,
+        }
+    }
+
+    /// Return the raw `(fnv1a64, murmur3_32)` pair.
+    #[inline]
+    #[must_use]
+    pub const fn to_pair(self) -> (u64, u32) {
+        (self.fnv1a64, self.murmur3_32)
+    }
+
+    /// Compute the normalized fingerprint of ICC bytes.
+    ///
+    /// Both components must match for identification or known-profile normalization.
+    /// Murmur3 uses seed `3_242_157_231` and explicit little-endian words on every
+    /// target.
+    ///
+    /// Zeroes metadata-only header fields before hashing so that functionally
+    /// identical profiles (same colorants + TRC) produce the same hash even if
+    /// they differ in creation date, CMM, platform, creator, or profile ID.
+    ///
+    /// Zeroed ranges (all non-colorimetric per ICC spec v2.0–v5/iccMAX):
+    /// - bytes  4– 7: preferred CMM type (advisory hint)
+    /// - bytes 24–35: creation date/time (metadata)
+    /// - bytes 40–43: primary platform (advisory hint)
+    /// - bytes 48–55: device manufacturer + device model (identification)
+    /// - bytes 80–99: profile creator + profile ID (reserved in v2, MD5 in v4)
+    ///
+    /// This is the fingerprint used by the committed identification tables and by
+    /// `zenpixels-convert`'s explicit known-profile normalization. It is not a
+    /// cryptographic digest, validation, or a proof of colorimetric equivalence.
+    /// Bytes outside the listed header fields (including every tag) are hashed.
+    /// Matching a table's approximate color identification does not make profiles
+    /// interchangeable without a pixel conversion.
+    pub const fn from_icc(data: &[u8]) -> Self {
+        const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+        const FNV_PRIME: u64 = 0x100000001b3;
+        let mut hash = FNV_OFFSET;
+        let mut header = [0u8; ICC_HEADER_NORMALIZE_END];
+
+        // Phase 1: header bytes — zero metadata fields.
+        let header_len = if data.len() < ICC_HEADER_NORMALIZE_END {
+            data.len()
+        } else {
+            ICC_HEADER_NORMALIZE_END
+        };
+        let mut i = 0;
+        while i < header_len {
+            let b = if is_metadata_field(i) { 0u8 } else { data[i] };
+            header[i] = b;
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(FNV_PRIME);
+            i += 1;
+        }
+
+        // Phase 2: remaining bytes — straight hash, no conditionals.
+        while i < data.len() {
+            hash ^= data[i] as u64;
+            hash = hash.wrapping_mul(FNV_PRIME);
+            i += 1;
+        }
+        // Fixed Quickwit seed and x86_32 variant, including on 64-bit targets.
+        const SEED: u32 = 3_242_157_231;
+        let normalized_header = header.split_at(header_len).0;
+        let murmur = if data.len() == header_len {
+            murmur::murmur3_32(normalized_header, SEED)
+        } else {
+            let mut state = murmur::Murmur3_32::with_seed(SEED);
+            state.update(normalized_header);
+            state.update(data.split_at(header_len).1);
+            state.digest()
+        };
+        Self {
+            fnv1a64: hash,
+            murmur3_32: murmur,
+        }
+    }
 }
 
 /// What operations an [`IccIdentification`] supports.
@@ -358,6 +429,27 @@ pub enum IdentificationUse {
 }
 
 impl IccIdentification {
+    /// Recognized color primaries.
+    #[inline]
+    #[must_use]
+    pub const fn primaries(self) -> Primaries {
+        self.primaries
+    }
+
+    /// Recognized transfer function.
+    #[inline]
+    #[must_use]
+    pub const fn transfer(self) -> Transfer {
+        self.transfer
+    }
+
+    /// Operations supported by this identification.
+    #[inline]
+    #[must_use]
+    pub const fn valid_use(self) -> IdentificationUse {
+        self.valid_use
+    }
+
     /// Recognize `icc_bytes` as a well-known profile from its normalized hash.
     ///
     /// `None` means not in the table, which says nothing about the profile. A
@@ -368,22 +460,55 @@ impl IccIdentification {
         identify_common(icc_bytes)
     }
 
+    /// Recognize `icc_bytes` only when it is safe for matrix+TRC substitution
+    /// across all rendering intents (`IdentificationUse::MatrixTrcSubstitution`).
+    ///
+    /// Consults only the compact substitutable table so callers that never need
+    /// `MetadataOnly` entries dead-strip that table.
+    #[must_use]
+    pub fn from_icc_substitutable(icc_bytes: &[u8]) -> Option<Self> {
+        identify_substitutable(icc_bytes)
+    }
+
+    /// Recognize `icc_bytes` when matrix+TRC substitution is safe for the
+    /// requested [`RenderingIntent`](crate::RenderingIntent) at `tolerance`.
+    ///
+    /// Always returns `None` for
+    /// [`RenderingIntent::AbsoluteColorimetric`](crate::RenderingIntent::AbsoluteColorimetric)
+    /// because D50-adapted relative matrix math cannot undo D65→D50 adaptation.
+    #[must_use]
+    pub fn from_icc_for_intent(
+        icc_bytes: &[u8],
+        intent: crate::RenderingIntent,
+        tolerance: IccMatchTolerance,
+    ) -> Option<Self> {
+        let use_for = match intent {
+            crate::RenderingIntent::Perceptual => CoalesceForUse::Perceptual,
+            crate::RenderingIntent::RelativeColorimetric => CoalesceForUse::RelativeColorimetric,
+            crate::RenderingIntent::Saturation => CoalesceForUse::Saturation,
+            crate::RenderingIntent::AbsoluteColorimetric => CoalesceForUse::AbsoluteColorimetric,
+        };
+        let tol = match tolerance {
+            IccMatchTolerance::StrictTrc => Tolerance::Exact,
+            IccMatchTolerance::RelaxedTrc => Tolerance::Intent,
+        };
+        identify_common_for(icc_bytes, tol, use_for)
+    }
+
     /// Whether `icc_bytes` is a well-known sRGB profile, for skipping a CMS.
     ///
     /// `false` means not recognized, which doesn't mean it isn't sRGB.
     #[inline]
     #[must_use]
     pub fn is_common_srgb(icc_bytes: &[u8]) -> bool {
-        identify_common(icc_bytes).is_some_and(|id| {
-            id.is_srgb() && id.valid_use == IdentificationUse::MatrixTrcSubstitution
-        })
+        identify_substitutable(icc_bytes).is_some_and(|id| id.is_srgb())
     }
 
     /// Create a new identification result.
     #[inline]
     pub(crate) fn new(
-        primaries: ColorPrimaries,
-        transfer: TransferFunction,
+        primaries: Primaries,
+        transfer: Transfer,
         valid_use: IdentificationUse,
     ) -> Self {
         Self {
@@ -406,8 +531,7 @@ impl IccIdentification {
     /// Whether this represents sRGB (BT.709 primaries + sRGB transfer).
     #[inline]
     pub fn is_srgb(&self) -> bool {
-        matches!(self.primaries, ColorPrimaries::Bt709)
-            && matches!(self.transfer, TransferFunction::Srgb)
+        matches!(self.primaries, Primaries::Bt709) && matches!(self.transfer, Transfer::Srgb)
     }
 }
 
@@ -512,7 +636,7 @@ impl CoalesceForUse {
 /// unknown ones. Check [`IccIdentification::valid_use`] before deciding
 /// whether to skip a CMS — a recognized profile may still require one.
 ///
-/// Grayscale profiles return [`Bt709`](ColorPrimaries::Bt709) primaries
+/// Grayscale profiles return [`Bt709`](Primaries::Bt709) primaries
 /// (grayscale has no gamut, but D65 white point is assumed).
 ///
 /// ~100ns. For the long tail of vendor/monitor profiles, use structural
@@ -521,30 +645,41 @@ pub(crate) fn identify_common(icc_bytes: &[u8]) -> Option<IccIdentification> {
     identify_common_at(icc_bytes, Tolerance::Intent)
 }
 
+/// Identify a well-known ICC profile that is safe for unconditional
+/// matrix+TRC substitution (`IdentificationUse::MatrixTrcSubstitution`).
+///
+/// Only consults the compact substitutable profile table (`SUBSTITUTABLE_*`),
+/// allowing callers that never use `MetadataOnly` entries (such as
+/// [`IccIdentification::from_icc_substitutable`] and
+/// [`IccIdentification::is_common_srgb`]) to dead-strip the metadata-only table.
+#[inline(never)]
+pub(crate) fn identify_substitutable(icc_bytes: &[u8]) -> Option<IccIdentification> {
+    let hash = IccFingerprint::from_icc(icc_bytes).to_pair();
+    let meta = lookup_substitutable_hash(hash)?;
+    if unpack_err(meta) <= Tolerance::Intent as u8 && unpack_mask(meta) == Safe::AnyIntent {
+        Some(IccIdentification::new(
+            unpack_cp(meta),
+            unpack_tf(meta),
+            IdentificationUse::MatrixTrcSubstitution,
+        ))
+    } else {
+        None
+    }
+}
+
 /// Internal identification with configurable tolerance.
 fn identify_common_at(icc_bytes: &[u8], tolerance: Tolerance) -> Option<IccIdentification> {
-    let hash = normalized_hash(icc_bytes);
-    if let Ok(idx) = KNOWN_RGB_PROFILES.binary_search_by_key(&hash, |e| e.0) {
-        let entry = &KNOWN_RGB_PROFILES[idx];
-        if entry.3 <= tolerance as u8 {
-            return Some(IccIdentification::new(
-                entry.1,
-                entry.2,
-                use_from_mask(entry.4),
-            ));
-        }
+    let hash = IccFingerprint::from_icc(icc_bytes).to_pair();
+    let meta = lookup_substitutable_hash(hash).or_else(|| lookup_metadata_only_hash(hash))?;
+    if unpack_err(meta) <= tolerance as u8 {
+        Some(IccIdentification::new(
+            unpack_cp(meta),
+            unpack_tf(meta),
+            use_from_mask(unpack_mask(meta)),
+        ))
+    } else {
+        None
     }
-    if let Ok(idx) = KNOWN_GRAY_PROFILES.binary_search_by_key(&hash, |e| e.0) {
-        let entry = &KNOWN_GRAY_PROFILES[idx];
-        if entry.2 <= tolerance as u8 {
-            return Some(IccIdentification::new(
-                ColorPrimaries::Bt709,
-                entry.1,
-                use_from_mask(entry.3),
-            ));
-        }
-    }
-    None
 }
 
 /// Map an intent-safety mask to an [`IdentificationUse`].
@@ -579,126 +714,40 @@ pub(crate) fn identify_common_for(
     tolerance: Tolerance,
     use_for: CoalesceForUse,
 ) -> Option<IccIdentification> {
-    let hash = normalized_hash(icc_bytes);
+    // All table entries are D65 profiles; ICC-Absolute colorimetric (ICC.1 §6.3.2.3)
+    // undoes D65->D50 adaptation in PCS, so D50-adapted relative matrix math is never equivalent.
+    if matches!(use_for, CoalesceForUse::AbsoluteColorimetric) {
+        return None;
+    }
+    let hash = IccFingerprint::from_icc(icc_bytes).to_pair();
     let required = use_for.required_mask();
 
-    // Try RGB table first.
-    if let Ok(idx) = KNOWN_RGB_PROFILES.binary_search_by_key(&hash, |e| e.0) {
-        let entry = &KNOWN_RGB_PROFILES[idx];
-        if entry.3 <= tolerance as u8 && (entry.4 & required) == required {
-            return Some(IccIdentification::new(
-                entry.1,
-                entry.2,
-                IdentificationUse::MatrixTrcSubstitution,
-            ));
-        }
-    }
-
-    // Try grayscale table.
-    if let Ok(idx) = KNOWN_GRAY_PROFILES.binary_search_by_key(&hash, |e| e.0) {
-        let entry = &KNOWN_GRAY_PROFILES[idx];
-        if entry.2 <= tolerance as u8 && (entry.3 & required) == required {
-            return Some(IccIdentification::new(
-                ColorPrimaries::Bt709,
-                entry.1,
-                IdentificationUse::MatrixTrcSubstitution,
-            ));
-        }
+    // Metadata-only entries have intent_mask == 0 and can never satisfy a
+    // non-zero `required` mask, so only the substitutable table is searched.
+    let meta = lookup_substitutable_hash(hash)?;
+    if unpack_err(meta) <= tolerance as u8 && (unpack_mask(meta) & required) == required {
+        return Some(IccIdentification::new(
+            unpack_cp(meta),
+            unpack_tf(meta),
+            IdentificationUse::MatrixTrcSubstitution,
+        ));
     }
 
     None
 }
 
-/// Read the ICC profile's data color space from the header (bytes 16–19).
-///
-/// Returns the [`ColorModel`](crate::ColorModel) corresponding to the four-byte signature
-/// at offset 16 in the ICC header, or `None` if the profile is too short
-/// or uses an unrecognized color space.
-pub(crate) fn profile_color_space(icc_bytes: &[u8]) -> Option<crate::ColorModel> {
-    if icc_bytes.len() < 20 {
-        return None;
-    }
-    match &icc_bytes[16..20] {
-        b"RGB " => Some(crate::ColorModel::Rgb),
-        b"GRAY" => Some(crate::ColorModel::Gray),
-        b"CMYK" => Some(crate::ColorModel::Cmyk),
-        _ => None,
-    }
-}
-
-#[cfg(any(not(feature = "hash"), test))]
 mod murmur3;
-#[cfg(not(feature = "hash"))]
 use self::murmur3 as murmur;
-#[cfg(feature = "hash")]
-use zenhash as murmur;
 #[cfg(test)]
 mod murmur3_tests;
 
 // ── Hash function ────────────────────────────────────────────────────────
 
-/// Pair of normalized ICC fingerprints: FNV-1a64 and MurmurHash3_x86_32.
-///
-/// Both components must match for identification or known-profile normalization.
-/// Murmur3 uses seed `3_242_157_231` and explicit little-endian words on every
-/// target. The return type changed from `u64` in the authorized 0.3.1 break.
-///
-/// Zeroes metadata-only header fields before hashing so that functionally
-/// identical profiles (same colorants + TRC) produce the same hash even if
-/// they differ in creation date, CMM, platform, creator, or profile ID.
-///
-/// Zeroed ranges (all non-colorimetric per ICC spec v2.0–v5/iccMAX):
-/// - bytes  4– 7: preferred CMM type (advisory hint)
-/// - bytes 24–35: creation date/time (metadata)
-/// - bytes 40–43: primary platform (advisory hint)
-/// - bytes 48–55: device manufacturer + device model (identification)
-/// - bytes 80–99: profile creator + profile ID (reserved in v2, MD5 in v4)
-///
-/// This is the fingerprint used by the committed identification tables and by
-/// `zenpixels-convert`'s explicit known-profile normalization. It is not a
-/// cryptographic digest, validation, or a proof of colorimetric equivalence.
-/// Bytes outside the listed header fields (including every tag) are hashed.
-/// Matching a table's approximate color identification does not make profiles
-/// interchangeable without a pixel conversion.
-pub const fn normalized_hash(data: &[u8]) -> (u64, u32) {
-    const FNV_OFFSET: u64 = 0xcbf29ce484222325;
-    const FNV_PRIME: u64 = 0x100000001b3;
-    let mut hash = FNV_OFFSET;
-    let mut header = [0u8; ICC_HEADER_NORMALIZE_END];
-
-    // Phase 1: header bytes — zero metadata fields.
-    let header_len = if data.len() < ICC_HEADER_NORMALIZE_END {
-        data.len()
-    } else {
-        ICC_HEADER_NORMALIZE_END
-    };
-    let mut i = 0;
-    while i < header_len {
-        let b = if is_metadata_field(i) { 0u8 } else { data[i] };
-        header[i] = b;
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-        i += 1;
-    }
-
-    // Phase 2: remaining bytes — straight hash, no conditionals.
-    while i < data.len() {
-        hash ^= data[i] as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-        i += 1;
-    }
-    // Fixed Quickwit seed and x86_32 variant, including on 64-bit targets.
-    const SEED: u32 = 3_242_157_231;
-    let normalized_header = header.split_at(header_len).0;
-    let murmur = if data.len() == header_len {
-        murmur::murmur3_32(normalized_header, SEED)
-    } else {
-        let mut state = murmur::Murmur3_32::with_seed(SEED);
-        state.update(normalized_header);
-        state.update(data.split_at(header_len).1);
-        state.digest()
-    };
-    (hash, murmur)
+/// Fingerprint ICC bytes after header normalization. See [`IccFingerprint::from_icc`].
+#[inline]
+#[must_use]
+pub const fn normalized_hash(data: &[u8]) -> IccFingerprint {
+    IccFingerprint::from_icc(data)
 }
 
 /// Compare every byte except the metadata-only header fields ignored by
@@ -711,7 +760,7 @@ pub const fn normalized_hash(data: &[u8]) -> (u64, u32) {
 /// profile can use them as a filter and then compare the retained bytes here.
 /// Inputs of different lengths never compare equal; identical empty inputs do.
 ///
-/// Used by `zenpixels-convert::OutputProfile::normalize_known_icc` before
+/// Used by `zenpixels-convert::OutputSignaling::normalize_known_icc` before
 /// replacing a profile with its bundled canonical bytes.
 #[must_use]
 pub const fn normalized_eq(left: &[u8], right: &[u8]) -> bool {
@@ -733,8 +782,8 @@ pub const fn normalized_eq(left: &[u8], right: &[u8]) -> bool {
 // Tables store enum variants directly — no code-to-enum mapping needed.
 // Shorthand aliases keep the .inc files readable.
 
-use ColorPrimaries as CP;
-use TransferFunction as TF;
+use Primaries as CP;
+use Transfer as TF;
 
 type ProfileHash = (u64, u32);
 
@@ -796,6 +845,217 @@ const KNOWN_RGB_PROFILES: &[(ProfileHash, CP, TF, u8, u8)] =
 const KNOWN_GRAY_PROFILES: &[(ProfileHash, TF, u8, u8)] =
     include!("icc_table_gray.inc");
 
+// ── Compact split SoA runtime tables ─────────────────────────────────────
+//
+// `KNOWN_RGB_PROFILES` and `KNOWN_GRAY_PROFILES` are compile-time inputs only
+// (never referenced at runtime, so they emit 0 bytes into `.rodata`).
+//
+// Storing `((u64, u32), CP, TF, u8, u8)` directly wastes 8–9 bytes of struct
+// alignment padding per entry (24 B/entry × 441 = 10,584 B) and forces callers
+// that only need substitutable profiles (`ColorProfileSource::resolve`,
+// `is_common_srgb`) to carry all 236 `Safe::IdOnly` metadata-only entries.
+//
+// Packing into parallel arrays `(fnv64: [u64; N], murmur32: [u32; N], meta: [u16; N])`
+// takes 14 B/entry losslessly (full 96-bit fingerprint + exact primaries,
+// transfer, 3-bit intent mask, and 6-bit max_u16_err), splits substitutable
+// (~2.9 KB) from metadata-only (~3.3 KB) so the latter dead-strips when unused,
+// and collapses RGB + gray into a single cache-friendly `u64` binary search.
+
+const fn pack_cp(cp: CP) -> u16 {
+    match cp {
+        CP::Bt709 => 0,
+        CP::DisplayP3 => 1,
+        CP::Bt2020 => 2,
+        CP::AdobeRgb => 3,
+        _ => panic!("unsupported ColorPrimaries in ICC hash table"),
+    }
+}
+
+const fn unpack_cp(meta: u16) -> CP {
+    match meta & 0x7 {
+        0 => CP::Bt709,
+        1 => CP::DisplayP3,
+        2 => CP::Bt2020,
+        3 => CP::AdobeRgb,
+        _ => CP::Unknown,
+    }
+}
+
+const fn pack_tf(tf: TF) -> u16 {
+    match tf {
+        TF::Linear => 0,
+        TF::Srgb => 1,
+        TF::Bt709 => 2,
+        TF::Gamma22 => 3,
+        TF::Pq => 4,
+        TF::Hlg(_) => 5,
+        TF::AdobeRgb => 6,
+        _ => panic!("unsupported Transfer in ICC hash table"),
+    }
+}
+
+const fn unpack_tf(meta: u16) -> TF {
+    match (meta >> 3) & 0x7 {
+        0 => TF::Linear,
+        1 => TF::Srgb,
+        2 => TF::Bt709,
+        3 => TF::Gamma22,
+        4 => TF::Pq,
+        5 => TF::Hlg(HlgMode::Scene),
+        6 => TF::AdobeRgb,
+        _ => TF::Unknown,
+    }
+}
+
+const fn pack_meta(cp: CP, tf: TF, err: u8, mask: u8) -> u16 {
+    assert!(
+        err <= 63,
+        "ICC table max_u16_err exceeds 6-bit packed limit"
+    );
+    assert!(
+        mask <= 7,
+        "ICC table intent_mask exceeds 3-bit packed limit"
+    );
+    pack_cp(cp) | (pack_tf(tf) << 3) | ((mask as u16) << 6) | ((err as u16) << 9)
+}
+
+#[inline]
+const fn unpack_mask(meta: u16) -> u8 {
+    ((meta >> 6) & 0x7) as u8
+}
+
+#[inline]
+const fn unpack_err(meta: u16) -> u8 {
+    ((meta >> 9) & 0x3f) as u8
+}
+
+const fn count_compact(substitutable: bool) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < KNOWN_RGB_PROFILES.len() {
+        if (KNOWN_RGB_PROFILES[i].4 != Safe::IdOnly) == substitutable {
+            n += 1;
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    while j < KNOWN_GRAY_PROFILES.len() {
+        if (KNOWN_GRAY_PROFILES[j].3 != Safe::IdOnly) == substitutable {
+            n += 1;
+        }
+        j += 1;
+    }
+    n
+}
+
+struct CompactProfileTable<const N: usize> {
+    fnv64: [u64; N],
+    murmur32: [u32; N],
+    meta: [u16; N],
+}
+
+const fn build_compact_table<const N: usize>(substitutable: bool) -> CompactProfileTable<N> {
+    let mut fnv64 = [0u64; N];
+    let mut murmur32 = [0u32; N];
+    let mut meta = [0u16; N];
+
+    let mut ri = 0;
+    let mut gi = 0;
+    let mut out = 0;
+
+    while out < N {
+        while ri < KNOWN_RGB_PROFILES.len()
+            && (KNOWN_RGB_PROFILES[ri].4 != Safe::IdOnly) != substitutable
+        {
+            ri += 1;
+        }
+        while gi < KNOWN_GRAY_PROFILES.len()
+            && (KNOWN_GRAY_PROFILES[gi].3 != Safe::IdOnly) != substitutable
+        {
+            gi += 1;
+        }
+
+        let take_rgb = if ri < KNOWN_RGB_PROFILES.len() && gi < KNOWN_GRAY_PROFILES.len() {
+            let rh = KNOWN_RGB_PROFILES[ri].0;
+            let gh = KNOWN_GRAY_PROFILES[gi].0;
+            rh.0 < gh.0 || (rh.0 == gh.0 && rh.1 < gh.1)
+        } else {
+            ri < KNOWN_RGB_PROFILES.len()
+        };
+
+        let (h, m) = if take_rgb {
+            let e = KNOWN_RGB_PROFILES[ri];
+            ri += 1;
+            (e.0, pack_meta(e.1, e.2, e.3, e.4))
+        } else {
+            let e = KNOWN_GRAY_PROFILES[gi];
+            gi += 1;
+            (e.0, pack_meta(CP::Bt709, e.1, e.2, e.3))
+        };
+
+        if out > 0 {
+            // Binary search indexes by `fnv64` directly; assert strict uniqueness.
+            assert!(
+                fnv64[out - 1] < h.0,
+                "duplicate or unsorted fnv64 hash in compact ICC table"
+            );
+        }
+        fnv64[out] = h.0;
+        murmur32[out] = h.1;
+        meta[out] = m;
+        out += 1;
+    }
+
+    CompactProfileTable {
+        fnv64,
+        murmur32,
+        meta,
+    }
+}
+
+const SUBSTITUTABLE_LEN: usize = count_compact(true);
+const METADATA_ONLY_LEN: usize = count_compact(false);
+
+const SUBSTITUTABLE_TABLE: CompactProfileTable<SUBSTITUTABLE_LEN> = build_compact_table(true);
+const METADATA_ONLY_TABLE: CompactProfileTable<METADATA_ONLY_LEN> = build_compact_table(false);
+
+static SUBSTITUTABLE_FNV64: [u64; SUBSTITUTABLE_LEN] = SUBSTITUTABLE_TABLE.fnv64;
+static SUBSTITUTABLE_MURMUR32: [u32; SUBSTITUTABLE_LEN] = SUBSTITUTABLE_TABLE.murmur32;
+static SUBSTITUTABLE_META: [u16; SUBSTITUTABLE_LEN] = SUBSTITUTABLE_TABLE.meta;
+
+static METADATA_ONLY_FNV64: [u64; METADATA_ONLY_LEN] = METADATA_ONLY_TABLE.fnv64;
+static METADATA_ONLY_MURMUR32: [u32; METADATA_ONLY_LEN] = METADATA_ONLY_TABLE.murmur32;
+static METADATA_ONLY_META: [u16; METADATA_ONLY_LEN] = METADATA_ONLY_TABLE.meta;
+
+fn lookup_compact(fnv64: &[u64], murmur32: &[u32], meta: &[u16], hash: ProfileHash) -> Option<u16> {
+    let idx = fnv64.binary_search(&hash.0).ok()?;
+    if murmur32[idx] == hash.1 {
+        Some(meta[idx])
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn lookup_substitutable_hash(hash: ProfileHash) -> Option<u16> {
+    lookup_compact(
+        &SUBSTITUTABLE_FNV64,
+        &SUBSTITUTABLE_MURMUR32,
+        &SUBSTITUTABLE_META,
+        hash,
+    )
+}
+
+#[inline]
+fn lookup_metadata_only_hash(hash: ProfileHash) -> Option<u16> {
+    lookup_compact(
+        &METADATA_ONLY_FNV64,
+        &METADATA_ONLY_MURMUR32,
+        &METADATA_ONLY_META,
+        hash,
+    )
+}
+
 // ── Tests ────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -850,11 +1110,11 @@ mod tests {
     #[test]
     fn no_unknown_variants_in_tables() {
         for &(h, cp, tc, _, _) in KNOWN_RGB_PROFILES {
-            assert_ne!(cp, ColorPrimaries::Unknown, "RGB {h:?}");
-            assert_ne!(tc, TransferFunction::Unknown, "RGB {h:?}");
+            assert_ne!(cp, Primaries::Unknown, "RGB {h:?}");
+            assert_ne!(tc, Transfer::Unknown, "RGB {h:?}");
         }
         for &(h, tc, _, _) in KNOWN_GRAY_PROFILES {
-            assert_ne!(tc, TransferFunction::Unknown, "gray {h:?}");
+            assert_ne!(tc, Transfer::Unknown, "gray {h:?}");
         }
     }
 
@@ -880,8 +1140,110 @@ mod tests {
     }
 
     #[test]
+    fn compact_tables_match_raw_tables_bit_exact() {
+        let tolerances = [
+            Tolerance::Exact,
+            Tolerance::Precise,
+            Tolerance::Approximate,
+            Tolerance::Intent,
+        ];
+        let uses = [
+            CoalesceForUse::AnyIntent,
+            CoalesceForUse::RelativeColorimetric,
+            CoalesceForUse::AbsoluteColorimetric,
+            CoalesceForUse::Perceptual,
+            CoalesceForUse::Saturation,
+        ];
+
+        assert_eq!(
+            SUBSTITUTABLE_LEN + METADATA_ONLY_LEN,
+            KNOWN_RGB_PROFILES.len() + KNOWN_GRAY_PROFILES.len(),
+            "compact split tables must cover every raw entry"
+        );
+        // Verify compact table size is strictly 14 B/entry (u64 + u32 + u16).
+        assert_eq!(
+            core::mem::size_of_val(&SUBSTITUTABLE_FNV64)
+                + core::mem::size_of_val(&SUBSTITUTABLE_MURMUR32)
+                + core::mem::size_of_val(&SUBSTITUTABLE_META),
+            SUBSTITUTABLE_LEN * 14
+        );
+
+        let verify_entry = |hash: ProfileHash, cp: CP, tf: TF, err: u8, mask: u8| {
+            let meta = lookup_substitutable_hash(hash)
+                .or_else(|| lookup_metadata_only_hash(hash))
+                .expect("every raw entry must exist in compact tables");
+            assert_eq!(unpack_cp(meta), cp);
+            assert_eq!(unpack_tf(meta), tf);
+            assert_eq!(unpack_err(meta), err);
+            assert_eq!(unpack_mask(meta), mask);
+
+            // Partition invariant: substitutable iff mask != 0.
+            assert_eq!(
+                lookup_substitutable_hash(hash).is_some(),
+                mask != Safe::IdOnly
+            );
+            assert_eq!(
+                lookup_metadata_only_hash(hash).is_some(),
+                mask == Safe::IdOnly
+            );
+
+            // Check every tolerance and intent predicate.
+            for tol in tolerances {
+                let expected =
+                    (err <= tol as u8).then(|| IccIdentification::new(cp, tf, use_from_mask(mask)));
+                let actual = (unpack_err(meta) <= tol as u8).then(|| {
+                    IccIdentification::new(
+                        unpack_cp(meta),
+                        unpack_tf(meta),
+                        use_from_mask(unpack_mask(meta)),
+                    )
+                });
+                assert_eq!(actual, expected);
+
+                for use_for in uses {
+                    let req = use_for.required_mask();
+                    let expected_for = (!matches!(use_for, CoalesceForUse::AbsoluteColorimetric)
+                        && err <= tol as u8
+                        && (mask & req) == req)
+                        .then(|| {
+                            IccIdentification::new(cp, tf, IdentificationUse::MatrixTrcSubstitution)
+                        });
+                    let actual_for = if matches!(use_for, CoalesceForUse::AbsoluteColorimetric) {
+                        None
+                    } else {
+                        lookup_substitutable_hash(hash).and_then(|m| {
+                            (unpack_err(m) <= tol as u8 && (unpack_mask(m) & req) == req).then(
+                                || {
+                                    IccIdentification::new(
+                                        unpack_cp(m),
+                                        unpack_tf(m),
+                                        IdentificationUse::MatrixTrcSubstitution,
+                                    )
+                                },
+                            )
+                        })
+                    };
+                    assert_eq!(actual_for, expected_for);
+                }
+            }
+        };
+
+        for &(h, cp, tf, err, mask) in KNOWN_RGB_PROFILES {
+            verify_entry(h, cp, tf, err, mask);
+        }
+        for &(h, tf, err, mask) in KNOWN_GRAY_PROFILES {
+            verify_entry(h, CP::Bt709, tf, err, mask);
+        }
+
+        // Wrong murmur32 with valid fnv64 must never match.
+        let (fnv, murmur) = KNOWN_RGB_PROFILES[0].0;
+        assert!(lookup_substitutable_hash((fnv, murmur ^ 1)).is_none());
+        assert!(lookup_metadata_only_hash((fnv, murmur ^ 1)).is_none());
+    }
+
+    #[test]
     fn table_coverage() {
-        let rgb_count = |cp: ColorPrimaries, tc: TransferFunction| {
+        let rgb_count = |cp: Primaries, tc: Transfer| {
             KNOWN_RGB_PROFILES
                 .iter()
                 .filter(|e| e.1 == cp && e.2 == tc)
@@ -898,9 +1260,9 @@ mod tests {
             rgb_count(CP::DisplayP3, TF::Srgb)
         );
         assert!(
-            rgb_count(CP::AdobeRgb, TF::Gamma22) >= 15,
+            rgb_count(CP::AdobeRgb, TF::AdobeRgb) >= 15,
             "Adobe RGB: {}",
-            rgb_count(CP::AdobeRgb, TF::Gamma22)
+            rgb_count(CP::AdobeRgb, TF::AdobeRgb)
         );
         assert!(
             KNOWN_RGB_PROFILES.len() >= 90,
@@ -927,8 +1289,26 @@ mod tests {
 
     #[test]
     fn hash_deterministic() {
-        let data = b"test data for hashing";
-        assert_eq!(normalized_hash(data), normalized_hash(data));
+        // Independently computed FNV-1a64 + MurmurHash3_x86_32 (seed 3_242_157_231)
+        // over a 160-byte fixture after zeroing ICC metadata-only header ranges.
+        let mut fixture = [0u8; 160];
+        for (i, slot) in fixture.iter_mut().enumerate() {
+            *slot = (i.wrapping_mul(37).wrapping_add(11)) as u8;
+        }
+        const EXPECTED: IccFingerprint = IccFingerprint::new(0x63a0_c773_7e54_3275, 0x103a_ebf3);
+        assert_eq!(IccFingerprint::from_icc(&fixture), EXPECTED);
+
+        // Editing an allowed metadata header byte (creation date byte 30) keeps the pair identical.
+        let mut meta_edited = fixture;
+        meta_edited[30] ^= 0xFF;
+        assert_eq!(normalized_hash(&meta_edited), EXPECTED);
+        assert!(normalized_eq(&fixture, &meta_edited));
+
+        // Editing a tag payload byte (byte 140) changes the normalized fingerprint and equality.
+        let mut tag_edited = fixture;
+        tag_edited[140] ^= 0x01;
+        assert_ne!(normalized_hash(&tag_edited), EXPECTED);
+        assert!(!normalized_eq(&fixture, &tag_edited));
     }
 
     #[test]
@@ -1014,15 +1394,19 @@ mod tests {
         assert!(id.is_srgb());
         assert_eq!(id.valid_use, IdentificationUse::MetadataOnly);
         assert!(!IccIdentification::is_common_srgb(&bytes));
-        assert!(crate::ColorProfileSource::Icc(&bytes).resolve().is_none());
+        assert!(IccIdentification::from_icc_substitutable(&bytes).is_none());
     }
 
     // ── extract_cicp tests ───────────────────────────────────────────
 
-    /// Helper: build a minimal ICC profile with a cicp tag.
+    /// Helper: build a minimal ICC v4.4 Display profile with a cicp tag.
     fn build_icc_with_cicp(cp: u8, tc: u8, mc: u8, fr: bool) -> alloc::vec::Vec<u8> {
         let mut data = alloc::vec![0u8; 256];
         data[0..4].copy_from_slice(&256u32.to_be_bytes());
+        data[8..12].copy_from_slice(&[4, 0x40, 0, 0]);
+        data[12..16].copy_from_slice(b"mntr");
+        data[16..20].copy_from_slice(b"RGB ");
+        data[20..24].copy_from_slice(b"XYZ ");
         data[36..40].copy_from_slice(b"acsp");
         data[128..132].copy_from_slice(&1u32.to_be_bytes());
         data[132..136].copy_from_slice(b"cicp");
@@ -1040,7 +1424,7 @@ mod tests {
     fn embedded_cicp_does_not_prove_icc_matrix_trc_substitution() {
         let icc = build_icc_with_cicp(1, 13, 0, true);
         assert!(extract_cicp(&icc).is_some());
-        assert!(crate::ColorProfileSource::Icc(&icc).resolve().is_none());
+        assert!(IccIdentification::from_icc_substitutable(&icc).is_none());
     }
 
     #[test]
@@ -1076,13 +1460,8 @@ mod tests {
 
     #[test]
     fn extract_cicp_no_tag() {
-        let mut data = alloc::vec![0u8; 256];
-        data[0..4].copy_from_slice(&256u32.to_be_bytes());
-        data[36..40].copy_from_slice(b"acsp");
-        data[128..132].copy_from_slice(&1u32.to_be_bytes());
+        let mut data = build_icc_with_cicp(1, 13, 0, true);
         data[132..136].copy_from_slice(b"desc"); // not cicp
-        data[136..140].copy_from_slice(&144u32.to_be_bytes());
-        data[140..144].copy_from_slice(&12u32.to_be_bytes());
         assert!(extract_cicp(&data).is_none());
     }
 
@@ -1102,12 +1481,39 @@ mod tests {
 
     #[test]
     fn extract_cicp_malicious_tag_count() {
-        let mut data = alloc::vec![0u8; 256];
-        data[0..4].copy_from_slice(&256u32.to_be_bytes());
-        data[36..40].copy_from_slice(b"acsp");
+        let mut data = build_icc_with_cicp(1, 13, 0, true);
+        data[132..136].copy_from_slice(b"desc");
         // Absurd tag count — capped to 200
         data[128..132].copy_from_slice(&u32::MAX.to_be_bytes());
         assert!(extract_cicp(&data).is_none());
+    }
+
+    #[test]
+    fn extract_cicp_rejects_v2_link_reserved_truncation_and_bad_range() {
+        // ICC v2.4 header -> rejected per ICC.1 §9.2.17
+        let mut v2 = build_icc_with_cicp(1, 13, 0, true);
+        v2[8..12].copy_from_slice(&[2, 0x40, 0, 0]);
+        assert!(extract_cicp(&v2).is_none());
+
+        // DeviceLink ('link') class -> rejected per ICC.1 §9.2.17
+        let mut link = build_icc_with_cicp(1, 13, 0, true);
+        link[12..16].copy_from_slice(b"link");
+        assert!(extract_cicp(&link).is_none());
+
+        // Non-zero reserved bytes 4..8 -> rejected per ICC.1 §10.4
+        let mut reserved = build_icc_with_cicp(1, 13, 0, true);
+        reserved[148] = 1;
+        assert!(extract_cicp(&reserved).is_none());
+
+        // Declared data_size extends past end of buffer -> rejected
+        let mut truncated = build_icc_with_cicp(1, 13, 0, true);
+        truncated[140..144].copy_from_slice(&500u32.to_be_bytes());
+        assert!(extract_cicp(&truncated).is_none());
+
+        // Invalid full_range byte (> 1) -> rejected per ICC.1 §10.4
+        let mut bad_fr = build_icc_with_cicp(1, 13, 0, true);
+        bad_fr[155] = 2;
+        assert!(extract_cicp(&bad_fr).is_none());
     }
 
     /// Survey profile features across the local ICC cache.
@@ -1172,32 +1578,41 @@ mod tests {
         eprintln!("No matrix-shaper tags:           {no_matrix}");
     }
 
-    // --- profile_color_space tests ---
+    // --- ICC data color space tests ---
 
     #[test]
     fn profile_color_space_detection() {
         // Minimal valid ICC header with CMYK color space at bytes 16-19
         let mut header = vec![0u8; 128];
         header[16..20].copy_from_slice(b"CMYK");
-        assert_eq!(profile_color_space(&header), Some(crate::ColorModel::Cmyk));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Cmyk));
 
         header[16..20].copy_from_slice(b"RGB ");
-        assert_eq!(profile_color_space(&header), Some(crate::ColorModel::Rgb));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Rgb));
 
         header[16..20].copy_from_slice(b"GRAY");
-        assert_eq!(profile_color_space(&header), Some(crate::ColorModel::Gray));
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Gray));
+
+        header[16..20].copy_from_slice(b"Lab ");
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Lab));
+
+        header[16..20].copy_from_slice(b"XYZ ");
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Xyz));
+
+        header[16..20].copy_from_slice(b"YCbr");
+        assert_eq!(IccColorSpace::from_icc(&header), Some(IccColorSpace::Ycbcr));
     }
 
     #[test]
     fn profile_color_space_too_short() {
-        assert_eq!(profile_color_space(&[0u8; 19]), None);
-        assert_eq!(profile_color_space(&[]), None);
+        assert_eq!(IccColorSpace::from_icc(&[0u8; 19]), None);
+        assert_eq!(IccColorSpace::from_icc(&[]), None);
     }
 
     #[test]
     fn profile_color_space_unknown() {
         let mut header = vec![0u8; 128];
-        header[16..20].copy_from_slice(b"Lab ");
-        assert_eq!(profile_color_space(&header), None);
+        header[16..20].copy_from_slice(b"5CLR");
+        assert_eq!(IccColorSpace::from_icc(&header), None);
     }
 }

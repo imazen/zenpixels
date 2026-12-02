@@ -1,80 +1,62 @@
-use crate::{ChannelLayout, ChannelType, PixelDescriptor, PixelSlice, SignalRange};
+//! Proven exact code-depth evidence for canonical `U8`/`U16` images.
+
 use core::fmt;
 
-/// Proven exact code depth of the current samples of a canonical U8/U16 image.
+use crate::buffer::PixelView;
+use crate::color::{AlphaMode, ColorSpace, PixelFormat, SignalRange};
+use crate::layout::{ChannelOrder, SampleType};
+
+/// Proven exact code depth of the current samples of a canonical `U8`/`U16` image.
 ///
 /// `color_bits = N` states that every current color sample `v` survives
-/// re-quantization to N-bit codes: narrowing it to N bits and widening back to
-/// the storage depth reproduces `v` exactly, using the canonical rule for the
-/// signal range (nearest full-scale rescaling for full range; power-of-two
-/// anchor scaling for narrow range). `alpha_bits` states the same for alpha,
-/// which is always full scale. Storage depth itself is always exact, so the
-/// weakest evidence is `color_bits == alpha_bits == storage bits`.
+/// re-quantization to `N`-bit codes: narrowing it to `N` bits and widening back
+/// to storage depth reproduces `v` **exactly**, using the canonical rule for
+/// `range`:
 ///
-/// This describes current values, never history. Decoding a ten-bit file does
-/// not establish ten-bit evidence for RGB samples produced by a YCbCr matrix,
-/// and resizing, filtering, color conversion or any mutable access ends it.
-/// It is established only by the code that wrote the samples (for example an
-/// exact widening of native codes), by an explicit sample scan
-/// ([`measure`](Self::measure)), or by an operation that provably preserves it.
-/// [`holds_for`](Self::holds_for) checks a statement against rows written
-/// elsewhere, such as strips a row driver copied through a mutable view.
-/// A statement built with [`new`](Self::new) and attached to a view is an
-/// assertion; a consumer that relies on it should check the samples.
-///
-/// Exactness is defined for the canonical mapping only. A codec whose native
-/// narrowing or reconstruction differs does not inherit it: truncating
-/// canonical ten-bit level 577 gives code 9, which bit-replicated widening
-/// returns as 576. Such a path needs its own qualification.
-///
-/// Higher depth is not automatically exact. Full-range N-bit grids nest only
-/// when N divides the depth: canonical U16 samples holding eight-bit content
-/// are exact at 8 and 16 bits but not at 10 or 12, where 252 and 240 of the 256
-/// levels change. The original N-bit codes nevertheless remain recoverable at
-/// every higher depth; [`color_codes_recoverable_at`](Self::color_codes_recoverable_at)
-/// states that weaker guarantee.
-///
-/// ```
-/// use zenpixels::{ChannelType, SignalRange, sample::ExactDepth};
-/// let ten = ExactDepth::new(ChannelType::U16, SignalRange::Full, 10, 16).unwrap();
-/// assert!(ten.color_exact_at(10) && ten.color_exact_at(16));
-/// assert!(!ten.color_exact_at(12)); // 10 does not divide 12
-/// assert!(ten.color_codes_recoverable_at(12));
-/// let narrow = ExactDepth::new(ChannelType::U16, SignalRange::Narrow, 10, 16).unwrap();
-/// assert!(narrow.color_exact_at(12)); // narrow grids nest by powers of two
-/// ```
+/// - **Full range:** nearest full-scale rescaling (`(q * max(M) + max(N)/2) / max(N)`).
+///   Full-range grids nest **iff `base` divides `depth`** (because `2^base - 1`
+///   divides `2^depth - 1`). For example, 8-bit full-range content in `U16` is
+///   exact at 8 and 16 bits, **not** at 10 or 12 bits; 3-bit content in `U16`
+///   does **not** embed in `U8` (`8 % 3 != 0`).
+/// - **Narrow range:** power-of-two anchor scaling (`q << (M - N)`). Narrow
+///   grids require at least 8 bits and nest monotonically (`depth >= base`).
+/// - **Alpha:** always full scale, tracked independently in `alpha_bits`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ExactDepth {
-    storage: ChannelType,
+    storage: SampleType,
     range: SignalRange,
     color_bits: u8,
     alpha_bits: u8,
 }
 
-/// An exact-depth statement is impossible for its storage or range.
+/// An exact-depth statement is impossible for its storage, range, or layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ExactDepthError {
-    /// Evidence is defined for canonical U8 and U16 integer storage only.
+    /// Evidence is defined for canonical `U8` and `U16` full-packing integer storage only.
     UnsupportedStorage,
     /// Depth is zero or exceeds the storage width.
     InvalidBits,
     /// Narrow-range codes need at least eight bits.
     NarrowBelowEightBits,
     /// The evidence names a different storage type or signal range than the pixels.
-    DescriptorMismatch,
-    /// Scans cover gray, gray-alpha, RGB, RGBA and BGRA layouts only.
+    FormatMismatch,
+    /// Scans cover gray, gray-alpha, RGB, BGR, RGBA, BGRA, RGBX, and BGRX layouts only.
     UnsupportedLayout,
 }
 
 impl fmt::Display for ExactDepthError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::UnsupportedStorage => "exact-depth evidence requires U8 or U16 storage",
+            Self::UnsupportedStorage => {
+                "exact-depth evidence requires full-packing U8 or U16 storage"
+            }
             Self::InvalidBits => "exact depth must be positive and fit its storage",
             Self::NarrowBelowEightBits => "narrow-range exact depth needs at least 8 bits",
-            Self::DescriptorMismatch => "exact-depth evidence disagrees with the pixel descriptor",
-            Self::UnsupportedLayout => "exact-depth scans need gray, gray-alpha, RGB, RGBA or BGRA",
+            Self::FormatMismatch => "exact-depth evidence disagrees with the image spec",
+            Self::UnsupportedLayout => {
+                "exact-depth scans require Gray, GrayAlpha, RGB, BGR, RGBA, BGRA, RGBX, or BGRX"
+            }
         })
     }
 }
@@ -84,19 +66,18 @@ impl core::error::Error for ExactDepthError {}
 impl ExactDepth {
     /// State that current color and alpha samples are exact at the given depths.
     ///
-    /// This is an assertion, checked only for consistency with the storage and
-    /// range; it does not read samples. Use it where the caller wrote the samples
-    /// itself, or after a scan. `alpha_bits` is ignored for layouts without alpha;
-    /// pass the storage depth when nothing more is known.
+    /// Checked for consistency with `storage` and `range`; does not inspect pixel
+    /// bytes. Use [`measure`](Self::measure) or [`holds_for`](Self::holds_for) to
+    /// verify untrusted buffers.
     pub const fn new(
-        storage: ChannelType,
+        storage: SampleType,
         range: SignalRange,
         color_bits: u8,
         alpha_bits: u8,
     ) -> Result<Self, ExactDepthError> {
         let storage_bits = match storage {
-            ChannelType::U8 => 8,
-            ChannelType::U16 => 16,
+            SampleType::U8 => 8,
+            SampleType::U16 => 16,
             _ => return Err(ExactDepthError::UnsupportedStorage),
         };
         if color_bits == 0
@@ -119,30 +100,52 @@ impl ExactDepth {
         })
     }
 
-    /// Storage the statement applies to.
-    pub const fn storage(self) -> ChannelType {
+    /// Convenience for formats without an alpha channel: states that color channels are exact
+    /// at `color_bits` (setting `alpha_bits` to full storage depth, matching [`measure`](Self::measure)).
+    pub const fn new_opaque(
+        storage: SampleType,
+        range: SignalRange,
+        color_bits: u8,
+    ) -> Result<Self, ExactDepthError> {
+        let storage_bits = match storage {
+            SampleType::U8 => 8,
+            SampleType::U16 => 16,
+            _ => return Err(ExactDepthError::UnsupportedStorage),
+        };
+        Self::new(storage, range, color_bits, storage_bits)
+    }
+
+    /// Storage the statement applies to (`SampleType::U8` or `SampleType::U16`).
+    #[inline]
+    #[must_use]
+    pub const fn storage(self) -> SampleType {
         self.storage
     }
 
     /// Signal range whose canonical rule defines the color grid.
+    #[inline]
+    #[must_use]
     pub const fn range(self) -> SignalRange {
         self.range
     }
 
-    /// Smallest proven exact color depth.
+    /// Smallest proven exact color depth (`1..=storage_bits`, or `8..=storage_bits` for narrow).
+    #[inline]
+    #[must_use]
     pub const fn color_bits(self) -> u8 {
         self.color_bits
     }
 
-    /// Smallest proven exact alpha depth.
+    /// Smallest proven exact alpha depth (`1..=storage_bits`, always full scale).
+    #[inline]
+    #[must_use]
     pub const fn alpha_bits(self) -> u8 {
         self.alpha_bits
     }
 
     /// Whether quantizing color to `bits` and widening back reproduces every sample.
-    ///
-    /// Canonical mapping only. A depth at or above the storage depth is
-    /// trivially exact, so validate a coded depth against the codec first.
+    #[inline]
+    #[must_use]
     pub const fn color_exact_at(self, bits: u8) -> bool {
         grid_nests(
             self.storage_bits(),
@@ -155,103 +158,294 @@ impl ExactDepth {
     /// Whether quantizing alpha to `bits` and widening back reproduces every sample.
     ///
     /// Alpha is always full scale. `alpha_bits == 1` allows both transparent and
-    /// opaque samples; it does not prove an opaque image.
+    /// opaque samples; it does not by itself prove an opaque image.
+    #[inline]
+    #[must_use]
     pub const fn alpha_exact_at(self, bits: u8) -> bool {
         grid_nests(self.storage_bits(), self.alpha_bits, bits, false)
     }
 
-    /// Measure the smallest depths whose grids hold every current sample.
-    ///
-    /// Color and alpha are measured separately; without real alpha,
-    /// `alpha_bits` is the storage depth. Reads only active samples (never row
-    /// padding or an RGBX/BGRX padding slot) and stops once only the storage
-    /// depth remains. Evidence the view already carries is not consulted. An
-    /// empty view is exact at every depth.
-    pub fn measure<P>(pixels: &PixelSlice<'_, P>) -> Result<Self, ExactDepthError> {
-        let descriptor = pixels.descriptor();
-        let roles = Roles::of(descriptor)?;
-        let mut color = GridScan::new(roles.storage_bits, roles.narrow);
-        let mut alpha = GridScan::new(roles.storage_bits, false);
-        let has_alpha = roles.alpha.is_some();
-        roles.for_each(pixels, |is_alpha, v| {
-            if is_alpha {
-                alpha.push(v);
-            } else {
-                color.push(v);
-            }
-            !(color.settled() && (!has_alpha || alpha.settled()))
-        });
-        let alpha_bits = if has_alpha {
-            alpha.bits()
-        } else {
-            roles.storage_bits
-        };
-        Self::new(
-            descriptor.channel_type(),
-            descriptor.signal_range,
-            color.bits(),
-            alpha_bits,
-        )
-    }
-
-    /// Whether every current sample of `rows` lies on this statement's grids.
-    ///
-    /// Color uses the range's rule and alpha the full-scale rule, each at its
-    /// own depth. Returns `Ok(false)` at the first sample off a grid. Reads only
-    /// active samples, ignores evidence the view carries, and holds for an
-    /// empty view. A view with different storage or signal range is an error.
-    ///
-    /// ```
-    /// use zenpixels::{PixelDescriptor, PixelSlice, sample::ExactDepth};
-    /// // Ten-bit codes 0, 1 and 1023 widened to canonical U16.
-    /// let bytes: Vec<u8> = [0u16, 64, 65535].iter().flat_map(|w| w.to_ne_bytes()).collect();
-    /// let rows = PixelSlice::new(&bytes, 3, 1, 6, PixelDescriptor::GRAY16)?;
-    /// let ten = ExactDepth::measure(&rows)?;
-    /// assert_eq!(ten.color_bits(), 10);
-    /// assert!(ten.holds_for(&rows)?);
-    /// // One edited sample leaves every grid below 16 bits.
-    /// let edited: Vec<u8> = [0u16, 65, 65535].iter().flat_map(|w| w.to_ne_bytes()).collect();
-    /// let edited = PixelSlice::new(&edited, 3, 1, 6, PixelDescriptor::GRAY16)?;
-    /// assert!(!ten.holds_for(&edited)?);
-    /// assert_eq!(ExactDepth::measure(&edited)?.color_bits(), 16);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn holds_for<P>(self, rows: &PixelSlice<'_, P>) -> Result<bool, ExactDepthError> {
-        let descriptor = rows.descriptor();
-        let roles = Roles::of(descriptor)?;
-        if self.storage != descriptor.channel_type() || self.range != descriptor.signal_range {
-            return Err(ExactDepthError::DescriptorMismatch);
-        }
-        let storage_bits = roles.storage_bits;
-        Ok(roles.for_each(rows, |is_alpha, v| {
-            if is_alpha {
-                on_full_grid(v, storage_bits, self.alpha_bits)
-            } else if roles.narrow {
-                on_narrow_grid(v, storage_bits, self.color_bits)
-            } else {
-                on_full_grid(v, storage_bits, self.color_bits)
-            }
-        }))
-    }
-
-    /// Whether the N-bit color codes survive a `bits`-deep encoding, recoverable
-    /// by quantizing the decoded samples back to N bits. Weaker than exactness.
+    /// Whether the `color_bits`-deep color codes remain recoverable at `bits` (weaker than exactness).
+    #[inline]
+    #[must_use]
     pub const fn color_codes_recoverable_at(self, bits: u8) -> bool {
         bits >= self.color_bits
     }
 
+    /// Validate that this evidence is compatible with `format` without requiring a pixel buffer.
+    pub const fn validate_format(self, format: &PixelFormat) -> Result<(), ExactDepthError> {
+        let spec = format;
+        if !spec.layout().packing().is_full() {
+            return Err(ExactDepthError::UnsupportedStorage);
+        }
+        let Ok(roles) = Roles::of(spec) else {
+            return match spec.layout().sample() {
+                SampleType::U8 | SampleType::U16 => Err(ExactDepthError::UnsupportedLayout),
+                _ => Err(ExactDepthError::UnsupportedStorage),
+            };
+        };
+        if !matches!(
+            (self.storage, spec.layout().sample()),
+            (SampleType::U8, SampleType::U8) | (SampleType::U16, SampleType::U16)
+        ) {
+            return Err(ExactDepthError::FormatMismatch);
+        }
+        let spec_narrow = roles.narrow;
+        let self_narrow = matches!(self.range, SignalRange::Narrow);
+        if spec_narrow != self_narrow {
+            return Err(ExactDepthError::FormatMismatch);
+        }
+        Ok(())
+    }
+
+    /// Measure the smallest depths whose grids hold every active sample in `view`.
+    ///
+    /// Color and alpha are measured separately; without real alpha, `alpha_bits`
+    /// is the storage depth. Reads only active samples (never row padding or an
+    /// `RGBX`/`BGRX` padding slot) and exits early once only storage depth remains.
+    pub fn measure(view: &PixelView<'_>) -> Result<Self, ExactDepthError> {
+        let spec = view.format();
+        let roles = Roles::of(spec)?;
+        let mut color = GridScan::new(roles.storage_bits, roles.narrow);
+        let mut alpha = GridScan::new(roles.storage_bits, false);
+        let has_alpha = roles.alpha.is_some();
+        let range = if roles.narrow {
+            SignalRange::Narrow
+        } else {
+            SignalRange::Full
+        };
+        let mut remaining = 64 * roles.channels;
+        let complete = roles.for_each(view, |is_alpha, v| {
+            let grid = if is_alpha { &mut alpha } else { &mut color };
+            grid.push(v);
+            remaining -= 1;
+            remaining != 0 && !(color.settled() && (!has_alpha || alpha.settled()))
+        });
+        let depth = |color: &GridScan, alpha: &GridScan| {
+            Self::new(
+                spec.layout().sample(),
+                range,
+                color.bits(),
+                if has_alpha {
+                    alpha.bits()
+                } else {
+                    roles.storage_bits
+                },
+            )
+        };
+        let candidate = depth(&color, &alpha)?;
+        // The prefix rules out every smaller grid. Proving this candidate
+        // across the whole view is sufficient, even for non-nested grids.
+        if complete || candidate.matches_samples(view, &roles) {
+            return Ok(candidate);
+        }
+
+        // Commonly only color disproves the prefix while opaque alpha still
+        // holds. Keep either independent proof before scanning more grids.
+        let color_verified = color.settled()
+            || (has_alpha
+                && !alpha.settled()
+                && Self {
+                    alpha_bits: roles.storage_bits,
+                    ..candidate
+                }
+                .matches_samples(view, &roles));
+        let alpha_verified = !has_alpha
+            || alpha.settled()
+            || (!color.settled()
+                && Self {
+                    color_bits: roles.storage_bits,
+                    ..candidate
+                }
+                .matches_samples(view, &roles));
+
+        // Larger full-range grids can intersect without nesting. Retain all
+        // prefix candidates, and check them against every sample if needed.
+        roles.for_each(view, |is_alpha, v| {
+            if is_alpha {
+                if !alpha_verified {
+                    alpha.push(v);
+                }
+            } else if !color_verified {
+                color.push(v);
+            }
+            !((color_verified || color.settled()) && (alpha_verified || alpha.settled()))
+        });
+        depth(&color, &alpha)
+    }
+
+    /// Whether every active sample of `view` lies on this statement's color & alpha grids.
+    pub fn holds_for(self, view: &PixelView<'_>) -> Result<bool, ExactDepthError> {
+        let spec = view.format();
+        self.validate_format(spec)?;
+        let roles = Roles::of(spec)?;
+        Ok(self.matches_samples(view, &roles))
+    }
+
+    fn matches_samples(self, view: &PixelView<'_>, roles: &Roles) -> bool {
+        if let Some(grid) = WordGrid::new(self, roles) {
+            return grid.matches(view);
+        }
+        let color = CodeGrid::new(roles.storage_bits, self.color_bits, roles.narrow);
+        let last = if roles.alpha.is_some() {
+            CodeGrid::new(roles.storage_bits, self.alpha_bits, false)
+        } else if roles.padding.is_some() {
+            CodeGrid::UNRESTRICTED
+        } else {
+            return match self.storage {
+                SampleType::U8 => check_codes::<u8, 8, 1>(view, color, color),
+                _ => check_codes::<u16, 16, 1>(view, color, color),
+            };
+        };
+        match (self.storage, roles.channels) {
+            (SampleType::U8, 2) => check_codes::<u8, 8, 2>(view, color, last),
+            (SampleType::U8, _) => check_codes::<u8, 8, 4>(view, color, last),
+            (_, 2) => check_codes::<u16, 16, 2>(view, color, last),
+            _ => check_codes::<u16, 16, 4>(view, color, last),
+        }
+    }
+
+    /// Intersect two `ExactDepth` claims that both describe the **same** sample set,
+    /// returning the tighter proven depth (`min`) for matching storage & range.
+    ///
+    /// Taking `min` (rather than `gcd`) is intentionally sound under integer rounding:
+    /// rounded non-divisor full-range grids can intersect outside `gcd` (for example,
+    /// U16 value `64` lies on both the 10-bit and 12-bit grids, but not on the 2-bit grid).
+    ///
+    /// This is for merging independent evidence about the same buffer (e.g., caller policy
+    /// claims plus buffer claims). To merge evidence from **disjoint** strips or regions of
+    /// an image into a common containing grid, use [`ExactDepth::union_disjoint_regions`].
+    #[must_use]
+    pub const fn intersect_same_buffer(a: Self, b: Self) -> Option<Self> {
+        if !matches!(
+            (a.storage, b.storage),
+            (SampleType::U8, SampleType::U8) | (SampleType::U16, SampleType::U16)
+        ) {
+            return None;
+        }
+        let a_narrow = matches!(a.range, SignalRange::Narrow);
+        let b_narrow = matches!(b.range, SignalRange::Narrow);
+        if a_narrow != b_narrow {
+            return None;
+        }
+        let color_bits = if a.color_bits <= b.color_bits {
+            a.color_bits
+        } else {
+            b.color_bits
+        };
+        let alpha_bits = if a.alpha_bits <= b.alpha_bits {
+            a.alpha_bits
+        } else {
+            b.alpha_bits
+        };
+        Some(Self {
+            storage: a.storage,
+            range: a.range,
+            color_bits,
+            alpha_bits,
+        })
+    }
+
+    /// Merge two `ExactDepth` measurements from **disjoint** strips or regions of the same
+    /// image into the smallest common containing grid holding every sample from both regions.
+    ///
+    /// - **Narrow range:** monotonic `max(a, b)` (power-of-two anchor grids nest monotonically).
+    /// - **Full range:** `lcm(a, b)` when `lcm(a, b) <= storage_bits`, otherwise `storage_bits`
+    ///   (because full-range `d1`-bit and `d2`-bit grids embed in `d` iff both `d1` and `d2`
+    ///   divide `d`, or `d == storage_bits`).
+    ///
+    /// Returns `None` if storage type or signal range disagree.
+    #[must_use]
+    pub const fn union_disjoint_regions(a: Self, b: Self) -> Option<Self> {
+        if !matches!(
+            (a.storage, b.storage),
+            (SampleType::U8, SampleType::U8) | (SampleType::U16, SampleType::U16)
+        ) {
+            return None;
+        }
+        let a_narrow = matches!(a.range, SignalRange::Narrow);
+        let b_narrow = matches!(b.range, SignalRange::Narrow);
+        if a_narrow != b_narrow {
+            return None;
+        }
+        let sb = a.storage_bits();
+        let color_bits = if a_narrow {
+            if a.color_bits >= b.color_bits {
+                a.color_bits
+            } else {
+                b.color_bits
+            }
+        } else {
+            full_grid_union_bits(sb, a.color_bits, b.color_bits)
+        };
+        let alpha_bits = full_grid_union_bits(sb, a.alpha_bits, b.alpha_bits);
+        Some(Self {
+            storage: a.storage,
+            range: a.range,
+            color_bits,
+            alpha_bits,
+        })
+    }
+
     const fn storage_bits(self) -> u8 {
         match self.storage {
-            ChannelType::U8 => 8,
+            SampleType::U8 => 8,
             _ => 16,
         }
     }
 }
 
+const fn gcd_u8(mut a: u8, mut b: u8) -> u8 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+const fn full_grid_union_bits(storage_bits: u8, a: u8, b: u8) -> u8 {
+    if a >= storage_bits || b >= storage_bits {
+        return storage_bits;
+    }
+    let g = gcd_u8(a, b);
+    let lcm = (a as u16 / g as u16) * (b as u16);
+    if lcm <= storage_bits as u16 {
+        lcm as u8
+    } else {
+        storage_bits
+    }
+}
+
+/// Whether the full-range `src_bits` integer code grid embeds **exact** inside the
+/// `dst_bits` full-range grid (`2^src_bits - 1` divides `2^dst_bits - 1`, iff `src_bits`
+/// divides `dst_bits`).
+///
+/// Examples:
+/// - `2 → 8`: `8 % 2 == 0` → `true` (`255 / 3 = 85`)
+/// - `4 → 8`: `8 % 4 == 0` → `true` (`255 / 15 = 17`)
+/// - `3 → 8`: `8 % 3 != 0` → `false` (code `1/7` rounds to `36/255` ≠ `1/7`)
+/// - `8 → 16`: `16 % 8 == 0` → `true` (`65535 / 255 = 257`)
+/// - `10 → 12`: `12 % 10 != 0` → `false`
+#[inline]
+#[must_use]
+pub const fn full_range_grid_nests(src_bits: u8, dst_bits: u8) -> bool {
+    if src_bits == 0 || dst_bits == 0 {
+        return false;
+    }
+    dst_bits >= src_bits && dst_bits % src_bits == 0
+}
+
+/// Whether the narrow-range `src_bits` integer code grid embeds **exact** inside the
+/// `dst_bits` narrow-range grid (power-of-two scaling requires `src_bits >= 8` and `dst_bits >= src_bits`).
+#[inline]
+#[must_use]
+pub const fn narrow_range_grid_nests(src_bits: u8, dst_bits: u8) -> bool {
+    src_bits >= 8 && dst_bits >= src_bits
+}
+
 /// Whether the `base`-bit grid in `storage_bits` storage is a subset of the
-/// `depth`-bit grid. Widening to at least the storage depth always round-trips;
-/// narrow (power-of-two) grids nest upward; full-range grids nest exactly when
-/// `base` divides `depth`, because `2^base - 1` divides `2^depth - 1`.
+/// `depth`-bit grid.
 const fn grid_nests(storage_bits: u8, base: u8, depth: u8, narrow: bool) -> bool {
     if depth == 0 {
         false
@@ -264,74 +458,243 @@ const fn grid_nests(storage_bits: u8, base: u8, depth: u8, narrow: bool) -> bool
     }
 }
 
-/// Whether `v` lies on the full-scale `bits`-deep grid of `storage_bits`
-/// storage: narrowing it with nearest rounding and widening back returns `v`.
+/// Whether `v` lies on the full-scale `bits`-deep grid of `storage_bits` storage.
 const fn on_full_grid(v: u32, storage_bits: u8, bits: u8) -> bool {
     if bits >= storage_bits {
         return true;
     }
-    let storage_max = (1u32 << storage_bits) - 1;
     let max = (1u32 << bits) - 1;
-    let q = (v * max + storage_max / 2) / storage_max;
-    (q * storage_max + max / 2) / max == v
+    matches_scaled_grid(v, storage_bits, max, max)
 }
 
-/// Whether `v` lies on the narrow-range `bits`-deep grid of `storage_bits`
-/// storage: narrow codes scale by powers of two, so the low bits are zero.
-const fn on_narrow_grid(v: u32, storage_bits: u8, bits: u8) -> bool {
-    bits >= storage_bits || v & ((1u32 << (storage_bits - bits)) - 1) == 0
+#[inline]
+const fn matches_scaled_grid(v: u32, storage_bits: u8, scale: u32, limit: u32) -> bool {
+    let storage_max = (1u32 << storage_bits) - 1;
+    // Rounding q * storage_max / max produces v exactly when
+    // |v * max - q * storage_max| <= floor(max / 2). Bias the interval to
+    // [0, max) and fold modulo storage_max (a Mersenne number).
+    let scaled = v * scale + scale / 2;
+    let folded = (scaled & storage_max) + (scaled >> storage_bits);
+    (folded < limit) | (folded.wrapping_sub(storage_max) < limit)
 }
 
-/// Which samples of a view are color, which are alpha and which are padding.
+#[derive(Clone, Copy)]
+struct CodeGrid {
+    scale: u32,
+    limit: u32,
+    zero_bits: u32,
+}
+
+impl CodeGrid {
+    const UNRESTRICTED: Self = Self {
+        scale: 0,
+        limit: 1,
+        zero_bits: 0,
+    };
+
+    fn new(storage_bits: u8, bits: u8, narrow: bool) -> Self {
+        if narrow {
+            Self {
+                zero_bits: (1 << (storage_bits - bits)) - 1,
+                ..Self::UNRESTRICTED
+            }
+        } else if bits == storage_bits {
+            Self::UNRESTRICTED
+        } else {
+            let max = (1 << bits) - 1;
+            Self {
+                scale: max,
+                limit: max,
+                zero_bits: 0,
+            }
+        }
+    }
+
+    #[inline]
+    fn matches<const BITS: u8>(self, value: u32) -> bool {
+        matches_scaled_grid(value, BITS, self.scale, self.limit) & (value & self.zero_bits == 0)
+    }
+}
+
+fn check_codes<T: bytemuck::Pod + Into<u32>, const BITS: u8, const CHANNELS: usize>(
+    view: &PixelView<'_>,
+    color: CodeGrid,
+    last: CodeGrid,
+) -> bool {
+    if let Some(bytes) = view.as_contiguous_bytes() {
+        check_code_rows::<T, BITS, CHANNELS>(bytes, color, last)
+    } else {
+        (0..view.height()).all(|y| check_code_rows::<T, BITS, CHANNELS>(view.row(y), color, last))
+    }
+}
+
+// Share each vector loop between tight images and strided rows.
+#[inline(never)]
+fn check_code_rows<T: bytemuck::Pod + Into<u32>, const BITS: u8, const CHANNELS: usize>(
+    rows: &[u8],
+    color: CodeGrid,
+    last: CodeGrid,
+) -> bool {
+    let codes: &[T] = bytemuck::cast_slice(rows);
+    codes.chunks(128 * CHANNELS).all(|block| {
+        block.chunks_exact(CHANNELS).fold(true, |ok, pixel| {
+            let mut ok = ok & last.matches::<BITS>(pixel[CHANNELS - 1].into());
+            for &value in &pixel[..CHANNELS - 1] {
+                ok &= color.matches::<BITS>(value.into());
+            }
+            ok
+        })
+    })
+}
+
 struct Roles {
     storage_bits: u8,
     narrow: bool,
     channels: usize,
-    /// Real alpha channel within a pixel.
     alpha: Option<usize>,
-    /// Undefined RGBX/BGRX padding slot, never read.
     padding: Option<usize>,
 }
 
+/// A whole-word test for periodically replicated full-range codes and
+/// bit-aligned narrow-range codes. The masks ignore padding and the bits
+/// shifted across lane boundaries.
+struct WordGrid {
+    color_shift: u8,
+    alpha_shift: u8,
+    color_mask: u64,
+    alpha_mask: u64,
+    narrow_mask: u64,
+}
+
+impl WordGrid {
+    fn new(depth: ExactDepth, roles: &Roles) -> Option<Self> {
+        let bits = roles.storage_bits;
+        if (!roles.narrow && bits % depth.color_bits != 0)
+            || (roles.alpha.is_some() && bits % depth.alpha_bits != 0)
+        {
+            return None;
+        }
+        let mut grid = Self {
+            color_shift: depth.color_bits,
+            alpha_shift: depth.alpha_bits,
+            color_mask: 0,
+            alpha_mask: 0,
+            narrow_mask: 0,
+        };
+        let lanes = 64 / bits;
+        // A three-channel layout uses the same rule for all its lanes.
+        let channels = if roles.alpha.is_some() || roles.padding.is_some() {
+            roles.channels
+        } else {
+            1
+        };
+        let color_mask = (1u64 << (bits - depth.color_bits)) - 1;
+        let alpha_mask = (1u64 << (bits - depth.alpha_bits)) - 1;
+        for lane in 0..lanes {
+            let index = if cfg!(target_endian = "little") {
+                lane
+            } else {
+                lanes - 1 - lane
+            } as usize;
+            let channel = Some(index % channels);
+            let shift = lane * bits;
+            if channel == roles.alpha {
+                grid.alpha_mask |= alpha_mask << shift;
+            } else if channel != roles.padding {
+                if roles.narrow {
+                    grid.narrow_mask |= color_mask << shift;
+                } else {
+                    grid.color_mask |= color_mask << shift;
+                }
+            }
+        }
+        Some(grid)
+    }
+
+    #[inline]
+    fn mismatch(&self, word: u64) -> u64 {
+        ((word ^ (word >> self.color_shift)) & self.color_mask)
+            | ((word ^ (word >> self.alpha_shift)) & self.alpha_mask)
+            | (word & self.narrow_mask)
+    }
+
+    fn matches(&self, view: &PixelView<'_>) -> bool {
+        if (self.color_mask | self.alpha_mask | self.narrow_mask) == 0 {
+            return true;
+        }
+        let matches_rows = |rows: &[u8]| {
+            // Reduce whole words in bounded blocks so LLVM can vectorize the
+            // inner loop and a failed claim still exits early.
+            rows.chunks(512).all(|block| {
+                let mut words = block.chunks_exact(8);
+                let mismatch = words.by_ref().fold(0, |bad, bytes| {
+                    bad | self.mismatch(u64::from_ne_bytes(bytes.try_into().unwrap()))
+                });
+                let tail = words.remainder();
+                if mismatch != 0 || tail.is_empty() {
+                    return mismatch == 0;
+                }
+                let mut last = [0; 8];
+                last[..tail.len()].copy_from_slice(tail);
+                self.mismatch(u64::from_ne_bytes(last)) == 0
+            })
+        };
+        if let Some(bytes) = view.as_contiguous_bytes() {
+            matches_rows(bytes)
+        } else {
+            (0..view.height()).all(|y| matches_rows(view.row(y)))
+        }
+    }
+}
+
 impl Roles {
-    fn of(descriptor: PixelDescriptor) -> Result<Self, ExactDepthError> {
-        let storage_bits = match descriptor.channel_type() {
-            ChannelType::U8 => 8,
-            ChannelType::U16 => 16,
+    const fn of(spec: &PixelFormat) -> Result<Self, ExactDepthError> {
+        if !spec.layout().packing().is_full() {
+            return Err(ExactDepthError::UnsupportedStorage);
+        }
+        let storage_bits = match spec.layout().sample() {
+            SampleType::U8 => 8,
+            SampleType::U16 => 16,
             _ => return Err(ExactDepthError::UnsupportedStorage),
         };
-        let channels = descriptor.channels();
-        let last = match descriptor.layout() {
-            ChannelLayout::Gray | ChannelLayout::Rgb => None,
-            ChannelLayout::GrayAlpha | ChannelLayout::Rgba | ChannelLayout::Bgra => {
-                Some(channels - 1)
+        let channels = spec.layout().order().channels();
+        let (alpha, padding) = match spec.layout().order() {
+            ChannelOrder::Gray | ChannelOrder::Rgb | ChannelOrder::Bgr => (None, None),
+            ChannelOrder::GrayAlpha | ChannelOrder::Rgba | ChannelOrder::Bgra => {
+                if matches!(
+                    spec.color().alpha(),
+                    AlphaMode::Straight | AlphaMode::Premultiplied | AlphaMode::Opaque
+                ) {
+                    (Some(channels - 1), None)
+                } else {
+                    (None, Some(channels - 1))
+                }
             }
+            ChannelOrder::Rgbx | ChannelOrder::Bgrx => (None, Some(channels - 1)),
             _ => return Err(ExactDepthError::UnsupportedLayout),
         };
-        let (alpha, padding) = match last {
-            Some(index) if descriptor.has_alpha() => (Some(index), None),
-            Some(index) => (None, Some(index)),
-            None => (None, None),
+        let narrow = match spec.color() {
+            ColorSpace::Rgb { range, .. }
+            | ColorSpace::RgbCustom { range, .. }
+            | ColorSpace::Gray { range, .. } => {
+                matches!(range, SignalRange::Narrow)
+            }
+            ColorSpace::Icc { .. } => false,
+            _ => return Err(ExactDepthError::UnsupportedLayout),
         };
         Ok(Self {
             storage_bits,
-            narrow: matches!(descriptor.signal_range, SignalRange::Narrow),
+            narrow,
             channels,
             alpha,
             padding,
         })
     }
 
-    /// Visit active samples in order as `(is_alpha, value)` until `visit`
-    /// returns false; returns whether every visited sample was accepted.
-    fn for_each<P>(
-        &self,
-        pixels: &PixelSlice<'_, P>,
-        mut visit: impl FnMut(bool, u32) -> bool,
-    ) -> bool {
-        let samples = pixels.width() as usize * self.channels;
-        for y in 0..pixels.rows() {
-            let row = pixels.row(y);
+    fn for_each(&self, view: &PixelView<'_>, mut visit: impl FnMut(bool, u32) -> bool) -> bool {
+        let samples = view.width() as usize * self.channels;
+        for y in 0..view.height() {
+            let row = view.row(y);
             for i in 0..samples {
                 let channel = i % self.channels;
                 if Some(channel) == self.padding {
@@ -351,13 +714,10 @@ impl Roles {
     }
 }
 
-/// Running intersection of the depths whose grid holds every pushed sample.
 struct GridScan {
     storage_bits: u8,
     narrow: bool,
-    /// Full range: bit `d - 1` set while every sample lies on the d-bit grid.
     candidates: u32,
-    /// Narrow range: OR of all samples (trailing zeros give the depth).
     or: u32,
 }
 
@@ -376,6 +736,10 @@ impl GridScan {
             self.or |= v;
             return;
         }
+        // Both endpoints belong to every full-range grid.
+        if v == 0 || v == (1 << self.storage_bits) - 1 {
+            return;
+        }
         let mut remaining = self.candidates;
         while remaining != 0 {
             let d = remaining.trailing_zeros() as u8 + 1;
@@ -388,7 +752,6 @@ impl GridScan {
 
     fn settled(&self) -> bool {
         if self.narrow {
-            // Once the lowest set bit reaches the storage LSB nothing coarser remains.
             self.or & 1 != 0
         } else {
             self.candidates == 0
@@ -402,7 +765,6 @@ impl GridScan {
             } else {
                 self.or.trailing_zeros() as u8
             };
-            // Narrow U16 codes need at least eight bits; U8 storage is only eight.
             self.storage_bits
                 .saturating_sub(zeros)
                 .clamp(8, self.storage_bits)
@@ -410,6 +772,44 @@ impl GridScan {
             self.storage_bits
         } else {
             self.candidates.trailing_zeros() as u8 + 1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExactDepth, Roles, SampleType, SignalRange, WordGrid, on_full_grid};
+
+    #[test]
+    fn full_grid_membership_matches_the_integer_round_trip() {
+        for storage_bits in [8, 16] {
+            let max = (1u32 << storage_bits) - 1;
+            for bits in 1..=storage_bits {
+                let grid = (1u32 << bits) - 1;
+                let storage = if storage_bits == 8 {
+                    SampleType::U8
+                } else {
+                    SampleType::U16
+                };
+                let roles = Roles {
+                    storage_bits,
+                    narrow: false,
+                    channels: 1,
+                    alpha: None,
+                    padding: None,
+                };
+                let depth = ExactDepth::new_opaque(storage, SignalRange::Full, bits).unwrap();
+                let word_grid = WordGrid::new(depth, &roles);
+                for value in 0..=max {
+                    let narrowed = (value * grid + max / 2) / max;
+                    let widened = (narrowed * max + grid / 2) / grid;
+                    assert_eq!(on_full_grid(value, storage_bits, bits), widened == value);
+                    if let Some(ref word_grid) = word_grid {
+                        let repeated = u64::from(value) * (u64::MAX / u64::from(max));
+                        assert_eq!(word_grid.mismatch(repeated) == 0, widened == value);
+                    }
+                }
+            }
         }
     }
 }

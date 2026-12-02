@@ -51,8 +51,6 @@ fn chromaticities(p: u8) -> [[f64; 2]; 3] {
         _ => panic!("not an RGB chromaticity row: {p}"),
     }
 }
-// Gaussian elimination with pivoting, independently of the generator's
-// determinant/Cramer construction. Input is row-major.
 fn solve(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> [f64; 3] {
     for c in 0..3 {
         let pivot = (c..3)
@@ -89,7 +87,6 @@ fn adapt(v: [f64; 3], p: u8) -> [f64; 3] {
         [0.0389, -0.0685, 1.0296],
     ];
     let src = xy_xyz(white(p));
-    // ICC PCS D50, not the rounded daylight xy approximation.
     let dst = [0.9642, 1.0, 0.8249];
     let cone = core::array::from_fn(|i| {
         dot(bradford[i], v) * dot(bradford[i], dst) / dot(bradford[i], src)
@@ -121,7 +118,7 @@ fn every_rgb_matrix_has_rank_and_h273_d50_colorants() {
             let result = synthesize_icc_for_cicp(Cicp::new(p, t, 0, true));
             let SynthesizedIcc::Profile(icc) = result else {
                 assert!(
-                    (p == 1 && t == 13) || (p == 10 && result == SynthesizedIcc::CmsUnsupported),
+                    (p == 1 && t == 13) || (p == 10 && result == SynthesizedIcc::Unsupported),
                     "unexpected outcome ({p},{t}): {result:?}"
                 );
                 continue;
@@ -168,7 +165,7 @@ fn every_rgb_and_gray_transfer_matches_analytic_h273() {
                     continue;
                 }
                 if kind == 0 && p == 10 {
-                    assert_eq!(result, SynthesizedIcc::CmsUnsupported);
+                    assert_eq!(result, SynthesizedIcc::Unsupported);
                     continue;
                 }
                 let SynthesizedIcc::Profile(icc) = result else {
@@ -180,19 +177,12 @@ fn every_rgb_and_gray_transfer_matches_analytic_h273() {
                     &[*b"kTRC"]
                 };
                 for sig in signatures {
-                    // Absolute linear-light tolerance: SDR 0.0005 (u8Fixed8
-                    // gamma, s15Fixed16 coefficients and LUT quantization),
-                    // PQ/HLG 0.001. This is NOT a relative deep-toe guarantee:
-                    // PQ's u16 LUT cannot resolve tiny absolute luminances.
                     let tolerance = if matches!(t, 16 | 18) { 0.001 } else { 0.0005 };
                     for x in [
                         0.0, 0.001, 0.01, 0.04, 0.08, 0.10, 0.18, 0.25, 0.5, 0.75, 0.9, 1.0,
                     ] {
                         let actual = curve(tag(&icc, sig), x);
                         if matches!(t, 9 | 10) && x == 0.0 {
-                            // H.273 maps [0, cutoff] to encoded zero. Its
-                            // inverse here is an interval, not a single black
-                            // value. Do not widen the pointwise tolerance.
                             let cutoff = if t == 9 { 0.01 } else { 10_f64.sqrt() / 1000.0 };
                             assert!(
                                 (0.0..=cutoff).contains(&actual),
@@ -244,7 +234,7 @@ fn xyz_primaries_are_refused_for_rgb_in_every_build() {
     for t in 0..=255 {
         assert_eq!(
             synthesize_icc_for_cicp(Cicp::new(10, t, 0, true)),
-            SynthesizedIcc::CmsUnsupported,
+            SynthesizedIcc::Unsupported,
             "transfer {t}"
         );
     }
@@ -291,13 +281,10 @@ fn gray_white_and_bradford_adaptation_are_independent_of_rgb_gamut() {
 fn hlg_synthesis_refuses_without_a_rendering_target_in_every_build() {
     for primaries in 0..=255 {
         let cicp = Cicp::new(primaries, 18, 0, true);
-        assert_eq!(
-            synthesize_icc_for_cicp(cicp),
-            SynthesizedIcc::CmsUnsupported
-        );
+        assert_eq!(synthesize_icc_for_cicp(cicp), SynthesizedIcc::Unsupported);
         assert_eq!(
             synthesize_gray_icc_for_cicp(cicp),
-            SynthesizedIcc::CmsUnsupported
+            SynthesizedIcc::Unsupported
         );
     }
 }
@@ -321,9 +308,7 @@ fn rgb_media_white_and_full_adaptation_match_pcs() {
     }
 }
 
-// Qualify the build-time recipe before replacing the stored export bytes.
-// PQ's representation is evaluated separately by the backend precision harness.
-#[cfg(feature = "cms-moxcms")]
+#[cfg(all(feature = "cms-moxcms", feature = "cms-lcms"))]
 #[test]
 fn corrected_recipe_matches_independent_colorimetry_and_dense_sdr_curves() {
     for &p in PRIMARIES {
@@ -360,8 +345,6 @@ fn corrected_recipe_matches_independent_colorimetry_and_dense_sdr_curves() {
                         (dot(row, xy_xyz(white(p))) - [0.9642, 1.0, 0.8249][i]).abs() < 0.00002
                     );
                 }
-                // Four white groups share curves. One representative gamut per
-                // transfer suffices for the dense scalar serialization check.
                 if p != 1 {
                     continue;
                 }
@@ -449,7 +432,10 @@ fn exported_pq_declares_absolute_scale_and_both_pipeline_directions() {
 #[cfg(feature = "cms-lcms")]
 #[test]
 fn exported_pq_dense_neutral_roundtrip_has_no_black_plateau() {
-    use crate::{ColorProfileSource, ConvertOptions, PixelFormat, PluggableCms, cms_lcms::Lcms};
+    use crate::cms::{CmsBackend, Lcms};
+    use alloc::sync::Arc;
+    use zenpixels::{AlphaMode, ColorSpace, PixelFormat, RenderingIntent, SampleLayout};
+
     for gray in [false, true] {
         let synth = if gray {
             synthesize_gray_icc_for_cicp
@@ -462,12 +448,32 @@ fn exported_pq_dense_neutral_roundtrip_has_no_black_plateau() {
         let SynthesizedIcc::Profile(linear) = synth(Cicp::new(9, 8, 0, true)) else {
             panic!("linear ICC");
         };
-        let channels = if gray { 1 } else { 3 };
-        let format = if gray {
-            PixelFormat::GrayF32
+        let channels = if gray { 1usize } else { 3usize };
+        let layout = if gray {
+            SampleLayout::GRAYF32
         } else {
-            PixelFormat::RgbF32
+            SampleLayout::RGBF32
         };
+        let pq_spec = PixelFormat::new(
+            layout,
+            ColorSpace::Icc {
+                profile: Arc::from(pq.as_ref()),
+                color_channels: channels as u8,
+                alpha: AlphaMode::None,
+                intent: RenderingIntent::RelativeColorimetric,
+            },
+        )
+        .unwrap();
+        let lin_spec = PixelFormat::new(
+            layout,
+            ColorSpace::Icc {
+                profile: Arc::from(linear.as_ref()),
+                color_channels: channels as u8,
+                alpha: AlphaMode::None,
+                intent: RenderingIntent::RelativeColorimetric,
+            },
+        )
+        .unwrap();
         for reverse in [false, true] {
             let input: alloc::vec::Vec<f32> = (0..=65535)
                 .flat_map(|code| {
@@ -481,23 +487,16 @@ fn exported_pq_dense_neutral_roundtrip_has_no_black_plateau() {
                 })
                 .collect();
             let mut output = alloc::vec![0.0_f32; input.len()];
-            let (src, dst) = if reverse {
-                (&linear, &pq)
+            let (source_format, destination_format) = if reverse {
+                (&lin_spec, &pq_spec)
             } else {
-                (&pq, &linear)
+                (&pq_spec, &lin_spec)
             };
-            let mut transform = Lcms
-                .build_source_transform(
-                    ColorProfileSource::Icc(src),
-                    ColorProfileSource::Icc(dst),
-                    format,
-                    format,
-                    &ConvertOptions::permissive().with_clip_out_of_gamut(false),
-                )
-                .expect("qualified LCMS path")
-                .expect("build transform");
+            let transform = Lcms
+                .build_transform(source_format, destination_format, None)
+                .expect("build LCMS transform");
             transform
-                .try_transform_row(
+                .transform_row(
                     bytemuck::cast_slice(&input),
                     bytemuck::cast_slice_mut(&mut output),
                     65536,

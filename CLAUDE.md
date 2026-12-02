@@ -1,3 +1,41 @@
+## 0.5 Greenfield Architecture (Current Branch)
+
+The workspace is on the `0.5.0` greenfield architecture (`zenpixels` MSRV 1.85,
+`zenpixels-convert` MSRV 1.89, `#![forbid(unsafe_code)]`, `no_std + alloc` default):
+
+- **Core (`zenpixels`):** `SampleLayout` (`SampleType`, `ChannelOrder`, `BitPacking`),
+  `ColorSpace` (`Rgb`, `Gray`, `Oklab`, `Xyz`, `Perceptual`, `Icc`, `Cmyk`),
+  `ColorOrigin`, `ImageSpec`, `PixelBuf` / `PixelView` / `PixelViewMut` / `PixelCow`,
+  external owned storage (`ByteStorage` / `ByteStorageMut`, `PixelBuf::from_external*`,
+  `OwnedPlane::from_external*`, fallible CoW), `BandedBuf`, `OwnedPlane` / `PlaneView` /
+  `PlaneViewMut`, `PlanarBuf` / `PlanarView` / `PlanarViewMut` (with color/matrix/range/alpha
+  metadata), `SampleEncoding` / `CodePlane` / `CodePlaneMut`, symmetric `imgref` and
+  `image 0.25` interop, and portable XXH3-64 content hashing (`hash` feature).
+- **Converter (`zenpixels-convert`):** `ConvertPolicy` (`LumaDomain::{Encoded, LinearLight}`,
+  `DepthPolicy`, `AlphaPolicy`, `GamutPolicy`, `RangePolicy`, `allow_approximate`),
+  stateless `Send + Sync` `RowPlan` (zero heap allocation per row), `ImagePlan`,
+  `OutputPlan` / `adapt_for_encode`, `Negotiate`, `gainmap` (ISO 21496-1 / UltraHDR),
+  `orient` (contiguous + banded), `measure` (`measure_cll`, `measure_histogram`,
+  `measure_max_smoothed`), `ycbcr` (`from_cicp_code`, `ycbcr_to_rgb_from_planar`),
+  pluggable `CmsBackend` (`MoxCms`, `Lcms`), and ergonomic `to_rgb8..to_bgra8`.
+- **Feature layout:** `zenpixels` has no `planar` feature (always compiled); `zenpixels-convert`
+  keeps `icc-db` and `fast` default-off (`tools/icc-collapse-no-db` verifies minimal no-db builds).
+- **Migration guide:** `docs/migration-0.2-to-0.5.md`.
+- **Recent 0.5 fixes recorded for regression tracking:**
+  - `Transfer::DciCinema` (SMPTE ST 428-1) OETF must multiply by `48.0 / 52.37` *before*
+    clamping to `[0, 1]` (and `GamutPolicy::Clip` must not insert pre-OETF `[0, 1]` `ClampUnit`
+    on `DciCinema`), otherwise projector peak white (`52.37 / 48.0`) truncates to `63375`
+    instead of `65535`.
+  - `MoxCms` clears `profile.cicp` on both explicit ICC profiles and synthetic Linear/Gamma22
+    profiles so `moxcms::ColorProfile::new_srgb()` never applies sRGB OETF to extended Linear F32;
+    it also declines `AbsoluteColorimetric`, active-intent float `D2B*`/`B2D*` MPE tags, and
+    unequal adjacent RGB TRCs.
+  - `OutputPlan` / `RowPlan` / `ImagePlan` canonicalize unverified `AlphaMode::Opaque` alpha
+    (staying zero-copy only when `SampleClaims::all_opaque` is proven), require
+    `IdentificationUse::MatrixTrcSubstitution` for structured `Rgb`/`RgbCustom`/`Gray`
+    destinations (rejecting `MetadataOnly` or conflicting-TRC ICC profiles), and validate active
+    ICC header signatures (`Lab `, `XYZ `, `YCbr`, etc.) against channel layout.
+
 ## Commit completed work
 
 The owner requests commits by default: commit completed changes before ending a
@@ -119,6 +157,47 @@ When preparing to publish:
 See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated breaks for batched release.
 
 ## Known Bugs
+
+- The 0.5 portability matrix uses QEMU 10.2.1 for s390x user-mode
+  tests. The same debug executable produced 0 instead of 237 for the
+  blue channel of P3 input `[28, 44, 228]` under the cross image's QEMU
+  5.1. QEMU 10.2.1 produced 237 using the same cross image compiler and
+  sysroot. The dense parity gate retains the same 1-code bound.
+- The WASI harness uses panic-abort. Descriptor invariants cover typed
+  constructor errors on WASI, invalid const construction at compile
+  time, and runtime panic assertions on unwind targets.
+- The LCMS backend pins the upstream revision that caches the x86 SIMD
+  environment check. The Windows x64 F32 CMYK test continues to require
+  zero heap allocations per row.
+
+- Fixed in the adversarial sample audit. Packed white and opaque-alpha fills
+  formerly copied the leading bytes of a native-endian `u32`, which wrote
+  zero alpha for P010 on s390x. The fills now encode the actual carrier width.
+  The s390x regression checks P010 black and white fills and RGB565 white.
+
+- Fixed in the 0.5 CI follow-up: the software F16 decoder retained the
+  signaling-NaN bit while the scalar converter and F16C quieted it.
+  The slice converter now quiets NaNs while preserving sign and payload.
+  The exhaustive 65,536-pattern i686 regression and the short F16C tail
+  witness cover both paths.
+
+- Fixed in the 0.5 CI follow-up: the ecosystem matrix now checks the
+  required-feature error when BT.2446 A is disabled, and the core audit
+  exercises image interop with the image feature. WASI runs the portable
+  checks and the sequential band mutation. Native tests exercise
+  unwinding and scoped threads.
+
+- Open (s390x): endian-safe LUT loading exposes an independent failure in
+  linear-srgb's sRGB slice math. On the s390x runner its EOTF yields NaN at
+  0.5 while its precise scalar entry yields 0.21404585. Transfer and
+  approximate-quantization gates retain their current tolerances. The
+  converter uses its bytewise layout code on big-endian hosts because the
+  garb packed-word shuffles assume little-endian byte positions.
+
+- Fixed in the owned-planar review: tying the writable picture borrow to the
+  backing sample lifetime prevented reusing a caller-owned descriptor list.
+  `PlanarSliceMut` now separates those lifetimes; the sequential-pass regression
+  failed to compile before the fix and passes afterwards.
 
 - Fixed (2026-11-10): allocation-failure injection used a process-wide gate,
   allowing unrelated harness allocations to abort even while fixtures held the

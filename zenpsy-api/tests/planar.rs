@@ -2,27 +2,49 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
-use zenpsy_api::{
-    zenpixels::{plane::*, *},
-    *,
-};
+use zenpsy_api::{zenpixels::*, *};
 
-fn layout() -> PlanarLayout {
-    PlanarLayout::new(
-        [PlaneRole::Red, PlaneRole::Green, PlaneRole::Blue]
-            .map(|r| PlaneSpec::new(r, PlaneEncoding::Float(FloatEncoding::NOMINAL)))
-            .to_vec(),
-        sample::ChromaSubsampling::Yuv444,
-        sample::ChromaSiting::Unknown,
-    )
-    .unwrap()
+fn rgb_planes(data: &[f32], stride_samples: usize) -> [PlaneView<'_>; 3] {
+    let bytes: &[u8] = bytemuck::cast_slice(data);
+    let stride = stride_samples * 4;
+    [
+        PlaneView::new(
+            bytes,
+            2,
+            2,
+            stride,
+            PlaneFormat::new(PlaneRole::R, SampleType::F32),
+        )
+        .unwrap(),
+        PlaneView::new(
+            bytes,
+            2,
+            2,
+            stride,
+            PlaneFormat::new(PlaneRole::G, SampleType::F32),
+        )
+        .unwrap(),
+        PlaneView::new(
+            bytes,
+            2,
+            2,
+            stride,
+            PlaneFormat::new(PlaneRole::B, SampleType::F32),
+        )
+        .unwrap(),
+    ]
 }
-fn color() -> ColorContext {
-    ColorContext::from_cicp(Cicp::new(1, 8, 0, true))
+
+fn color() -> ColorSpace {
+    ColorSpace::Rgb {
+        primaries: Primaries::Bt709,
+        transfer: Transfer::Linear,
+        range: SignalRange::Full,
+        alpha: AlphaMode::None,
+        diffuse_white: None,
+    }
 }
-fn planes(data: &[f32]) -> [AnyPlane<'_>; 3] {
-    [AnyPlane::F32(PlaneRef::new(data, 2, 2, 3).unwrap()); 3]
-}
+
 struct Output {
     values: [f32; 4],
     sum: f64,
@@ -36,7 +58,14 @@ impl Evaluation for Output {
     fn maps(&self) -> impl Iterator<Item = MapView<'_>> {
         std::iter::once(MapView::new(
             &MAP,
-            AnyPlane::F32(PlaneRef::new(&self.values[..], 2, 2, 2).unwrap()),
+            PlaneView::new(
+                bytemuck::cast_slice(&self.values),
+                2,
+                2,
+                8,
+                PlaneFormat::new(PlaneRole::Y, SampleType::F32),
+            )
+            .unwrap(),
             MapGrid::new(2, 2).unwrap(),
         ))
     }
@@ -52,8 +81,8 @@ impl Metric for MetricFactory {
     }
     fn evaluate(
         &mut self,
-        _: &PixelSlice<'_>,
-        _: &PixelSlice<'_>,
+        _: &PixelView<'_>,
+        _: &PixelView<'_>,
         _: EvalOpts<'_>,
     ) -> MetricResult<Output> {
         fail(MetricError::new(ErrorKind::UnsupportedInput))
@@ -62,8 +91,8 @@ impl Metric for MetricFactory {
 impl PlanarMetric for MetricFactory {
     fn evaluate_planar(
         &mut self,
-        r: &PlanarSlice<'_>,
-        d: &PlanarSlice<'_>,
+        r: &PlanarView<'_>,
+        d: &PlanarView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Output> {
         self.warm_planar_reference(r, opts)?
@@ -78,7 +107,7 @@ impl PreparePlanarReference for MetricFactory {
     type PlanarPrepared = Prepared;
     fn warm_planar_reference(
         &mut self,
-        r: &PlanarSlice<'_>,
+        r: &PlanarView<'_>,
         _: EvalOpts<'_>,
     ) -> MetricResult<Prepared> {
         self.preparations.fetch_add(1, Ordering::SeqCst);
@@ -88,15 +117,17 @@ impl PreparePlanarReference for MetricFactory {
         })
     }
 }
-fn sum(p: &PlanarSlice<'_>) -> f64 {
-    let AnyPlane::F32(red) = p.planes()[0] else {
-        panic!("f32")
-    };
-    red.rows().flatten().map(|v| f64::from(*v)).sum()
+fn sum(p: &PlanarView<'_>) -> f64 {
+    let red = p.planes()[0];
+    assert_eq!(red.format().sample(), SampleType::F32);
+    (0..red.height())
+        .flat_map(|y| bytemuck::cast_slice::<u8, f32>(red.row(y)).iter().copied())
+        .map(f64::from)
+        .sum()
 }
 impl PlanarWarmReference for Prepared {
     type Output = Output;
-    fn evaluate_planar(&mut self, p: &PlanarSlice<'_>, opts: EvalOpts<'_>) -> MetricResult<Output> {
+    fn evaluate_planar(&mut self, p: &PlanarView<'_>, opts: EvalOpts<'_>) -> MetricResult<Output> {
         opts.checkpoint()?;
         let sum = sum(p) - self.reference;
         Ok(Output {
@@ -106,7 +137,7 @@ impl PlanarWarmReference for Prepared {
     }
     fn with_evaluation(
         &mut self,
-        p: &PlanarSlice<'_>,
+        p: &PlanarView<'_>,
         opts: EvalOpts<'_>,
         visitor: &mut dyn FnMut(EvaluationRef<'_>),
     ) -> MetricResult<()> {
@@ -122,11 +153,10 @@ impl PlanarWarmReference for Prepared {
 }
 #[test]
 fn owned_preparation_survives_factory_drop_and_erasure_lends_views() {
-    let l = layout();
     let c = color();
     let data = [1.0, 2.0, f32::NAN, 3.0, 4.0];
-    let planes = planes(&data);
-    let r = PlanarSlice::new(&planes, &l, 2, 2, &c, None).unwrap();
+    let planes = rgb_planes(&data, 3);
+    let r = PlanarView::new(2, 2, &planes).unwrap().with_color(c);
     let preparations = Arc::new(AtomicUsize::new(0));
     let mut m = Erased::new(Erased::new(MetricFactory {
         preparations: preparations.clone(),
@@ -147,10 +177,8 @@ fn owned_preparation_survives_factory_drop_and_erasure_lends_views() {
                 view.visit_maps(|m| {
                     map_count += 1;
                     assert_eq!(m.spec.key(), "error");
-                    let AnyPlane::F32(p) = m.values else {
-                        panic!("f32")
-                    };
-                    assert_eq!(p.row(0).unwrap(), [0.0, 0.0]);
+                    assert_eq!(m.values.format().sample(), SampleType::F32);
+                    assert_eq!(bytemuck::cast_slice::<u8, f32>(m.values.row(0)), [0.0, 0.0]);
                 });
                 assert_eq!(map_count, 1);
                 Ok(scores)
@@ -159,8 +187,16 @@ fn owned_preparation_survives_factory_drop_and_erasure_lends_views() {
         assert_eq!(result, cold_scores);
     }
     assert_eq!(preparations.load(Ordering::SeqCst), 2);
-    let other_color = ColorContext::from_cicp(Cicp::new(9, 8, 0, true));
-    let changed = PlanarSlice::new(&planes, &l, 2, 2, &other_color, None).unwrap();
+    let other_color = ColorSpace::Rgb {
+        primaries: Primaries::Bt2020,
+        transfer: Transfer::Linear,
+        range: SignalRange::Full,
+        alpha: AlphaMode::None,
+        diffuse_white: None,
+    };
+    let changed = PlanarView::new(2, 2, &planes)
+        .unwrap()
+        .with_color(other_color);
     assert_eq!(
         prepared
             .score(&changed, EvalOpts::new())
@@ -192,11 +228,10 @@ fn owned_preparation_survives_factory_drop_and_erasure_lends_views() {
 }
 #[test]
 fn lending_callback_count_and_original_consumer_errors_are_checked() {
-    let l = layout();
     let c = color();
     let data = [0.0; 5];
-    let planes = planes(&data);
-    let p = PlanarSlice::new(&planes, &l, 2, 2, &c, None).unwrap();
+    let planes = rgb_planes(&data, 3);
+    let p = PlanarView::new(2, 2, &planes).unwrap().with_color(c);
     for behavior in [1, 2] {
         let mut m = MetricFactory {
             preparations: Arc::default(),
@@ -224,27 +259,25 @@ fn lending_callback_count_and_original_consumer_errors_are_checked() {
     assert_eq!(e.error().message(), Some("consumer"));
 }
 #[test]
-fn borrowed_picture_checks_geometry_and_alpha_without_inspecting_padding() {
-    let l = layout();
+fn borrowed_picture_checks_geometry_without_inspecting_padding() {
     let c = color();
     let data = [0.0; 5];
-    let planes = planes(&data);
-    assert!(PlanarSlice::new(&planes, &l, 3, 2, &c, None).is_err());
-    assert!(PlanarSlice::new(&planes, &l, 2, 2, &c, Some(AlphaMode::Straight)).is_err());
-    let p = PlanarSlice::new(&planes, &l, 2, 2, &c, None).unwrap();
-    let AnyPlane::F32(r) = p.planes()[0] else {
-        panic!("f32")
-    };
-    assert_eq!(r.strided_samples().as_ptr(), data.as_ptr());
+    let planes = rgb_planes(&data, 3);
+    assert!(PlanarView::new(3, 2, &planes).is_err());
+    let p = PlanarView::new(2, 2, &planes).unwrap().with_color(c);
+    let r = p.planes()[0];
+    assert_eq!(
+        r.data().as_ptr(),
+        bytemuck::cast_slice::<f32, u8>(&data).as_ptr()
+    );
 }
 
 #[test]
 fn heterogeneous_planar_objects_retain_checked_lending() {
-    let l = layout();
     let c = color();
     let data = [0.0; 5];
-    let planes = planes(&data);
-    let p = PlanarSlice::new(&planes, &l, 2, 2, &c, None).unwrap();
+    let planes = rgb_planes(&data, 3);
+    let p = PlanarView::new(2, 2, &planes).unwrap().with_color(c);
     let mut metrics: Vec<Box<dyn DynPreparePlanarReference>> = vec![
         Box::new(Erased::new(MetricFactory {
             preparations: Arc::default(),
@@ -278,45 +311,70 @@ fn heterogeneous_planar_objects_retain_checked_lending() {
 }
 
 #[test]
-fn prepared_interpretation_retains_authority_and_missing_hdr_conditions() {
-    let l = layout();
+fn prepared_interpretation_retains_authority_and_rejects_changes() {
     let icc: Arc<[u8]> = Arc::from([1, 2, 3, 4]);
-    let c = ColorContext::from_cicp(Cicp::new(200, 18, 202, false)).with_icc(icc.clone());
+    let c = ColorSpace::Icc {
+        profile: icc.clone(),
+        color_channels: 3,
+        alpha: AlphaMode::None,
+        intent: RenderingIntent::RelativeColorimetric,
+    };
     let data = [1.0, 2.0, f32::NAN, 3.0, 4.0];
-    let p = planes(&data);
-    let image = PlanarSlice::new(&p, &l, 2, 2, &c, None).unwrap();
+    let p = rgb_planes(&data, 3);
+    let image = PlanarView::new(2, 2, &p)
+        .unwrap()
+        .with_color(c.clone())
+        .with_matrix_coefficients(MatrixCoefficients::BT709)
+        .with_range_override(SignalRange::Narrow);
     let mut metric = Erased::new(Erased::new(MetricFactory {
         preparations: Arc::default(),
         behavior: 0,
     }));
-    // The synthetic scorer tests carriage only, not HLG/color conversion.
-    // No wrapper may infer a white or display rendering from a raw tag.
     let mut prepared = prepare_planar_reference(&mut metric, &image, EvalOpts::new()).unwrap();
-    assert!(image.color_context().diffuse_white.is_none());
-    assert!(image.color_context().hdr_peak.is_none());
-    assert!(Arc::ptr_eq(
-        image.color_context().icc.as_ref().unwrap(),
-        &icc
-    ));
     let independently_padded = [1.0, 2.0, f32::NAN, f32::NAN, 3.0, 4.0];
-    let q = [AnyPlane::F32(PlaneRef::new(&independently_padded[..], 2, 2, 4).unwrap()); 3];
-    let equal_context = c.clone();
-    let candidate = PlanarSlice::new(&q, &l, 2, 2, &equal_context, None).unwrap();
+    let q = rgb_planes(&independently_padded, 4);
+    let candidate = PlanarView::new(2, 2, &q)
+        .unwrap()
+        .with_color(c.clone())
+        .with_matrix_coefficients(MatrixCoefficients::BT709)
+        .with_range_override(SignalRange::Narrow);
     let result = prepared.score(&candidate, EvalOpts::new()).unwrap();
     assert_eq!(
         result.scores().next().unwrap().value.to_bits(),
         0.0f64.to_bits()
     );
-    for changed in [
-        c.clone().with_icc([4, 3, 2, 1]),
-        c.clone().with_cicp(Cicp::new(200, 18, 203, false)),
-        c.clone().with_diffuse_white(hdr::DiffuseWhite::BT2408),
-        c.clone().with_hdr_peak(hdr::Nits::new(1000.0)),
-    ] {
-        let candidate = PlanarSlice::new(&q, &l, 2, 2, &changed, None).unwrap();
+    let changed_candidates = [
+        PlanarView::new(2, 2, &q)
+            .unwrap()
+            .with_color(ColorSpace::Icc {
+                profile: Arc::from([4, 3, 2, 1]),
+                color_channels: 3,
+                alpha: AlphaMode::None,
+                intent: RenderingIntent::RelativeColorimetric,
+            })
+            .with_matrix_coefficients(MatrixCoefficients::BT709)
+            .with_range_override(SignalRange::Narrow),
+        PlanarView::new(2, 2, &q)
+            .unwrap()
+            .with_color(c.clone())
+            .with_matrix_coefficients(MatrixCoefficients::BT2020_NCL)
+            .with_range_override(SignalRange::Narrow),
+        PlanarView::new(2, 2, &q)
+            .unwrap()
+            .with_color(c.clone())
+            .with_matrix_coefficients(MatrixCoefficients::BT709)
+            .with_range_override(SignalRange::Full),
+        PlanarView::new(2, 2, &q)
+            .unwrap()
+            .with_color(c)
+            .with_matrix_coefficients(MatrixCoefficients::BT709)
+            .with_range_override(SignalRange::Narrow)
+            .with_chroma_siting(ChromaSiting::Left),
+    ];
+    for candidate in &changed_candidates {
         assert_eq!(
             prepared
-                .score(&candidate, EvalOpts::new())
+                .score(candidate, EvalOpts::new())
                 .err()
                 .unwrap()
                 .error()
@@ -325,7 +383,7 @@ fn prepared_interpretation_retains_authority_and_missing_hdr_conditions() {
         );
         assert_eq!(
             prepared
-                .with_evaluation::<()>(&candidate, EvalOpts::new(), |_| panic!(
+                .with_evaluation::<()>(candidate, EvalOpts::new(), |_| panic!(
                     "changed interpretation reached consumer"
                 ))
                 .unwrap_err()
@@ -334,30 +392,6 @@ fn prepared_interpretation_retains_authority_and_missing_hdr_conditions() {
             ErrorKind::UnsupportedInput
         );
     }
-    // A changed representation is not silently normalized to prepared scale.
-    let changed_layout = PlanarLayout::new(
-        [PlaneRole::Red, PlaneRole::Green, PlaneRole::Blue]
-            .map(|r| {
-                PlaneSpec::new(
-                    r,
-                    PlaneEncoding::Float(FloatEncoding::new(2.0, 0.0).unwrap()),
-                )
-            })
-            .to_vec(),
-        sample::ChromaSubsampling::Yuv444,
-        sample::ChromaSiting::Unknown,
-    )
-    .unwrap();
-    let candidate = PlanarSlice::new(&q, &changed_layout, 2, 2, &c, None).unwrap();
-    assert_eq!(
-        prepared
-            .score(&candidate, EvalOpts::new())
-            .err()
-            .unwrap()
-            .error()
-            .kind(),
-        ErrorKind::UnsupportedInput
-    );
     prepared
         .with_evaluation(&image, EvalOpts::new(), |_| Ok(()))
         .unwrap();
@@ -365,13 +399,12 @@ fn prepared_interpretation_retains_authority_and_missing_hdr_conditions() {
 
 #[test]
 fn packed_and_planar_operation_admission_share_request_classification() {
-    let l = layout();
     let c = color();
     let data = [0.0; 5];
-    let p = planes(&data);
-    let planar = PlanarSlice::new(&p, &l, 2, 2, &c, None).unwrap();
+    let p = rgb_planes(&data, 3);
+    let planar = PlanarView::new(2, 2, &p).unwrap().with_color(c);
     let bytes = [0; 12];
-    let packed = PixelSlice::new(&bytes, 2, 2, 6, PixelDescriptor::RGB8_SRGB).unwrap();
+    let packed = PixelView::new(&bytes, 2, 2, 6, &formats::RGB8_SRGB).unwrap();
     let mut metric = MetricFactory {
         preparations: Arc::default(),
         behavior: 0,
@@ -406,4 +439,232 @@ fn packed_and_planar_operation_admission_share_request_classification() {
         );
     }
     assert_eq!(metric.preparations.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn prepared_planar_binds_plane_extent_and_subsampling_phase_while_allowing_strides_and_equivalent_origins()
+ {
+    struct U8Score(f64);
+    impl Evaluation for U8Score {
+        fn scores(&self) -> impl Iterator<Item = Score<'_>> {
+            std::iter::once(Score::new(&SCORE, self.0))
+        }
+    }
+    struct U8Prepared(f64);
+    struct U8Metric;
+
+    fn sum_u8_planes(p: &PlanarView<'_>) -> f64 {
+        p.planes()
+            .iter()
+            .flat_map(|pl| (0..pl.height()).flat_map(move |y| pl.row(y).iter().copied()))
+            .map(f64::from)
+            .sum()
+    }
+
+    impl Metric for U8Metric {
+        type Output = U8Score;
+        fn id(&self) -> MetricId {
+            MetricId::new("u8-planar", Implementation::new("u8-planar-test", "1", 1))
+        }
+        fn evaluate(
+            &mut self,
+            _: &PixelView<'_>,
+            _: &PixelView<'_>,
+            _: EvalOpts<'_>,
+        ) -> MetricResult<U8Score> {
+            fail(MetricError::new(ErrorKind::UnsupportedInput))
+        }
+    }
+    impl PlanarMetric for U8Metric {
+        fn evaluate_planar(
+            &mut self,
+            r: &PlanarView<'_>,
+            c: &PlanarView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<U8Score> {
+            self.warm_planar_reference(r, opts)?
+                .evaluate_planar(c, opts)
+        }
+    }
+    impl PreparePlanarReference for U8Metric {
+        type PlanarPrepared = U8Prepared;
+        fn warm_planar_reference(
+            &mut self,
+            r: &PlanarView<'_>,
+            _: EvalOpts<'_>,
+        ) -> MetricResult<U8Prepared> {
+            Ok(U8Prepared(sum_u8_planes(r)))
+        }
+    }
+    impl PlanarWarmReference for U8Prepared {
+        type Output = U8Score;
+        fn evaluate_planar(
+            &mut self,
+            c: &PlanarView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<U8Score> {
+            opts.checkpoint()?;
+            Ok(U8Score(sum_u8_planes(c) - self.0))
+        }
+    }
+
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+    let cb_fmt = PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2);
+    let cr_fmt = PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2);
+
+    // 6x4 4:2:0 parent frame (chroma 3x2) with stride 6/3, and an independently strided 6x4 frame (stride 8/4).
+    let y_a = vec![10u8; 6 * 4];
+    let cb_a = vec![128u8; 3 * 2];
+    let cr_a = vec![128u8; 3 * 2];
+    let planes_a = [
+        PlaneView::new(&y_a, 6, 4, 6, y_fmt).unwrap(),
+        PlaneView::new(&cb_a, 3, 2, 3, cb_fmt).unwrap(),
+        PlaneView::new(&cr_a, 3, 2, 3, cr_fmt).unwrap(),
+    ];
+    let frame_a = PlanarView::new(6, 4, &planes_a)
+        .unwrap()
+        .with_chroma_siting(ChromaSiting::Left)
+        .with_matrix_coefficients(MatrixCoefficients::BT709);
+
+    let y_b = vec![10u8; 8 * 4];
+    let cb_b = vec![128u8; 4 * 2];
+    let cr_b = vec![128u8; 4 * 2];
+    let planes_b = [
+        PlaneView::new(&y_b, 6, 4, 8, y_fmt).unwrap(),
+        PlaneView::new(&cb_b, 3, 2, 4, cb_fmt).unwrap(),
+        PlaneView::new(&cr_b, 3, 2, 4, cr_fmt).unwrap(),
+    ];
+    let frame_b = PlanarView::new(6, 4, &planes_b)
+        .unwrap()
+        .with_chroma_siting(ChromaSiting::Left)
+        .with_matrix_coefficients(MatrixCoefficients::BT709);
+
+    // 1. 2x2 crops at (0,0) vs (1,0): chroma extent changes (1x1 vs 2x1) -> DimensionMismatch on BOTH entry points.
+    let crop2_even = frame_a.crop(PixelRect::new(0, 0, 2, 2)).unwrap();
+    let crop2_odd = frame_a.crop(PixelRect::new(1, 0, 2, 2)).unwrap();
+    let crop2_equiv_strided = frame_b.crop(PixelRect::new(2, 0, 2, 2)).unwrap();
+    assert_eq!(crop2_even.planes()[1].width(), 1);
+    assert_eq!(crop2_odd.planes()[1].width(), 2);
+
+    let mut m = U8Metric;
+    let mut prep2 = prepare_planar_reference(&mut m, &crop2_even, EvalOpts::new()).unwrap();
+    assert_eq!(
+        prep2
+            .score(&crop2_odd, EvalOpts::new())
+            .err()
+            .unwrap()
+            .error()
+            .kind(),
+        ErrorKind::DimensionMismatch
+    );
+    assert_eq!(
+        prep2
+            .with_evaluation::<()>(&crop2_odd, EvalOpts::new(), |_| {
+                panic!("mismatched plane extent reached consumer")
+            })
+            .unwrap_err()
+            .error()
+            .kind(),
+        ErrorKind::DimensionMismatch
+    );
+    // Phase-equivalent origin (2,0) with different stride succeeds on BOTH entry points!
+    assert_eq!(
+        prep2
+            .score(&crop2_equiv_strided, EvalOpts::new())
+            .unwrap()
+            .0,
+        0.0
+    );
+    let via_lend = prep2
+        .with_evaluation(&crop2_equiv_strided, EvalOpts::new(), |v| {
+            let mut sum = None;
+            v.visit_scores(|s| sum = Some(s.value));
+            Ok(sum.unwrap())
+        })
+        .unwrap();
+    assert_eq!(via_lend, 0.0);
+
+    // 2. 3x2 crops at (0,0) vs (1,0): SAME chroma extent (2x1), OPPOSITE phase ((0,0) vs (1,0)) -> UnsupportedInput!
+    let crop3_even = frame_a.crop(PixelRect::new(0, 0, 3, 2)).unwrap();
+    let crop3_odd = frame_a.crop(PixelRect::new(1, 0, 3, 2)).unwrap();
+    let crop3_equiv_strided = frame_b.crop(PixelRect::new(2, 0, 3, 2)).unwrap();
+    assert_eq!(crop3_even.planes()[1].width(), 2);
+    assert_eq!(crop3_odd.planes()[1].width(), 2);
+    assert_eq!(crop3_even.crop_origin(), (0, 0));
+    assert_eq!(crop3_odd.crop_origin(), (1, 0));
+
+    let mut prep3 = prepare_planar_reference(&mut m, &crop3_even, EvalOpts::new()).unwrap();
+    assert_eq!(
+        prep3
+            .score(&crop3_odd, EvalOpts::new())
+            .err()
+            .unwrap()
+            .error()
+            .kind(),
+        ErrorKind::UnsupportedInput
+    );
+    assert_eq!(
+        prep3
+            .with_evaluation::<()>(&crop3_odd, EvalOpts::new(), |_| {
+                panic!("mismatched subsampling phase reached consumer")
+            })
+            .unwrap_err()
+            .error()
+            .kind(),
+        ErrorKind::UnsupportedInput
+    );
+    // Phase-equivalent origin (2,0) with different stride succeeds on BOTH entry points!
+    assert_eq!(
+        prep3
+            .score(&crop3_equiv_strided, EvalOpts::new())
+            .unwrap()
+            .0,
+        0.0
+    );
+    assert_eq!(
+        prep3
+            .with_evaluation(&crop3_equiv_strided, EvalOpts::new(), |v| {
+                let mut sum = None;
+                v.visit_scores(|s| sum = Some(s.value));
+                Ok(sum.unwrap())
+            })
+            .unwrap(),
+        0.0
+    );
+
+    // 3. Auxiliary plane extent mismatch (same full-frame 4x4, Auxiliary plane 4x4 vs 2x2) -> DimensionMismatch!
+    let aux_fmt = PlaneFormat::new(PlaneRole::extra(0), SampleType::U8);
+    let y4 = vec![5u8; 16];
+    let aux4 = vec![7u8; 16];
+    let aux2 = vec![7u8; 4];
+    let ref_aux_planes = [
+        PlaneView::new(&y4, 4, 4, 4, y_fmt).unwrap(),
+        PlaneView::new(&aux4, 4, 4, 4, aux_fmt).unwrap(),
+    ];
+    let cand_aux_planes = [
+        PlaneView::new(&y4, 4, 4, 4, y_fmt).unwrap(),
+        PlaneView::new(&aux2, 2, 2, 2, aux_fmt).unwrap(),
+    ];
+    let ref_aux = PlanarView::new(4, 4, &ref_aux_planes).unwrap();
+    let cand_aux = PlanarView::new(4, 4, &cand_aux_planes).unwrap();
+    let mut prep_aux = prepare_planar_reference(&mut m, &ref_aux, EvalOpts::new()).unwrap();
+    assert_eq!(
+        prep_aux
+            .score(&cand_aux, EvalOpts::new())
+            .err()
+            .unwrap()
+            .error()
+            .kind(),
+        ErrorKind::DimensionMismatch
+    );
+    assert_eq!(
+        prep_aux
+            .with_evaluation::<()>(&cand_aux, EvalOpts::new(), |_| {
+                panic!("mismatched auxiliary plane extent reached consumer")
+            })
+            .unwrap_err()
+            .error()
+            .kind(),
+        ErrorKind::DimensionMismatch
+    );
 }

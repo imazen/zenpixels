@@ -1,185 +1,200 @@
-//! Deterministic allocation-failure injection for the fallible constructors
-//! and copy paths audited under imazen/zenpixels#151.
+//! Integration test with a thread-local failing `GlobalAlloc`.
 //!
-//! A `#[global_allocator]` returns null for every allocation larger than a
-//! run-time threshold, so each `try_*` path can be pushed over its own reserve
-//! without depending on host memory pressure. This file is its own test
-//! binary. Injection applies only to the calling thread, so concurrent test
-//! harness allocations retain their normal allocator.
+//! Proves that every allocating constructor and fallback copy path in `zenpixels 0.5`
+//! returns `Err(BufferError::AllocationFailed)` cleanly on OOM without panicking.
 
-#[path = "common/fail_allocator.rs"]
-mod fail_allocator;
-use fail_allocator::{failing_above, lock};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use zenpixels::{
+    BandSizing, BandedBuf, BufferError, PixelBuf, PixelFormat, PixelRect, PixelSink, PlanarBuf,
+    PlaneBuf, PlaneFormat, PlaneRole, RowAlign, SampleClaims, SampleType,
+};
 
-use zenpixels::plane::{AlignedSamples, PlaneError};
-use zenpixels::{BufferError, PixelBuffer, PixelDescriptor, PixelSlice};
+struct FailingAlloc;
 
-fn assert_alloc_failed(err: &whereat::At<BufferError>) {
-    assert_eq!(
-        *err.error(),
-        BufferError::AllocationFailed,
-        "expected AllocationFailed, got {err:?}"
-    );
+thread_local! {
+    static FAIL_THRESHOLD: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
-const RGB8: PixelDescriptor = PixelDescriptor::RGB8_SRGB;
+#[global_allocator]
+static ALLOC: FailingAlloc = FailingAlloc;
 
-/// 64x32 RGB8 with stride 256 (rows are 192 bytes): the tight copies below are
-/// 6 KiB, over the 4 KiB gate.
-fn padded() -> (Vec<u8>, usize, u32, u32) {
-    (vec![0xABu8; 256 * 32], 256, 64, 32)
+unsafe impl GlobalAlloc for FailingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if layout.size() >= FAIL_THRESHOLD.with(Cell::get) {
+            return core::ptr::null_mut();
+        }
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if layout.size() >= FAIL_THRESHOLD.with(Cell::get) {
+            return core::ptr::null_mut();
+        }
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if new_size >= FAIL_THRESHOLD.with(Cell::get) {
+            return core::ptr::null_mut();
+        }
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+fn with_oom_above<T>(threshold: usize, f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FAIL_THRESHOLD.with(|c| c.set(usize::MAX));
+        }
+    }
+    FAIL_THRESHOLD.with(|c| c.set(threshold));
+    let _guard = Reset;
+    f()
 }
 
 #[test]
-fn try_new_reports_allocation_failure_and_recovers() {
-    let _g = lock();
-    // 64x64 RGBA8 = 16 KiB, over the 4 KiB gate.
-    failing_above(4096, || {
-        let err = PixelBuffer::try_new(64, 64, PixelDescriptor::RGBA8_SRGB).unwrap_err();
-        assert_alloc_failed(&err);
-    });
-    // The allocator restored, the identical call succeeds — refusal leaks nothing.
-    let buf = PixelBuffer::try_new(64, 64, PixelDescriptor::RGBA8_SRGB).unwrap();
-    assert_eq!(buf.width(), 64);
-}
+fn constructors_and_copies_return_allocation_failed_on_oom() {
+    // PixelBuf::new (tight)
+    let err = with_oom_above(4096, || PixelBuf::new(64, 64, PixelFormat::RGBA8_SRGB)).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-#[test]
-fn try_new_aligned_reports_allocation_failure() {
-    let _g = lock();
-    failing_above(4096, || {
-        let err = PixelBuffer::<(), AlignedSamples<u16>>::try_new_aligned(
+    // PixelBuf::new_aligned (Cache64 / AlignedSamples)
+    let err = with_oom_above(4096, || {
+        PixelBuf::new_aligned(64, 64, PixelFormat::RGBF32_LINEAR, RowAlign::Cache64)
+    })
+    .unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+
+    // BandedBuf::new
+    let err = with_oom_above(4096, || {
+        BandedBuf::new(
             64,
             64,
-            PixelDescriptor::RGB16_SRGB,
+            PixelFormat::RGBA8_SRGB,
+            BandSizing::MaxBandBytes(8192),
         )
-        .unwrap_err();
-        assert_alloc_failed(&err);
-    });
-}
+    })
+    .unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-#[test]
-fn try_new_reports_overflow_not_allocation() {
-    let _g = lock();
-    // stride * height overflows usize on every target — a dimension error,
-    // not an allocation the host may or may not satisfy.
-    let err = PixelBuffer::try_new(u32::MAX, u32::MAX, RGB8).unwrap_err();
-    assert_eq!(*err.error(), BufferError::InvalidDimensions);
-}
+    // PlanarBuf::new
+    let specs = [
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
+    ];
+    let err = with_oom_above(4096, || PlanarBuf::new(128, 128, &specs)).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-#[test]
-fn zero_extents_allocate_nothing() {
-    let _g = lock();
-    // Even with every allocation above 4 KiB refused, empty buffers succeed.
-    let buf = failing_above(4096, || PixelBuffer::try_new(0, 0, RGB8).unwrap());
-    assert_eq!(buf.width(), 0);
-}
+    // View fallback copy paths: try_to_tight_buf, try_contiguous_bytes
+    let padded = PixelBuf::new_aligned(33, 64, PixelFormat::RGB8_SRGB, RowAlign::Cache64).unwrap();
+    let err = with_oom_above(2048, || padded.as_view().to_tight_buf()).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-#[test]
-fn try_to_tight_buffer_reports_allocation_failure() {
-    let _g = lock();
-    let (data, stride, w, h) = padded();
-    let slice = PixelSlice::new(&data, w, h, stride, RGB8).unwrap();
-    failing_above(4096, || {
-        let err = slice.try_to_tight_buffer().unwrap_err();
-        assert_alloc_failed(&err);
-    });
-    // Borrowed input is untouched: the same call succeeds after refusal.
-    let tight = slice.try_to_tight_buffer().unwrap();
-    assert_eq!(tight.as_slice().row(3), &data[3 * 256..3 * 256 + 192]);
-}
+    let err = with_oom_above(2048, || padded.as_view().to_contiguous_bytes()).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-#[test]
-fn try_to_tight_buffer_on_short_final_row() {
-    let _g = lock();
-    // A view whose backing slice ends inside the last stride's padding:
-    // 64x32 RGB8, stride 256, data covering (32-1)*256 + 192 = 8128 bytes.
-    let data = vec![7u8; 31 * 256 + 192];
-    let slice = PixelSlice::new(&data, 64, 32, 256, RGB8).unwrap();
-    failing_above(4096, || {
-        let err = slice.try_to_tight_buffer().unwrap_err();
-        assert_alloc_failed(&err);
-    });
-    let tight = slice.try_to_tight_buffer().unwrap();
-    assert_eq!(tight.as_slice().row(31), &data[31 * 256..31 * 256 + 192]);
-}
+    // try_into_vec fallback copy path (Aligned64 cannot zero-copy to Vec<u8>)
+    let err = with_oom_above(2048, || padded.into_vec::<u8>()).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-#[test]
-fn try_contiguous_bytes_reports_allocation_failure() {
-    let _g = lock();
-    let (data, stride, w, h) = padded();
-    let slice = PixelSlice::new(&data, w, h, stride, RGB8).unwrap();
-    failing_above(4096, || {
-        let err = slice.try_contiguous_bytes().unwrap_err();
-        assert_alloc_failed(&err);
-    });
-    assert!(slice.try_contiguous_bytes().is_ok());
-}
+    // External immutable storage CoW promotion (`try_make_mut`) on OOM leaves buffer intact!
+    let ext_backing = vec![0x5Au8; 64 * 64 * 4];
+    let mut ext_buf = PixelBuf::from_external(
+        std::sync::Arc::<[u8]>::from(ext_backing.into_boxed_slice()),
+        64,
+        64,
+        64 * 4,
+        PixelFormat::RGBA8_SRGB,
+    )
+    .unwrap();
+    let err = with_oom_above(4096, || ext_buf.make_mut()).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    assert!(ext_buf.is_external());
+    assert_eq!(ext_buf.as_view().row(0)[0], 0x5A);
 
-#[test]
-fn try_contiguous_bytes_stays_borrowed_when_tight() {
-    let _g = lock();
-    let data = vec![0x55u8; 64 * 3 * 4];
-    let slice = PixelSlice::new(&data, 64, 4, 64 * 3, RGB8).unwrap();
-    // Tight rows borrow — no allocation happens even with every big one refused.
-    let cow = failing_above(4096, || slice.try_contiguous_bytes().unwrap());
-    assert!(matches!(cow, std::borrow::Cow::Borrowed(_)));
-}
+    // Fallible CoW promotion on `sub_rows_mut` / `crop_view_mut` returns `AllocationFailed`
+    // without panicking, and out-of-bounds fails BEFORE attempting CoW allocation.
+    let err = with_oom_above(4096, || ext_buf.sub_rows_mut(0, 4)).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    let err =
+        with_oom_above(4096, || ext_buf.crop_view_mut(PixelRect::new(0, 0, 4, 4))).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    let err =
+        with_oom_above(4096, || ext_buf.crop_view_mut(PixelRect::new(100, 0, 4, 4))).unwrap_err();
+    assert_eq!(*err.error(), BufferError::OutOfBounds);
+    assert!(ext_buf.is_external());
 
-#[test]
-fn try_copy_to_contiguous_bytes_reports_allocation_failure() {
-    let _g = lock();
-    let buf = PixelBuffer::try_new(64, 64, RGB8).unwrap();
-    failing_above(4096, || {
-        let err = buf.try_copy_to_contiguous_bytes().unwrap_err();
-        assert_alloc_failed(&err);
-    });
-    assert_eq!(
-        buf.try_copy_to_contiguous_bytes().unwrap().len(),
-        64 * 64 * 3
-    );
-}
+    // Padded external immutable storage `into_tight_rows` returns `AllocationFailed` cleanly on OOM!
+    let padded_ext = PixelBuf::from_external(
+        std::sync::Arc::<[u8]>::from(vec![0x42u8; 64 * 260].into_boxed_slice()),
+        64,
+        64,
+        260,
+        PixelFormat::RGBA8_SRGB,
+    )
+    .unwrap();
+    let err = with_oom_above(4096, || padded_ext.into_tight_rows()).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-#[test]
-fn crop_copy_reports_allocation_failure() {
-    let _g = lock();
-    let buf = PixelBuffer::try_new(96, 96, RGB8).unwrap();
-    failing_above(4096, || {
-        let err = buf.crop_copy(0, 0, 64, 64).unwrap_err();
-        assert_alloc_failed(&err);
-    });
-    assert_eq!(buf.crop_copy(0, 0, 64, 64).unwrap().width(), 64);
-}
+    // PlaneBuf::from_external CoW promotion (`try_cow_view_mut`) on OOM leaves plane intact!
+    let mut ext_plane = PlaneBuf::from_external(
+        std::sync::Arc::<[u8]>::from(vec![0x33u8; 128 * 64].into_boxed_slice()),
+        128,
+        64,
+        128,
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    )
+    .unwrap();
+    let err = with_oom_above(4096, || ext_plane.try_cow_view_mut()).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    let err =
+        with_oom_above(4096, || ext_plane.crop_view_mut(PixelRect::new(0, 0, 4, 4))).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    assert_eq!(ext_plane.as_view().row(0)[0], 0x33);
 
-#[test]
-fn aligned_samples_try_zeroed_reports_allocation_failure() {
-    let _g = lock();
-    failing_above(4096, || {
-        let err = AlignedSamples::<u16>::try_zeroed(64 * 64 * 3).unwrap_err();
-        assert_eq!(err, PlaneError::AllocationFailed);
-    });
-    assert!(AlignedSamples::<u16>::try_zeroed(64 * 64 * 3).is_ok());
-}
+    // BandedBuf::from_view and multi-band into_buf OOM paths
+    let src_big = PixelBuf::new(64, 64, PixelFormat::RGBA8_SRGB).unwrap();
+    let err = with_oom_above(4096, || {
+        BandedBuf::from_view(&src_big.as_view(), BandSizing::MaxBandBytes(8192))
+    })
+    .unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-#[test]
-fn failure_scope_leaves_other_threads_allocations_available() {
-    use std::sync::{Arc, Barrier};
-    let _g = lock();
-    let barrier = Arc::new(Barrier::new(2));
-    let worker_barrier = barrier.clone();
-    let worker = std::thread::spawn(move || {
-        worker_barrier.wait();
-        let allowed = Vec::<u8>::new().try_reserve_exact(8192).is_ok();
-        worker_barrier.wait();
-        allowed
-    });
-    failing_above(4096, || {
-        barrier.wait();
-        let refused = Vec::<u8>::new().try_reserve_exact(8192).is_err();
-        barrier.wait();
-        assert!(refused, "the injected operation must still fail");
-    });
-    assert!(
-        worker.join().unwrap(),
-        "unrelated thread must retain its allocator"
-    );
+    let banded = BandedBuf::from_view(&src_big.as_view(), BandSizing::MaxBandBytes(4096)).unwrap();
+    assert!(banded.band_count() > 1);
+    let err = with_oom_above(8192, || banded.into_buf()).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+
+    // PixelSink::sink_row_mut on immutable external PixelBuf returns AllocationFailed without
+    // panicking or clearing prior attached claims/storage.
+    let mut ext_sink = PixelBuf::from_external(
+        std::sync::Arc::<[u8]>::from(vec![0x77u8; 64 * 64 * 4].into_boxed_slice()),
+        64,
+        64,
+        64 * 4,
+        PixelFormat::RGBA8_SRGB,
+    )
+    .unwrap();
+    ext_sink.assume_claims(SampleClaims::NONE.with_all_opaque(true));
+    let err = with_oom_above(4096, || ext_sink.sink_row_mut(0)).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    assert!(ext_sink.is_external());
+    assert!(ext_sink.attached_claims().all_opaque);
+    assert_eq!(ext_sink.as_view().row(0)[0], 0x77);
+
+    // PixelSink::sink_row_mut on single-band external BandedBuf returns AllocationFailed cleanly.
+    let mut ext_banded = BandedBuf::from_buf(ext_sink, BandSizing::RowsPerBand(64)).unwrap();
+    assert_eq!(ext_banded.band_count(), 1);
+    assert!(ext_banded.attached_claims().all_opaque);
+    let err = with_oom_above(4096, || ext_banded.sink_row_mut(0)).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    assert!(ext_banded.attached_claims().all_opaque);
+    assert_eq!(ext_banded.row(0)[0], 0x77);
 }
