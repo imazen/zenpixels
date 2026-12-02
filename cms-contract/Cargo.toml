@@ -18,10 +18,6 @@ whereat = "0.1"
 bytemuck = "1.21"
 archmage = "0.9.33"
 
-[patch.crates-io]
-garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
-linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "2782cc6a2dbd4efaed95b6650f5f04a677be509e" }
-
 [dev-dependencies]
 zenbench = "0.1.11"
 lz4_flex = { version = "0.14.0", default-features = false, features = ["safe-decode"] }
