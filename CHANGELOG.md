@@ -226,7 +226,7 @@ breaking changes for both crates (196 checks, 196 pass).
 
 ### zenpixels-convert — fixed (HDR correctness; all behind `hdr-experimental`, unreleased)
 
-- **Tier-consistent NaN/negative fold in the SIMD CLL kernels (eea47c01).**
+- **Tier-consistent NaN/negative fold in the SIMD CLL kernels (fdb39fb3).**
   The four `measure_max` / histogram SIMD kernels folded per-channel with a
   `max`-chain, but platform `max` NaN semantics diverge (x86 `maxps` returns
   the second operand; NEON/WASM propagate NaN), so a single `NaN` sample
@@ -240,7 +240,7 @@ breaking changes for both crates (196 checks, 196 pass).
   RGB/RGBA. Fixed the `measure_max` rustdoc (no `simd` feature exists; no
   `-C target-cpu` flag needed — runtime dispatch).
 - **Reject degenerate `HdrConfig` peaks instead of emitting a black image
-  (6013acc2).** `new_with_hdr_config` / `new_with_hdr_peak` now return
+  (e5142446).** `new_with_hdr_config` / `new_with_hdr_peak` now return
   `HdrSourceRequiresPeak` when `source_peak_nits` or `target_peak_nits` is
   non-finite or `<= 0` (including `HdrConfig::default()`'s unset `0.0`).
   Before, a degenerate peak flowed into the BT.2446-A constants
@@ -249,13 +249,13 @@ breaking changes for both crates (196 checks, 196 pass).
 
 ### zenpixels-convert — changed (API shape, unreleased surfaces)
 
-- **`HdrConfig` is now `#[non_exhaustive]` with builders (6013acc2).**
+- **`HdrConfig` is now `#[non_exhaustive]` with builders (e5142446).**
   Added `HdrConfig::for_source_peak(nits)` + `with_target_peak_nits` +
   `with_gamut_knee`; fields stay `pub`. Prevents the frozen-public-fields
   defect `HdrMetadata` is deprecated for, caught while the surface is still
   unreleased (`hdr-experimental`, never on crates.io). All in-tree literals
   migrated to the builder.
-- **`ConvertPlan::estimate(_in)` rounds wall-time up (816b9598).** Sub-
+- **`ConvertPlan::estimate(_in)` rounds wall-time up (c8f2c5df).** Sub-
   millisecond plans (thumbnails) reported `wall_ms = Some(0)`,
   indistinguishable from zero work; now `ceil`/`div_ceil` so `Some(0)` means
   genuinely zero work. `SimdTier::Unknown` rustdoc corrected to state it maps
@@ -263,7 +263,7 @@ breaking changes for both crates (196 checks, 196 pass).
 
 ### zenpixels-convert — changed (no_std robustness / internal, unreleased)
 
-- **`hdr/gamut_compress.rs` uses `libm::sqrtf`/`atan2f` explicitly (614a8e15),**
+- **`hdr/gamut_compress.rs` uses `libm::sqrtf`/`atan2f` explicitly (ce4c4c5c),**
   consistent with the `bt2446a` / `measure` kernels, instead of the `f32`
   inherent methods (which resolve in no_std only via a transitive trait — the
   crate does still compile `--no-default-features --features hdr-experimental`
@@ -277,7 +277,7 @@ breaking changes for both crates (196 checks, 196 pass).
 ### zenpixels — changed (testing)
 
 - **`tests/dep_guard.rs` now covers `[build-dependencies]` and
-  `[target.'cfg(..)'.…]` dependency tables (556bf31c),** not just
+  `[target.'cfg(..)'.…]` dependency tables (7b8e20be),** not just
   `[dependencies]` — a dep added via a build or target-scoped table would
   otherwise have slipped past the dependency-lean guard. `[dev-dependencies]`
   stays exempt. Added a synthetic-manifest unit test.
@@ -285,7 +285,7 @@ breaking changes for both crates (196 checks, 196 pass).
 ### zenpixels-convert — changed (deps)
 
 - **`moxcms` now builds and tests against both 0.8.1 and 0.9.0; bound stays
-  `">=0.8.1, <0.10"` (db2b0fc).** moxcms 0.9.0 renames the one symbol this crate
+  `">=0.8.1, <0.10"` (a974ca6).** moxcms 0.9.0 renames the one symbol this crate
   touches that changed — the D50 white point — from the const `WHITE_POINT_D50`
   to the fn `white_point_d50()` (identical value:
   `white_point_from_temperature(5003)`). The `#[cfg(test)]` gray-ICC oracle now
@@ -342,7 +342,7 @@ breaking changes for both crates (196 checks, 196 pass).
   external `features = ["serde"]` consumer of the published 0.2.14 still
   builds after updating; hard removal of the stub is queued for 0.3.0 (see
   QUEUED BREAKING CHANGES). Mirrors the zenpixels-convert 0.2.15 precedent
-  (e5ac694). `tests/dep_guard.rs`'s frozen allowlist drops `serde`
+  (194ba52). `tests/dep_guard.rs`'s frozen allowlist drops `serde`
   accordingly; README feature tables updated in both crates' READMEs.
 
 ### Workspace — docs
@@ -360,7 +360,7 @@ breaking changes for both crates (196 checks, 196 pass).
   since 0.2.15), and added a Resource-estimation summary. `zenpixels-convert`
   README: added an MSRV badge, fixed the license anchor, corrected the `serde`
   row, and added the crosslink footer.
-- **Rustdoc link hygiene + docs.rs feature metadata** (258e9da8). All doc
+- **Rustdoc link hygiene + docs.rs feature metadata** (af5b2dcd). All doc
   builds are now warning-free for both crates (default features, the docs.rs
   feature set, and `--all-features`). The 8 `zenpixels-convert` intra-doc
   links that pointed at feature-gated items (`ConvertPlan::new_with_hdr_peak`
@@ -373,7 +373,7 @@ breaking changes for both crates (196 checks, 196 pass).
 
 ### zenpixels — added (testing)
 
-- **`tests/dep_guard.rs` dependency-lean guard** (675ed30b). Std-only test
+- **`tests/dep_guard.rs` dependency-lean guard** (aaa86126). Std-only test
   that parses `zenpixels/Cargo.toml` and fails if `[dependencies]` names
   anything outside the frozen allowlist (`bytemuck`, `rgb`, `imgref`,
   `whereat` — the published 0.2.14 set minus `serde`, whose optional dep was
@@ -383,7 +383,7 @@ breaking changes for both crates (196 checks, 196 pass).
 
 ### zenpixels-convert — fixed (no-per-row-allocation contract)
 
-- **HDR tone-map kernels no longer heap-allocate per row** (a1d8114c). The
+- **HDR tone-map kernels no longer heap-allocate per row** (8296c4d2). The
   `hdr-experimental` BT.2446-A and `SoftCompressOklch` step kernels allocated
   a fresh `Vec<[f32; 3]>` RGB strip per RGBA row, and the SoftCompress kernel
   additionally rebuilt its gamut-boundary LUT (16 k bisection searches) every
@@ -476,7 +476,7 @@ breaking changes for both crates (196 checks, 196 pass).
 - The main `zenpixels-convert/Cargo.toml` is now free of test-only
   optional deps; the only remaining optional deps are the production
   ones (`rgb`, `lz4_flex`, `moxcms` — `serde` was also on this list until
-  its optional dep was soft-removed later in this unreleased line, e5ac694).
+  its optional dep was soft-removed later in this unreleased line, 194ba52).
 
 ### zenpixels-convert — changed (foundation-crate layering restored)
 
@@ -548,7 +548,7 @@ breaking changes for both crates (196 checks, 196 pass).
 ### zenpixels — deprecated (removal queued for the next breaking release)
 
 - **`ContentLightLevel::measure(px, white)` is `#[deprecated]` +
-  `#[doc(hidden)]` but stays fully functional through 0.2.x** (6019aeef).
+  `#[doc(hidden)]` but stays fully functional through 0.2.x** (9c66c719).
   The literal-maximum MaxCLL logic now has a maintained (SIMD) home in
   `zenpixels-convert` behind the `hdr-experimental` feature gate:
   `zenpixels_convert::hdr::measure::CllMeasure::measure_max` (literal max
@@ -582,14 +582,14 @@ breaking changes for both crates (196 checks, 196 pass).
   `LightLevelMethod::MaxRgb` and rejects the same inputs. CI gained a
   `--features hdr-experimental` test step so the gated measurement
   suites (including the previously never-run-in-CI
-  `tests/cll_measure.rs`) actually execute (6019aeef).
+  `tests/cll_measure.rs`) actually execute (9c66c719).
 
 ### zenpixels-convert — added (testing)
 
 - **`zenpixels-convert/tests/hdr_pipeline.rs`** (new). 15 unconditional
   tests + 6 `__trace_ops`-gated plan-shape tests covering the
   `ConvertPlan::new_with_hdr_peak` / `new_with_hdr_config` HDR pipeline
-  (`52fd949` / `e712f84` / `f68b759` / `505d02e8` / `0897f17` / `e1ebf76`).
+  (`528ffdb` / `57cf6c0` / `8c1a740` / `d8fdf795` / `9d09072` / `686584a`).
   Pins: BT.2446-A monotonicity + zero-input + near-peak behaviour;
   SoftCompress chroma clamping + LUT-accessor stability + planar
   `compress_planes` semantics; `HdrConfig::default { source_peak_nits=0,
@@ -611,10 +611,10 @@ breaking changes for both crates (196 checks, 196 pass).
   JSON round-trip semantics for `LightLevelMethod` / `ContentLightLevel` /
   `DiffuseWhite`. Deleted together with its `serde_json` dev-dep when the
   `zenpixels-convert` `serde` feature was soft-removed to an inert stub
-  (e5ac694) — there are no derives left to pin. Never shipped in a release.
+  (194ba52) — there are no derives left to pin. Never shipped in a release.
 - **`zenpixels-convert/tests/fused_variants.rs`** (new). 7 tests gated on
   `__trace_ops` covering the `ConvertStep::Fused { kind: FusedKind, matrix:
-  [f32; 9] }` merge (commit `03c63b5c`). Pins the historical per-kind
+  [f32; 9] }` merge (commit `a04b3d12`). Pins the historical per-kind
   trace-name mapping (`"FusedSrgbU8GamutRgb"`, etc.) via planner traces
   for the 5 `FusedKind` shapes, and asserts the U8 sRGB gamut path
   exercises the peephole (no decomposition into the unfused 3-step
@@ -846,7 +846,7 @@ future compatibility break.
 
 - **Delete the inert `serde` feature stubs from BOTH crates.** `zenpixels`
   (soft-removed 0.2.16) and `zenpixels-convert` (soft-removed 0.2.15,
-  e5ac694) each keep an empty `serde = []` feature so consumers who wrote
+  194ba52) each keep an empty `serde = []` feature so consumers who wrote
   `features = ["serde"]` still build; 0.3.0 removes the stub feature names
   outright. Workspace-wide sweeps found zero consumers of either.
 - **Remove `zenpixels-convert::hdr::HdrMetadata`** (struct + methods) and its
@@ -876,7 +876,7 @@ future compatibility break.
   `[patch.crates-io]`), so it must migrate to `CllMeasure::measure_max`
   in the same change that removes the body — otherwise gain-map decoding
   breaks. (This is also why the brief `unimplemented!()` shim on this
-  unreleased line, since reverted in 6019aeef, would have panicked
+  unreleased line, since reverted in 9c66c719, would have panicked
   production gain-map code.)
 - **Rename `CllMeasure::measure_robust(px, white, method)` →
   `CllMeasure::measure(px, white, method)`** in `zenpixels-convert` at the
@@ -1091,7 +1091,7 @@ future compatibility break.
   estimator that returns a [`ResourceEstimate`] sharing the same ±30 %
   design tolerance and confidence semantics as the
   [`ConvertPlan::estimate_resources`] primitive shipped in commit
-  `183af66`. On `PixelBufferConvertExt`: `estimate_try_add_alpha`,
+  `1e6cfab`. On `PixelBufferConvertExt`: `estimate_try_add_alpha`,
   `estimate_try_widen_to_u16` (same-channel-type → identity-memcpy fast
   path), `estimate_try_narrow_to_u8` (same fast path), `estimate_linearize`,
   `estimate_delinearize(transfer)`. On `PixelBufferConvertTypedExt`
@@ -1701,14 +1701,14 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
 
 ### Workspace — added
 
-- Versioned public-API surface snapshots at `docs/public-api/{zenpixels,zenpixels-convert}.txt` (389420b), regenerated by `zenpixels/tests/public_api_doc.rs` on every `cargo test` (`ZEN_API_DOC=check` verifies in CI's clippy job, `=off` skips; `just api-doc` / `just api-doc-check` locally).
+- Versioned public-API surface snapshots at `docs/public-api/{zenpixels,zenpixels-convert}.txt` (877c460), regenerated by `zenpixels/tests/public_api_doc.rs` on every `cargo test` (`ZEN_API_DOC=check` verifies in CI's clippy job, `=off` skips; `just api-doc` / `just api-doc-check` locally).
 
 ### zenpixels — added
 
-- **`PixelDescriptor::RGB16_BT2100_PQ` / `RGB16_BT2100_HLG` presets + `new`↔`new_full` doc cross-references** (#28, cce44476) — BT.2100 HDR descriptors (BT.2020 primaries, PQ/HLG transfer, full range — CICP `(9, 16|18, 0, full)`) without spelling out the enums, and `# See also` sections so `new`'s docs surface `new_full` for non-default primaries (and vice versa).
-- **`PixelDescriptor::bytes_per_channel()`** (#29, cce44476) — per-sample byte width (`channel_type().byte_size()` shorthand); the usual high-bit-depth gate is `bytes_per_channel() > 1`.
-- **Endianness contract documented on `PixelSlice::new` / `PixelSliceMut::new`** (#29, cce44476) — multi-byte samples (U16/F16/F32) are interpreted in native byte order; `ByteOrder` is *channel* order (BGR vs RGB), not byte order within a sample, so decoders reading big-endian container data must swap before wrapping. (Issue #29's constructor-validation option targets an endianness tag that doesn't exist on `PixelDescriptor`; adding one is spec work, tracked with the #36 cluster.)
-- **`PixelBuffer::transform_in_place(FnOnce(InPlacePixels) -> PixelSliceMut)` + `InPlacePixels`** — the one atomic primitive for layout-changing in-place transforms: hands the transform the backing bytes plus the current description, validates the returned view (same aligned base, fits the allocation), and adopts width/height/stride/descriptor/color **in the same call** — a buffer whose descriptor disagrees with its bytes is unrepresentable. Deliberately the *only* in-place entry: the slice-level escape hatch (`into_strided_bytes`, briefly on this branch) was removed because a re-described view leaves a borrowing `PixelBuffer` stale. `InPlacePixels` is a plain constructible parameter bag so transforms stay unit-testable at arbitrary strides. (be75ee22)
+- **`PixelDescriptor::RGB16_BT2100_PQ` / `RGB16_BT2100_HLG` presets + `new`↔`new_full` doc cross-references** (#28, 1f417181) — BT.2100 HDR descriptors (BT.2020 primaries, PQ/HLG transfer, full range — CICP `(9, 16|18, 0, full)`) without spelling out the enums, and `# See also` sections so `new`'s docs surface `new_full` for non-default primaries (and vice versa).
+- **`PixelDescriptor::bytes_per_channel()`** (#29, 1f417181) — per-sample byte width (`channel_type().byte_size()` shorthand); the usual high-bit-depth gate is `bytes_per_channel() > 1`.
+- **Endianness contract documented on `PixelSlice::new` / `PixelSliceMut::new`** (#29, 1f417181) — multi-byte samples (U16/F16/F32) are interpreted in native byte order; `ByteOrder` is *channel* order (BGR vs RGB), not byte order within a sample, so decoders reading big-endian container data must swap before wrapping. (Issue #29's constructor-validation option targets an endianness tag that doesn't exist on `PixelDescriptor`; adding one is spec work, tracked with the #36 cluster.)
+- **`PixelBuffer::transform_in_place(FnOnce(InPlacePixels) -> PixelSliceMut)` + `InPlacePixels`** — the one atomic primitive for layout-changing in-place transforms: hands the transform the backing bytes plus the current description, validates the returned view (same aligned base, fits the allocation), and adopts width/height/stride/descriptor/color **in the same call** — a buffer whose descriptor disagrees with its bytes is unrepresentable. Deliberately the *only* in-place entry: the slice-level escape hatch (`into_strided_bytes`, briefly on this branch) was removed because a re-described view leaves a borrowing `PixelBuffer` stale. `InPlacePixels` is a plain constructible parameter bag so transforms stay unit-testable at arbitrary strides. (ce8e2a00)
 
 ### zenpixels — changed
 
@@ -1722,23 +1722,23 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   never rescales). Also documents the cross-depth caveat: full-scale depth
   rescaling preserves ITU anchors only approximately (8-bit 235 → 60 395 vs
   the ITU 16-bit anchor 60 160). Docs only; no behavior change in zenpixels.
-- **ICC identification tables regenerated to include the workspace's own committed CICP-bundle profiles** (855d8e48) — `icc-gen` now decodes `zenpixels-convert`'s `cicp_bundle.lz4` (both the RGB and GRAY locator tables) and feeds every unique profile through the same classification pipeline as the on-disk corpus. +28 live RGB rows and +40 live gray rows (every white point of gray transfers 1/4/6/8/11/12/13/14/15/16); 40 enum-unrepresentable RGB gamuts emitted as `[primaries deferred]` comments; pure additions, no existing corpus entries changed. Profiles this workspace embeds in encoded output are now hash-recognizable on the way back in.
+- **ICC identification tables regenerated to include the workspace's own committed CICP-bundle profiles** (2eb7e186) — `icc-gen` now decodes `zenpixels-convert`'s `cicp_bundle.lz4` (both the RGB and GRAY locator tables) and feeds every unique profile through the same classification pipeline as the on-disk corpus. +28 live RGB rows and +40 live gray rows (every white point of gray transfers 1/4/6/8/11/12/13/14/15/16); 40 enum-unrepresentable RGB gamuts emitted as `[primaries deferred]` comments; pure additions, no existing corpus entries changed. Profiles this workspace embeds in encoded output are now hash-recognizable on the way back in.
 
 ### zenpixels — fixed
 
-- 32-bit overflow safety in `PixelBuffer` constructors and `crop_copy` — checked arithmetic guards `width × height × bytes_per_pixel` from wrapping on 32-bit targets. (#31, 4ebad3e)
+- 32-bit overflow safety in `PixelBuffer` constructors and `crop_copy` — checked arithmetic guards `width × height × bytes_per_pixel` from wrapping on 32-bit targets. (#31, 0406276)
 
 ### zenpixels-convert — added
 
 - `orient::apply_orientation(PixelSlice, Orientation) -> PixelBuffer` — physically bakes any of the eight EXIF orientations into a fresh buffer (rotate/flip). Descriptor-, channel-, and bit-depth-agnostic (moves whole `bpp`-sized pixels); strided input handled. Flips are row memcpy / element-reverse; the four transposing orientations use a cache-blocked (loop-tiled) transpose with the reflection folded into the destination address. For 4-byte pixels the per-tile transpose is SIMD on x86 (SSE), aarch64 (NEON), and wasm (SIMD128) — magetypes `f32x4::transpose_4x4` generated once from a single body via `#[magetypes(v3, neon, wasm128, scalar)]` and dispatched by `incant!` (scalar tier when no SIMD is present); each pixel rides as one f32 lane (bit-exact — the kernel only shuffles whole 32-bit lanes). Edges / other element widths stay on the cache-blocked scalar path, which is also the parity oracle. This is the buffer-baking half of the zen orientation model — codecs that decode to a raster buffer call it when `OrientationHint::bakes()` is true (the coordinate math stays in `zenpixels::Orientation`).
 - `orient::apply_orientation_into(PixelSlice, Orientation, PixelSliceMut) -> Result<(), ConvertError>` — the no-allocation variant: writes into a caller-provided target (must already have the oriented geometry + matching bytes-per-pixel, else `ConvertError::BufferSize`), so callers can reuse / pool the buffer across many calls (a codec `decode_into`, an image proxy on same-size images). `apply_orientation` is now a thin allocating wrapper over it — matching the crate's caller-provides-`dst` convention (`convert_row`).
-- `orient::apply_orientation_in_place(&mut PixelBuffer, Orientation) -> Result<(), ConvertError>` — bakes orientation **reusing the buffer's own allocation**, no second pixel buffer (the transposing orientations would otherwise hold a 2× transient). Square transpose = diagonal swap; non-square = cycle-following with an `n`-element visited scratch; flips = row/element swaps; padded input is compacted to tight first. The buffer's dims/stride/descriptor update atomically via `PixelBuffer::transform_in_place`, and the color context is carried through. Trade-off: non-square transpose is cache-hostile (no SIMD) — choose it when peak memory matters more than speed; `bpp > 16` returns `ConvertError::BufferSize`. Parity-gated against the out-of-place path across square/non-square × tight/padded × 5 formats × all 8 orientations. (34a50bd1, reworked be75ee22)
-- **`adapt::try_adapt_in_place(&mut PixelBuffer, PixelDescriptor) -> Result<(), At<ConvertError>>`** (#11, cce44476 + 9fc66112; re-targeted to `PixelBuffer` in be75ee22) — allocation-free format adaptation: metadata-only re-tags move zero bytes; `Rgba8`↔`Bgra8` (X-padding forms included) runs garb's SIMD strided B↔R swap in the existing buffer; contract-exact alpha-lane drops (RGBA→RGB, BGRA→RGB with the B↔R reorder, GrayAlpha→Gray at U8/U16/F32) when the alpha mode is `Undefined`/`Opaque`, with the stride rounded down to a whole number of target pixels (rows stay at their own bases when it already divides evenly). `Err(NoPath)` leaves the buffer **untouched** for the allocating `adapt_for_encode` fallback; live `Straight`/`Premultiplied` alpha always errs (matting is `adapt_for_encode`'s job; measured-opaque drops are `reduce_to_load_bearing_format_in_place`'s). Eliminates the full-frame allocation for BGRA-native pipelines (imageflow) feeding RGBA-preferring encoders.
-- **`load_bearing` module — bit-exact descriptor narrowing analysis** (#30, 288a6833). `PixelSliceLoadBearingExt` (sealed, on `PixelSlice`) answers "which parts of this buffer's declared descriptor actually carry information?": `determine_load_bearing() -> LoadBearingReport` (`uses_alpha` / `uses_chroma` / `uses_low_bits` — each field validated against a concrete consumer site in zenwebp/zenavif/zenjxl/zentiff via per-encoder audit), `LoadBearingReport::apply_to` (descriptor combiner), and `try_reduce_to_load_bearing_format() -> Option<PixelBuffer>` (rows written in place into one fallible zeroed allocation; alpha drop, gray collapse, bit-replicated U16→U8, Bgra→Rgb with channel reorder — the two RGBA-family drops delegate to garb's SIMD swizzles). Backed by a crate-private `scan` module of magetypes SIMD predicates on 256-bit types over the crate's standard v3/neon/wasm128/scalar tier set — no `w512` feature, no 512-bit types (single-pass fused RGBA8/BGRA8 kernel with blocked deferred reduction; strided rows supported per-row at no cost to the contiguous path). `AlphaMode::Undefined`/`Opaque` answer the alpha question from the descriptor without scanning. Every reduction is bit-exact invertible — primaries/gamut narrowing is deliberately excluded (it re-encodes pixel values; a future explicit opt-in conversion API owns that), and `alpha_is_binary`/`uses_gray_bit_depth` were dropped pre-merge after the audit found no encoder consumer (recoverable from PR history if one materializes).
-- **`PixelBufferLoadBearingExt::reduce_to_load_bearing_format_in_place(&mut self, force_alpha_restructuring)`** (#30, 288a6833; re-targeted to `PixelBuffer` in be75ee22) — allocation-free sibling of `try_reduce_to_load_bearing_format`: compacts rows forward into the buffer's own bytes (overlap-safe by construction; the few overlapping prefix rows stage per-pixel, all later rows reuse the allocating path's garb/shuffle row kernels via `split_at_mut`) and adopts the narrowed descriptor + tight stride atomically. `force_alpha_restructuring=false` keeps the alpha lane and re-tags scanned-opaque `Straight`/`Premultiplied` buffers `AlphaMode::Opaque` (tag-only, zero data movement; `Undefined` padding stays untouched); `true` physically drops the lane for packed-form consumers (TIFF/JXL-style writers).
-- **`ColorContext` propagation through both reduce variants** (#30, 288a6833) — previously the reduced `PixelBuffer` silently dropped the source's ICC/CICP context. It now carries over for class-preserving reductions (alpha drop, U16→U8, Bgra reorder) and for CICP-only contexts through gray collapse (H.273 primaries/transfer stay meaningful for gray; matrix coefficients don't apply to single-channel data). The report itself always measures chroma truthfully. ICC-bearing sources are handled by the gray-class swap below.
-- **`icc_profiles::synthesize_gray_icc_for_cicp(Cicp) -> SynthesizedIcc`** (75eb953e) — GRAY-class sibling of `synthesize_icc_for_cicp`, for single-channel (Gray/GrayAlpha) output: `kTRC` = the CICP transfer's tone curve (byte-identical to the RGB synthesis' curve for the same transfer, PQ/HLG `curv` LUTs included), media white point = the primaries' H.273 white (the only thing primaries contribute to gray — D65/C/E/DCI per Rec. ITU-T H.273 Table 2), and a per-white Bradford white→D50 `chad` (computed per white, not moxcms's scaffold cone matrix). Served from the **same** build-time bundle as the RGB profiles (64 unique gray profiles after white-point dedup cover all 174 grid combos, packed gray-first into the shared per-transfer LZ4 groups so the gray `kTRC` payload — byte-identical to the RGB TRC for the same transfer — compresses away; the whole gray side adds ~7.6 KB to `cicp_bundle.lz4` (28.4 → 36.0 KB) where a separately-compressed gray blob measured 24.4 KB. Gray-first ordering matters: lz4_flex's fast-mode match finder loses distant positions, so RGB-first compressed the gray section at standalone ratio. Same lazy per-group decode + one shared cache, golden-sha256-pinned, `cms-moxcms`-gated byte-roundtrip vs fresh moxcms, content-pinned cross-arch in icc-gen with the byte-pin x86_64-only per the lz4 arch-stability lesson). sRGB default → `NotNeeded` (gray viewers assume sRGB gamma; PNG carries `gAMA`/`sRGB`); off-grid code points → `CmsUnsupported` in every build.
-- **Gray collapse now proceeds for ICC-bearing sources when a GRAY-class swap is derivable** (75eb953e) — completes the follow-up queued in the entry above: when the load-bearing rewrite collapses chroma and ICC bytes are attached, the reduce variants derive the profile's CICP description (explicit `ColorContext::cicp` field → embedded `cICP` tag via `zenpixels::icc::extract_cicp` → well-known-profile identification via `zenpixels::icc::identify_common`, worst accepted TRC deviation ±56/65535 — sub-step at 8-bit) and swap in `synthesize_gray_icc_for_cicp`'s GRAY-class profile, keeping the source `cicp` alongside; an sRGB-described ICC drops to CICP/descriptor-only signaling. Unidentifiable profiles — and colors with no CICP code points (Adobe RGB) — still suppress the collapse, and a swap never applies when chroma turns out load-bearing.
+- `orient::apply_orientation_in_place(&mut PixelBuffer, Orientation) -> Result<(), ConvertError>` — bakes orientation **reusing the buffer's own allocation**, no second pixel buffer (the transposing orientations would otherwise hold a 2× transient). Square transpose = diagonal swap; non-square = cycle-following with an `n`-element visited scratch; flips = row/element swaps; padded input is compacted to tight first. The buffer's dims/stride/descriptor update atomically via `PixelBuffer::transform_in_place`, and the color context is carried through. Trade-off: non-square transpose is cache-hostile (no SIMD) — choose it when peak memory matters more than speed; `bpp > 16` returns `ConvertError::BufferSize`. Parity-gated against the out-of-place path across square/non-square × tight/padded × 5 formats × all 8 orientations. (86fd8d5e, reworked ce8e2a00)
+- **`adapt::try_adapt_in_place(&mut PixelBuffer, PixelDescriptor) -> Result<(), At<ConvertError>>`** (#11, cce44476 + 9fc66112; re-targeted to `PixelBuffer` in ce8e2a00) — allocation-free format adaptation: metadata-only re-tags move zero bytes; `Rgba8`↔`Bgra8` (X-padding forms included) runs garb's SIMD strided B↔R swap in the existing buffer; contract-exact alpha-lane drops (RGBA→RGB, BGRA→RGB with the B↔R reorder, GrayAlpha→Gray at U8/U16/F32) when the alpha mode is `Undefined`/`Opaque`, with the stride rounded down to a whole number of target pixels (rows stay at their own bases when it already divides evenly). `Err(NoPath)` leaves the buffer **untouched** for the allocating `adapt_for_encode` fallback; live `Straight`/`Premultiplied` alpha always errs (matting is `adapt_for_encode`'s job; measured-opaque drops are `reduce_to_load_bearing_format_in_place`'s). Eliminates the full-frame allocation for BGRA-native pipelines (imageflow) feeding RGBA-preferring encoders.
+- **`load_bearing` module — bit-exact descriptor narrowing analysis** (#30, fb5fb869). `PixelSliceLoadBearingExt` (sealed, on `PixelSlice`) answers "which parts of this buffer's declared descriptor actually carry information?": `determine_load_bearing() -> LoadBearingReport` (`uses_alpha` / `uses_chroma` / `uses_low_bits` — each field validated against a concrete consumer site in zenwebp/zenavif/zenjxl/zentiff via per-encoder audit), `LoadBearingReport::apply_to` (descriptor combiner), and `try_reduce_to_load_bearing_format() -> Option<PixelBuffer>` (rows written in place into one fallible zeroed allocation; alpha drop, gray collapse, bit-replicated U16→U8, Bgra→Rgb with channel reorder — the two RGBA-family drops delegate to garb's SIMD swizzles). Backed by a crate-private `scan` module of magetypes SIMD predicates on 256-bit types over the crate's standard v3/neon/wasm128/scalar tier set — no `w512` feature, no 512-bit types (single-pass fused RGBA8/BGRA8 kernel with blocked deferred reduction; strided rows supported per-row at no cost to the contiguous path). `AlphaMode::Undefined`/`Opaque` answer the alpha question from the descriptor without scanning. Every reduction is bit-exact invertible — primaries/gamut narrowing is deliberately excluded (it re-encodes pixel values; a future explicit opt-in conversion API owns that), and `alpha_is_binary`/`uses_gray_bit_depth` were dropped pre-merge after the audit found no encoder consumer (recoverable from PR history if one materializes).
+- **`PixelBufferLoadBearingExt::reduce_to_load_bearing_format_in_place(&mut self, force_alpha_restructuring)`** (#30, 288a6833; re-targeted to `PixelBuffer` in ce8e2a00) — allocation-free sibling of `try_reduce_to_load_bearing_format`: compacts rows forward into the buffer's own bytes (overlap-safe by construction; the few overlapping prefix rows stage per-pixel, all later rows reuse the allocating path's garb/shuffle row kernels via `split_at_mut`) and adopts the narrowed descriptor + tight stride atomically. `force_alpha_restructuring=false` keeps the alpha lane and re-tags scanned-opaque `Straight`/`Premultiplied` buffers `AlphaMode::Opaque` (tag-only, zero data movement; `Undefined` padding stays untouched); `true` physically drops the lane for packed-form consumers (TIFF/JXL-style writers).
+- **`ColorContext` propagation through both reduce variants** (#30, fb5fb869) — previously the reduced `PixelBuffer` silently dropped the source's ICC/CICP context. It now carries over for class-preserving reductions (alpha drop, U16→U8, Bgra reorder) and for CICP-only contexts through gray collapse (H.273 primaries/transfer stay meaningful for gray; matrix coefficients don't apply to single-channel data). The report itself always measures chroma truthfully. ICC-bearing sources are handled by the gray-class swap below.
+- **`icc_profiles::synthesize_gray_icc_for_cicp(Cicp) -> SynthesizedIcc`** (28aa9792) — GRAY-class sibling of `synthesize_icc_for_cicp`, for single-channel (Gray/GrayAlpha) output: `kTRC` = the CICP transfer's tone curve (byte-identical to the RGB synthesis' curve for the same transfer, PQ/HLG `curv` LUTs included), media white point = the primaries' H.273 white (the only thing primaries contribute to gray — D65/C/E/DCI per Rec. ITU-T H.273 Table 2), and a per-white Bradford white→D50 `chad` (computed per white, not moxcms's scaffold cone matrix). Served from the **same** build-time bundle as the RGB profiles (64 unique gray profiles after white-point dedup cover all 174 grid combos, packed gray-first into the shared per-transfer LZ4 groups so the gray `kTRC` payload — byte-identical to the RGB TRC for the same transfer — compresses away; the whole gray side adds ~7.6 KB to `cicp_bundle.lz4` (28.4 → 36.0 KB) where a separately-compressed gray blob measured 24.4 KB. Gray-first ordering matters: lz4_flex's fast-mode match finder loses distant positions, so RGB-first compressed the gray section at standalone ratio. Same lazy per-group decode + one shared cache, golden-sha256-pinned, `cms-moxcms`-gated byte-roundtrip vs fresh moxcms, content-pinned cross-arch in icc-gen with the byte-pin x86_64-only per the lz4 arch-stability lesson). sRGB default → `NotNeeded` (gray viewers assume sRGB gamma; PNG carries `gAMA`/`sRGB`); off-grid code points → `CmsUnsupported` in every build.
+- **Gray collapse now proceeds for ICC-bearing sources when a GRAY-class swap is derivable** (28aa9792) — completes the follow-up queued in the entry above: when the load-bearing rewrite collapses chroma and ICC bytes are attached, the reduce variants derive the profile's CICP description (explicit `ColorContext::cicp` field → embedded `cICP` tag via `zenpixels::icc::extract_cicp` → well-known-profile identification via `zenpixels::icc::identify_common`, worst accepted TRC deviation ±56/65535 — sub-step at 8-bit) and swap in `synthesize_gray_icc_for_cicp`'s GRAY-class profile, keeping the source `cicp` alongside; an sRGB-described ICC drops to CICP/descriptor-only signaling. Unidentifiable profiles — and colors with no CICP code points (Adobe RGB) — still suppress the collapse, and a swap never applies when chroma turns out load-bearing.
 
 ### zenpixels-convert — changed
 
@@ -1746,11 +1746,11 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
 
 ### zenpixels-convert — tests
 
-- **Recognition round-trip guards on the embedded profiles** (855d8e48) — `every_bundled_profile_roundtrips_through_extract_cicp` pins: every RGB bundle profile's `cICP` tag recovers its exact code points; every GRAY profile has **no** cicp tag (ICC.1 restricts the tag to RGB/YCbCr/XYZ data colour spaces — the timeless reason; attempting one additionally tripped a moxcms 0.8.1 tag-count/emission mismatch that corrupted the tag table, since fixed upstream in [moxcms#182](https://github.com/awxkee/moxcms/issues/182), which now strips cicp from gray on encode) and is hash-identified exactly per pinned transfer sets (recognized: 1/4/6/8/11/12/13/14/15/16; gaps: 5/7/9/10/17/18 — HLG's curv-LUT exceeds the ±56/65535 identification tolerance). Both directions pinned, so any profile regeneration that gains or loses recognition fails loudly. `bundled_consts_are_hash_identified` guards the four curated `&'static` profiles the same way.
+- **Recognition round-trip guards on the embedded profiles** (2eb7e186) — `every_bundled_profile_roundtrips_through_extract_cicp` pins: every RGB bundle profile's `cICP` tag recovers its exact code points; every GRAY profile has **no** cicp tag (ICC.1 restricts the tag to RGB/YCbCr/XYZ data colour spaces — the timeless reason; attempting one additionally tripped a moxcms 0.8.1 tag-count/emission mismatch that corrupted the tag table, since fixed upstream in [moxcms#182](https://github.com/awxkee/moxcms/issues/182), which now strips cicp from gray on encode) and is hash-identified exactly per pinned transfer sets (recognized: 1/4/6/8/11/12/13/14/15/16; gaps: 5/7/9/10/17/18 — HLG's curv-LUT exceeds the ±56/65535 identification tolerance). Both directions pinned, so any profile regeneration that gains or loses recognition fails loudly. `bundled_consts_are_hash_identified` guards the four curated `&'static` profiles the same way.
 
 ### zenpixels-convert — changed (features)
 
-- **`icc-db` feature (default ON)** gates `lz4_flex` and the committed CICP→ICC bundle (~36 KB asset + lazy per-group decode). `default-features = false` builds drop the asset; `synthesize_icc_for_cicp` / `synthesize_gray_icc_for_cicp` answer `NeedsCms` past the sRGB default and the four bundled consts, and the load-bearing gray-ICC swap degrades to suppressing the collapse for ICC-bearing sources. (be75ee22)
+- **`icc-db` feature (default ON)** gates `lz4_flex` and the committed CICP→ICC bundle (~36 KB asset + lazy per-group decode). `default-features = false` builds drop the asset; `synthesize_icc_for_cicp` / `synthesize_gray_icc_for_cicp` answer `NeedsCms` past the sRGB default and the four bundled consts, and the load-bearing gray-ICC swap degrades to suppressing the collapse for ICC-bearing sources. (ce8e2a00)
 
 ### zenpixels-convert — docs
 
@@ -1768,17 +1768,17 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
 
 ### zenpixels-convert — performance
 
-- **garb chunk SIMD for `invert_8px` deinterleave** — the 8-pixel kernel of the inverse-XYB → sRGB u8 pipeline now uses `garb::deinterleave::rgb24_chunk8_to_planes_tokenless_v3` (`_mm_shuffle_epi8`-based) for the u8 stride-3 deinterleave that LLVM autovec wouldn't emit a precomputed-mask shuffle for. (#32, aa570b5)
-- **Hardware f16 conversion via magetypes `F16Convert`** — f16↔f32 slice converters use native F16C (x86-64-v3) and NEON-fp16 (aarch64), replacing the prior x86-only F16C dispatch that fell back to scalar on aarch64. (1d45ba4)
-- **Optional `avx512` feature** (off by default) — bumps archmage/magetypes to 0.9.26; when enabled and AVX-512F is proven at runtime, f16 conversion runs 16-wide `_mm512_cvt{ph_ps,ps_ph}` (8-wide F16C otherwise). (a128c29)
+- **garb chunk SIMD for `invert_8px` deinterleave** — the 8-pixel kernel of the inverse-XYB → sRGB u8 pipeline now uses `garb::deinterleave::rgb24_chunk8_to_planes_tokenless_v3` (`_mm_shuffle_epi8`-based) for the u8 stride-3 deinterleave that LLVM autovec wouldn't emit a precomputed-mask shuffle for. (#32, a48789a)
+- **Hardware f16 conversion via magetypes `F16Convert`** — f16↔f32 slice converters use native F16C (x86-64-v3) and NEON-fp16 (aarch64), replacing the prior x86-only F16C dispatch that fell back to scalar on aarch64. (0d1f7b3)
+- **Optional `avx512` feature** (off by default) — bumps archmage/magetypes to 0.9.26; when enabled and AVX-512F is proven at runtime, f16 conversion runs 16-wide `_mm512_cvt{ph_ps,ps_ph}` (8-wide F16C otherwise). (1b9dbe2)
 
 ### zenpixels-convert — changed
 
-- Exclude `tests/` from the published package (540 KB of integration tests); benches remain (required by declared `[[bench]]` targets). (b60bf694)
+- Exclude `tests/` from the published package (540 KB of integration tests); benches remain (required by declared `[[bench]]` targets). (be02c257)
 
 ### zenpixels-convert — docs
 
-- Refresh README for the current zenpixels API. (c1d9787)
+- Refresh README for the current zenpixels API. (da10d4b)
 
 ## [0.2.11] - 2026-04-25
 
@@ -1895,7 +1895,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   `dispatch_matte_u8_rgba` / `dispatch_matte_u16_rgba` mirror the float
   side. Tests in `matte_composite_linearize.rs` exercise sRGB, Linear,
   and BT.709 on both U8 and U16, with the Linear u8 case hard-rejecting
-  the pre-fix buggy output. (d7965b1)
+  the pre-fix buggy output. (f2c9bb5)
 
 - **`ConvertOptions::luma` is now actually honored in `RgbToGray` /
   `RgbaToGray`.** Pre-fix the kernels hardcoded BT.709 via garb regardless
@@ -1911,7 +1911,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   invariant tested in `ulp_exhaustive.rs:561-564` still holds. New
   `tests/luma_coefficients.rs` (8 cases) verifies each coefficient
   produces distinct output. `ConvertStep` is `pub(crate)` so the variant
-  shape change is internal only. (d8c28fc)
+  shape change is internal only. (b331ab5)
 
 - **MatteComposite now linearizes non-Linear F32/F16 pixel data
   correctly** (fixes #25). Previously the F32 and F16 kernel arms
@@ -1950,7 +1950,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   actually re-encode pixels is to pass the new descriptor as the
   destination to `RowConverter::new`. Also notes that built-in premul
   kernels operate in encoded byte space (Canvas 2D semantics), not
-  linear light. (#21, da5ba60)
+  linear light. (#21, 3678c9f)
 
 ### zenpixels-convert — fixed
 
@@ -1966,7 +1966,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   recovering straight sRGB bytes (in our library's encoded-space premul
   convention) that the kernel handles correctly. No API change; kernel
   unchanged. Straight-source path unaffected. 6 regression tests in
-  `tests/matte_composite_premul.rs`. (#22, ae0ebd8)
+  `tests/matte_composite_premul.rs`. (#22, 73e35d2)
 
 - **Planner no longer silently passes bytes through on TF changes** (fixes
   issue [#19][] [A] and [B]). Previously, several descriptor pairs emitted
@@ -1991,7 +1991,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   Adds 54 regression tests in `tests/planner_silent_passthrough.rs`
   covering every TF × depth combination, HDR (PQ/HLG), extended-range
   out-of-gamut (`with_clip_out_of_gamut(false)`), and cross-primaries
-  crossings. (#20, a9cb1c3)
+  crossings. (#20, bca2fd2)
 
 ### zenpixels-convert — added
 
@@ -2004,7 +2004,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   without hitting the moxcms CMS fallback. SIMD via
   `linear_srgb::default::{gamma_to_linear,linear_to_gamma}_slice` with
   `ADOBE_GAMMA = 563/256 ≈ 2.19921875`. `ConvertStep` is `pub(crate)`;
-  no public API change. (#18, 2238309)
+  no public API change. (#18, 19448e2)
 
 ### zenpixels — internal
 
@@ -2017,7 +2017,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   `imazen/moxcms#permissive-flagged-profiles` branch that attempts to
   parse them has a mpet matrix-shaper miscalibration producing ~13% FSR
   channel imbalance — see imazen/moxcms#2. Hard-rejection at the CMS
-  layer is strictly safer than fast-path misrendering. (#17, c876b94)
+  layer is strictly safer than fast-path misrendering. (#17, 28ff859)
 
 [#19]: https://github.com/imazen/zenpixels/issues/19
 
@@ -2027,7 +2027,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
 
 - **`builtin_profiles` module (internal, `pub(crate)`)** — hand-coded XYB ICC
   inverse for jpegli's 720-byte profile. SIMD-accelerated via magetypes on
-  x86_64. Internal only — no external consumers yet per YAGNI policy. (a5fdf9f, a3d924f)
+  x86_64. Internal only — no external consumers yet per YAGNI policy. (1c70d72, f1cecd1)
 
 ### zenpixels-convert — performance
 
@@ -2036,7 +2036,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   two-pass `[AddAlpha, SwizzleBgraRgba]` sequence. Delegates to
   `garb::bytes::rgb_to_bgra` (8 px/iter AVX2 with R/B swap and `alpha=255`
   in one pass), halving destination-buffer write traffic for u8. u16/f32
-  continue to use the existing two-step scalar path. (baa6214)
+  continue to use the existing two-step scalar path. (3623106)
 
 ### zenpixels-convert — fixes
 
@@ -2044,7 +2044,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   `srgb_to_linear_extended_slice` / `linear_to_srgb_extended_slice` were
   added in `linear-srgb` 0.6.10; downstream builds resolving to 0.6.7 (e.g.,
   zenpng fuzz targets) failed to compile. The workspace lockfile already
-  resolved to 0.6.10 — this codifies the actual minimum. (9c53fe0)
+  resolved to 0.6.10 — this codifies the actual minimum. (4d52075)
 
 ### Docs & internal
 
@@ -2057,7 +2057,7 @@ Both crates release as 0.2.13 (zenpixels skips 0.2.12 to keep the pair in lockst
   fixed `Self::IccOnly` mislabel in `ColorPriority` docs, and escaped
   `<icc-cache-dir>` placeholders in `icc-gen` module docs. `cargo doc
   --no-deps` is now warning-free. Also bumps `[workspace.package]` version
-  `0.2.2 → 0.2.8` to match the member crates. (b58212a)
+  `0.2.2 → 0.2.8` to match the member crates. (d18fc45)
 
 ## zenpixels 0.2.8 + zenpixels-convert 0.2.8 (2026-04-15)
 
