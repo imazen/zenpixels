@@ -1309,13 +1309,13 @@ assert!(prev.float.is_unit_interval());`,
     drilldown: 'types-and-relationships.html#duallayerhdrbuf-and-gainmapmetadata',
     keywords: 'gainmap ultrahdr iso 21496 dual layer hdr orientation exif rotate flip',
     code: `use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapExtractConfig, apply_gain_map_with, extract_gain_map_only};
-use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat, Unstoppable};
+use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat};
 
 let sdr = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB)?;
 let hdr = PixelBuf::from_typed(vec![2.0f32; 4 * 2 * 3], 4, 2, PixelFormat::RGBF32_LINEAR)?;
-let (gm, meta) = extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &GainMapExtractConfig::default(), &Unstoppable)?;
+let (gm, meta) = extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &GainMapExtractConfig::default(), None)?;
 let dual = DualLayerHdrBuf::new(sdr, gm, meta)?.compose_orientation(Orientation::Rotate90);
-let out = apply_gain_map_with(&dual.as_view(), &GainMapApplyConfig::from_display_boost_linear(2.0), &Unstoppable)?;
+let out = apply_gain_map_with(&dual.as_view(), &GainMapApplyConfig::from_display_boost_linear(2.0), None)?;
 assert_eq!((out.width(), out.height()), (2, 4));`,
   },
   {
