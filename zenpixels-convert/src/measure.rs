@@ -4,6 +4,7 @@
 //! using a stack-resident 64-pixel tile — **zero full-image F32 temporary buffer**.
 
 use alloc::boxed::Box;
+use how_far::Pulse;
 use whereat::At;
 use zenpixels::{
     ColorSpace, ContentLightLevel, DiffuseWhite, HlgMode, HlgRendering, PixelFormat, PixelSource,
@@ -13,6 +14,7 @@ use zenpixels::{
 use crate::accelerators::Accelerators;
 use crate::error::{ConvertError, err_at};
 use crate::policy::{ConvertPolicy, DepthPolicy, GamutPolicy};
+use crate::pulse::{check_pulse, live_pulse, step_pulse};
 use crate::tonemap::{BT2020_LB, BT2020_LG, BT2020_LR};
 
 /// Per-pixel reduction method for content-light-level measurement.
@@ -277,7 +279,33 @@ pub fn measure_histogram<S: PixelSource + ?Sized>(
     hlg_rendering: Option<HlgRendering>,
     method: LightLevelMethod,
 ) -> Result<LightLevelHistogram, At<ConvertError>> {
-    measure_histogram_dyn(&crate::plan::RefSource(src), white, hlg_rendering, method)
+    measure_histogram_dyn(
+        &crate::plan::RefSource(src),
+        white,
+        hlg_rendering,
+        method,
+        None,
+    )
+}
+
+/// Measure a full [`LightLevelHistogram`] over any [`PixelSource`] in O(1) row scratch memory
+/// with optional cooperative cancellation and row progress via `pulse` (pass `None` when not
+/// needed).
+#[inline]
+pub fn measure_histogram_with_pulse<S: PixelSource + ?Sized>(
+    src: &S,
+    white: DiffuseWhite,
+    hlg_rendering: Option<HlgRendering>,
+    method: LightLevelMethod,
+    pulse: Option<&dyn Pulse>,
+) -> Result<LightLevelHistogram, At<ConvertError>> {
+    measure_histogram_dyn(
+        &crate::plan::RefSource(src),
+        white,
+        hlg_rendering,
+        method,
+        pulse,
+    )
 }
 
 #[inline(never)]
@@ -286,7 +314,10 @@ fn measure_histogram_dyn(
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
     method: LightLevelMethod,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<LightLevelHistogram, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let spec = src.source_format();
     let w = src.source_width();
     let h = src.source_height();
@@ -309,7 +340,8 @@ fn measure_histogram_dyn(
     if let Some(r) = hlg_rendering {
         policy = policy.with_hlg_rendering(r);
     }
-    let row_plan = crate::plan::RowPlan::build(spec.clone(), linear_spec, &policy, None)?;
+    let row_plan =
+        crate::plan::RowPlan::build_with_pulse(spec, &linear_spec, &policy, None, pulse)?;
 
     // Single reusable fallibly-allocated, 4-byte-aligned f32 scratch row
     // (O(width) = a few KiB, NEVER O(width * height), safe on odd allocators!).
@@ -334,6 +366,7 @@ fn measure_histogram_dyn(
             };
             hist.record(v * white_nits);
         }
+        step_pulse(pulse, 1)?;
     }
     Ok(hist)
 }
@@ -346,10 +379,34 @@ pub fn measure_content_light_level<S: PixelSource + ?Sized>(
     hlg_rendering: Option<HlgRendering>,
     method: LightLevelMethod,
 ) -> Result<ContentLightLevel, At<ConvertError>> {
-    Ok(
-        measure_histogram_dyn(&crate::plan::RefSource(src), white, hlg_rendering, method)?
-            .to_content_light_level(),
-    )
+    Ok(measure_histogram_dyn(
+        &crate::plan::RefSource(src),
+        white,
+        hlg_rendering,
+        method,
+        None,
+    )?
+    .to_content_light_level())
+}
+
+/// Measure [`ContentLightLevel`] (literal MaxCLL + MaxFALL) over any [`PixelSource`] with
+/// optional cooperative cancellation and row progress via `pulse` (pass `None` when not needed).
+#[inline]
+pub fn measure_content_light_level_with_pulse<S: PixelSource + ?Sized>(
+    src: &S,
+    white: DiffuseWhite,
+    hlg_rendering: Option<HlgRendering>,
+    method: LightLevelMethod,
+    pulse: Option<&dyn Pulse>,
+) -> Result<ContentLightLevel, At<ConvertError>> {
+    Ok(measure_histogram_dyn(
+        &crate::plan::RefSource(src),
+        white,
+        hlg_rendering,
+        method,
+        pulse,
+    )?
+    .to_content_light_level())
 }
 
 /// 3-tap mirror-padded horizontal box filter over one linear-light RGB(A) f32 row.
@@ -435,7 +492,33 @@ pub fn measure_max_smoothed<S: PixelSource + ?Sized>(
     hlg_rendering: Option<HlgRendering>,
     method: LightLevelMethod,
 ) -> Result<ContentLightLevel, At<ConvertError>> {
-    measure_max_smoothed_dyn(&crate::plan::RefSource(src), white, hlg_rendering, method)
+    measure_max_smoothed_dyn(
+        &crate::plan::RefSource(src),
+        white,
+        hlg_rendering,
+        method,
+        None,
+    )
+}
+
+/// Measure defect-tolerant [`ContentLightLevel`] using a 3-tap horizontal mirror-padded box
+/// filter with optional cooperative cancellation and row progress via `pulse` (pass `None`
+/// when not needed).
+#[inline]
+pub fn measure_max_smoothed_with_pulse<S: PixelSource + ?Sized>(
+    src: &S,
+    white: DiffuseWhite,
+    hlg_rendering: Option<HlgRendering>,
+    method: LightLevelMethod,
+    pulse: Option<&dyn Pulse>,
+) -> Result<ContentLightLevel, At<ConvertError>> {
+    measure_max_smoothed_dyn(
+        &crate::plan::RefSource(src),
+        white,
+        hlg_rendering,
+        method,
+        pulse,
+    )
 }
 
 #[inline(never)]
@@ -444,7 +527,10 @@ fn measure_max_smoothed_dyn(
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
     method: LightLevelMethod,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<ContentLightLevel, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let spec = src.source_format();
     let w = src.source_width();
     let h = src.source_height();
@@ -518,6 +604,7 @@ fn measure_max_smoothed_dyn(
                 max_rel = rm;
             }
             sum_rel += rs;
+            step_pulse(pulse, 1)?;
         }
         return Ok(ContentLightLevel::new(
             ceil_cll_u16(max_rel * eff_white),
@@ -537,7 +624,8 @@ fn measure_max_smoothed_dyn(
     if let Some(r) = hlg_rendering {
         policy = policy.with_hlg_rendering(r);
     }
-    let row_plan = crate::plan::RowPlan::build(spec.clone(), linear_spec, &policy, None)?;
+    let row_plan =
+        crate::plan::RowPlan::build_with_pulse(spec, &linear_spec, &policy, None, pulse)?;
 
     let num_floats = (w as usize)
         .checked_mul(3)
@@ -559,6 +647,7 @@ fn measure_max_smoothed_dyn(
             max_rel = rm;
         }
         sum_rel += rs;
+        step_pulse(pulse, 1)?;
     }
     Ok(ContentLightLevel::new(
         ceil_cll_u16(max_rel * white_nits),
@@ -577,7 +666,19 @@ pub fn measure_peak<S: PixelSource + ?Sized>(
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
 ) -> Result<f32, At<ConvertError>> {
-    measure_max_nits_streaming_dyn(&crate::plan::RefSource(src), white, hlg_rendering)
+    measure_max_nits_streaming_dyn(&crate::plan::RefSource(src), white, hlg_rendering, None)
+}
+
+/// Fast zero-histogram streaming max-luminance peak scan in cd/m² with optional cooperative
+/// cancellation and row progress via `pulse` (pass `None` when not needed).
+#[inline]
+pub fn measure_peak_with_pulse<S: PixelSource + ?Sized>(
+    src: &S,
+    white: DiffuseWhite,
+    hlg_rendering: Option<HlgRendering>,
+    pulse: Option<&dyn Pulse>,
+) -> Result<f32, At<ConvertError>> {
+    measure_max_nits_streaming_dyn(&crate::plan::RefSource(src), white, hlg_rendering, pulse)
 }
 
 /// Fast zero-histogram streaming max-luminance peak scan in cd/m² (O(1) row scratch).
@@ -586,7 +687,10 @@ pub(crate) fn measure_max_nits_streaming_dyn(
     src: &dyn PixelSource,
     white: DiffuseWhite,
     hlg_rendering: Option<HlgRendering>,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<f32, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let spec = src.source_format();
     let w = src.source_width();
     let h = src.source_height();
@@ -633,6 +737,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
                         }
                     }
                 }
+                step_pulse(pulse, 1)?;
             }
             return Ok(max_v * eff_white);
         }
@@ -668,6 +773,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
                         }
                     }
                 }
+                step_pulse(pulse, 1)?;
             }
             // Use the exact same PQ EOTF as the row pipeline for 100% consistent peak definition.
             let mut norm = [f32::from(max_code) * (1.0 / 65535.0)];
@@ -707,7 +813,8 @@ pub(crate) fn measure_max_nits_streaming_dyn(
     if let Some(r) = eff_hlg {
         policy = policy.with_hlg_rendering(r);
     }
-    let row_plan = crate::plan::RowPlan::build(spec.clone(), linear_spec, &policy, None)?;
+    let row_plan =
+        crate::plan::RowPlan::build_with_pulse(spec, &linear_spec, &policy, None, pulse)?;
 
     let num_floats = (w as usize)
         .checked_mul(3)
@@ -728,6 +835,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
                 max_v = v;
             }
         }
+        step_pulse(pulse, 1)?;
     }
     Ok(max_v * white_nits)
 }

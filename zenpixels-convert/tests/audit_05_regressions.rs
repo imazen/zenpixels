@@ -1115,7 +1115,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         };
         use zenpixels_convert::{
             DualLayerHdrBuf, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata,
-            SignedFraction, UnsignedFraction, Unstoppable,
+            SignedFraction, UnsignedFraction,
         };
 
         let base_spec =
@@ -1166,7 +1166,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         let applied = apply_gain_map_with(
             &dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(1.0),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1216,19 +1216,19 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         let at_h0 = apply_gain_map_with(
             &rev_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(0.0),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         let at_h1 = apply_gain_map_with(
             &rev_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(1.0),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         let at_h2 = apply_gain_map_with(
             &rev_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(2.0),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         assert!((at_h0.as_view().row_as::<f32>(0).unwrap()[0] - 0.25).abs() < 1e-5);
@@ -1280,7 +1280,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             &bypass_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(0.0)
                 .with_policy(ConvertPolicy::working_linear()),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         assert!(
@@ -1339,7 +1339,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         let alt_out = apply_gain_map_with(
             &alt_with_p3.as_view(),
             &GainMapApplyConfig::from_headroom_stops(1.0),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         assert!(matches!(

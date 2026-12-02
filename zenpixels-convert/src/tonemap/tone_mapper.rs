@@ -4,6 +4,7 @@ use alloc::boxed::Box;
 use core::fmt::Debug;
 use core::panic::{RefUnwindSafe, UnwindSafe};
 
+use how_far::Pulse;
 use zenpixels::Primaries;
 
 /// Pluggable HDR→SDR tone mapper for [`RowPlan`](crate::RowPlan) and [`ImagePlan`](crate::ImagePlan).
@@ -71,9 +72,21 @@ pub trait ToneMapper: Send + Sync + UnwindSafe + RefUnwindSafe + Debug {
     /// `ctx` carries every field the mapper declared in
     /// [`requirements`](Self::requirements), plus the always-populated
     /// `source_peak_nits` / `target_peak_nits` / `working_primaries`.
+    ///
+    /// `pulse` carries optional cooperative cancellation and progress reporting
+    /// from [`how_far::Pulse`]. Callers pass `None` when cancellation and
+    /// progress reporting are not needed, or `Some(pulse)` (e.g.
+    /// `Some(&StopOnly::borrowed(stop))` for cancellation alone).
+    /// Implementations doing non-trivial preparation work (such as building 3D
+    /// LUTs or running a local spatial pass) should call `pulse.check()` before
+    /// and during that work and map [`StopReason`](how_far::StopReason) into
+    /// [`ConvertError::Cancelled`](crate::ConvertError::Cancelled). Per
+    /// `how-far`'s contract, implementations borrow `pulse` and never finish
+    /// it.
     fn prepare(
         &self,
         ctx: &ToneMapContext,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<PreparedMapper, whereat::At<crate::ConvertError>>;
 
     /// Short kebab-case identifier for diagnostics, trace logs, and
@@ -111,7 +124,7 @@ pub trait ToneMapper: Send + Sync + UnwindSafe + RefUnwindSafe + Debug {
 /// `Buffered` is reserved for local operators that need to write their
 /// entire output during `prepare()` (e.g., Mantiuk gradient processing,
 /// Fattal, bilateral). The pipeline would read the buffer strip-by-strip
-/// during the apply pass. **Reserved for a future release; v0.2.16
+/// during the apply pass. **Reserved for a future release; the current
 /// pipeline asserts `!requirements.full_image` at builder time** — the
 /// variant exists in the enum under `#[non_exhaustive]` so callers can
 /// exhaustively match without breaking when the variant lands.
@@ -289,8 +302,10 @@ mod tests {
         fn prepare(
             &self,
             ctx: &ToneMapContext,
+            pulse: Option<&dyn Pulse>,
         ) -> Result<PreparedMapper, whereat::At<crate::ConvertError>> {
             use core::sync::atomic::Ordering;
+            crate::pulse::check_pulse(pulse)?;
             self.observed_source_peak_bits
                 .store(ctx.source_peak_nits.to_bits(), Ordering::Relaxed);
             self.observed_target_peak_bits
@@ -317,14 +332,13 @@ mod tests {
             ..MockMapper::default()
         };
         // Drive `prepare` directly to verify the field plumbing: the
-        // pipeline integration test in `tests/builder.rs` exercises the
-        // end-to-end flow.
+        // pipeline integration test exercises the end-to-end flow.
         let ctx = ToneMapContext {
             source_peak_nits: 1000.0,
             target_peak_nits: 100.0,
             working_primaries: Primaries::Bt2020,
         };
-        let _prepared = mapper.prepare(&ctx);
+        let _prepared = mapper.prepare(&ctx, None).unwrap();
         assert_eq!(
             f32::from_bits(mapper.observed_source_peak_bits.load(Ordering::Relaxed)),
             1000.0
@@ -332,6 +346,32 @@ mod tests {
         assert_eq!(
             f32::from_bits(mapper.observed_target_peak_bits.load(Ordering::Relaxed)),
             100.0
+        );
+    }
+
+    #[test]
+    fn mock_mapper_observes_pulse_cancellation() {
+        struct CancelledStop;
+        impl how_far::Stop for CancelledStop {
+            fn check(&self) -> Result<(), how_far::StopReason> {
+                Err(how_far::StopReason::Cancelled)
+            }
+        }
+        let mapper = MockMapper::default();
+        let ctx = ToneMapContext {
+            source_peak_nits: 1000.0,
+            target_peak_nits: 100.0,
+            working_primaries: Primaries::Bt2020,
+        };
+        let pulse = how_far::StopOnly::borrowed(&CancelledStop);
+        let err = mapper.prepare(&ctx, Some(&pulse)).unwrap_err();
+        assert_eq!(
+            *err.error(),
+            crate::ConvertError::Cancelled(how_far::StopReason::Cancelled)
+        );
+        assert_eq!(
+            how_far::AsStopReason::as_stop_reason(err.error()),
+            Some(how_far::StopReason::Cancelled)
         );
     }
 

@@ -7,6 +7,7 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::fmt::Debug;
+use how_far::Pulse;
 use whereat::At;
 use zenpixels::PixelFormat;
 
@@ -33,11 +34,21 @@ pub trait CmsBackend: Send + Sync + Debug {
         true
     }
 
-    /// Build a row transform from `src` to `dst`.
+    /// Build a row transform from `src` to `dst`, observing optional cooperative
+    /// cancellation and progress via `pulse`.
+    ///
+    /// Pass `None` when cancellation and progress reporting are not needed, or
+    /// `Some(pulse)` (e.g. `Some(&StopOnly::borrowed(stop))` for cancellation
+    /// alone). Backends that parse ICC profiles or construct 3D CLUT / MPE
+    /// transforms should call `pulse.check()` before and during expensive
+    /// setup work and map [`StopReason`](how_far::StopReason) into
+    /// [`ConvertError::Cancelled`]. Per `how-far`'s contract, implementations
+    /// borrow `pulse` and never finish it.
     fn build_transform(
         &self,
         src: &PixelFormat,
         dst: &PixelFormat,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<Arc<dyn CmsTransform>, At<ConvertError>>;
 }
 
@@ -1008,7 +1019,10 @@ mod moxcms_impl {
             &self,
             src: &PixelFormat,
             dst: &PixelFormat,
+            pulse: Option<&dyn Pulse>,
         ) -> Result<Arc<dyn CmsTransform>, At<ConvertError>> {
+            let pulse = crate::pulse::live_pulse(pulse);
+            crate::pulse::check_pulse(pulse)?;
             if src.layout().sample() != dst.layout().sample()
                 || !src.layout().packing().is_full()
                 || !dst.layout().packing().is_full()
@@ -1018,7 +1032,9 @@ mod moxcms_impl {
                 return Err(err_at(ConvertError::UnsupportedRoute));
             }
             let (src_p, src_intent) = profile_from_color_space(src.color())?;
+            crate::pulse::check_pulse(pulse)?;
             let (dst_p, dst_intent) = profile_from_color_space(dst.color())?;
+            crate::pulse::check_pulse(pulse)?;
             let eff_intent = src_intent
                 .or(dst_intent)
                 .unwrap_or(RenderingIntent::RelativeColorimetric);
@@ -1112,6 +1128,7 @@ mod moxcms_impl {
                     } else {
                         0.0
                     };
+                    crate::pulse::check_pulse(pulse)?;
                     let inner = src_p
                         .create_transform_f32(src_l, &linear_dst, dst_l, lin_opts)
                         .map_err(|_| err_at(ConvertError::CmsBackendFailed))?;
@@ -1526,7 +1543,10 @@ mod lcms_impl {
         src: &PixelFormat,
         dst: &PixelFormat,
         no_optimize: bool,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<Arc<dyn CmsTransform>, At<ConvertError>> {
+        let pulse = crate::pulse::live_pulse(pulse);
+        crate::pulse::check_pulse(pulse)?;
         if src.color().alpha() == AlphaMode::Premultiplied
             || dst.color().alpha() == AlphaMode::Premultiplied
         {
@@ -1538,7 +1558,9 @@ mod lcms_impl {
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
 
         let (src_profile, src_intent) = profile_from_color_space(src.color())?;
+        crate::pulse::check_pulse(pulse)?;
         let (dst_profile, dst_intent) = profile_from_color_space(dst.color())?;
+        crate::pulse::check_pulse(pulse)?;
         let eff_intent = src_intent
             .or(dst_intent)
             .unwrap_or(RenderingIntent::RelativeColorimetric);
@@ -1821,8 +1843,9 @@ mod lcms_impl {
             &self,
             src: &PixelFormat,
             dst: &PixelFormat,
+            pulse: Option<&dyn Pulse>,
         ) -> Result<Arc<dyn CmsTransform>, At<ConvertError>> {
-            build_lcms_transform(src, dst, false)
+            build_lcms_transform(src, dst, false, pulse)
         }
     }
 
@@ -1835,11 +1858,168 @@ mod lcms_impl {
             &self,
             src: &PixelFormat,
             dst: &PixelFormat,
+            pulse: Option<&dyn Pulse>,
         ) -> Result<Arc<dyn CmsTransform>, At<ConvertError>> {
-            build_lcms_transform(src, dst, true)
+            build_lcms_transform(src, dst, true, pulse)
         }
     }
 }
 
 #[cfg(feature = "cms-lcms")]
 pub use lcms_impl::{Lcms, LcmsUnoptimized};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pulse::check_pulse;
+    #[cfg(any(feature = "cms-moxcms", feature = "cms-lcms"))]
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use how_far::{NoPulse, Stop, StopOnly, StopReason};
+
+    #[allow(dead_code)]
+    fn _assert_obj_safe_cms_backend(_: &dyn CmsBackend) {}
+
+    #[allow(dead_code)]
+    fn _assert_obj_safe_cms_transform(_: &dyn CmsTransform) {}
+
+    struct CancelledStop(StopReason);
+    impl Stop for CancelledStop {
+        fn check(&self) -> Result<(), StopReason> {
+            Err(self.0)
+        }
+    }
+
+    #[cfg(any(feature = "cms-moxcms", feature = "cms-lcms"))]
+    struct CountingStop {
+        checks: AtomicUsize,
+        cancel_on_check: usize,
+    }
+    #[cfg(any(feature = "cms-moxcms", feature = "cms-lcms"))]
+    impl Stop for CountingStop {
+        fn check(&self) -> Result<(), StopReason> {
+            let n = self.checks.fetch_add(1, Ordering::Relaxed) + 1;
+            if n >= self.cancel_on_check {
+                Err(StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct DummyTransform;
+    impl CmsTransform for DummyTransform {
+        fn transform_row(
+            &self,
+            src: &[u8],
+            dst: &mut [u8],
+            _width_pixels: u32,
+        ) -> Result<(), At<ConvertError>> {
+            dst[..src.len()].copy_from_slice(src);
+            Ok(())
+        }
+    }
+
+    #[derive(Debug)]
+    struct SpyCmsBackend;
+    impl CmsBackend for SpyCmsBackend {
+        fn build_transform(
+            &self,
+            _src: &PixelFormat,
+            _dst: &PixelFormat,
+            pulse: Option<&dyn Pulse>,
+        ) -> Result<Arc<dyn CmsTransform>, At<ConvertError>> {
+            check_pulse(pulse)?;
+            Ok(Arc::new(DummyTransform))
+        }
+    }
+
+    #[test]
+    fn custom_cms_backend_observes_pulse() {
+        let cms: &dyn CmsBackend = &SpyCmsBackend;
+        assert!(
+            cms.build_transform(&PixelFormat::RGB8_SRGB, &PixelFormat::RGB8_SRGB, None)
+                .is_ok()
+        );
+        assert!(
+            cms.build_transform(
+                &PixelFormat::RGB8_SRGB,
+                &PixelFormat::RGB8_SRGB,
+                Some(&NoPulse),
+            )
+            .is_ok()
+        );
+        let cancel = CancelledStop(StopReason::Cancelled);
+        let pulse = StopOnly::borrowed(&cancel);
+        let err = cms
+            .build_transform(
+                &PixelFormat::RGB8_SRGB,
+                &PixelFormat::RGB8_SRGB,
+                Some(&pulse),
+            )
+            .err()
+            .expect("cancelled pulse must abort build_transform");
+        assert_eq!(*err.error(), ConvertError::Cancelled(StopReason::Cancelled));
+    }
+
+    #[cfg(feature = "cms-moxcms")]
+    #[test]
+    fn moxcms_build_transform_honors_pulse_cancellation() {
+        let src = PixelFormat::RGB8_SRGB;
+        let dst = PixelFormat::RGB8_SRGB;
+
+        let cancel = CancelledStop(StopReason::Cancelled);
+        let pulse = StopOnly::borrowed(&cancel);
+        let err = MoxCms
+            .build_transform(&src, &dst, Some(&pulse))
+            .err()
+            .expect("pre-cancelled pulse must abort MoxCms::build_transform");
+        assert_eq!(*err.error(), ConvertError::Cancelled(StopReason::Cancelled));
+
+        // Cancel on the second check (after parsing src profile, before dst profile / CLUT build).
+        let mid = CountingStop {
+            checks: AtomicUsize::new(0),
+            cancel_on_check: 2,
+        };
+        let mid_pulse = StopOnly::borrowed(&mid);
+        let err = MoxCms
+            .build_transform(&src, &dst, Some(&mid_pulse))
+            .err()
+            .expect("mid-build cancellation must abort MoxCms::build_transform");
+        assert_eq!(*err.error(), ConvertError::Cancelled(StopReason::Cancelled));
+        assert!(mid.checks.load(Ordering::Relaxed) >= 2);
+    }
+
+    #[cfg(feature = "cms-lcms")]
+    #[test]
+    fn lcms_build_transform_honors_pulse_cancellation() {
+        let src = PixelFormat::RGB8_SRGB;
+        let dst = PixelFormat::RGB8_SRGB;
+
+        let cancel = CancelledStop(StopReason::TimedOut);
+        let pulse = StopOnly::borrowed(&cancel);
+        for backend in [
+            &Lcms as &dyn CmsBackend,
+            &LcmsUnoptimized as &dyn CmsBackend,
+        ] {
+            let err = backend
+                .build_transform(&src, &dst, Some(&pulse))
+                .err()
+                .expect("pre-cancelled pulse must abort Lcms::build_transform");
+            assert_eq!(*err.error(), ConvertError::Cancelled(StopReason::TimedOut));
+        }
+
+        // Cancel on the second check (after parsing src profile, before dst profile / Plan build).
+        let mid = CountingStop {
+            checks: AtomicUsize::new(0),
+            cancel_on_check: 2,
+        };
+        let mid_pulse = StopOnly::borrowed(&mid);
+        let err = Lcms
+            .build_transform(&src, &dst, Some(&mid_pulse))
+            .err()
+            .expect("mid-build cancellation must abort Lcms::build_transform");
+        assert_eq!(*err.error(), ConvertError::Cancelled(StopReason::Cancelled));
+        assert!(mid.checks.load(Ordering::Relaxed) >= 2);
+    }
+}

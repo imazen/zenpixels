@@ -678,7 +678,7 @@ let m = CustomPrimaries::ACES_AP0.to_icc_d50_matrix_f64().unwrap();
 ## 8. UltraHDR / ISO 21496-1 Gain Maps (`DualLayerHdrBuf` & `gainmap::*`)
 
 - Core gain-map data types (`DualLayerHdrBuf`, `DualLayerHdrView`, `GainMapMetadata`, `GainMapColorSpace`, etc.) live at the `zenpixels` / `zenpixels_convert` root; gain-map **conversion, extraction, and resampling APIs** live under `zenpixels_convert::gainmap::*`.
-- Cancellable gain-map APIs accept `&dyn Stop`. Pass **`&zenpixels_convert::Unstoppable`** (re-exported from `enough`) when no cancellation is needed.
+- Cancellable gain-map and whole-image `*_with_pulse` APIs accept `Option<&dyn Pulse>` (from `how-far`, re-exported at `zenpixels_convert::{Pulse, NoPulse, StopOnly}`). Pass **`None`** when no cancellation or progress reporting is needed.
 - Always state units explicitly via `gainmap::GainMapApplyConfig::from_headroom_stops(stops)` (log₂ stops) or `from_display_boost_linear(boost)` (linear multiplier, e.g. `2.5×`), and apply with `gainmap::apply_gain_map_with` or `gainmap::apply_gain_map_oriented`.
 - Use `DualLayerHdrBuf::new_with_alternate_color(base, gain_map, metadata, color)` when `metadata.application_space == GainMapColorSpace::Alternate` (inherits layer orientation; chain `.with_orientation(...)` to replace it). When reconstructing via `DualLayerHdrBuf::from_parts(DualLayerHdrBufParts)`, both `parts.base.orientation()` and `parts.gain_map.orientation()` must equal `parts.orientation` (or both be `Identity`).
 
@@ -687,23 +687,23 @@ use zenpixels_convert::gainmap::{
     GainMapApplyConfig, GainMapExtractConfig, GainMapOrientation, apply_gain_map_oriented,
     apply_gain_map_with, extract_gain_map_only,
 };
-use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat, Unstoppable};
+use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat};
 
 # let sdr_base = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB)?;
 # let hdr_alt = PixelBuf::from_typed(vec![2.0f32; 4 * 2 * 3], 4, 2, PixelFormat::RGBF32_LINEAR)?;
 let cfg = GainMapExtractConfig::default();
-let (gain_map, meta) = extract_gain_map_only(&sdr_base.as_view(), &hdr_alt.as_view(), &cfg, &Unstoppable)?;
+let (gain_map, meta) = extract_gain_map_only(&sdr_base.as_view(), &hdr_alt.as_view(), &cfg, None)?;
 let dual = DualLayerHdrBuf::new(sdr_base, gain_map, meta)?
     .compose_orientation(Orientation::Rotate90); // O(1) EXIF orientation update
 
 let apply_bake = GainMapApplyConfig::from_display_boost_linear(2.5)
     .with_orientation(GainMapOrientation::Bake);
-let hdr_baked = apply_gain_map_with(&dual.as_view(), &apply_bake, &Unstoppable)?;
+let hdr_baked = apply_gain_map_with(&dual.as_view(), &apply_bake, None)?;
 assert_eq!(hdr_baked.orientation(), Orientation::Identity);
 
 let apply_pass = GainMapApplyConfig::from_display_boost_linear(2.5)
     .with_orientation(GainMapOrientation::Passthrough);
-let (hdr_stored, pending_orient) = apply_gain_map_oriented(&dual.as_view(), &apply_pass, &Unstoppable)?;
+let (hdr_stored, pending_orient) = apply_gain_map_oriented(&dual.as_view(), &apply_pass, None)?;
 assert_eq!(pending_orient, Orientation::Rotate90);
 # let _ = hdr_stored;
 # Ok::<(), Box<dyn std::error::Error>>(())

@@ -776,7 +776,7 @@ fn main() {
                                         base_ref.as_ref(),
                                         &gm_ref.as_view(),
                                         &mut out,
-                                        &enough::Unstoppable,
+                                        None,
                                     )
                                     .unwrap();
                                 black_box(out.as_view().row(H - 1)[0])
@@ -829,7 +829,7 @@ fn main() {
                                 &base_ref.as_view(),
                                 &hdr_ref.as_view(),
                                 &cfg,
-                                &enough::Unstoppable,
+                                None,
                             )
                             .unwrap();
                             black_box(gm.as_view().row(0)[0])

@@ -809,7 +809,6 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
 #[test]
 fn parity_gainmap_applier_all_modes_zero_bit() {
     use core::num::NonZeroU32;
-    use enough::Unstoppable;
     use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapResample, apply_gain_map_with};
     use zenpixels_convert::{
         DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata,
@@ -1049,8 +1048,8 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
                 cfg_all = cfg_all.with_destination_format(ds.clone());
             }
 
-            let out_s = apply_gain_map_with(&dual, &cfg_scalar, &Unstoppable).unwrap();
-            let out_a = apply_gain_map_with(&dual, &cfg_all, &Unstoppable).unwrap();
+            let out_s = apply_gain_map_with(&dual, &cfg_scalar, None).unwrap();
+            let out_a = apply_gain_map_with(&dual, &cfg_all, None).unwrap();
             for y in 0..base.height() {
                 assert_eq!(
                     out_s.as_view().row(y),

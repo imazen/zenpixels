@@ -282,6 +282,7 @@ fn lcms_preserves_alpha_exact_on_matrix_and_clut_profiles_including_f32() {
                     AlphaMode::Straight,
                 ),
                 &PixelFormat::RGBA8_SRGB,
+                None,
             )
             .unwrap();
         let src8 = [200u8, 120, 40, 73, 10, 220, 90, 211];
@@ -300,6 +301,7 @@ fn lcms_preserves_alpha_exact_on_matrix_and_clut_profiles_including_f32() {
                     AlphaMode::Straight,
                 ),
                 &PixelFormat::RGBA16_SRGB,
+                None,
             )
             .unwrap();
         let src16 = [40000u16, 20000, 10000, 12345, 5000, 60000, 30000, 54321];
@@ -329,6 +331,7 @@ fn lcms_preserves_alpha_exact_on_matrix_and_clut_profiles_including_f32() {
             .build_transform(
                 &icc_spec(SampleLayout::RGBAF32, icc, 3, AlphaMode::Straight),
                 &dst_spec_f32,
+                None,
             )
             .unwrap();
         let srcf = [0.7f32, 0.4, 0.2, 0.375, 0.1, 0.8, 0.5, 0.875];
@@ -455,13 +458,13 @@ fn lcms_bgr_bgra_and_unoptimized_mode() {
         AlphaMode::Straight,
     );
     let t_bgra = Lcms
-        .build_transform(&src, &PixelFormat::BGRA8_SRGB)
+        .build_transform(&src, &PixelFormat::BGRA8_SRGB, None)
         .unwrap();
     let t_rgba = Lcms
-        .build_transform(&src, &PixelFormat::RGBA8_SRGB)
+        .build_transform(&src, &PixelFormat::RGBA8_SRGB, None)
         .unwrap();
     let t_unopt = LcmsUnoptimized
-        .build_transform(&src, &PixelFormat::RGBA8_SRGB)
+        .build_transform(&src, &PixelFormat::RGBA8_SRGB, None)
         .unwrap();
 
     let inp = [200u8, 100, 40, 177, 30, 180, 240, 42];
@@ -495,9 +498,9 @@ fn lcms_and_moxcms_agree_on_p3_and_cmyk() {
     let src8 = icc_spec(SampleLayout::RGB8, Arc::clone(&p3_icc), 3, AlphaMode::None);
     let dst8 = PixelFormat::RGB8_SRGB;
 
-    let t_lcms = Lcms.build_transform(&src8, &dst8).unwrap();
+    let t_lcms = Lcms.build_transform(&src8, &dst8, None).unwrap();
     let t_mox = zenpixels_convert::MoxCms
-        .build_transform(&src8, &dst8)
+        .build_transform(&src8, &dst8, None)
         .unwrap();
 
     let mut row = Vec::with_capacity(64 * 3);
@@ -533,9 +536,9 @@ fn lcms_and_moxcms_agree_on_p3_and_cmyk() {
         },
     )
     .unwrap();
-    let cl = Lcms.build_transform(&cmyk_src, &dst8).unwrap();
+    let cl = Lcms.build_transform(&cmyk_src, &dst8, None).unwrap();
     let cm = zenpixels_convert::MoxCms
-        .build_transform(&cmyk_src, &dst8)
+        .build_transform(&cmyk_src, &dst8, None)
         .unwrap();
     let mut cmyk_row = Vec::with_capacity(64 * 4);
     for i in 0..64u8 {

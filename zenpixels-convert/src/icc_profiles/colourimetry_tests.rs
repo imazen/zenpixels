@@ -493,7 +493,7 @@ fn exported_pq_dense_neutral_roundtrip_has_no_black_plateau() {
                 (&pq_spec, &lin_spec)
             };
             let transform = Lcms
-                .build_transform(source_format, destination_format)
+                .build_transform(source_format, destination_format, None)
                 .expect("build LCMS transform");
             transform
                 .transform_row(

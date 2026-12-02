@@ -50,13 +50,22 @@ pub enum ConvertError {
     OutputSignalingMismatch,
     /// Heap allocation failed.
     AllocationFailed,
-    /// Cooperative cancellation was triggered via [`enough::Stop`].
+    /// Cooperative cancellation was triggered via [`enough::Stop`] or [`how_far::Pulse`].
     Cancelled(enough::StopReason),
 }
 
 impl From<enough::StopReason> for ConvertError {
     fn from(r: enough::StopReason) -> Self {
         Self::Cancelled(r)
+    }
+}
+
+impl enough::AsStopReason for ConvertError {
+    fn as_stop_reason(&self) -> Option<enough::StopReason> {
+        match self {
+            Self::Cancelled(r) => Some(*r),
+            _ => None,
+        }
     }
 }
 

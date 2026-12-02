@@ -24,11 +24,11 @@
 //! - **Streaming row workers & extraction:** [`GainMapApplier`] for pull/streaming decode
 //!   with fallible row providers, [`GainMapRowExtractor`] for fused row-level encode, and
 //!   [`extract_gain_map_only`] supporting `Box` / `Bilinear` / `Point` downsampling,
-//!   2-pass `content_fit`, 1-ch/3-ch, U8/U16/10-bit/12-bit maps, and [`enough::Stop`].
+//!   2-pass `content_fit`, 1-ch/3-ch, U8/U16/10-bit/12-bit maps, and optional [`how_far::Pulse`].
 
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
-use enough::{Stop, Unstoppable};
+use how_far::{Complete, PhaseSpec, Pulse, Stages, Total};
 use whereat::At;
 use zenpixels::{
     AlphaMode, BitPacking, ChannelOrder, ColorSpace, DiffuseWhite, DualLayerHdrBuf,
@@ -47,6 +47,7 @@ use crate::gainmap_simd::{
 use crate::orient;
 use crate::plan::RowPlan;
 use crate::policy::{AlphaPolicy, ConvertPolicy};
+use crate::pulse::{check_pulse, is_stop_at, live_pulse, step_pulse};
 
 /// Minimum log₂ span (`1/16` stop) enforced by content-fitted extraction grids so uniform
 /// images never degenerate to a zero-width quantization range.
@@ -1433,20 +1434,21 @@ impl GainMapApplier {
 
     /// Stream an entire image from any [`PixelSource`] + borrowed `gain_map` into any
     /// [`PixelSink`] (`PixelBuf`, `PixelViewMut`, `BandedBuf`) in stored-frame coordinates
-    /// using O(width) scratch memory, checking `stop` once per row.
+    /// using O(width) scratch memory, observing optional cooperative cancellation and
+    /// row progress via `pulse` (pass `None` when not needed).
     #[inline]
     pub fn apply_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
         &mut self,
         base: &S,
         gain_map: &PixelView<'_>,
         dst: &mut D,
-        stop: &dyn Stop,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
         self.apply_into_dyn(
             &crate::plan::RefSource(base),
             gain_map,
             &mut crate::plan::RefSink(dst),
-            stop,
+            pulse,
         )
     }
 
@@ -1456,8 +1458,10 @@ impl GainMapApplier {
         base: &dyn PixelSource,
         gain_map: &PixelView<'_>,
         dst: &mut dyn PixelSink,
-        stop: &dyn Stop,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         if base.source_width() != self.base_w
             || base.source_height() != self.base_h
             || base.source_format() != &self.base_spec
@@ -1472,7 +1476,6 @@ impl GainMapApplier {
         }
         self.reset_cache();
         for y in 0..self.base_h {
-            stop.check().map_err(|r| err_at(r.into()))?;
             let dst_row = dst
                 .sink_row_mut(y)
                 .map_err(|e| err_at((*e.error()).into()))?;
@@ -1482,6 +1485,7 @@ impl GainMapApplier {
                 &mut |gy| Ok(gain_map.row(gy)),
                 dst_row,
             )?;
+            step_pulse(pulse, 1)?;
         }
         dst.sink_finish(SampleClaims::NONE, HdrMetadata::default());
         Ok(())
@@ -1866,9 +1870,10 @@ fn validate_gain_map_spec(spec: &PixelFormat) -> Result<(), At<ConvertError>> {
 fn apply_gain_map_stored(
     dual: &DualLayerHdrView<'_>,
     config: &GainMapApplyConfig,
-    stop: &dyn Stop,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<PixelBuf, At<ConvertError>> {
-    stop.check().map_err(|r| err_at(r.into()))?;
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let mut applier = GainMapApplier::for_view(dual, config)?;
     let mut out = PixelBuf::new(
         dual.base().width(),
@@ -1876,12 +1881,13 @@ fn apply_gain_map_stored(
         applier.destination_format().clone(),
     )
     .map_err(|e| err_at((*e.error()).into()))?;
-    applier.apply_into(dual.base(), dual.gain_map(), &mut out, stop)?;
+    applier.apply_into(dual.base(), dual.gain_map(), &mut out, pulse)?;
     Ok(out)
 }
 
 /// Reconstruct a [`PixelBuf`] and its resulting pending [`Orientation`] from a zero-copy
-/// [`DualLayerHdrView`] according to `config.orientation`:
+/// [`DualLayerHdrView`] according to `config.orientation`, with optional cooperative
+/// cancellation and progress via `pulse` (pass `None` when not needed):
 ///
 /// - [`GainMapOrientation::Bake`] (default): reconstructs in stored coordinates, then
 ///   physically applies `dual.orientation()`, returning `(display_buf, Orientation::Identity)`
@@ -1895,19 +1901,40 @@ fn apply_gain_map_stored(
 pub fn apply_gain_map_oriented(
     dual: &DualLayerHdrView<'_>,
     config: &GainMapApplyConfig,
-    stop: &dyn Stop,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<(PixelBuf, Orientation), At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let orient = dual.orientation();
     if config.orientation == GainMapOrientation::RequireIdentity && orient != Orientation::Identity
     {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
-    let out = apply_gain_map_stored(dual, config, stop)?;
     if config.orientation == GainMapOrientation::Bake && orient != Orientation::Identity {
-        stop.check().map_err(|r| err_at(r.into()))?;
+        if let Some(p) = pulse {
+            let rows = u64::from(dual.base().height());
+            return Stages::new(
+                p,
+                &[
+                    PhaseSpec::new("gainmap-apply", 3, Total::Exact(rows)).units("rows"),
+                    PhaseSpec::new("orient", 1, Total::Exact(rows)).units("rows"),
+                ],
+            )
+            .complete_with_classified(is_stop_at, |stages| {
+                let out = stages.run_classified(is_stop_at, |st| {
+                    apply_gain_map_stored(dual, config, Some(st))
+                })?;
+                let baked = stages.run_classified(is_stop_at, |st| {
+                    orient::apply_orientation_with_pulse(&out.as_view(), orient, Some(st))
+                })?;
+                Ok((baked, Orientation::Identity))
+            });
+        }
+        let out = apply_gain_map_stored(dual, config, None)?;
         let baked = orient::apply_orientation(&out.as_view(), orient)?;
         Ok((baked, Orientation::Identity))
     } else {
+        let out = apply_gain_map_stored(dual, config, pulse)?;
         Ok((out.with_orientation(orient), orient))
     }
 }
@@ -1915,8 +1942,8 @@ pub fn apply_gain_map_oriented(
 /// Reconstruct a [`PixelBuf`] from a zero-copy [`DualLayerHdrView`] with full control over
 /// target headroom/rendition ([`GainMapApplyConfig::from_headroom_stops`] or
 /// [`GainMapApplyConfig::from_display_boost_linear`]), resampling kernel, orientation policy,
-/// conversion policy, optional target [`PixelFormat`], and cooperative [`Stop`] cancellation
-/// (pass `&zenpixels_convert::Unstoppable` when cancellation is not needed).
+/// conversion policy, optional target [`PixelFormat`], and optional cooperative [`Pulse`]
+/// cancellation/progress (pass `None` when not needed).
 ///
 /// Refuses [`GainMapOrientation::Passthrough`] when `dual.orientation() != Orientation::Identity`
 /// so a pending rotation is never silently discarded (use [`apply_gain_map_oriented`] when you
@@ -1925,14 +1952,14 @@ pub fn apply_gain_map_oriented(
 pub fn apply_gain_map_with(
     dual: &DualLayerHdrView<'_>,
     config: &GainMapApplyConfig,
-    stop: &dyn Stop,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<PixelBuf, At<ConvertError>> {
     if config.orientation == GainMapOrientation::Passthrough
         && dual.orientation() != Orientation::Identity
     {
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
-    let (buf, _) = apply_gain_map_oriented(dual, config, stop)?;
+    let (buf, _) = apply_gain_map_oriented(dual, config, pulse)?;
     Ok(buf)
 }
 
@@ -1947,7 +1974,17 @@ pub fn apply_gain_map_with(
 pub fn bake_dual_layer_orientation(
     dual: &DualLayerHdrView<'_>,
 ) -> Result<DualLayerHdrBuf, At<ConvertError>> {
-    bake_dual_layer_orientation_after(dual, Orientation::Identity)
+    bake_dual_layer_orientation_after_with_pulse(dual, Orientation::Identity, None)
+}
+
+/// Physically bake `dual.orientation()` into both `base` and `gain_map` with optional
+/// cooperative cancellation and progress via `pulse` (pass `None` when not needed).
+#[inline(never)]
+pub fn bake_dual_layer_orientation_with_pulse(
+    dual: &DualLayerHdrView<'_>,
+    pulse: Option<&dyn Pulse>,
+) -> Result<DualLayerHdrBuf, At<ConvertError>> {
+    bake_dual_layer_orientation_after_with_pulse(dual, Orientation::Identity, pulse)
 }
 
 /// Physically bake `dual.orientation().then(delta)` into both `base` and `gain_map`, keeping
@@ -1962,9 +1999,58 @@ pub fn bake_dual_layer_orientation_after(
     dual: &DualLayerHdrView<'_>,
     delta: Orientation,
 ) -> Result<DualLayerHdrBuf, At<ConvertError>> {
+    bake_dual_layer_orientation_after_with_pulse(dual, delta, None)
+}
+
+/// Physically bake `dual.orientation().then(delta)` into both `base` and `gain_map` with
+/// optional cooperative cancellation and progress via `pulse` (pass `None` when not needed).
+#[inline(never)]
+pub fn bake_dual_layer_orientation_after_with_pulse(
+    dual: &DualLayerHdrView<'_>,
+    delta: Orientation,
+    pulse: Option<&dyn Pulse>,
+) -> Result<DualLayerHdrBuf, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let total = dual.orientation().then(delta);
-    let base = orient::apply_orientation(dual.base(), total)?;
-    let gain_map = orient::apply_orientation(dual.gain_map(), total)?;
+    let (base, gain_map) = if let Some(p) = pulse {
+        let base_w = u64::from(dual.base().width())
+            .saturating_mul(u64::from(dual.base().height()))
+            .max(1);
+        let gm_w = u64::from(dual.gain_map().width())
+            .saturating_mul(u64::from(dual.gain_map().height()))
+            .max(1);
+        Stages::new(
+            p,
+            &[
+                PhaseSpec::new(
+                    "orient-base",
+                    base_w,
+                    Total::Exact(u64::from(dual.base().height())),
+                )
+                .units("rows"),
+                PhaseSpec::new(
+                    "orient-gainmap",
+                    gm_w,
+                    Total::Exact(u64::from(dual.gain_map().height())),
+                )
+                .units("rows"),
+            ],
+        )
+        .complete_with_classified(is_stop_at, |stages| {
+            let base = stages.run_classified(is_stop_at, |st| {
+                orient::apply_orientation_with_pulse(dual.base(), total, Some(st))
+            })?;
+            let gain_map = stages.run_classified(is_stop_at, |st| {
+                orient::apply_orientation_with_pulse(dual.gain_map(), total, Some(st))
+            })?;
+            Ok((base, gain_map))
+        })?
+    } else {
+        let base = orient::apply_orientation(dual.base(), total)?;
+        let gain_map = orient::apply_orientation(dual.gain_map(), total)?;
+        (base, gain_map)
+    };
     match dual.alternate_color_space().cloned() {
         Some(alt) => {
             DualLayerHdrBuf::new_with_alternate_color(base, gain_map, dual.metadata(), alt)
@@ -2572,25 +2658,72 @@ fn write_gm_code(layout: SampleLayout, dst: &mut [u8], elem_idx: usize, comp: us
 // ---------------------------------------------------------------------------
 
 /// Extract only the numeric gain-map [`PixelBuf`] and exact [`GainMapMetadata`] from
-/// borrowed `base_src` and `alternate_src` views without duplicating the base raster.
+/// borrowed `base_src` and `alternate_src` views without duplicating the base raster,
+/// observing optional cooperative cancellation and progress via `pulse` (pass `None`
+/// when not needed).
 pub fn extract_gain_map_only(
     base_src: &PixelView<'_>,
     alternate_src: &PixelView<'_>,
     config: &GainMapExtractConfig,
-    stop: &dyn Stop,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<(PixelBuf, GainMapMetadata), At<ConvertError>> {
-    stop.check().map_err(|r| err_at(r.into()))?;
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
+    let scale = config.scale_factor.max(1);
     if config.content_fit {
         let initial_meta = config.to_metadata()?;
+        let gm_spec = config.gain_map_spec()?;
+        if let Some(p) = pulse {
+            let out_rows = u64::from(base_src.height().div_ceil(u32::from(scale)));
+            return Stages::new(
+                p,
+                &[
+                    PhaseSpec::new("gainmap-measure", 1, Total::Exact(out_rows)).units("rows"),
+                    PhaseSpec::new("gainmap-encode", 1, Total::Exact(out_rows)).units("rows"),
+                ],
+            )
+            .complete_with_classified(is_stop_at, |stages| {
+                let (_, observed) = stages.run_classified(is_stop_at, |st| {
+                    extract_gain_map_internal(
+                        base_src,
+                        alternate_src,
+                        initial_meta,
+                        scale,
+                        config.downsample,
+                        gm_spec.clone(),
+                        &config.policy,
+                        Some(st),
+                        true,
+                    )
+                })?;
+                let fitted = content_fit_config(config, observed);
+                let fitted_meta = fitted.to_metadata()?;
+                let fitted_spec = fitted.gain_map_spec()?;
+                let (buf, _) = stages.run_classified(is_stop_at, |st| {
+                    extract_gain_map_internal(
+                        base_src,
+                        alternate_src,
+                        fitted_meta,
+                        fitted.scale_factor.max(1),
+                        fitted.downsample,
+                        fitted_spec,
+                        &fitted.policy,
+                        Some(st),
+                        false,
+                    )
+                })?;
+                Ok((buf, fitted_meta))
+            });
+        }
         let (_, observed) = extract_gain_map_internal(
             base_src,
             alternate_src,
             initial_meta,
-            config.scale_factor.max(1),
+            scale,
             config.downsample,
-            config.gain_map_spec()?,
+            gm_spec,
             &config.policy,
-            stop,
+            None,
             true,
         )?;
         let fitted = content_fit_config(config, observed);
@@ -2603,7 +2736,7 @@ pub fn extract_gain_map_only(
             fitted.downsample,
             fitted.gain_map_spec()?,
             &fitted.policy,
-            stop,
+            None,
             false,
         )?;
         return Ok((buf, fitted_meta));
@@ -2614,11 +2747,11 @@ pub fn extract_gain_map_only(
         base_src,
         alternate_src,
         meta,
-        config.scale_factor.max(1),
+        scale,
         config.downsample,
         config.gain_map_spec()?,
         &config.policy,
-        stop,
+        pulse,
         false,
     )?;
     Ok((buf, meta))
@@ -2667,6 +2800,19 @@ pub fn extract_gain_map(
     alternate_src: &PixelView<'_>,
     metadata: GainMapMetadata,
 ) -> Result<DualLayerHdrBuf, At<ConvertError>> {
+    extract_gain_map_with_pulse(base_src, alternate_src, metadata, None)
+}
+
+/// Extract an ISO 21496-1 [`DualLayerHdrBuf`] at 1:1 resolution with optional cooperative
+/// cancellation and progress via `pulse` (pass `None` when not needed).
+pub fn extract_gain_map_with_pulse(
+    base_src: &PixelView<'_>,
+    alternate_src: &PixelView<'_>,
+    metadata: GainMapMetadata,
+    pulse: Option<&dyn Pulse>,
+) -> Result<DualLayerHdrBuf, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let gm_spec = if metadata.channels().is_multichannel() {
         PixelFormat::new(
             SampleLayout::RGB8,
@@ -2694,7 +2840,7 @@ pub fn extract_gain_map(
         GainMapDownsample::Point,
         gm_spec,
         &ConvertPolicy::working_linear(),
-        &Unstoppable,
+        pulse,
         false,
     )?;
 
@@ -2728,10 +2874,11 @@ fn extract_gain_map_internal(
     downsample: GainMapDownsample,
     gm_spec: PixelFormat,
     base_policy: &ConvertPolicy,
-    stop: &dyn Stop,
+    pulse: Option<&dyn Pulse>,
     measure_only: bool,
 ) -> Result<(PixelBuf, ObservedGainRange), At<ConvertError>> {
-    stop.check().map_err(|r| err_at(r.into()))?;
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let w = base_src.width();
     let h = base_src.height();
     if w == 0 || h == 0 || alternate_src.width() != w || alternate_src.height() != h {
@@ -2776,8 +2923,10 @@ fn extract_gain_map_internal(
         .clone()
         .with_diffuse_white(base_white)
         .with_alpha(AlphaPolicy::DiscardUnchecked);
-    let base_plan = RowPlan::build(base_src.format().clone(), linear_rgb.clone(), &policy, None)?;
-    let alt_plan = RowPlan::build(alternate_src.format().clone(), linear_rgb, &policy, None)?;
+    let base_plan =
+        RowPlan::build_with_pulse(base_src.format(), &linear_rgb, &policy, None, pulse)?;
+    let alt_plan =
+        RowPlan::build_with_pulse(alternate_src.format(), &linear_rgb, &policy, None, pulse)?;
 
     let scale = u32::from(scale_factor.max(1));
     let gm_w = w.div_ceil(scale);
@@ -2815,7 +2964,6 @@ fn extract_gain_map_internal(
     if scale == 1 {
         let mut gm_v = gain_buf.as_view_mut();
         for y in 0..h {
-            stop.check().map_err(|r| err_at(r.into()))?;
             base_plan.convert_row_at(
                 y,
                 base_src.row(y),
@@ -2840,6 +2988,7 @@ fn extract_gain_map_internal(
                 gm_spec.layout(),
                 dst_slice,
             )?;
+            step_pulse(pulse, 1)?;
         }
         return Ok((gain_buf, extractor.observed_gain_stops()));
     }
@@ -2852,7 +3001,6 @@ fn extract_gain_map_internal(
     match downsample {
         GainMapDownsample::Point => {
             for gy in 0..gm_h {
-                stop.check().map_err(|r| err_at(r.into()))?;
                 let y = (gy * scale + scale / 2).min(h - 1);
                 base_plan.convert_row_at(
                     y,
@@ -2884,11 +3032,11 @@ fn extract_gain_map_internal(
                     gm_spec.layout(),
                     dst_slice,
                 )?;
+                step_pulse(pulse, 1)?;
             }
         }
         GainMapDownsample::Box => {
             for gy in 0..gm_h {
-                stop.check().map_err(|r| err_at(r.into()))?;
                 let y0 = gy * scale;
                 let y1 = (y0 + scale).min(h);
                 let rows_in_box = (y1 - y0).max(1) as f32;
@@ -2954,6 +3102,7 @@ fn extract_gain_map_internal(
                     gm_spec.layout(),
                     dst_slice,
                 )?;
+                step_pulse(pulse, 1)?;
             }
         }
         GainMapDownsample::Bilinear => {
@@ -2972,7 +3121,6 @@ fn extract_gain_map_internal(
             )
             .map_err(err_at)?;
             for gy in 0..gm_h {
-                stop.check().map_err(|r| err_at(r.into()))?;
                 let (y_left, y_ws) = vw.taps(gy as usize);
                 gm_base_row.fill(0.0);
                 gm_alt_row.fill(0.0);
@@ -3029,6 +3177,7 @@ fn extract_gain_map_internal(
                     gm_spec.layout(),
                     dst_slice,
                 )?;
+                step_pulse(pulse, 1)?;
             }
         }
     }

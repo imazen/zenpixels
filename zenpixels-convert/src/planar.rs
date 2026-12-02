@@ -16,6 +16,7 @@
 //! - [`reconstruct_planar_f32`] allocates a full-range `RGBF32` / `RGBAF32` [`PixelBuf`]
 //!   with caller-chosen [`PlanarReconstructionOptions`].
 
+use how_far::Pulse;
 use whereat::At;
 use zenpixels::{
     AlphaMode, ChannelOrder, ChromaSiting, ColorSpace, PixelBuf, PixelFormat, PixelRect,
@@ -24,6 +25,7 @@ use zenpixels::{
 };
 
 use crate::error::{ConvertError, err_at};
+use crate::pulse::{check_pulse, live_pulse, step_pulse};
 use crate::ycbcr::YcbcrMatrix;
 
 /// Chroma upsampling kernel for subsampled YCbCr planes (`4:2:0`, `4:2:2`, `4:4:0`, `4:1:1`).
@@ -683,13 +685,7 @@ impl PlanarConvertExt for PlanarView<'_> {
         &self,
         options: &PlanarReconstructionOptions,
     ) -> Result<PixelBuf, At<ConvertError>> {
-        let parsed = parse_planar(self)?;
-        let layout = if parsed.alpha_plane().is_some() {
-            SampleLayout::RGBAF32
-        } else {
-            SampleLayout::RGBF32
-        };
-        self.reconstruct_to_buf(layout, options)
+        reconstruct_planar_f32_with_pulse(self, options, None)
     }
 
     fn reconstruct_to_buf(
@@ -697,14 +693,7 @@ impl PlanarConvertExt for PlanarView<'_> {
         dst_layout: SampleLayout,
         options: &PlanarReconstructionOptions,
     ) -> Result<PixelBuf, At<ConvertError>> {
-        let parsed = parse_planar(self)?;
-        let resolved = resolve_planar_source(self, &parsed, dst_layout)?;
-        let destination_format = PixelFormat::new(dst_layout, resolved.dst_color.clone())
-            .map_err(|e| err_at((*e.error()).into()))?;
-        let mut out = PixelBuf::new(self.width(), self.height(), destination_format)
-            .map_err(|e| err_at((*e.error()).into()))?;
-        reconstruct_parsed_into(self, &parsed, &resolved, options, &mut out.as_view_mut())?;
-        Ok(attach_planar_metadata(out, self))
+        reconstruct_planar_to_buf_with_pulse(self, dst_layout, options, None)
     }
 
     fn reconstruct_into(
@@ -712,21 +701,7 @@ impl PlanarConvertExt for PlanarView<'_> {
         dst: &mut PixelViewMut<'_>,
         options: &PlanarReconstructionOptions,
     ) -> Result<(), At<ConvertError>> {
-        let parsed = parse_planar(self)?;
-        let w = self.width();
-        let h = self.height();
-        let dst_layout = dst.format().layout();
-        if dst.width() != w || dst.height() != h {
-            return Err(err_at(ConvertError::DimensionMismatch));
-        }
-        let resolved = resolve_planar_source(self, &parsed, dst_layout)?;
-        validate_dst_color_compatible(
-            &resolved.dst_color,
-            dst.format().color(),
-            resolved.has_alpha,
-            dst_layout,
-        )?;
-        reconstruct_parsed_into(self, &parsed, &resolved, options, dst)
+        reconstruct_planar_into_with_pulse(self, dst, options, None)
     }
 }
 
@@ -736,7 +711,25 @@ pub fn reconstruct_planar_f32(
     src: &PlanarView<'_>,
     options: &PlanarReconstructionOptions,
 ) -> Result<PixelBuf, At<ConvertError>> {
-    src.reconstruct_f32(options)
+    reconstruct_planar_f32_with_pulse(src, options, None)
+}
+
+/// Reconstruct an RGB or RGBA float buffer with optional cooperative cancellation and row
+/// progress via `pulse` (pass `None` when not needed).
+pub fn reconstruct_planar_f32_with_pulse(
+    src: &PlanarView<'_>,
+    options: &PlanarReconstructionOptions,
+    pulse: Option<&dyn Pulse>,
+) -> Result<PixelBuf, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
+    let parsed = parse_planar(src)?;
+    let layout = if parsed.alpha_plane().is_some() {
+        SampleLayout::RGBAF32
+    } else {
+        SampleLayout::RGBF32
+    };
+    reconstruct_planar_to_buf_with_pulse(src, layout, options, pulse)
 }
 
 /// Reconstruct into a new interleaved buffer. See [`PlanarConvertExt::reconstruct_to_buf`].
@@ -746,7 +739,34 @@ pub fn reconstruct_planar_to_buf(
     dst_layout: SampleLayout,
     options: &PlanarReconstructionOptions,
 ) -> Result<PixelBuf, At<ConvertError>> {
-    src.reconstruct_to_buf(dst_layout, options)
+    reconstruct_planar_to_buf_with_pulse(src, dst_layout, options, None)
+}
+
+/// Reconstruct into a new interleaved buffer with optional cooperative cancellation and row
+/// progress via `pulse` (pass `None` when not needed).
+pub fn reconstruct_planar_to_buf_with_pulse(
+    src: &PlanarView<'_>,
+    dst_layout: SampleLayout,
+    options: &PlanarReconstructionOptions,
+    pulse: Option<&dyn Pulse>,
+) -> Result<PixelBuf, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
+    let parsed = parse_planar(src)?;
+    let resolved = resolve_planar_source(src, &parsed, dst_layout)?;
+    let destination_format = PixelFormat::new(dst_layout, resolved.dst_color.clone())
+        .map_err(|e| err_at((*e.error()).into()))?;
+    let mut out = PixelBuf::new(src.width(), src.height(), destination_format)
+        .map_err(|e| err_at((*e.error()).into()))?;
+    reconstruct_parsed_into(
+        src,
+        &parsed,
+        &resolved,
+        options,
+        &mut out.as_view_mut(),
+        pulse,
+    )?;
+    Ok(attach_planar_metadata(out, src))
 }
 
 /// Reconstruct into an existing view. See [`PlanarConvertExt::reconstruct_into`].
@@ -756,7 +776,34 @@ pub fn reconstruct_planar_into(
     dst: &mut PixelViewMut<'_>,
     options: &PlanarReconstructionOptions,
 ) -> Result<(), At<ConvertError>> {
-    src.reconstruct_into(dst, options)
+    reconstruct_planar_into_with_pulse(src, dst, options, None)
+}
+
+/// Reconstruct into an existing view with optional cooperative cancellation and row progress
+/// via `pulse` (pass `None` when not needed).
+pub fn reconstruct_planar_into_with_pulse(
+    src: &PlanarView<'_>,
+    dst: &mut PixelViewMut<'_>,
+    options: &PlanarReconstructionOptions,
+    pulse: Option<&dyn Pulse>,
+) -> Result<(), At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
+    let parsed = parse_planar(src)?;
+    let w = src.width();
+    let h = src.height();
+    let dst_layout = dst.format().layout();
+    if dst.width() != w || dst.height() != h {
+        return Err(err_at(ConvertError::DimensionMismatch));
+    }
+    let resolved = resolve_planar_source(src, &parsed, dst_layout)?;
+    validate_dst_color_compatible(
+        &resolved.dst_color,
+        dst.format().color(),
+        resolved.has_alpha,
+        dst_layout,
+    )?;
+    reconstruct_parsed_into(src, &parsed, &resolved, options, dst, pulse)
 }
 
 fn reconstruct_parsed_into(
@@ -765,6 +812,7 @@ fn reconstruct_parsed_into(
     resolved: &ResolvedPlanarSource,
     options: &PlanarReconstructionOptions,
     dst: &mut PixelViewMut<'_>,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<(), At<ConvertError>> {
     let w = src.width();
     let h = src.height();
@@ -793,6 +841,7 @@ fn reconstruct_parsed_into(
                     let a = read_alpha(alpha_row, alpha_max, x as usize);
                     writer.write_pixel(dst_row, x as usize, yn, yn, yn, a);
                 }
+                step_pulse(pulse, 1)?;
             }
         }
         ParsedPlanar::PlanarRgb { r, g, b, alpha } => {
@@ -816,6 +865,7 @@ fn reconstruct_parsed_into(
                     let a = read_alpha(alpha_row, alpha_max, xu);
                     writer.write_pixel(dst_row, xu, rv, gv, bv, a);
                 }
+                step_pulse(pulse, 1)?;
             }
         }
         ParsedPlanar::YcbcrPlanar {
@@ -844,6 +894,7 @@ fn reconstruct_parsed_into(
                 options,
                 writer,
                 dst,
+                pulse,
             )?;
         }
         ParsedPlanar::YcbcrSemi {
@@ -872,6 +923,7 @@ fn reconstruct_parsed_into(
                 options,
                 writer,
                 dst,
+                pulse,
             )?;
         }
     }
@@ -914,6 +966,7 @@ fn reconstruct_ycbcr_planes(
     options: &PlanarReconstructionOptions,
     writer: DstWriter,
     dst: &mut PixelViewMut<'_>,
+    pulse: Option<&dyn Pulse>,
 ) -> Result<(), At<ConvertError>> {
     let y_spec = y_plane.format();
     let cb_spec = cb_plane.format();
@@ -1128,6 +1181,7 @@ fn reconstruct_ycbcr_planes(
             let a = read_alpha(alpha_row, alpha_max, xu);
             writer.write_pixel(dst_row, xu, r, g, b, a);
         }
+        step_pulse(pulse, 1)?;
     }
 
     Ok(())

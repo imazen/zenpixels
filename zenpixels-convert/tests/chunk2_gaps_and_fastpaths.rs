@@ -425,7 +425,7 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
     assert!(!MoxCms.supports_formats(&src_rel, &dst_srgb));
     assert_eq!(
         *MoxCms
-            .build_transform(&src_rel, &dst_srgb)
+            .build_transform(&src_rel, &dst_srgb, None)
             .err()
             .unwrap()
             .error(),
@@ -448,7 +448,7 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
     assert!(!MoxCms.supports_formats(&dst_srgb, &dst_perc));
     assert_eq!(
         *MoxCms
-            .build_transform(&dst_srgb, &dst_perc)
+            .build_transform(&dst_srgb, &dst_perc, None)
             .err()
             .unwrap()
             .error(),
@@ -472,7 +472,7 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
     assert!(!MoxCms.supports_formats(&src_unequal, &dst_srgb));
     assert_eq!(
         *MoxCms
-            .build_transform(&src_unequal, &dst_srgb)
+            .build_transform(&src_unequal, &dst_srgb, None)
             .err()
             .unwrap()
             .error(),
@@ -497,7 +497,7 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
     )
     .unwrap();
     let dst_f32 = PixelFormat::RGBF32_LINEAR;
-    let tx = MoxCms.build_transform(&src_f32, &dst_f32).unwrap();
+    let tx = MoxCms.build_transform(&src_f32, &dst_f32, None).unwrap();
     let input = [1.5f32, 1.5, 1.5];
     let mut output = [0.0f32; 3];
     tx.transform_row(

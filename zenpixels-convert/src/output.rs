@@ -7,6 +7,7 @@
 
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
+use how_far::Pulse;
 use whereat::At;
 use zenpixels::{
     Cicp, ColorOrigin, ColorSpace, HdrMetadata, HlgMode, PeakSource, PixelBuf, PixelCow,
@@ -17,6 +18,7 @@ use crate::error::{ConvertError, err_at};
 use crate::icc_profiles::SynthesizedIcc;
 use crate::plan::{ImagePlan, same_color_meaning, same_photometry};
 use crate::policy::ConvertPolicy;
+use crate::pulse::{check_pulse, live_pulse};
 
 /// Requested container color signaling for an encoder (CICP / ICC metadata emission).
 ///
@@ -158,7 +160,22 @@ impl OutputPlan {
         peak: PeakSource,
         signaling: OutputSignaling,
     ) -> Result<Self, At<ConvertError>> {
-        Self::build_inner(src.as_ref(), dst.as_ref(), policy, peak, signaling)
+        Self::build_inner(src.as_ref(), dst.as_ref(), policy, peak, signaling, None)
+    }
+
+    /// Build an encode-ready output plan with optional cooperative cancellation and progress
+    /// via `pulse` (forwarded to any configured [`CmsBackend`](crate::CmsBackend) or
+    /// [`ToneMapper`](crate::ToneMapper); pass `None` when not needed).
+    #[inline]
+    pub fn build_with_pulse(
+        src: impl AsRef<PixelFormat>,
+        dst: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+        signaling: OutputSignaling,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<Self, At<ConvertError>> {
+        Self::build_inner(src.as_ref(), dst.as_ref(), policy, peak, signaling, pulse)
     }
 
     #[inline(never)]
@@ -168,13 +185,14 @@ impl OutputPlan {
         policy: &ConvertPolicy,
         peak: PeakSource,
         signaling: OutputSignaling,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<Self, At<ConvertError>> {
         let same_spec = src == dst;
         let src_opaque_slot = src.color().alpha() == zenpixels::AlphaMode::Opaque
             && src.layout().order().has_alpha_slot();
         let policy_all_opaque = policy.source_claims.all_opaque;
         let is_identity = same_spec && (!src_opaque_slot || policy_all_opaque);
-        let image_plan = ImagePlan::build(src, dst, policy, peak)?;
+        let image_plan = ImagePlan::build_with_pulse(src, dst, policy, peak, pulse)?;
         // Eagerly validate signaling rules that don't depend on runtime `ColorOrigin`.
         match &signaling {
             OutputSignaling::PreserveOrigin => {
@@ -221,6 +239,19 @@ impl OutputPlan {
         view: PixelView<'a>,
         origin: &ColorOrigin,
     ) -> Result<EncodeReady<'a>, At<ConvertError>> {
+        self.execute_view_with_pulse(view, origin, None)
+    }
+
+    /// Execute on a borrowed [`PixelView<'a>`] with optional cooperative cancellation and
+    /// progress via `pulse` (pass `None` when not needed).
+    pub fn execute_view_with_pulse<'a>(
+        &self,
+        view: PixelView<'a>,
+        origin: &ColorOrigin,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<EncodeReady<'a>, At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         if view.format() != &self.src {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
@@ -241,7 +272,7 @@ impl OutputPlan {
                 hdr,
             });
         }
-        let converted = self.image_plan.execute(&view)?;
+        let converted = self.image_plan.execute_with_pulse(&view, pulse)?;
         Ok(EncodeReady {
             pixels: PixelCow::Owned(converted),
             signaling,
@@ -251,6 +282,18 @@ impl OutputPlan {
 
     /// Execute on an owned [`PixelBuf`], moving `buf` **zero-copy** on identity!
     pub fn execute_buf(&self, buf: PixelBuf) -> Result<EncodeReady<'static>, At<ConvertError>> {
+        self.execute_buf_with_pulse(buf, None)
+    }
+
+    /// Execute on an owned [`PixelBuf`] with optional cooperative cancellation and progress via
+    /// `pulse` (pass `None` when not needed).
+    pub fn execute_buf_with_pulse(
+        &self,
+        buf: PixelBuf,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<EncodeReady<'static>, At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         if buf.format() != &self.src {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
@@ -275,7 +318,7 @@ impl OutputPlan {
                 hdr,
             });
         }
-        let converted = self.image_plan.execute(&buf)?;
+        let converted = self.image_plan.execute_with_pulse(&buf, pulse)?;
         Ok(EncodeReady {
             pixels: PixelCow::Owned(converted),
             signaling,
@@ -313,11 +356,22 @@ impl OutputPlan {
         &self,
         resolved_source_peak: Option<zenpixels::Nits>,
     ) -> Result<crate::plan::RowPlan, At<ConvertError>> {
-        crate::plan::RowPlan::build(
+        self.build_row_plan_with_pulse(resolved_source_peak, None)
+    }
+
+    /// Build a streaming [`RowPlan`](crate::RowPlan) matching this output plan with optional
+    /// cooperative cancellation and progress via `pulse` (pass `None` when not needed).
+    pub fn build_row_plan_with_pulse(
+        &self,
+        resolved_source_peak: Option<zenpixels::Nits>,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<crate::plan::RowPlan, At<ConvertError>> {
+        crate::plan::RowPlan::build_with_pulse(
             &self.src,
             &self.dst,
             self.image_plan.policy(),
             resolved_source_peak,
+            pulse,
         )
     }
 
@@ -337,19 +391,36 @@ impl OutputPlan {
         peak: PeakSource,
         signaling: OutputSignaling,
     ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
+        Self::adapt_for_encode_with_pulse(src, origin, supported, policy, peak, signaling, None)
+    }
+
+    /// One-shot encoder preparation with optional cooperative cancellation and progress via
+    /// `pulse` (pass `None` when not needed).
+    pub fn adapt_for_encode_with_pulse<'a>(
+        src: PixelView<'a>,
+        origin: &ColorOrigin,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+        signaling: OutputSignaling,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<(crate::negotiate::NegotiatedFormat, EncodeReady<'a>), At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         let mut eff_policy = policy.clone();
         eff_policy.source_claims =
             crate::plan::merge_facts(policy.source_claims, src.attached_claims());
         let negotiated = crate::negotiate::Negotiate::select(src.format(), supported, &eff_policy)
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-        let plan = Self::build(
+        let plan = Self::build_with_pulse(
             src.format(),
             negotiated.format(),
             &eff_policy,
             peak,
             signaling,
+            pulse,
         )?;
-        let ready = plan.execute_view(src, origin)?;
+        let ready = plan.execute_view_with_pulse(src, origin, pulse)?;
         Ok((negotiated, ready))
     }
 }

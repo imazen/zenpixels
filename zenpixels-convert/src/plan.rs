@@ -11,6 +11,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use how_far::{Complete, PhaseSpec, Pulse, Stages, Total};
 use whereat::At;
 use zenpixels::{
     AlphaMode, ColorSpace, DiffuseWhite, ExactDepth, FloatClaims, HdrMetadata, HlgMode,
@@ -25,6 +26,7 @@ use crate::error::{ConvertError, err_at};
 use crate::policy::{
     AlphaPolicy, ConvertPolicy, DepthPolicy, GamutPolicy, LumaDomain, RangePolicy,
 };
+use crate::pulse::{check_pulse, is_stop_at, live_pulse, step_pulse};
 use crate::strip::{self, ByteFastPath, FastRow, MicroOp};
 use crate::tonemap::{PreparedMapper, StripMapper, ToneMapContext};
 
@@ -112,7 +114,33 @@ impl RowPlan {
         policy: &ConvertPolicy,
         resolved_source_peak: Option<Nits>,
     ) -> Result<Self, At<ConvertError>> {
-        Self::build_inner(src.as_ref(), dst.as_ref(), policy, resolved_source_peak)
+        Self::build_inner(
+            src.as_ref(),
+            dst.as_ref(),
+            policy,
+            resolved_source_peak,
+            None,
+        )
+    }
+
+    /// Build a compiled [`RowPlan`] with optional cooperative cancellation and progress via
+    /// `pulse` (forwarded to [`CmsBackend::build_transform`](crate::CmsBackend::build_transform)
+    /// and [`ToneMapper::prepare`](crate::ToneMapper::prepare); pass `None` when not needed).
+    #[inline]
+    pub fn build_with_pulse(
+        src: impl AsRef<PixelFormat>,
+        dst: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        resolved_source_peak: Option<Nits>,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<Self, At<ConvertError>> {
+        Self::build_inner(
+            src.as_ref(),
+            dst.as_ref(),
+            policy,
+            resolved_source_peak,
+            pulse,
+        )
     }
 
     #[inline(never)]
@@ -121,6 +149,7 @@ impl RowPlan {
         dst: &PixelFormat,
         policy: &ConvertPolicy,
         hdr_peak: Option<Nits>,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<Self, At<ConvertError>> {
         let pre = preflight_and_classify(src, dst, policy)?;
         let accel = accelerators::resolve(policy.accelerators);
@@ -171,7 +200,7 @@ impl RowPlan {
                 try_substitute_icc(src, policy),
                 try_substitute_icc(dst, policy),
             ) {
-                let mut inner = Self::build_inner(&sub_src, &sub_dst, policy, hdr_peak)?;
+                let mut inner = Self::build_inner(&sub_src, &sub_dst, policy, hdr_peak, pulse)?;
                 inner.src = src.clone();
                 inner.dst = dst.clone();
                 return Ok(inner);
@@ -182,6 +211,7 @@ impl RowPlan {
                 policy,
                 pre.matte_color.is_some(),
                 accel,
+                pulse,
             );
         }
 
@@ -543,7 +573,7 @@ impl RowPlan {
                 target_peak_nits,
                 working_primaries: work_std,
             };
-            let PreparedMapper::Streaming(strip_mapper) = mapper_arc.prepare(&ctx)?;
+            let PreparedMapper::Streaming(strip_mapper) = mapper_arc.prepare(&ctx, pulse)?;
             let mapper_shared: Arc<dyn StripMapper> = Arc::from(strip_mapper);
             // Input strip is relative-linear (`1.0 = white_nits`); ToneMapper expects `1.0 = src_peak_nits`.
             // Output of ToneMapper is `1.0 = target_peak_nits`. If destination declares a different
@@ -774,6 +804,7 @@ impl RowPlan {
         policy: &ConvertPolicy,
         matte_active: bool,
         accel: Accelerators,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<Self, At<ConvertError>> {
         // CMS backends do not composite linear mattes, convert premultiplied alpha,
         // apply Bayer ordered dithering, or run OKLch soft gamut compression.
@@ -789,7 +820,7 @@ impl RowPlan {
             .cms
             .as_ref()
             .ok_or_else(|| err_at(ConvertError::CmsRequired))?;
-        let transform = cms.build_transform(&src, &dst)?;
+        let transform = cms.build_transform(&src, &dst, pulse)?;
         let depth = if dst.layout().sample() == SampleType::U8 && dst.layout().packing().is_full() {
             ExactDepth::new(SampleType::U8, color_range(dst.color()), 8, 8).ok()
         } else {
@@ -1085,7 +1116,22 @@ impl ImagePlan {
         policy: &ConvertPolicy,
         peak: PeakSource,
     ) -> Result<Self, At<ConvertError>> {
-        Self::build_inner(src.as_ref(), dst.as_ref(), policy, peak)
+        Self::build_inner(src.as_ref(), dst.as_ref(), policy, peak, None)
+    }
+
+    /// Build a reusable [`ImagePlan`] with optional cooperative cancellation and progress via
+    /// `pulse` (forwarded to [`CmsBackend::build_transform`](crate::CmsBackend::build_transform)
+    /// and [`ToneMapper::prepare`](crate::ToneMapper::prepare) when eagerly compiling the row
+    /// plan; pass `None` when not needed).
+    #[inline]
+    pub fn build_with_pulse(
+        src: impl AsRef<PixelFormat>,
+        dst: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<Self, At<ConvertError>> {
+        Self::build_inner(src.as_ref(), dst.as_ref(), policy, peak, pulse)
     }
 
     #[inline(never)]
@@ -1094,6 +1140,7 @@ impl ImagePlan {
         dst: &PixelFormat,
         policy: &ConvertPolicy,
         peak: PeakSource,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<Self, At<ConvertError>> {
         let u16_narrowable = src.layout().sample() == SampleType::U16
             && src.layout().packing().is_full()
@@ -1169,7 +1216,7 @@ impl ImagePlan {
                 }
                 _ => None,
             };
-            let compiled = RowPlan::build_inner(src, dst, policy, fixed_peak)?;
+            let compiled = RowPlan::build_inner(src, dst, policy, fixed_peak, pulse)?;
             return Ok(Self {
                 src: src.clone(),
                 dst: dst.clone(),
@@ -1215,7 +1262,7 @@ impl ImagePlan {
                 _ if is_hdr_tonemap => Some(Nits::new_positive_or_panic(1000.0)),
                 _ => None,
             };
-            let _ = RowPlan::build_inner(src, dst, &probe_policy, test_peak)?;
+            let _ = RowPlan::build_inner(src, dst, &probe_policy, test_peak, pulse)?;
         }
         Ok(Self {
             src: src.clone(),
@@ -1234,7 +1281,19 @@ impl ImagePlan {
         src: &S,
         dst: &mut D,
     ) -> Result<(), At<ConvertError>> {
-        self.execute_into_dyn(&RefSource(src), &mut RefSink(dst))
+        self.execute_into_dyn(&RefSource(src), &mut RefSink(dst), None)
+    }
+
+    /// Execute into an existing [`PixelSink`] with optional cooperative cancellation and
+    /// row progress via `pulse` (pass `None` when not needed).
+    #[inline]
+    pub fn execute_into_with_pulse<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
+        &self,
+        src: &S,
+        dst: &mut D,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<(), At<ConvertError>> {
+        self.execute_into_dyn(&RefSource(src), &mut RefSink(dst), pulse)
     }
 
     #[inline(never)]
@@ -1242,7 +1301,10 @@ impl ImagePlan {
         &self,
         src: &dyn PixelSource,
         dst: &mut dyn PixelSink,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         let w = src.source_width();
         let h = src.source_height();
         if dst.sink_width() != w || dst.sink_height() != h {
@@ -1255,21 +1317,47 @@ impl ImagePlan {
         let merged_src_facts = merge_facts(self.policy.source_claims, src.source_claims());
         let built_plan: RowPlan;
         let row_plan: &RowPlan = if let Some(cached) = &self.cached_row_plan {
+            Self::run_rows_dyn(cached, src, dst, w, h, pulse)?;
             cached
         } else {
             let mut eff_policy = self.policy.clone();
             eff_policy.source_claims = merged_src_facts;
-            let resolved_peak = self.resolve_peak_dyn(src, &eff_policy)?;
-            built_plan = RowPlan::build_inner(&self.src, &self.dst, &eff_policy, resolved_peak)?;
+            if let Some(p) = pulse
+                && self.needs_measured_peak_pass(&eff_policy)
+            {
+                let rows = u64::from(h);
+                built_plan = Stages::new(
+                    p,
+                    &[
+                        PhaseSpec::new("measure-peak", 1, Total::Exact(rows)).units("rows"),
+                        PhaseSpec::new("convert", 3, Total::Exact(rows)).units("rows"),
+                    ],
+                )
+                .complete_with_classified(is_stop_at, |stages| {
+                    let resolved_peak = stages.run_classified(is_stop_at, |st| {
+                        self.resolve_peak_dyn(src, &eff_policy, Some(st))
+                    })?;
+                    stages.run_classified(is_stop_at, |st| {
+                        let plan = RowPlan::build_inner(
+                            &self.src,
+                            &self.dst,
+                            &eff_policy,
+                            resolved_peak,
+                            Some(st),
+                        )?;
+                        Self::run_rows_dyn(&plan, src, dst, w, h, Some(st))?;
+                        Ok(plan)
+                    })
+                })?;
+            } else {
+                let resolved_peak = self.resolve_peak_dyn(src, &eff_policy, pulse)?;
+                built_plan =
+                    RowPlan::build_inner(&self.src, &self.dst, &eff_policy, resolved_peak, pulse)?;
+                Self::run_rows_dyn(&built_plan, src, dst, w, h, pulse)?;
+            }
             &built_plan
         };
 
-        for y in 0..h {
-            let dst_row = dst
-                .sink_row_mut(y)
-                .map_err(|e| err_at((*e.error()).into()))?;
-            row_plan.convert_row_at(y, src.source_row(y), dst_row, w)?;
-        }
         let preserves_icc_hdr = matches!(self.dst.color(), ColorSpace::Icc { .. })
             && !(self.src.layout().sample().is_float() && !self.dst.layout().sample().is_float());
         let out_hdr = if same_photometry(self.src.color(), self.dst.color())
@@ -1298,21 +1386,57 @@ impl ImagePlan {
         Ok(())
     }
 
+    #[inline(never)]
+    fn run_rows_dyn(
+        row_plan: &RowPlan,
+        src: &dyn PixelSource,
+        dst: &mut dyn PixelSink,
+        w: u32,
+        h: u32,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<(), At<ConvertError>> {
+        for y in 0..h {
+            let dst_row = dst
+                .sink_row_mut(y)
+                .map_err(|e| err_at((*e.error()).into()))?;
+            row_plan.convert_row_at(y, src.source_row(y), dst_row, w)?;
+            step_pulse(pulse, 1)?;
+        }
+        Ok(())
+    }
+
     /// Execute into a freshly allocated tightly packed [`PixelBuf`].
     #[inline]
     pub fn execute<S: PixelSource + ?Sized>(&self, src: &S) -> Result<PixelBuf, At<ConvertError>> {
-        self.execute_dyn(&RefSource(src))
+        self.execute_dyn(&RefSource(src), None)
+    }
+
+    /// Execute into a freshly allocated tightly packed [`PixelBuf`] with optional cooperative
+    /// cancellation and row progress via `pulse` (pass `None` when not needed).
+    #[inline]
+    pub fn execute_with_pulse<S: PixelSource + ?Sized>(
+        &self,
+        src: &S,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.execute_dyn(&RefSource(src), pulse)
     }
 
     #[inline(never)]
-    fn execute_dyn(&self, src: &dyn PixelSource) -> Result<PixelBuf, At<ConvertError>> {
+    fn execute_dyn(
+        &self,
+        src: &dyn PixelSource,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         // Validate source spec BEFORE allocating destination memory!
         if src.source_format() != &self.src {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         let mut out = PixelBuf::new(src.source_width(), src.source_height(), self.dst.clone())
             .map_err(|e| err_at((*e.error()).into()))?;
-        self.execute_into_dyn(src, &mut out)?;
+        self.execute_into_dyn(src, &mut out, pulse)?;
         Ok(out)
     }
 
@@ -1334,6 +1458,7 @@ impl ImagePlan {
             destination_format.as_ref(),
             policy,
             PeakSource::Measured,
+            None,
         )
     }
 
@@ -1346,7 +1471,33 @@ impl ImagePlan {
         policy: &ConvertPolicy,
         peak: PeakSource,
     ) -> Result<PixelBuf, At<ConvertError>> {
-        Self::convert_with_peak_dyn(&RefSource(src), destination_format.as_ref(), policy, peak)
+        Self::convert_with_peak_dyn(
+            &RefSource(src),
+            destination_format.as_ref(),
+            policy,
+            peak,
+            None,
+        )
+    }
+
+    /// One-shot conversion from any [`PixelSource`] into a newly allocated [`PixelBuf`]
+    /// with an explicit [`PeakSource`] and optional cooperative cancellation/progress via
+    /// `pulse` (pass `None` when not needed).
+    #[inline]
+    pub fn convert_with_pulse<S: PixelSource + ?Sized>(
+        src: &S,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        Self::convert_with_peak_dyn(
+            &RefSource(src),
+            destination_format.as_ref(),
+            policy,
+            peak,
+            pulse,
+        )
     }
 
     #[inline(never)]
@@ -1355,9 +1506,12 @@ impl ImagePlan {
         destination_format: &PixelFormat,
         policy: &ConvertPolicy,
         peak: PeakSource,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<PixelBuf, At<ConvertError>> {
-        let plan = Self::build_inner(src.source_format(), destination_format, policy, peak)?;
-        plan.execute_dyn(src)
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
+        let plan = Self::build_inner(src.source_format(), destination_format, policy, peak, pulse)?;
+        plan.execute_dyn(src, pulse)
     }
 
     /// One-shot conversion from any [`PixelSource`] into any existing [`PixelSink`]
@@ -1377,6 +1531,7 @@ impl ImagePlan {
             &mut RefSink(dst),
             policy,
             PeakSource::Measured,
+            None,
         )
     }
 
@@ -1389,7 +1544,21 @@ impl ImagePlan {
         policy: &ConvertPolicy,
         peak: PeakSource,
     ) -> Result<(), At<ConvertError>> {
-        Self::convert_into_with_peak_dyn(&RefSource(src), &mut RefSink(dst), policy, peak)
+        Self::convert_into_with_peak_dyn(&RefSource(src), &mut RefSink(dst), policy, peak, None)
+    }
+
+    /// One-shot conversion from any [`PixelSource`] into any [`PixelSink`] with an explicit
+    /// [`PeakSource`] and optional cooperative cancellation/progress via `pulse` (pass `None`
+    /// when not needed).
+    #[inline]
+    pub fn convert_into_with_pulse<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
+        src: &S,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<(), At<ConvertError>> {
+        Self::convert_into_with_peak_dyn(&RefSource(src), &mut RefSink(dst), policy, peak, pulse)
     }
 
     #[inline(never)]
@@ -1398,9 +1567,12 @@ impl ImagePlan {
         dst: &mut dyn PixelSink,
         policy: &ConvertPolicy,
         peak: PeakSource,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
-        let plan = Self::build_inner(src.source_format(), dst.sink_format(), policy, peak)?;
-        plan.execute_into_dyn(src, dst)
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
+        let plan = Self::build_inner(src.source_format(), dst.sink_format(), policy, peak, pulse)?;
+        plan.execute_into_dyn(src, dst, pulse)
     }
 
     /// One-shot conversion from any [`PixelSource`] to full-range sRGB `RGB8` under
@@ -1427,6 +1599,7 @@ impl ImagePlan {
             &zenpixels::formats::RGB8_SRGB,
             &policy,
             PeakSource::Measured,
+            None,
         )
     }
 
@@ -1444,6 +1617,7 @@ impl ImagePlan {
             &zenpixels::formats::RGBA8_SRGB,
             &ConvertPolicy::permissive(),
             PeakSource::Measured,
+            None,
         )
     }
 
@@ -1471,6 +1645,7 @@ impl ImagePlan {
             &zenpixels::formats::GRAY8_SRGB,
             &policy,
             PeakSource::Measured,
+            None,
         )
     }
 
@@ -1488,7 +1663,30 @@ impl ImagePlan {
             &zenpixels::formats::BGRA8_SRGB,
             &ConvertPolicy::permissive(),
             PeakSource::Measured,
+            None,
         )
+    }
+
+    fn needs_measured_peak_pass(&self, policy: &ConvertPolicy) -> bool {
+        if self.peak != PeakSource::Measured || !policy.tone_map_hdr_to_sdr {
+            return false;
+        }
+        let is_transfer_hdr = color_transfer(self.src.color()).is_hdr()
+            && !color_transfer(self.dst.color()).is_hdr()
+            && matches!(
+                self.dst.color(),
+                ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
+            );
+        let is_linear_hdr_cand = is_scene_linear_hdr_candidate(&self.src, &self.dst);
+        if is_linear_hdr_cand {
+            return !policy.source_claims.float.is_unit_interval();
+        }
+        if !is_transfer_hdr {
+            return false;
+        }
+        resolve_tone_mapper(policy)
+            .map(|m| m.requirements().source_peak_nits && m.baked_peaks().is_none())
+            .unwrap_or(true)
     }
 
     #[inline(never)]
@@ -1496,6 +1694,7 @@ impl ImagePlan {
         &self,
         src: &dyn PixelSource,
         policy: &ConvertPolicy,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<Option<Nits>, At<ConvertError>> {
         let is_transfer_hdr = color_transfer(self.src.color()).is_hdr()
             && !color_transfer(self.dst.color()).is_hdr()
@@ -1551,6 +1750,7 @@ impl ImagePlan {
                         src,
                         white,
                         policy.hlg_rendering,
+                        pulse,
                     )?;
                     if measured > threshold {
                         Ok(Nits::new_positive(measured))
@@ -1596,6 +1796,7 @@ impl ImagePlan {
                     src,
                     white,
                     policy.hlg_rendering,
+                    pulse,
                 )?;
                 Ok(Some(
                     Nits::new_positive(measured.max(policy.sdr_peak.nits()))

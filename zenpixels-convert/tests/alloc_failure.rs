@@ -230,7 +230,6 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
         use zenpixels::{
             AlphaMode, ColorSpace, DualLayerHdrView, GainMapMetadata, Orientation, SampleLayout,
         };
-        use zenpixels_convert::Unstoppable;
         use zenpixels_convert::gainmap::{GainMapApplier, GainMapApplyConfig};
 
         let base = PixelBuf::new(64, 64, PixelFormat::RGB8_SRGB).unwrap();
@@ -265,7 +264,7 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
         )
         .unwrap();
         let err = with_oom_above(4096, || {
-            applier.apply_into(&base, &gm.as_view(), &mut ext_gm_dst, &Unstoppable)
+            applier.apply_into(&base, &gm.as_view(), &mut ext_gm_dst, None)
         })
         .unwrap_err();
         assert_eq!(*err.error(), ConvertError::AllocationFailed);
@@ -275,7 +274,7 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
         let mut ext_gm_banded =
             BandedBuf::from_buf(ext_gm_dst, BandSizing::RowsPerBand(64)).unwrap();
         let err = with_oom_above(4096, || {
-            applier.apply_into(&base, &gm.as_view(), &mut ext_gm_banded, &Unstoppable)
+            applier.apply_into(&base, &gm.as_view(), &mut ext_gm_banded, None)
         })
         .unwrap_err();
         assert_eq!(*err.error(), ConvertError::AllocationFailed);

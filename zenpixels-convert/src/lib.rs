@@ -94,6 +94,7 @@ pub mod plan;
 pub mod planar;
 pub mod planar_capture;
 pub mod policy;
+pub(crate) mod pulse;
 pub mod scan;
 pub(crate) mod strip;
 pub(crate) mod strip_simd;
@@ -110,26 +111,32 @@ pub use cms::{CmsBackend, CmsBinding, CmsChoice, CmsQuote, CmsTransform, ColorSe
 pub use cms::{Lcms, LcmsUnoptimized};
 pub use codes::{CodeMap, CodeMapError, CodeRole, CodesError, unpack_code_planes_into};
 pub use compact::{
-    AlphaCompaction, CompactOutcome, CompactionReport, compact_in_place, compact_to_buf,
+    AlphaCompaction, CompactOutcome, CompactionReport, compact_in_place,
+    compact_in_place_with_pulse, compact_to_buf, compact_to_buf_with_pulse,
 };
-pub use enough::{Stop, StopReason, Unstoppable};
+pub use enough::{AsStopReason, Stop, StopReason, Unstoppable};
 pub use error::ConvertError;
 pub use gamut::GamutMatrix;
+pub use how_far::{NoPulse, Pulse, StopOnly};
 pub use measure::{
-    LightLevelHistogram, LightLevelMethod, measure_content_light_level, measure_histogram,
-    measure_max_smoothed, measure_peak,
+    LightLevelHistogram, LightLevelMethod, measure_content_light_level,
+    measure_content_light_level_with_pulse, measure_histogram, measure_histogram_with_pulse,
+    measure_max_smoothed, measure_max_smoothed_with_pulse, measure_peak, measure_peak_with_pulse,
 };
 pub use negotiate::{FormatCost, LossKind, Negotiate, NegotiatedFormat};
 pub use orient::{
     apply_orientation, apply_orientation_banded, apply_orientation_banded_into,
-    apply_orientation_into, apply_orientation_owned, bake_orientation, bake_orientation_banded,
-    bake_orientation_owned,
+    apply_orientation_banded_into_with_pulse, apply_orientation_banded_with_pulse,
+    apply_orientation_into, apply_orientation_into_with_pulse, apply_orientation_owned,
+    apply_orientation_owned_with_pulse, apply_orientation_with_pulse, bake_orientation,
+    bake_orientation_banded, bake_orientation_owned,
 };
 pub use output::{EncodeReady, OutputPlan, OutputSignaling, ResolvedSignaling};
 pub use plan::{ImagePlan, PixelConvertExt, RowPlan};
 pub use planar::{
     ChromaUpsample, PlanarConvertExt, PlanarReconstructionOptions, reconstruct_planar_f32,
-    reconstruct_planar_into, reconstruct_planar_to_buf,
+    reconstruct_planar_f32_with_pulse, reconstruct_planar_into, reconstruct_planar_into_with_pulse,
+    reconstruct_planar_to_buf, reconstruct_planar_to_buf_with_pulse,
 };
 pub use planar_capture::{
     CaptureScratch, ChromaDownsample, PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec,

@@ -730,6 +730,7 @@ mod hdr {
         fn prepare(
             &self,
             ctx: &ToneMapContext,
+            _pulse: Option<&dyn zenpixels_convert::Pulse>,
         ) -> Result<PreparedMapper, whereat::At<ConvertError>> {
             *self.0.lock().unwrap() = Some(ctx.source_peak_nits);
             Ok(PreparedMapper::Streaming(Box::new(Identity)))

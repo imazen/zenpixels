@@ -159,7 +159,11 @@ fn b17_scene_linear_hdr_triggers_tone_mapper_and_identity_retains_hdr_metadata()
         fn requirements(&self) -> Requirements {
             Requirements::SOURCE_PEAK_ONLY
         }
-        fn prepare(&self, _ctx: &ToneMapContext) -> Result<PreparedMapper, At<ConvertError>> {
+        fn prepare(
+            &self,
+            _ctx: &ToneMapContext,
+            _pulse: Option<&dyn zenpixels_convert::Pulse>,
+        ) -> Result<PreparedMapper, At<ConvertError>> {
             Ok(PreparedMapper::Streaming(Box::new(SpyStrip {
                 calls: Arc::clone(&self.calls),
             })))
@@ -650,7 +654,6 @@ fn b25_d06_independent_8_orientation_coordinate_oracle_with_canaries_and_origin(
 #[test]
 fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_simd_parity() {
     use core::num::NonZeroU32;
-    use enough::Unstoppable;
     use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapResample, apply_gain_map_with};
     use zenpixels_convert::{
         Accelerators, DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent,
@@ -694,12 +697,8 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         Orientation::Identity,
     )
     .unwrap();
-    let out = apply_gain_map_with(
-        &dv,
-        &GainMapApplyConfig::from_headroom_stops(2.0),
-        &Unstoppable,
-    )
-    .unwrap();
+    let out =
+        apply_gain_map_with(&dv, &GainMapApplyConfig::from_headroom_stops(2.0), None).unwrap();
     let expected_val = (2.0_f64).powf(2.0 * 128.0 / 255.0) as f32;
     let got_px = out.as_view().row_as::<f32>(0).unwrap();
     for (c, &val) in got_px.iter().enumerate().take(3) {
@@ -740,14 +739,14 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         &dv31,
         &GainMapApplyConfig::from_headroom_stops(31.0)
             .with_policy(ConvertPolicy::permissive().with_accelerators(Accelerators::SCALAR)),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     let out31_simd = apply_gain_map_with(
         &dv31,
         &GainMapApplyConfig::from_headroom_stops(31.0)
             .with_policy(ConvertPolicy::permissive().with_accelerators(Accelerators::ALL)),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     let want31 = ((1.0_f64 + 1.0 / 64.0) * 2.0_f64.powi(31) - 1.0 / 64.0) as f32;
@@ -778,7 +777,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     .unwrap();
     let cfg_bi =
         GainMapApplyConfig::from_headroom_stops(2.0).with_resample(GainMapResample::Bilinear);
-    let out128 = apply_gain_map_with(&dv128, &cfg_bi, &Unstoppable).unwrap();
+    let out128 = apply_gain_map_with(&dv128, &cfg_bi, None).unwrap();
     for px in out128
         .as_view()
         .row_as::<f32>(0)
@@ -802,7 +801,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     )
     .unwrap();
     assert_eq!(
-        *apply_gain_map_with(&dv132, &cfg_bi, &Unstoppable)
+        *apply_gain_map_with(&dv132, &cfg_bi, None)
             .unwrap_err()
             .error(),
         ConvertError::UnsupportedRoute
@@ -853,7 +852,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         &GainMapApplyConfig::from_headroom_stops(2.0)
             .with_resample(GainMapResample::Bilinear)
             .with_policy(ConvertPolicy::permissive().with_accelerators(Accelerators::SCALAR)),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     let o_g15_simd = apply_gain_map_with(
@@ -861,7 +860,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         &GainMapApplyConfig::from_headroom_stops(2.0)
             .with_resample(GainMapResample::Bilinear)
             .with_policy(ConvertPolicy::permissive().with_accelerators(Accelerators::ALL)),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     assert_eq!(

@@ -356,7 +356,9 @@ impl crate::tonemap::ToneMapper for Bt2446A {
     fn prepare(
         &self,
         _ctx: &crate::tonemap::ToneMapContext,
+        pulse: Option<&dyn how_far::Pulse>,
     ) -> Result<crate::tonemap::PreparedMapper, whereat::At<crate::ConvertError>> {
+        crate::pulse::check_pulse(pulse)?;
         prepare_bt2446a_peaks(self.source_peak.nits(), self.target_peak.nits())
     }
 
@@ -381,7 +383,9 @@ impl crate::tonemap::ToneMapper for Bt2446APipelineManaged {
     fn prepare(
         &self,
         ctx: &crate::tonemap::ToneMapContext,
+        pulse: Option<&dyn how_far::Pulse>,
     ) -> Result<crate::tonemap::PreparedMapper, whereat::At<crate::ConvertError>> {
+        crate::pulse::check_pulse(pulse)?;
         prepare_bt2446a_peaks(ctx.source_peak_nits, ctx.target_peak_nits)
     }
 
@@ -698,5 +702,41 @@ mod tests {
             "mid-grey output regressed toward the pre-fix gamma-encoded value (~0.66); got {}",
             mid[0]
         );
+    }
+
+    #[test]
+    fn bt2446a_prepare_honors_pulse_cancellation() {
+        use crate::tonemap::{ToneMapContext, ToneMapper};
+
+        struct TimedOutStop;
+        impl how_far::Stop for TimedOutStop {
+            fn check(&self) -> Result<(), how_far::StopReason> {
+                Err(how_far::StopReason::TimedOut)
+            }
+        }
+
+        let ctx = ToneMapContext {
+            source_peak_nits: 1000.0,
+            target_peak_nits: 100.0,
+            working_primaries: zenpixels::Primaries::Bt2020,
+        };
+        let pulse = how_far::StopOnly::borrowed(&TimedOutStop);
+
+        let baked = Bt2446A::with_peaks(
+            zenpixels::Nits::new_positive_or_panic(1000.0),
+            zenpixels::Nits::new_positive_or_panic(100.0),
+        );
+        assert_eq!(
+            *baked.prepare(&ctx, Some(&pulse)).unwrap_err().error(),
+            crate::ConvertError::Cancelled(how_far::StopReason::TimedOut)
+        );
+        assert!(baked.prepare(&ctx, None).is_ok());
+
+        let managed = Bt2446A::pipeline_managed();
+        assert_eq!(
+            *managed.prepare(&ctx, Some(&pulse)).unwrap_err().error(),
+            crate::ConvertError::Cancelled(how_far::StopReason::TimedOut)
+        );
+        assert!(managed.prepare(&ctx, None).is_ok());
     }
 }

@@ -7,7 +7,10 @@ use zenpixels::{
     AlphaMode, ChannelOrder, ColorSpace, PixelFormat, Primaries, RenderingIntent, SampleLayout,
     SampleType, SignalRange, Transfer,
 };
-use zenpixels_convert::{CmsBackend, CmsTransform, ConvertPolicy, MoxCms, RowPlan};
+use zenpixels_convert::{
+    CmsBackend, CmsTransform, ConvertError, ConvertPolicy, MoxCms, RowPlan, Stop, StopOnly,
+    StopReason,
+};
 
 const ADOBE: &[u8] = include_bytes!("../../zenpixels-convert/src/profiles/AdobeCompat-v2.icc");
 const P3: &[u8] = include_bytes!("../../zenpixels-convert/src/profiles/DisplayP3Compat-v4.icc");
@@ -148,7 +151,7 @@ const LAYOUTS: [SampleLayout; 6] = [
 ];
 
 fn build(cms: &dyn CmsBackend, src: &PixelFormat, dst: &PixelFormat) -> Arc<dyn CmsTransform> {
-    cms.build_transform(src, dst)
+    cms.build_transform(src, dst, None)
         .unwrap_or_else(|e| panic!("build_transform failed: {e:?}"))
 }
 
@@ -248,7 +251,8 @@ fn garbage_icc_is_never_accepted() {
     let src = format(&header).unwrap();
     for (name, cms) in backends() {
         assert!(
-            cms.build_transform(&src, &PixelFormat::RGB8_SRGB).is_err(),
+            cms.build_transform(&src, &PixelFormat::RGB8_SRGB, None)
+                .is_err(),
             "{name} accepted a profile without transform tags"
         );
     }
@@ -420,7 +424,7 @@ fn relative_intent_maps_paper_white_to_destination_white() {
         },
     )
     .unwrap();
-    let t = LcmsPort.build_transform(&src, &dst).unwrap();
+    let t = LcmsPort.build_transform(&src, &dst, None).unwrap();
     let input = [0.0f32; 4];
     let mut output = [0.0f32; 3];
     t.transform_row(
@@ -498,7 +502,7 @@ fn f32_cmyk_ink_polarity_and_limits() {
             }
         }
         // Synthetic profile has only A2B0 (no B2A0): RGB -> CMYK must be rejected!
-        assert!(cms.build_transform(&dst, &plain_spec).is_err());
+        assert!(cms.build_transform(&dst, &plain_spec, None).is_err());
     }
 }
 
@@ -758,15 +762,41 @@ fn float_mpe_and_absolute_intent_guards_hold() {
     .unwrap();
     let dst = PixelFormat::RGB8_SRGB;
     assert!(!MoxCms.supports_formats(&src_rel, &dst));
-    assert!(MoxCms.build_transform(&src_rel, &dst).is_err());
+    assert!(MoxCms.build_transform(&src_rel, &dst, None).is_err());
     assert!(MoxCms.supports_formats(&src_perc, &dst));
-    assert!(MoxCms.build_transform(&src_perc, &dst).is_ok());
+    assert!(MoxCms.build_transform(&src_perc, &dst, None).is_ok());
 
     // AbsoluteColorimetric: MoxCms must refuse; Lcms must succeed!
     let src_abs = ProfileKind::Icc(Arc::from(P3))
         .spec(SampleLayout::RGB8, RenderingIntent::AbsoluteColorimetric);
     assert!(!MoxCms.supports_formats(&src_abs, &dst));
-    assert!(MoxCms.build_transform(&src_abs, &dst).is_err());
+    assert!(MoxCms.build_transform(&src_abs, &dst, None).is_err());
     assert!(LcmsPort.supports_formats(&src_abs, &dst));
-    assert!(LcmsPort.build_transform(&src_abs, &dst).is_ok());
+    assert!(LcmsPort.build_transform(&src_abs, &dst, None).is_ok());
+}
+
+#[test]
+fn backends_honor_pulse_cancellation() {
+    struct Cancelled;
+    impl Stop for Cancelled {
+        fn check(&self) -> Result<(), StopReason> {
+            Err(StopReason::Cancelled)
+        }
+    }
+
+    let src = ProfileKind::Icc(Arc::from(P3))
+        .spec(SampleLayout::RGB8, RenderingIntent::RelativeColorimetric);
+    let dst = PixelFormat::RGB8_SRGB;
+    let pulse = StopOnly::borrowed(&Cancelled);
+    for (name, cms) in backends() {
+        let err = cms
+            .build_transform(&src, &dst, Some(&pulse))
+            .err()
+            .unwrap_or_else(|| panic!("{name} ignored cancelled pulse in build_transform"));
+        assert_eq!(
+            *err.error(),
+            ConvertError::Cancelled(StopReason::Cancelled),
+            "{name} returned wrong error for cancelled pulse"
+        );
+    }
 }

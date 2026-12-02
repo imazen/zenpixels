@@ -241,13 +241,13 @@ fn bench_4k_rgb_u8(
     let total_bytes = row_bytes * H_4K as usize;
 
     let lcms_t = Lcms
-        .build_transform(&source_format, &destination_format)
+        .build_transform(&source_format, &destination_format, None)
         .unwrap();
     let lcms_unopt_t = LcmsUnoptimized
-        .build_transform(&source_format, &destination_format)
+        .build_transform(&source_format, &destination_format, None)
         .unwrap();
     let mox_t = MoxCms
-        .build_transform(&source_format, &destination_format)
+        .build_transform(&source_format, &destination_format, None)
         .unwrap();
 
     let src = Arc::new(fill_u8(total_bytes));
@@ -388,13 +388,13 @@ fn bench_4k_rgb_u16(
     let total_bytes = total_elems * 2;
 
     let lcms_t = Lcms
-        .build_transform(&source_format, &destination_format)
+        .build_transform(&source_format, &destination_format, None)
         .unwrap();
     let lcms_unopt_t = LcmsUnoptimized
-        .build_transform(&source_format, &destination_format)
+        .build_transform(&source_format, &destination_format, None)
         .unwrap();
     let mox_t = MoxCms
-        .build_transform(&source_format, &destination_format)
+        .build_transform(&source_format, &destination_format, None)
         .unwrap();
 
     let src = Arc::new(fill_u16(total_elems));
@@ -473,10 +473,10 @@ fn bench_4k_rgb_f32(
     let total_bytes = total_elems * 4;
 
     let lcms_t = Lcms
-        .build_transform(&source_format, &destination_format)
+        .build_transform(&source_format, &destination_format, None)
         .unwrap();
     let mox_t = MoxCms
-        .build_transform(&source_format, &destination_format)
+        .build_transform(&source_format, &destination_format, None)
         .unwrap();
     let src = Arc::new(fill_f32(total_elems));
 
@@ -567,11 +567,13 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
             .max_rounds(20)
             .max_time(Duration::from_millis(800));
 
-        let lcms_t = Lcms.build_transform(&cmyk8, &rgb8).unwrap();
-        let lcms_inv = Lcms.build_transform(&cmyk8_inv, &rgb8).unwrap();
-        let lcms_unopt = LcmsUnoptimized.build_transform(&cmyk8, &rgb8).unwrap();
-        let mox_t = MoxCms.build_transform(&cmyk8, &rgb8).unwrap();
-        let mox_inv = MoxCms.build_transform(&cmyk8_inv, &rgb8).unwrap();
+        let lcms_t = Lcms.build_transform(&cmyk8, &rgb8, None).unwrap();
+        let lcms_inv = Lcms.build_transform(&cmyk8_inv, &rgb8, None).unwrap();
+        let lcms_unopt = LcmsUnoptimized
+            .build_transform(&cmyk8, &rgb8, None)
+            .unwrap();
+        let mox_t = MoxCms.build_transform(&cmyk8, &rgb8, None).unwrap();
+        let mox_inv = MoxCms.build_transform(&cmyk8_inv, &rgb8, None).unwrap();
 
         for (name, t) in [
             ("lcms_main_opt", lcms_t),
@@ -610,8 +612,8 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
             .min_rounds(20)
             .max_rounds(20)
             .max_time(Duration::from_millis(800));
-        let lcms_t = Lcms.build_transform(&cmyk16, &rgb16).unwrap();
-        let mox_t = MoxCms.build_transform(&cmyk16, &rgb16).unwrap();
+        let lcms_t = Lcms.build_transform(&cmyk16, &rgb16, None).unwrap();
+        let mox_t = MoxCms.build_transform(&cmyk16, &rgb16, None).unwrap();
         for (name, t) in [("lcms_main_opt", lcms_t), ("moxcms_0.9.2", mox_t)] {
             let s = Arc::clone(&s16);
             let mut d = vec![0u16; ROW_W as usize * 3];
@@ -653,8 +655,8 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
             .min_rounds(20)
             .max_rounds(20)
             .max_time(Duration::from_millis(800));
-        let lcms_t = Lcms.build_transform(&cmykf, &rgbf).unwrap();
-        let mox_t = MoxCms.build_transform(&cmykf, &rgbf).unwrap();
+        let lcms_t = Lcms.build_transform(&cmykf, &rgbf, None).unwrap();
+        let mox_t = MoxCms.build_transform(&cmykf, &rgbf, None).unwrap();
         for (name, t) in [("lcms_main_opt", lcms_t), ("moxcms_0.9.2", mox_t)] {
             let s = Arc::clone(&sf);
             let mut d = vec![0.0f32; ROW_W as usize * 3];

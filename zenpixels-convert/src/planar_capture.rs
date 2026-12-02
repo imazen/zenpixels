@@ -17,7 +17,7 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use enough::{Stop, Unstoppable};
+use how_far::Pulse;
 use whereat::At;
 use zenpixels::{
     AlphaMode, ChromaSiting, Cicp, ColorSpace, DiffuseWhite, HdrMetadata, Nits, PixelFormat,
@@ -31,6 +31,7 @@ use crate::plan::{
     try_substitute_icc,
 };
 use crate::policy::{ConvertPolicy, DepthPolicy, GamutPolicy, RangePolicy};
+use crate::pulse::{check_pulse, live_pulse, step_pulse};
 use crate::ycbcr::YcbcrMatrix;
 
 /// 4×4 Bayer ordered-dither integer thresholds (`0..=15`, normalized as `(b + 0.5) / 16`).
@@ -432,6 +433,21 @@ impl PlanarCapturePlan {
         options: PlanarCaptureOptions,
         resolved_source_peak: Option<Nits>,
     ) -> Result<Self, At<ConvertError>> {
+        Self::build_with_pulse(src, dst, policy, options, resolved_source_peak, None)
+    }
+
+    /// Compile a forward planar capture plan with explicit [`PlanarCaptureOptions`], optional
+    /// resolved HDR source peak luminance, and optional cooperative cancellation/progress via
+    /// `pulse` (forwarded to any configured [`CmsBackend`](crate::CmsBackend) or
+    /// [`ToneMapper`](crate::ToneMapper); pass `None` when not needed).
+    pub fn build_with_pulse(
+        src: &PixelFormat,
+        dst: PlanarCaptureSpec,
+        policy: &ConvertPolicy,
+        options: PlanarCaptureOptions,
+        resolved_source_peak: Option<Nits>,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<Self, At<ConvertError>> {
         // 1. Validate coded_extent & visible_rect containment.
         let (cw, ch) = dst.coded_extent;
         let vis = dst.visible_rect;
@@ -648,7 +664,13 @@ impl PlanarCapturePlan {
         if stage1_policy.depth == DepthPolicy::OrderedDither {
             stage1_policy.depth = DepthPolicy::Round;
         }
-        let row_plan = RowPlan::build(src, &inter_fmt, &stage1_policy, resolved_source_peak)?;
+        let row_plan = RowPlan::build_with_pulse(
+            src,
+            &inter_fmt,
+            &stage1_policy,
+            resolved_source_peak,
+            pulse,
+        )?;
         let direct_int_rgb = if is_mono {
             None
         } else {
@@ -744,17 +766,20 @@ impl PlanarCapturePlan {
         dst: &mut PlanarViewMut<'_>,
         scratch: &mut CaptureScratch<'_>,
     ) -> Result<(), At<ConvertError>> {
-        self.execute_with_stop(src, dst, scratch, &Unstoppable)
+        self.execute_with_pulse(src, dst, scratch, None)
     }
 
-    /// Execute the capture plan with cooperative [`Stop`] cancellation checked per row.
-    pub fn execute_with_stop(
+    /// Execute the capture plan with optional cooperative cancellation and row progress via
+    /// `pulse` (pass `None` when not needed).
+    pub fn execute_with_pulse(
         &self,
         src: PixelView<'_>,
         dst: &mut PlanarViewMut<'_>,
         scratch: &mut CaptureScratch<'_>,
-        stop: &dyn Stop,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         let vis = self.spec.visible_rect;
         if src.width() != vis.width || src.height() != vis.height {
             return Err(err_at(ConvertError::DimensionMismatch));
@@ -837,7 +862,7 @@ impl PlanarCapturePlan {
 
         match self.layout {
             TargetLayout::Monochrome { y_idx, alpha_idx } => {
-                self.exec_monochrome(&src, dst, ring, row_floats, y_idx, alpha_idx, stop)?;
+                self.exec_monochrome(&src, dst, ring, row_floats, y_idx, alpha_idx, pulse)?;
             }
             TargetLayout::PlanarRgb {
                 r_idx,
@@ -846,7 +871,7 @@ impl PlanarCapturePlan {
                 alpha_idx,
             } => {
                 self.exec_planar_rgb(
-                    &src, dst, ring, row_floats, r_idx, g_idx, b_idx, alpha_idx, stop,
+                    &src, dst, ring, row_floats, r_idx, g_idx, b_idx, alpha_idx, pulse,
                 )?;
             }
             TargetLayout::YcbcrPlanar {
@@ -863,7 +888,7 @@ impl PlanarCapturePlan {
                     y_idx,
                     YcbcrDstIndices::Planar { cb_idx, cr_idx },
                     alpha_idx,
-                    stop,
+                    pulse,
                 )?;
             }
             TargetLayout::YcbcrSemi {
@@ -880,7 +905,7 @@ impl PlanarCapturePlan {
                     y_idx,
                     YcbcrDstIndices::Semi { uv_idx, swapped },
                     alpha_idx,
-                    stop,
+                    pulse,
                 )?;
             }
         }
@@ -899,17 +924,19 @@ impl PlanarCapturePlan {
         src: PixelView<'_>,
         scratch: &mut CaptureScratch<'_>,
     ) -> Result<PlanarBuf, At<ConvertError>> {
-        self.capture_to_buf_with_stop(src, scratch, &Unstoppable)
+        self.capture_to_buf_with_pulse(src, scratch, None)
     }
 
     /// Allocate a tagged [`PlanarBuf`] covering the zero-origin [`visible_rect`](PlanarCaptureSpec::visible_rect)
-    /// with cooperative cancellation.
-    pub fn capture_to_buf_with_stop(
+    /// with optional cooperative cancellation and row progress via `pulse` (pass `None` when not needed).
+    pub fn capture_to_buf_with_pulse(
         &self,
         src: PixelView<'_>,
         scratch: &mut CaptureScratch<'_>,
-        stop: &dyn Stop,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<PlanarBuf, At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         let vis = self.spec.visible_rect;
         if vis.x != 0 || vis.y != 0 {
             return Err(err_at(ConvertError::UnsupportedRoute));
@@ -937,7 +964,7 @@ impl PlanarCapturePlan {
             let mut view_mut = out
                 .try_cow_view_mut()
                 .map_err(|e| err_at((*e.error()).into()))?;
-            self.execute_with_stop(src, &mut view_mut, scratch, stop)?;
+            self.execute_with_pulse(src, &mut view_mut, scratch, pulse)?;
         }
         Ok(out)
     }
@@ -951,7 +978,7 @@ impl PlanarCapturePlan {
         row_floats: usize,
         y_idx: usize,
         alpha_idx: Option<usize>,
-        stop: &dyn Stop,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
         let vis = self.spec.visible_rect;
         let y_spec = self.spec.planes[y_idx];
@@ -963,7 +990,6 @@ impl PlanarCapturePlan {
 
         let row_buf = &mut ring[..row_floats];
         for y in 0..vis.height {
-            stop.check().map_err(|r| err_at(r.into()))?;
             self.row_plan.convert_row_at(
                 y,
                 src.row(y),
@@ -1001,6 +1027,7 @@ impl PlanarCapturePlan {
                     );
                 }
             }
+            step_pulse(pulse, 1)?;
         }
         Ok(())
     }
@@ -1016,7 +1043,7 @@ impl PlanarCapturePlan {
         g_idx: usize,
         b_idx: usize,
         alpha_idx: Option<usize>,
-        stop: &dyn Stop,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
         let vis = self.spec.visible_rect;
         let r_spec = self.spec.planes[r_idx];
@@ -1035,7 +1062,6 @@ impl PlanarCapturePlan {
 
         let row_buf = &mut ring[..row_floats];
         for y in 0..vis.height {
-            stop.check().map_err(|r| err_at(r.into()))?;
             let src_row = src.row(y);
             let gy = vis.y as usize + y as usize;
             if let Some(direct) = self.direct_int_rgb {
@@ -1090,6 +1116,7 @@ impl PlanarCapturePlan {
                         );
                     }
                 }
+                step_pulse(pulse, 1)?;
                 continue;
             }
 
@@ -1161,6 +1188,7 @@ impl PlanarCapturePlan {
                     );
                 }
             }
+            step_pulse(pulse, 1)?;
         }
         Ok(())
     }
@@ -1175,7 +1203,7 @@ impl PlanarCapturePlan {
         y_idx: usize,
         chroma_dst: YcbcrDstIndices,
         alpha_idx: Option<usize>,
-        stop: &dyn Stop,
+        pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
         let vis = self.spec.visible_rect;
         let y_spec = self.spec.planes[y_idx];
@@ -1249,7 +1277,6 @@ impl PlanarCapturePlan {
             .and_then(|d| chroma_int_denoms(self.matrix, if d.is_u16 { 65_535 } else { 255 }));
 
         for y in 0..vis.height {
-            stop.check().map_err(|r| err_at(r.into()))?;
             let slot = (y as usize) % ring_rows;
             let slot_slice = &mut ring[slot * row_floats..(slot + 1) * row_floats];
             let src_row = src.row(y);
@@ -1424,6 +1451,7 @@ impl PlanarCapturePlan {
                         }
                     }
                 }
+                step_pulse(pulse, 1)?;
                 continue;
             }
 
@@ -1774,6 +1802,7 @@ impl PlanarCapturePlan {
                     next_cr_y += 1;
                 }
             }
+            step_pulse(pulse, 1)?;
         }
 
         Ok(())

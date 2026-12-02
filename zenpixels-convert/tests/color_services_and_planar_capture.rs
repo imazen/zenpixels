@@ -3,13 +3,14 @@ extern crate alloc;
 
 use zenpixels_convert::{
     AlphaMode, AlphaPolicy, BitPacking, CaptureScratch, ChromaSiting, Cicp, CmsChoice, Color,
-    ColorServices, ColorSpace, ConvertError, ConvertPolicy, DepthPolicy, DiffuseWhite, GamutPolicy,
-    HdrMetadata, HlgMode, HlgRendering, Nits, PixelBuf, PixelFormat, PixelRect, PixelView,
-    PixelViewMut, PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec,
-    PlanarReconstructionOptions, PlanarViewMut, PlaneFormat, PlaneRole, PlaneViewMut, Primaries,
-    RangePolicy, RowPlan, SampleLayout, SampleType, SignalRange, Transfer, formats,
-    reconstruct_planar_into, reconstruct_planar_to_buf,
+    ColorServices, ColorSpace, ConvertError, ConvertPolicy, DepthPolicy, GamutPolicy, PixelBuf,
+    PixelFormat, PixelRect, PixelView, PixelViewMut, PlanarCaptureOptions, PlanarCapturePlan,
+    PlanarCaptureSpec, PlanarReconstructionOptions, PlanarViewMut, PlaneFormat, PlaneRole,
+    PlaneViewMut, Primaries, RangePolicy, RowPlan, SampleLayout, SampleType, SignalRange, Transfer,
+    formats, reconstruct_planar_into, reconstruct_planar_to_buf,
 };
+#[cfg(feature = "hdr-transfers")]
+use zenpixels_convert::{DiffuseWhite, HdrMetadata, HlgMode, HlgRendering, Nits};
 
 fn make_rgb8_pattern(w: u32, h: u32) -> PixelBuf {
     let mut data = Vec::with_capacity((w * h * 3) as usize);

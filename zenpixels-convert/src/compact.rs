@@ -15,6 +15,7 @@
 //!   `U16` is kept at 16-bit because its anchors scale by 256, not 257).
 
 use alloc::sync::Arc;
+use how_far::{Complete, PhaseSpec, Pulse, Stages, Total};
 use whereat::At;
 use zenpixels::{
     AlphaMode, ChannelOrder, ColorOrigin, ColorSpace, InPlaceTransformDecision,
@@ -24,6 +25,7 @@ use zenpixels::{
 
 use crate::error::{ConvertError, err_at};
 use crate::icc_profiles::{SynthesizedIcc, synthesize_gray_icc_for_cicp};
+use crate::pulse::{check_pulse, is_stop_at, live_pulse, step_pulse};
 use crate::scan::{self, FusedRequest};
 
 /// Which channels and precision of a buffer's declared [`PixelFormat`] are required
@@ -307,9 +309,21 @@ impl CompactionReport {
     /// Measure which dimensions of `view`'s spec are actually required by its pixel values.
     #[must_use]
     pub fn measure(view: &PixelView<'_>) -> Self {
+        Self::measure_with_pulse(view, None).expect("measure without pulse is infallible")
+    }
+
+    /// Measure which dimensions of `view`'s spec are actually required by its pixel values,
+    /// observing optional cooperative cancellation and row progress via `pulse` (pass `None`
+    /// when not needed).
+    pub fn measure_with_pulse(
+        view: &PixelView<'_>,
+        pulse: Option<&dyn Pulse>,
+    ) -> Result<Self, At<ConvertError>> {
+        let pulse = live_pulse(pulse);
+        check_pulse(pulse)?;
         let spec = view.format();
         if !spec.layout().packing().is_full() {
-            return Self::default();
+            return Ok(Self::default());
         }
         let order = spec.layout().order();
         let sample = spec.layout().sample();
@@ -385,16 +399,17 @@ impl CompactionReport {
                         }
                     }
                 }
+                step_pulse(pulse, 1)?;
                 if (!has_alpha || !scan_alpha || flags[0]) && (!has_chroma || flags[1]) && flags[2]
                 {
                     break;
                 }
             }
-            return CompactionReport {
+            return Ok(CompactionReport {
                 requires_alpha: Some(flags[0]),
                 requires_chroma: Some(flags[1]),
                 requires_u16_precision: if is_narrow { None } else { Some(flags[2]) },
-            };
+            });
         }
 
         let (mut requires_alpha, requires_chroma) = match (order, sample) {
@@ -408,24 +423,19 @@ impl CompactionReport {
                         check_opaque: scan_alpha,
                         check_grayscale: true,
                     },
-                );
+                    pulse,
+                )?;
                 (Some(!fused.is_opaque), Some(!fused.is_grayscale))
             }
             (ChannelOrder::Rgb | ChannelOrder::Bgr, SampleType::U8) => {
-                let gray = if let Some(b) = view.as_contiguous_bytes() {
-                    scan::is_grayscale_rgb8(b)
-                } else {
-                    (0..view.height()).all(|y| scan::is_grayscale_rgb8(view.row(y)))
-                };
+                let gray = rows_all_u8(view, scan::is_grayscale_rgb8, pulse)?;
                 (Some(false), Some(!gray))
             }
             (ChannelOrder::GrayAlpha, SampleType::U8) => {
                 let op = if !scan_alpha {
                     true
-                } else if let Some(b) = view.as_contiguous_bytes() {
-                    scan::is_opaque_ga8(b)
                 } else {
-                    (0..view.height()).all(|y| scan::is_opaque_ga8(view.row(y)))
+                    rows_all_u8(view, scan::is_opaque_ga8, pulse)?
                 };
                 (Some(!op), Some(false))
             }
@@ -437,20 +447,20 @@ impl CompactionReport {
                 let op = if !scan_alpha {
                     true
                 } else {
-                    rows_all_f32(view, scan::is_opaque_rgba_f32)
+                    rows_all_f32(view, scan::is_opaque_rgba_f32, pulse)?
                 };
-                let gr = rows_all_f32(view, scan::is_grayscale_rgba_f32);
+                let gr = rows_all_f32(view, scan::is_grayscale_rgba_f32, pulse)?;
                 (Some(!op), Some(!gr))
             }
             (ChannelOrder::Rgb | ChannelOrder::Bgr, SampleType::F32) => (
                 Some(false),
-                Some(!rows_all_f32(view, scan::is_grayscale_rgb_f32)),
+                Some(!rows_all_f32(view, scan::is_grayscale_rgb_f32, pulse)?),
             ),
             (ChannelOrder::GrayAlpha, SampleType::F32) => {
                 let op = if !scan_alpha {
                     true
                 } else {
-                    rows_all_f32(view, scan::is_opaque_ga_f32)
+                    rows_all_f32(view, scan::is_opaque_ga_f32, pulse)?
                 };
                 (Some(!op), Some(false))
             }
@@ -465,15 +475,19 @@ impl CompactionReport {
 
         let requires_u16_precision = match sample {
             SampleType::U8 => Some(false),
-            SampleType::U16 => Some(!rows_all_u16(view, scan::bit_replication_lossless_u16)),
+            SampleType::U16 => Some(!rows_all_u16(
+                view,
+                scan::bit_replication_lossless_u16,
+                pulse,
+            )?),
             _ => None,
         };
 
-        Self {
+        Ok(Self {
             requires_alpha,
             requires_chroma,
             requires_u16_precision,
-        }
+        })
     }
 }
 
@@ -482,9 +496,45 @@ impl CompactionReport {
 #[doc(alias = "load_bearing")]
 #[doc(alias = "shrink")]
 pub fn compact_to_buf(view: &PixelView<'_>) -> Result<Option<PixelBuf>, At<ConvertError>> {
+    compact_to_buf_with_pulse(view, None)
+}
+
+/// Analyze `view` and compact into a newly allocated [`PixelBuf`] with optional cooperative
+/// cancellation and progress via `pulse` (pass `None` when not needed).
+pub fn compact_to_buf_with_pulse(
+    view: &PixelView<'_>,
+    pulse: Option<&dyn Pulse>,
+) -> Result<Option<PixelBuf>, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let src = view.format().clone();
-    let mut report = CompactionReport::measure(view);
     let plan = plan_chroma_collapse(&src);
+    if let Some(p) = pulse {
+        let rows = u64::from(view.height());
+        return Stages::new(
+            p,
+            &[
+                PhaseSpec::new("compact-measure", 1, Total::Exact(rows)).units("rows"),
+                PhaseSpec::new("compact-copy", 1, Total::Exact(rows)).units("rows"),
+            ],
+        )
+        .complete_with_classified(is_stop_at, |stages| {
+            let mut report = stages.run_classified(is_stop_at, |st| {
+                CompactionReport::measure_with_pulse(view, Some(st))
+            })?;
+            if matches!(plan, GraySignalPlan::Suppress) {
+                report.requires_chroma = None;
+            }
+            let target = apply_icc_chroma_collapse(&src, &report, &plan);
+            if target == src {
+                return Ok(None);
+            }
+            stages.run_classified(is_stop_at, |st| {
+                compact_copy_to_buf(view, &src, &target, Some(st))
+            })
+        });
+    }
+    let mut report = CompactionReport::measure(view);
     if matches!(plan, GraySignalPlan::Suppress) {
         report.requires_chroma = None;
     }
@@ -492,9 +542,19 @@ pub fn compact_to_buf(view: &PixelView<'_>) -> Result<Option<PixelBuf>, At<Conve
     if target == src {
         return Ok(None);
     }
+    compact_copy_to_buf(view, &src, &target, None)
+}
+
+fn compact_copy_to_buf(
+    view: &PixelView<'_>,
+    src: &PixelFormat,
+    target: &PixelFormat,
+    pulse: Option<&dyn Pulse>,
+) -> Result<Option<PixelBuf>, At<ConvertError>> {
+    check_pulse(pulse)?;
     let mut out = PixelBuf::new(view.width(), view.height(), target.clone())
         .map_err(|e| err_at((*e.error()).into()))?;
-    if transform_into(view, &src, &target, &mut out).is_none() {
+    if !transform_into(view, src, target, &mut out, pulse)? {
         return Ok(None);
     }
     let out_origin = view.origin().cloned().unwrap_or_else(ColorOrigin::assumed);
@@ -541,6 +601,26 @@ pub fn compact_in_place(
     buf: &mut PixelBuf,
     alpha_strategy: AlphaCompaction,
 ) -> Result<CompactOutcome, At<ConvertError>> {
+    compact_in_place_with_pulse(buf, alpha_strategy, None)
+}
+
+/// Analyze and compact `buf` **in place** with optional cooperative cancellation and progress
+/// via `pulse` (pass `None` when not needed).
+///
+/// Cooperative cancellation is checked throughout the read-only analysis scan before any
+/// in-place byte mutation begins, so a cancelled call leaves `buf` unmodified.
+pub fn compact_in_place_with_pulse(
+    buf: &mut PixelBuf,
+    alpha_strategy: AlphaCompaction,
+    pulse: Option<&dyn Pulse>,
+) -> Result<CompactOutcome, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
+    if buf.width() == 0 || buf.height() == 0 || !buf.format().layout().packing().is_full() {
+        return Ok(CompactOutcome::Unchanged);
+    }
+    let measured_report = CompactionReport::measure_with_pulse(&buf.as_view(), pulse)?;
+    check_pulse(pulse)?;
     let drop_alpha_lanes = alpha_strategy == AlphaCompaction::DropUnusedLanes;
     let mut outcome = CompactOutcome::Unchanged;
     buf.transform_in_place(|bytes, input| {
@@ -552,12 +632,7 @@ pub fn compact_in_place(
         if width == 0 || rows == 0 || !src.layout().packing().is_full() {
             return InPlaceTransformDecision::Unchanged;
         }
-        let mut report = {
-            let Ok(view) = PixelView::new(bytes, width, rows, in_stride, src) else {
-                return InPlaceTransformDecision::Unchanged;
-            };
-            CompactionReport::measure(&view)
-        };
+        let mut report = measured_report;
         let plan = plan_chroma_collapse(src);
         if matches!(plan, GraySignalPlan::Suppress) {
             report.requires_chroma = None;
@@ -646,9 +721,15 @@ pub fn compact_in_place(
 
 // ── Row helpers & byte-exact compaction kernels ────────────────────────
 
-fn fused_rgba8_over_rows(view: &PixelView<'_>, request: FusedRequest) -> scan::FusedResult {
-    if let Some(bytes) = view.as_contiguous_bytes() {
-        return scan::fused_predicates_rgba8_cg(bytes, request);
+fn fused_rgba8_over_rows(
+    view: &PixelView<'_>,
+    request: FusedRequest,
+    pulse: Option<&dyn Pulse>,
+) -> Result<scan::FusedResult, At<ConvertError>> {
+    if pulse.is_none()
+        && let Some(bytes) = view.as_contiguous_bytes()
+    {
+        return Ok(scan::fused_predicates_rgba8_cg(bytes, request));
     }
     let mut req = request;
     let mut total = scan::FusedResult {
@@ -668,51 +749,88 @@ fn fused_rgba8_over_rows(view: &PixelView<'_>, request: FusedRequest) -> scan::F
             total.is_grayscale = false;
             req.check_grayscale = false;
         }
+        step_pulse(pulse, 1)?;
     }
-    total
+    Ok(total)
 }
 
-fn rows_all_u16(view: &PixelView<'_>, pred: fn(&[u16]) -> bool) -> bool {
-    if let Some(bytes) = view.as_contiguous_bytes()
+fn rows_all_u8(
+    view: &PixelView<'_>,
+    pred: fn(&[u8]) -> bool,
+    pulse: Option<&dyn Pulse>,
+) -> Result<bool, At<ConvertError>> {
+    if pulse.is_none()
+        && let Some(bytes) = view.as_contiguous_bytes()
+    {
+        return Ok(pred(bytes));
+    }
+    for y in 0..view.height() {
+        if !pred(view.row(y)) {
+            step_pulse(pulse, 1)?;
+            return Ok(false);
+        }
+        step_pulse(pulse, 1)?;
+    }
+    Ok(true)
+}
+
+fn rows_all_u16(
+    view: &PixelView<'_>,
+    pred: fn(&[u16]) -> bool,
+    pulse: Option<&dyn Pulse>,
+) -> Result<bool, At<ConvertError>> {
+    if pulse.is_none()
+        && let Some(bytes) = view.as_contiguous_bytes()
         && let Ok(s) = bytemuck::try_cast_slice::<u8, u16>(bytes)
     {
-        return pred(s);
+        return Ok(pred(s));
     }
     for y in 0..view.height() {
         let row = view.row(y);
         if let Ok(s) = bytemuck::try_cast_slice::<u8, u16>(row) {
             if !pred(s) {
-                return false;
+                step_pulse(pulse, 1)?;
+                return Ok(false);
             }
         } else {
             for chunk in row.as_chunks::<2>().0 {
                 let v = u16::from_ne_bytes(*chunk);
                 if (v >> 8) != (v & 0xFF) {
-                    return false;
+                    step_pulse(pulse, 1)?;
+                    return Ok(false);
                 }
             }
         }
+        step_pulse(pulse, 1)?;
     }
-    true
+    Ok(true)
 }
 
-fn rows_all_f32(view: &PixelView<'_>, pred: fn(&[f32]) -> bool) -> bool {
-    if let Some(bytes) = view.as_contiguous_bytes()
+fn rows_all_f32(
+    view: &PixelView<'_>,
+    pred: fn(&[f32]) -> bool,
+    pulse: Option<&dyn Pulse>,
+) -> Result<bool, At<ConvertError>> {
+    if pulse.is_none()
+        && let Some(bytes) = view.as_contiguous_bytes()
         && let Ok(s) = bytemuck::try_cast_slice::<u8, f32>(bytes)
     {
-        return pred(s);
+        return Ok(pred(s));
     }
     for y in 0..view.height() {
         let row = view.row(y);
         if let Ok(s) = bytemuck::try_cast_slice::<u8, f32>(row) {
             if !pred(s) {
-                return false;
+                step_pulse(pulse, 1)?;
+                return Ok(false);
             }
         } else {
-            return false;
+            step_pulse(pulse, 1)?;
+            return Ok(false);
         }
+        step_pulse(pulse, 1)?;
     }
-    true
+    Ok(true)
 }
 
 fn selection_map(src: ChannelOrder, dst: ChannelOrder) -> Option<&'static [usize]> {
@@ -741,14 +859,17 @@ fn transform_into(
     src: &PixelFormat,
     dst: &PixelFormat,
     out: &mut PixelBuf,
-) -> Option<()> {
+    pulse: Option<&dyn Pulse>,
+) -> Result<bool, At<ConvertError>> {
     let narrow16 =
         src.layout().sample() == SampleType::U16 && dst.layout().sample() == SampleType::U8;
     if !narrow16 && src.layout().sample() != dst.layout().sample() {
-        return None;
+        return Ok(false);
     }
     let in_ch = src.layout().channels();
-    let map = selection_map(src.layout().order(), dst.layout().order())?;
+    let Some(map) = selection_map(src.layout().order(), dst.layout().order()) else {
+        return Ok(false);
+    };
     let mut out_view = out.as_view_mut();
     for y in 0..view.height() {
         let row_in = view.row(y);
@@ -762,19 +883,24 @@ fn transform_into(
                 dst.layout().order(),
             ) {
                 (1, ChannelOrder::Rgba | ChannelOrder::Rgbx, ChannelOrder::Rgb) => {
-                    garb::bytes::rgba_to_rgb(row_in, row_out).ok()?;
+                    if garb::bytes::rgba_to_rgb(row_in, row_out).is_err() {
+                        return Ok(false);
+                    }
                 }
                 (1, ChannelOrder::Bgra | ChannelOrder::Bgrx, ChannelOrder::Rgb) => {
-                    garb::bytes::bgra_to_rgb(row_in, row_out).ok()?;
+                    if garb::bytes::bgra_to_rgb(row_in, row_out).is_err() {
+                        return Ok(false);
+                    }
                 }
                 (1, ..) => select_row::<1>(row_in, row_out, in_ch, map),
                 (2, ..) => select_row::<2>(row_in, row_out, in_ch, map),
                 (4, ..) => select_row::<4>(row_in, row_out, in_ch, map),
-                _ => return None,
+                _ => return Ok(false),
             }
         }
+        step_pulse(pulse, 1)?;
     }
-    Some(())
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -6,12 +6,14 @@
 //! `rgb3_x86`, `pxn_neon`, and WASM SIMD128 4×4) under `#![forbid(unsafe_code)]`.
 
 use core::cmp::min;
+use how_far::Pulse;
 use whereat::At;
 use zenpixels::{
     BandSizing, BandedBuf, Orientation, PixelBuf, PixelRect, PixelSink, PixelView, PixelViewMut,
 };
 
 use crate::error::{ConvertError, err_at};
+use crate::pulse::{check_pulse, live_pulse, step_pulse};
 
 #[cfg(feature = "fast-transpose")]
 use archmage::prelude::*;
@@ -24,6 +26,7 @@ type PixelSlice<'a> = PixelView<'a>;
 type PixelSliceMut<'a> = PixelViewMut<'a>;
 
 const TILE: u32 = 32;
+const PULSE_STRIP_ROWS: u32 = 64;
 
 /// Apply `orientation` to `src`, returning a freshly allocated tightly packed [`PixelBuf`].
 ///
@@ -36,6 +39,19 @@ pub fn apply_orientation(
     src: &PixelView<'_>,
     orientation: Orientation,
 ) -> Result<PixelBuf, At<ConvertError>> {
+    apply_orientation_with_pulse(src, orientation, None)
+}
+
+/// Apply `orientation` to `src`, returning a freshly allocated tightly packed [`PixelBuf`],
+/// with optional cooperative cancellation and row progress via `pulse` (pass `None` when not
+/// needed).
+pub fn apply_orientation_with_pulse(
+    src: &PixelView<'_>,
+    orientation: Orientation,
+    pulse: Option<&dyn Pulse>,
+) -> Result<PixelBuf, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let (ow, oh) = orientation.output_dimensions(src.width(), src.height());
     let mut out = PixelBuf::new(ow, oh, src.format().clone())
         .map_err(|e| err_at((*e.error()).into()))?
@@ -44,7 +60,7 @@ pub fn apply_orientation(
         out = out.with_origin(origin.clone());
     }
     let facts = src.attached_claims();
-    apply_orientation_into(src, orientation, &mut out.as_view_mut())?;
+    apply_orientation_into_with_pulse(src, orientation, &mut out.as_view_mut(), pulse)?;
     out.assume_claims(facts);
     Ok(out)
 }
@@ -56,14 +72,26 @@ pub fn apply_orientation(
 /// Pending input `buf.orientation()` is not implicitly composed; use [`bake_orientation_owned`]
 /// to apply and clear pending orientation.
 pub fn apply_orientation_owned(
-    mut buf: PixelBuf,
+    buf: PixelBuf,
     orientation: Orientation,
 ) -> Result<PixelBuf, At<ConvertError>> {
+    apply_orientation_owned_with_pulse(buf, orientation, None)
+}
+
+/// Apply explicit `orientation` to an owned [`PixelBuf`] with optional cooperative cancellation
+/// and row progress via `pulse` (pass `None` when not needed).
+pub fn apply_orientation_owned_with_pulse(
+    mut buf: PixelBuf,
+    orientation: Orientation,
+    pulse: Option<&dyn Pulse>,
+) -> Result<PixelBuf, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     if orientation == Orientation::Identity {
         buf.set_orientation(Orientation::Identity);
         return Ok(buf);
     }
-    apply_orientation(&buf.as_view(), orientation)
+    apply_orientation_with_pulse(&buf.as_view(), orientation, pulse)
 }
 
 /// Physically bake `src.orientation()` into pixels, returning a tightly packed [`PixelBuf`]
@@ -105,11 +133,24 @@ pub fn apply_orientation_banded(
     orientation: Orientation,
     sizing: BandSizing,
 ) -> Result<BandedBuf, At<ConvertError>> {
+    apply_orientation_banded_with_pulse(src, orientation, sizing, None)
+}
+
+/// Apply explicit `orientation` to a [`BandedBuf`] with optional cooperative cancellation and
+/// progress via `pulse` (pass `None` when not needed).
+pub fn apply_orientation_banded_with_pulse(
+    src: &BandedBuf,
+    orientation: Orientation,
+    sizing: BandSizing,
+    pulse: Option<&dyn Pulse>,
+) -> Result<BandedBuf, At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let (ow, oh) = orientation.output_dimensions(src.width(), src.height());
     let mut out = BandedBuf::new(ow, oh, src.format().clone(), sizing)
         .map_err(|e| err_at((*e.error()).into()))?
         .with_origin(src.origin().clone());
-    apply_orientation_banded_into(src, orientation, &mut out)?;
+    apply_orientation_banded_into_with_pulse(src, orientation, &mut out, pulse)?;
     out.sink_finish(src.attached_claims(), src.hdr());
     Ok(out)
 }
@@ -124,6 +165,19 @@ pub fn apply_orientation_banded_into(
     orientation: Orientation,
     dst: &mut BandedBuf,
 ) -> Result<(), At<ConvertError>> {
+    apply_orientation_banded_into_with_pulse(src, orientation, dst, None)
+}
+
+/// Apply `orientation` from `src` into pre-allocated `dst` [`BandedBuf`] with optional
+/// cooperative cancellation and progress via `pulse` (pass `None` when not needed).
+pub fn apply_orientation_banded_into_with_pulse(
+    src: &BandedBuf,
+    orientation: Orientation,
+    dst: &mut BandedBuf,
+    pulse: Option<&dyn Pulse>,
+) -> Result<(), At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let w = src.width();
     let h = src.height();
     let (ow, oh) = orientation.output_dimensions(w, h);
@@ -175,7 +229,7 @@ pub fn apply_orientation_banded_into(
                 let mut dst_sub = dst_band
                     .sub_rows_mut(iy0 - dy0, ih)
                     .map_err(|e| err_at((*e.error()).into()))?;
-                apply_orientation_into(&src_sub, orientation, &mut dst_sub)?;
+                apply_orientation_into_with_pulse(&src_sub, orientation, &mut dst_sub, pulse)?;
             }
         }
     } else {
@@ -191,6 +245,7 @@ pub fn apply_orientation_banded_into(
             let sy1 = sy0 + sh;
             let dx0 = if rev_sy_to_dx { h - sy1 } else { sy0 };
             for db_idx in 0..dst_band_count {
+                check_pulse(pulse)?;
                 let dy0 = (db_idx as u32) * dst_band_rows;
                 let mut dst_band = dst
                     .try_cow_band_view_mut(db_idx)
@@ -204,8 +259,9 @@ pub fn apply_orientation_banded_into(
                 let mut dst_tile = dst_band
                     .crop_mut(PixelRect::new(dx0, 0, sh, dh))
                     .map_err(|e| err_at((*e.error()).into()))?;
-                apply_orientation_into(&src_tile, orientation, &mut dst_tile)?;
+                apply_orientation_into_with_pulse(&src_tile, orientation, &mut dst_tile, None)?;
             }
+            step_pulse(pulse, u64::from(sh))?;
         }
     }
     Ok(())
@@ -217,6 +273,19 @@ pub fn apply_orientation_into(
     orientation: Orientation,
     dst: &mut PixelViewMut<'_>,
 ) -> Result<(), At<ConvertError>> {
+    apply_orientation_into_with_pulse(src, orientation, dst, None)
+}
+
+/// Apply `orientation` to `src`, writing into caller-provided `dst` with **zero heap allocation**
+/// and optional cooperative cancellation/progress via `pulse` (pass `None` when not needed).
+pub fn apply_orientation_into_with_pulse(
+    src: &PixelView<'_>,
+    orientation: Orientation,
+    dst: &mut PixelViewMut<'_>,
+    pulse: Option<&dyn Pulse>,
+) -> Result<(), At<ConvertError>> {
+    let pulse = live_pulse(pulse);
+    check_pulse(pulse)?;
     let w = src.width();
     let h = src.height();
     let bpp = src.format().layout().bytes_per_pixel();
@@ -240,21 +309,25 @@ pub fn apply_orientation_into(
         Orientation::Identity => {
             for y in 0..h {
                 dst.row_mut(y).copy_from_slice(src.row(y));
+                step_pulse(pulse, 1)?;
             }
         }
         Orientation::FlipV => {
             for y in 0..h {
                 dst.row_mut(y).copy_from_slice(src.row(h - 1 - y));
+                step_pulse(pulse, 1)?;
             }
         }
         Orientation::FlipH => {
             for y in 0..h {
                 reverse_row(src.row(y), dst.row_mut(y), w as usize, bpp);
+                step_pulse(pulse, 1)?;
             }
         }
         Orientation::Rotate180 => {
             for y in 0..h {
                 reverse_row(src.row(h - 1 - y), dst.row_mut(y), w as usize, bpp);
+                step_pulse(pulse, 1)?;
             }
         }
         Orientation::Transpose
@@ -262,7 +335,28 @@ pub fn apply_orientation_into(
         | Orientation::Rotate270
         | Orientation::Transverse
         | _ => {
-            do_transpose(src, dst, orientation, w, h, bpp);
+            if pulse.is_none() || h <= PULSE_STRIP_ROWS {
+                do_transpose(src, dst, orientation, w, h, bpp);
+                step_pulse(pulse, u64::from(h))?;
+            } else {
+                let rev_sy_to_dx =
+                    matches!(orientation, Orientation::Rotate90 | Orientation::Transverse);
+                let mut sy0 = 0u32;
+                while sy0 < h {
+                    let sh = min(PULSE_STRIP_ROWS, h - sy0);
+                    let sy1 = sy0 + sh;
+                    let dx0 = if rev_sy_to_dx { h - sy1 } else { sy0 };
+                    let src_strip = src
+                        .sub_rows(sy0, sh)
+                        .map_err(|e| err_at((*e.error()).into()))?;
+                    let mut dst_strip = dst
+                        .crop_mut(PixelRect::new(dx0, 0, sh, w))
+                        .map_err(|e| err_at((*e.error()).into()))?;
+                    do_transpose(&src_strip, &mut dst_strip, orientation, w, sh, bpp);
+                    step_pulse(pulse, u64::from(sh))?;
+                    sy0 = sy1;
+                }
+            }
         }
     }
     Ok(())

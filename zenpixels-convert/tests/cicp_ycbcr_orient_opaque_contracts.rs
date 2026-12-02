@@ -725,8 +725,7 @@ fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
         .with_orientation(Orientation::Rotate90);
     let cfg = GainMapApplyConfig::from_headroom_stops(2.0)
         .with_orientation(GainMapOrientation::Passthrough);
-    let (out, out_orient) =
-        apply_gain_map_oriented(&dual.as_view(), &cfg, &enough::Unstoppable).unwrap();
+    let (out, out_orient) = apply_gain_map_oriented(&dual.as_view(), &cfg, None).unwrap();
     assert_eq!(out_orient, Orientation::Rotate90);
     assert_eq!(out.orientation(), Orientation::Rotate90);
     assert_eq!(out.display_dimensions(), (2, 4));
@@ -1022,7 +1021,7 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
             &base_sdr.as_view(),
             &alt_hdr.as_view(),
             &gm_cfg,
-            &zenpixels_convert::Unstoppable,
+            None,
         )
         .unwrap();
         assert_eq!(gm_buf.width(), 2);
@@ -1032,9 +1031,22 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
 
 #[test]
 fn enough_stop_reexports_available_at_convert_root() {
+    use zenpixels_convert::{AsStopReason, ConvertError, NoPulse, Pulse, StopOnly, StopReason};
+
     let stop: &dyn zenpixels_convert::Stop = &zenpixels_convert::Unstoppable;
-    let check: Result<(), zenpixels_convert::StopReason> = stop.check();
+    let check: Result<(), StopReason> = stop.check();
     assert!(check.is_ok());
+
+    let pulse: &dyn Pulse = &NoPulse;
+    assert!(pulse.check().is_ok());
+
+    let wrapped = StopOnly::borrowed(stop);
+    let wrapped_pulse: &dyn Pulse = &wrapped;
+    assert!(wrapped_pulse.check().is_ok());
+
+    let cancelled = ConvertError::from(StopReason::Cancelled);
+    assert_eq!(cancelled.as_stop_reason(), Some(StopReason::Cancelled));
+    assert_eq!(ConvertError::UnsupportedRoute.as_stop_reason(), None);
 }
 
 #[test]

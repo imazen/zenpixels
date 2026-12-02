@@ -5,6 +5,8 @@
 use std::sync::Arc;
 
 #[cfg(feature = "gainmap")]
+use zenpixels_convert::BufFill;
+#[cfg(feature = "gainmap")]
 use zenpixels_convert::gainmap::{
     GainMapApplyConfig, GainMapExtractConfig, apply_gain_map_with, extract_gain_map,
     extract_gain_map_only,
@@ -22,8 +24,6 @@ use zenpixels_convert::{
     RowAlign, RowPlan, SampleClaims, SampleEncoding, SampleLayout, SampleStride, SampleType,
     SignalRange, Transfer, formats,
 };
-#[cfg(feature = "gainmap")]
-use zenpixels_convert::{BufFill, Unstoppable};
 
 fn minimal_icc_with_cicp(tag: CicpTag) -> Vec<u8> {
     let tag_bytes = tag
@@ -707,14 +707,14 @@ fn dual_layer_hdr_gainmap_roundtrip() {
     let reconstructed = apply_gain_map_with(
         &extracted.as_view(),
         &GainMapApplyConfig::alternate_rendition(),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     assert_eq!((reconstructed.width(), reconstructed.height()), (4, 4));
 
     let config = GainMapExtractConfig::ultrahdr();
     let (gm_only, gm_meta) =
-        extract_gain_map_only(&sdr.as_view(), &hdr_lin.as_view(), &config, &Unstoppable).unwrap();
+        extract_gain_map_only(&sdr.as_view(), &hdr_lin.as_view(), &config, None).unwrap();
     let stack_meta = gm_meta;
     let alt_color = ColorSpace::LINEAR_SRGB;
     let borrowed = DualLayerHdrView::new(

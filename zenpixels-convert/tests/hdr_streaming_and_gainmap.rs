@@ -15,7 +15,7 @@ use zenpixels_convert::{
     SignalRange, Transfer, YcbcrMatrix, reconstruct_planar_f32,
 };
 #[cfg(feature = "gainmap")]
-use zenpixels_convert::{DiffuseWhite, GainMapMetadata, Unstoppable};
+use zenpixels_convert::{DiffuseWhite, GainMapMetadata};
 
 #[test]
 fn row_plan_convert_row_allocates_zero_bytes() {
@@ -180,7 +180,7 @@ fn dual_layer_hdr_gain_map_extract_and_apply_roundtrip() {
     let at_sdr = apply_gain_map_with(
         &dual.as_view(),
         &GainMapApplyConfig::from_headroom_stops(0.0),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     let expected_sdr = linear_srgb::precise::srgb_to_linear(128.0 / 255.0);
@@ -194,7 +194,7 @@ fn dual_layer_hdr_gain_map_extract_and_apply_roundtrip() {
     let at_hdr = apply_gain_map_with(
         &dual.as_view(),
         &GainMapApplyConfig::from_headroom_stops(2.5),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     let got_hdr = at_hdr.as_view().row_as::<f32>(0).unwrap()[0];
@@ -262,7 +262,6 @@ fn ycbcr_p010_and_8bit_420_to_rgb_f32() {
 #[cfg(feature = "gainmap")]
 #[test]
 fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
-    use enough::Unstoppable;
     use std::cell::Cell;
     use zenpixels_convert::gainmap::{
         GainMapApplier, GainMapApplyConfig, GainMapResample, apply_gain_map_with,
@@ -345,7 +344,7 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
     //    (proving safe active-range cache eviction never clobbers a tap needed by the current row!).
     for resample in [GainMapResample::Bilinear, GainMapResample::Bicubic] {
         let cfg = GainMapApplyConfig::from_headroom_stops(2.5).with_resample(resample);
-        let ref_buf = apply_gain_map_with(&dual, &cfg, &Unstoppable).unwrap();
+        let ref_buf = apply_gain_map_with(&dual, &cfg, None).unwrap();
         let mut app = GainMapApplier::for_view(&dual, &cfg).unwrap();
         let mut dst = vec![0u8; w as usize * bpp];
 
@@ -394,17 +393,17 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
     .unwrap();
     assert!(banded.band_count() >= 4);
     applier
-        .apply_into(&base, &gm_view, &mut banded, &Unstoppable)
+        .apply_into(&base, &gm_view, &mut banded, None)
         .unwrap();
     for y in 0..h {
         assert_eq!(banded.source_row(y), &seq_rows[y as usize][..]);
     }
 
     // 5. Fused destination_format (RGBAF16, RGBA8 sRGB, and RGB16 PQ when enabled) matches 2-step convert!
-    let ref_lin = apply_gain_map_with(&dual, &cfg_bi, &Unstoppable).unwrap();
+    let ref_lin = apply_gain_map_with(&dual, &cfg_bi, None).unwrap();
     for target in [PixelFormat::RGBAF16_LINEAR, PixelFormat::RGBA8_SRGB] {
         let cfg_fused = cfg_bi.clone().with_destination_format(target.clone());
-        let fused = apply_gain_map_with(&dual, &cfg_fused, &Unstoppable).unwrap();
+        let fused = apply_gain_map_with(&dual, &cfg_fused, None).unwrap();
         let two_step = zenpixels_convert::ImagePlan::convert(
             &ref_lin.as_view(),
             target.clone(),
@@ -425,7 +424,6 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
 #[test]
 fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
     use core::num::NonZeroU32;
-    use enough::Unstoppable;
     use zenpixels_convert::{
         AlphaMode, DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent,
         Orientation, SampleLayout, SignedFraction, UnsignedFraction,
@@ -482,7 +480,7 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
         let out = apply_gain_map_with(
             &dual_const,
             &GainMapApplyConfig::from_headroom_stops(2.0).with_resample(resample),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         let ref_v = out.as_view().row_as::<f32>(0).unwrap()[0];
@@ -524,7 +522,7 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
         let out = apply_gain_map_with(
             &dual_step,
             &GainMapApplyConfig::from_headroom_stops(2.0).with_resample(resample),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         for y in 0..19 {
@@ -564,7 +562,7 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
     let out_adv = apply_gain_map_with(
         &dual_adv,
         &GainMapApplyConfig::from_headroom_stops(40.0).with_resample(GainMapResample::Bilinear),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     for y in 0..19 {
@@ -657,9 +655,8 @@ fn gainmap_row_extractor_streaming_and_contract_33() {
 #[cfg(feature = "gainmap")]
 #[test]
 fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
-    use enough::{Stop, StopReason, Unstoppable};
     use zenpixels_convert::{
-        ConvertError, DualLayerHdrView, GainMapColorSpace, Orientation,
+        ConvertError, DualLayerHdrView, GainMapColorSpace, Orientation, Stop, StopOnly, StopReason,
         gainmap::{
             CONTENT_FIT_MIN_SPAN_STOPS, GainMapApplyConfig, GainMapDownsample,
             GainMapExtractConfig, GainMapResample, apply_gain_map_with, extract_gain_map_only,
@@ -713,7 +710,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     ] {
         let cfg = GainMapExtractConfig::ultrahdr().with_downsample(ds);
         let (gm_buf, meta) =
-            extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg, &Unstoppable).unwrap();
+            extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg, None).unwrap();
         assert_eq!((gm_buf.width(), gm_buf.height()), (8, 6));
         let dual = DualLayerHdrView::new(
             sdr.as_view(),
@@ -727,7 +724,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
             &dual,
             &GainMapApplyConfig::from_headroom_stops(meta.alternate_hdr_headroom().to_f32())
                 .with_resample(GainMapResample::Bilinear),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         // Far left (x=0) should be ~1x, far right (x=31) should be ~4x!
@@ -747,7 +744,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         .with_offsets(0.0, 0.0)
         .with_content_fit(true);
     let (_gm_fit, meta_fit) =
-        extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg_fit, &Unstoppable).unwrap();
+        extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg_fit, None).unwrap();
     assert!(
         (meta_fit.channel(0).min_gain_stops().to_f32() - 0.0).abs() < 1e-3,
         "min={}",
@@ -775,13 +772,8 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
             .unwrap()
             .fill(lin_128);
     }
-    let (_, meta_flat) = extract_gain_map_only(
-        &sdr_flat.as_view(),
-        &hdr_flat.as_view(),
-        &cfg_fit,
-        &Unstoppable,
-    )
-    .unwrap();
+    let (_, meta_flat) =
+        extract_gain_map_only(&sdr_flat.as_view(), &hdr_flat.as_view(), &cfg_fit, None).unwrap();
     let span = meta_flat.channel(0).max_gain_stops().to_f32()
         - meta_flat.channel(0).min_gain_stops().to_f32();
     assert!(
@@ -795,7 +787,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         .with_gain_range_stops(0.0, 2.5)
         .with_headroom_stops(0.0, 2.5);
     let (gm_10, meta_10) =
-        extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg_10, &Unstoppable).unwrap();
+        extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg_10, None).unwrap();
     assert_eq!(gm_10.format().layout().sample(), SampleType::U16);
     assert_eq!(gm_10.format().layout().packing(), BitPacking::U10_LSB);
     // Verify top 6 bits are strictly zero on every 10-bit code!
@@ -819,7 +811,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     let rec_10 = apply_gain_map_with(
         &dual_10,
         &GainMapApplyConfig::from_headroom_stops(2.5),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     let p_right = rec_10.as_view().row_as::<f32>(0).unwrap()[31 * 3];
@@ -852,13 +844,8 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         .with_application_space(GainMapColorSpace::Alternate)
         .with_gain_range_stops(-1.0, 4.0)
         .with_headroom_stops(0.0, 4.0);
-    let (gm_alt, meta_alt) = extract_gain_map_only(
-        &sdr_flat.as_view(),
-        &hdr_p3.as_view(),
-        &cfg_alt,
-        &Unstoppable,
-    )
-    .unwrap();
+    let (gm_alt, meta_alt) =
+        extract_gain_map_only(&sdr_flat.as_view(), &hdr_p3.as_view(), &cfg_alt, None).unwrap();
     let dual_alt = DualLayerHdrView::new(
         sdr_flat.as_view(),
         gm_alt.as_view(),
@@ -870,7 +857,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     let rec_alt = apply_gain_map_with(
         &dual_alt,
         &GainMapApplyConfig::from_headroom_stops(4.0),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     assert!(matches!(
@@ -889,12 +876,14 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         "Alternate P3 gain map reconstructed {px_alt:?}, expected [2.0, 0.25, 0.25]"
     );
 
-    // 5. Cooperative enough::Stop cancellation on both apply and extract!
+    // 5. Cooperative how_far::Pulse cancellation on both apply and extract!
+    let cancel_ext = CancelAfter(AtomicU32::new(3));
+    let pulse_ext = StopOnly::borrowed(&cancel_ext);
     let err_ext = extract_gain_map_only(
         &sdr.as_view(),
         &hdr.as_view(),
         &GainMapExtractConfig::default(),
-        &CancelAfter(AtomicU32::new(3)),
+        Some(&pulse_ext),
     )
     .unwrap_err();
     assert_eq!(
@@ -902,10 +891,12 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         ConvertError::Cancelled(StopReason::Cancelled)
     );
 
+    let cancel_app = CancelAfter(AtomicU32::new(3));
+    let pulse_app = StopOnly::borrowed(&cancel_app);
     let err_app = apply_gain_map_with(
         &dual_10,
         &GainMapApplyConfig::from_headroom_stops(2.5),
-        &CancelAfter(AtomicU32::new(3)),
+        Some(&pulse_app),
     )
     .unwrap_err();
     assert_eq!(
@@ -917,7 +908,6 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
 #[cfg(feature = "gainmap")]
 #[test]
 fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_rotate() {
-    use enough::Unstoppable;
     use zenpixels_convert::{
         AlphaMode, ConvertError, DualLayerHdrBuf, Orientation, SampleLayout, apply_orientation,
         gainmap::{
@@ -1002,14 +992,13 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
         let cfg_pass = GainMapApplyConfig::from_headroom_stops(2.0)
             .with_resample(GainMapResample::Bilinear)
             .with_orientation(GainMapOrientation::Passthrough);
-        let (stored_buf, out_orient) =
-            apply_gain_map_oriented(&view, &cfg_pass, &Unstoppable).unwrap();
+        let (stored_buf, out_orient) = apply_gain_map_oriented(&view, &cfg_pass, None).unwrap();
         assert_eq!((stored_buf.width(), stored_buf.height()), (w, h));
         assert_eq!(out_orient, orient);
 
         // A07: Pixel-only `apply_gain_map_with` MUST refuse `Passthrough` on non-Identity
         // orientations (since it cannot return the pending EXIF transform), while accepting Identity.
-        let px_only_pass = apply_gain_map_with(&view, &cfg_pass, &Unstoppable);
+        let px_only_pass = apply_gain_map_with(&view, &cfg_pass, None);
         if orient == Orientation::Identity {
             let buf = px_only_pass.unwrap();
             assert_eq!(buf.as_view().row(0), stored_buf.as_view().row(0));
@@ -1030,8 +1019,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
         let cfg_bake = GainMapApplyConfig::from_headroom_stops(2.0)
             .with_resample(GainMapResample::Bilinear)
             .with_orientation(GainMapOrientation::Bake);
-        let (baked_buf, baked_orient) =
-            apply_gain_map_oriented(&view, &cfg_bake, &Unstoppable).unwrap();
+        let (baked_buf, baked_orient) = apply_gain_map_oriented(&view, &cfg_bake, None).unwrap();
         assert_eq!((baked_buf.width(), baked_buf.height()), (ow, oh));
         assert_eq!(baked_orient, Orientation::Identity);
 
@@ -1048,7 +1036,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
         let hl_baked = apply_gain_map_with(
             &dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(2.0),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         assert_eq!((hl_baked.width(), hl_baked.height()), (ow, oh));
@@ -1059,7 +1047,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
         // Model C: RequireIdentity refuses non-Identity and accepts Identity.
         let cfg_req = GainMapApplyConfig::from_headroom_stops(2.0)
             .with_orientation(GainMapOrientation::RequireIdentity);
-        let req_res = apply_gain_map_oriented(&view, &cfg_req, &Unstoppable);
+        let req_res = apply_gain_map_oriented(&view, &cfg_req, None);
         let app_res = GainMapApplier::for_view(&view, &cfg_req);
         if orient == Orientation::Identity {
             assert!(req_res.is_ok());
@@ -1094,7 +1082,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
         let rec_from_baked = apply_gain_map_with(
             &dual_baked.as_view(),
             &GainMapApplyConfig::from_headroom_stops(2.0),
-            &Unstoppable,
+            None,
         )
         .unwrap();
         for y in 0..oh {
@@ -1143,7 +1131,6 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
 #[test]
 fn gainmap_codex_p1_regressions_and_edge_cases() {
     use core::num::NonZeroU32;
-    use enough::{Stop, StopReason, Unstoppable};
     use zenpixels_convert::{
         Accelerators, AlphaMode, ChannelOrder, ConvertError, DualLayerHdrView, GainMapChannels,
         GainMapColorSpace, GainMapComponent, Orientation, SampleLayout, SignedFraction,
@@ -1154,6 +1141,7 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
             signed_weight, signed_weight_for_target,
         },
     };
+    use zenpixels_convert::{Stop, StopOnly, StopReason};
 
     // P1 #1: Close distinct valid rationals (identical in f64) MUST NOT produce 0/0 = NaN,
     // and ALL.with_gainmap() == SCALAR must stay 0-bit identical!
@@ -1212,7 +1200,7 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         &dual,
         &GainMapApplyConfig::alternate_rendition()
             .with_policy(ConvertPolicy::working_linear().with_accelerators(Accelerators::SCALAR)),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     let out_v = apply_gain_map_with(
@@ -1220,7 +1208,7 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         &GainMapApplyConfig::alternate_rendition().with_policy(
             ConvertPolicy::working_linear().with_accelerators(Accelerators::ALL.with_gainmap()),
         ),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     for y in 0..5 {
@@ -1258,7 +1246,7 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
     let wrong_base = PixelBuf::new(13, 5, PixelFormat::BGR8_SRGB).unwrap();
     let mut dst_buf = PixelBuf::new(13, 5, applier.destination_format().clone()).unwrap();
     let spec_err = applier
-        .apply_into(&wrong_base, &gm.as_view(), &mut dst_buf, &Unstoppable)
+        .apply_into(&wrong_base, &gm.as_view(), &mut dst_buf, None)
         .unwrap_err();
     assert_eq!(*spec_err.error(), ConvertError::DimensionMismatch);
 
@@ -1280,11 +1268,12 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
             Err(StopReason::Cancelled)
         }
     }
+    let stop_pulse = StopOnly::borrowed(&AlwaysStop);
     let allocs = allocation_counter::measure(|| {
         let err = apply_gain_map_with(
             &dual,
             &GainMapApplyConfig::from_headroom_stops(1.0),
-            &AlwaysStop,
+            Some(&stop_pulse),
         )
         .unwrap_err();
         assert_eq!(*err.error(), ConvertError::Cancelled(StopReason::Cancelled));
@@ -1430,7 +1419,7 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         &opaque_dual,
         &GainMapApplyConfig::from_headroom_stops(2.0)
             .with_destination_format(PixelFormat::RGBF32_LINEAR),
-        &Unstoppable,
+        None,
     )
     .unwrap();
     assert_eq!(rgb_out.format().layout().order(), ChannelOrder::Rgb);

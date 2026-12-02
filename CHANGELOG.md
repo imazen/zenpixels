@@ -52,7 +52,11 @@ upgrade guide and side-by-side code examples.
   - Alpha-dropping convenience helpers require proof of opacity: `PixelConvertExt::to_rgb8_if_opaque` and
     `to_gray8_if_opaque` (alongside `to_rgba8`, `to_bgra8`, `convert_to`, `convert_into`, and `*_with_peak`).
   - Replaces `PluggableCms` / `RowTransform` / `RowTransformMut` with stateless `Send + Sync`
-    `CmsBackend` / `CmsTransform` + `ColorServices` / `CmsBinding`.
+    `CmsBackend` / `CmsTransform` + `ColorServices` / `CmsBinding`; `CmsBackend::build_transform`,
+    `ToneMapper::prepare`, gain-map whole-image APIs, and opt-in `*_with_pulse` whole-image entry points
+    across `RowPlan`, `ImagePlan`, `OutputPlan`, `orient`, `planar`, `planar_capture`, `measure`, and
+    `compact` accept optional `Option<&dyn how_far::Pulse>` (never mandatory; per-row/per-strip `< 0.1 ms`
+    kernels stay pulse-free; re-exporting `Pulse`, `NoPulse`, `StopOnly`, and `AsStopReason` at crate root).
 - **Sample claims & pixel diagnostics (`zenpixels` + `zenpixels-convert`):**
   - Sample evidence uses `SampleClaims` (`FloatClaims`, `ExactDepth`, opacity, grayscale, binary alpha)
     read via `attached_claims()` and trusted via `assume_claims()` / `with_assumed_claims()`.
