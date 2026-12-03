@@ -242,6 +242,17 @@ pub trait Metric {
     fn preferred_input_domain(&self) -> Option<InputDomain> {
         None
     }
+    /// Optional ordered list of native input domains accepted without caller
+    /// fallback, from most preferred to least preferred.
+    ///
+    /// Multi-metric orchestrators (such as perceptual encoder loops) may
+    /// intersect their native reconstructed domain with each metric's accepted
+    /// domains so each candidate is converted at most once per shared domain.
+    /// Defaults to `&[]` (callers may fall back to
+    /// [`Self::preferred_input_domain`]).
+    fn accepted_input_domains(&self) -> &[InputDomain] {
+        &[]
+    }
     /// Native comparison. Poll controls and join owned workers before return.
     /// Use [`score`] for admission and returned-score checks.
     fn evaluate(

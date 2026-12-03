@@ -171,15 +171,19 @@ upgrade guide and side-by-side code examples.
   - Perceptual encoder-loop extensions: `ScoreSpec::loss` / `Score::loss`, zero-allocation keyed and
     primary lookups on `Evaluation` and `EvaluationRef`, `CellBounds` / `MapGrid::{is_unit_grid,
     is_pixel_aligned, cell_bounds, clipped_cell_bounds}`, `MapView::{width, height, is_pixel_aligned,
-    row_as, row_f32, rows_as, rows_f32, sample_f64}`, `ReferenceMemory` estimates on packed/planar/erased
-    preparation traits, repeatability flags (`is_deterministic` / `is_planar_deterministic`), `headline_score_key` /
-    `primary_map_key` / `preferred_input_domain` (`InputDomain`) discovery on `Metric` and `NoReferenceMetric`,
+    row_as, row_f32, rows_as, rows_f32, sample_f64, sample_loss_f64}`, `ReferenceMemory` estimates on
+    packed/planar/erased preparation traits, repeatability flags (`is_deterministic` /
+    `is_planar_deterministic`), `headline_score_key` / `primary_map_key` / `preferred_input_domain` /
+    `accepted_input_domains` (`InputDomain`) discovery on `Metric` and `NoReferenceMetric`,
     `halo_radius_px` / `planar_halo_radius_px`, concurrent `&self` crop preparation (`PrepareCrop`,
     `PreparePlanarCrop`, `DynWarmCrop`, `DynPlanarWarmCrop`, `DynPrepareCrop`, `DynPrepareCropSync`,
-    `DynPreparePlanarCrop`, `DynPreparePlanarCropSync`, `PreparedReference::{format, prepare_crop}`,
-    `PreparedPlanarReference::prepare_crop` with subsampling phase validation), `EvalOpts::{with_max_threads,
-    max_threads, with_all_maps}` / `MapRequest::All`, and `0.5` bound-metadata getters on
-    `PreparedReference` and `PreparedPlanarReference`.
+    `DynPreparePlanarCrop`, `DynPreparePlanarCropSync`, `'static` `DynPreparePlanarOwned` /
+    `DynPreparePlanarCropOwnedSync`, `PreparedReference::{format, prepare_crop}`,
+    `PreparedPlanarReference::prepare_crop` with subsampling phase validation), optional first-order
+    spatial gradients (`PlanarGradientReference`, `PreparedPlanarReference::{gradient_score_keys,
+    score_with_gradient}`, `DynPlanarGradient`, `DynPreparePlanarGradientOwned`),
+    `EvalOpts::{with_max_threads, max_threads, with_all_maps}` / `MapRequest::All`, and `0.5`
+    bound-metadata getters on `PreparedReference` and `PreparedPlanarReference`.
 
 ### Fixed (since `0.2.16`)
 

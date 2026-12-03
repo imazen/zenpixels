@@ -22,9 +22,10 @@ mod metric;
 mod no_reference;
 mod planar;
 pub use erased::{
-    DynMetric, DynNoReferenceMetric, DynPlanarWarmCrop, DynPrepareCrop, DynPrepareCropSync,
-    DynPreparePlanarCrop, DynPreparePlanarCropSync, DynPreparePlanarReference, DynPrepareReference,
-    DynWarmCrop, Erased, ErasedEvaluation,
+    DynMetric, DynNoReferenceMetric, DynPlanarGradient, DynPlanarWarmCrop, DynPrepareCrop,
+    DynPrepareCropSync, DynPreparePlanarCrop, DynPreparePlanarCropOwnedSync,
+    DynPreparePlanarCropSync, DynPreparePlanarGradientOwned, DynPreparePlanarOwned,
+    DynPreparePlanarReference, DynPrepareReference, DynWarmCrop, Erased, ErasedEvaluation,
 };
 pub use error::{
     ErrorKind, MetricError, MetricResult, ResultMetricExt, fail, find_metric_error, is_stopped,
@@ -43,6 +44,6 @@ pub use whereat;
 pub use zenpixels;
 
 pub use planar::{
-    PlanarMetric, PlanarWarmReference, PreparePlanarCrop, PreparePlanarReference,
-    PreparedPlanarReference, prepare_planar_reference, score_planar,
+    PlanarGradientReference, PlanarMetric, PlanarWarmReference, PreparePlanarCrop,
+    PreparePlanarReference, PreparedPlanarReference, prepare_planar_reference, score_planar,
 };

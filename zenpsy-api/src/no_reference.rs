@@ -27,6 +27,11 @@ pub trait NoReferenceMetric {
     fn preferred_input_domain(&self) -> Option<InputDomain> {
         None
     }
+    /// Optional ordered list of native input domains accepted without caller
+    /// fallback, from most preferred to least preferred.
+    fn accepted_input_domains(&self) -> &[InputDomain] {
+        &[]
+    }
     /// Score one image; use [`crate::score_image`] for checked calls.
     fn evaluate_image(
         &mut self,
@@ -108,6 +113,9 @@ impl<M: NoReferenceMetric> Metric for PairedNoReference<M> {
     }
     fn preferred_input_domain(&self) -> Option<InputDomain> {
         self.0.preferred_input_domain()
+    }
+    fn accepted_input_domains(&self) -> &[InputDomain] {
+        self.0.accepted_input_domains()
     }
     fn evaluate(
         &mut self,
