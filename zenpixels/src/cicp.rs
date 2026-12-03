@@ -289,6 +289,54 @@ impl Cicp {
         matrix_coefficients_name(self.matrix_coefficients)
     }
 
+    /// Whether this CICP tuple is the assumed sRGB default (no embedded ICC needed).
+    ///
+    /// Matches primaries `1` (BT.709) or `2` (Unspecified) with transfer `2` (Unspecified)
+    /// or `13` (sRGB), plus primaries `2` with transfer `1` (BT.709 with no gamut stated).
+    /// BT.709 primaries with BT.709 transfer `(1, 1)` is **not** the sRGB default because
+    /// the BT.709 OETF differs from the sRGB curve.
+    #[inline]
+    #[must_use]
+    pub const fn is_assumed_srgb_default(self) -> bool {
+        (matches!(self.color_primaries, 1 | 2) && matches!(self.transfer_characteristics, 2 | 13))
+            || (self.color_primaries == 2 && self.transfer_characteristics == 1)
+    }
+
+    /// Whether an RGB-class ICC profile can be synthesized for this CICP tuple.
+    ///
+    /// Returns `true` only for full-range Identity-matrix (`MC == 0`) RGB tuples
+    /// with assigned non-XYZ primaries (`1, 4..=9, 11, 12, 22`) and a supported
+    /// non-HLG transfer (`1, 4..=17`) that is not [`is_assumed_srgb_default`](Self::is_assumed_srgb_default).
+    #[inline]
+    #[must_use]
+    pub const fn can_synthesize_rgb_icc(self) -> bool {
+        self.matrix_coefficients == 0
+            && self.full_range
+            && matches!(
+                self.color_primaries,
+                1 | 4 | 5 | 6 | 7 | 8 | 9 | 11 | 12 | 22
+            )
+            && matches!(self.transfer_characteristics, 1 | 4..=17)
+            && !self.is_assumed_srgb_default()
+    }
+
+    /// Whether a GRAY-class ICC profile can be synthesized for this CICP tuple.
+    ///
+    /// Like [`can_synthesize_rgb_icc`](Self::can_synthesize_rgb_icc), but also admits
+    /// `CP == 2` (Unspecified, assuming D65 white) and `CP == 10` (CIE XYZ equal-energy white).
+    #[inline]
+    #[must_use]
+    pub const fn can_synthesize_gray_icc(self) -> bool {
+        self.matrix_coefficients == 0
+            && self.full_range
+            && matches!(
+                self.color_primaries,
+                1 | 2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 22
+            )
+            && matches!(self.transfer_characteristics, 1 | 4..=17)
+            && !self.is_assumed_srgb_default()
+    }
+
     /// Project an Identity-matrix (`MC == 0`) CICP tuple into an algebraic [`ColorSpace::Rgb`].
     pub fn to_color_space(self, alpha: AlphaMode) -> Result<ColorSpace, At<CicpError>> {
         if self.matrix_coefficients != 0 {
@@ -381,6 +429,9 @@ pub const fn matrix_coefficients_name(code: u8) -> Option<&'static str> {
         12 => Some("Chroma-derived NCL"),
         13 => Some("Chroma-derived CL"),
         14 => Some("ICtCp"),
+        15 => Some("IPT-C2"),
+        16 => Some("YCgCo-Re"),
+        17 => Some("YCgCo-Ro"),
         _ => None,
     }
 }
@@ -872,4 +923,46 @@ pub(crate) fn extract_cicp_tag(data: &[u8]) -> Option<CicpTag> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod cicp_synthesis_tests {
+    use super::*;
+
+    #[test]
+    fn matrix_v4_names() {
+        assert_eq!(matrix_coefficients_name(15), Some("IPT-C2"));
+        assert_eq!(matrix_coefficients_name(16), Some("YCgCo-Re"));
+        assert_eq!(matrix_coefficients_name(17), Some("YCgCo-Ro"));
+        assert_eq!(matrix_coefficients_name(18), None);
+    }
+
+    #[test]
+    fn icc_synthesis_predicates() {
+        assert!(Cicp::SRGB.is_assumed_srgb_default());
+        assert!(!Cicp::SRGB.can_synthesize_rgb_icc());
+        assert!(!Cicp::SRGB.can_synthesize_gray_icc());
+
+        // BT.709 (1, 1) is NOT assumed sRGB default.
+        let bt709 = Cicp::new(1, 1, 0, true);
+        assert!(!bt709.is_assumed_srgb_default());
+        assert!(bt709.can_synthesize_rgb_icc());
+        assert!(bt709.can_synthesize_gray_icc());
+
+        // Unspecified primaries + linear transfer: gray only.
+        let gray_linear = Cicp::new(2, 8, 0, true);
+        assert!(!gray_linear.can_synthesize_rgb_icc());
+        assert!(gray_linear.can_synthesize_gray_icc());
+
+        // XYZ primaries (10): gray allowed, RGB disallowed.
+        let xyz_linear = Cicp::new(10, 8, 0, true);
+        assert!(!xyz_linear.can_synthesize_rgb_icc());
+        assert!(xyz_linear.can_synthesize_gray_icc());
+
+        // HLG (18), narrow range, and non-zero matrix are disallowed.
+        assert!(!Cicp::BT2100_HLG_RGB.can_synthesize_rgb_icc());
+        assert!(!Cicp::BT2100_HLG_RGB.can_synthesize_gray_icc());
+        assert!(!Cicp::new(12, 13, 0, false).can_synthesize_rgb_icc());
+        assert!(!Cicp::new(12, 13, 1, true).can_synthesize_rgb_icc());
+    }
 }

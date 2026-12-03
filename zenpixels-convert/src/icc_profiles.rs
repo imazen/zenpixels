@@ -317,9 +317,7 @@ pub(crate) fn synthesize_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
     // carries them. Only colour-primaries 1 (BT.709) / 2 (unspecified) with
     // transfer 2 (unspecified) / 13 (sRGB) is the assumed default;
     // (2,1) has no specified gamut to describe.
-    if (matches!(cicp.color_primaries, 1 | 2) && matches!(cicp.transfer_characteristics, 2 | 13))
-        || (cicp.color_primaries == 2 && cicp.transfer_characteristics == 1)
-    {
+    if cicp.is_assumed_srgb_default() {
         return SynthesizedIcc::NotNeeded;
     }
 
@@ -387,9 +385,7 @@ pub(crate) fn synthesize_gray_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
     }
     // Same raw-code-point default gate as the RGB variant (see its comment
     // for why the enum mapping must not be used here).
-    if (matches!(cicp.color_primaries, 1 | 2) && matches!(cicp.transfer_characteristics, 2 | 13))
-        || (cicp.color_primaries == 2 && cicp.transfer_characteristics == 1)
-    {
+    if cicp.is_assumed_srgb_default() {
         return SynthesizedIcc::NotNeeded;
     }
 
@@ -827,5 +823,32 @@ mod tests {
             not_needed, 1,
             "expected exactly 1 sRGB-default NotNeeded combo"
         );
+    }
+
+    #[test]
+    fn cicp_synthesis_predicates_match_synthesizer() {
+        for p in 0u8..=25 {
+            for t in 0u8..=20 {
+                let cicp = Cicp::new(p, t, 0, true);
+                let rgb_ok = !matches!(
+                    SynthesizedIcc::for_cicp(cicp),
+                    SynthesizedIcc::NotNeeded | SynthesizedIcc::Unsupported
+                );
+                assert_eq!(
+                    cicp.can_synthesize_rgb_icc(),
+                    rgb_ok,
+                    "RGB synthesis predicate mismatch for ({p}, {t})"
+                );
+                let gray_ok = !matches!(
+                    SynthesizedIcc::for_gray_cicp(cicp),
+                    SynthesizedIcc::NotNeeded | SynthesizedIcc::Unsupported
+                );
+                assert_eq!(
+                    cicp.can_synthesize_gray_icc(),
+                    gray_ok,
+                    "Gray synthesis predicate mismatch for ({p}, {t})"
+                );
+            }
+        }
     }
 }

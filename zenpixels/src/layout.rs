@@ -946,6 +946,30 @@ impl PlaneRole {
             Self::GainMap | Self::Depth | Self::Matte | Self::Thermal | Self::Extra { .. }
         )
     }
+
+    /// Whether this role is a chroma plane (`Cb`, `Cr`, `CbCr`, or `CrCb`).
+    #[inline]
+    #[must_use]
+    pub const fn is_chroma(self) -> bool {
+        matches!(self, Self::Cb | Self::Cr | Self::CbCr | Self::CrCb)
+    }
+
+    /// Whether this role is a planar RGB component (`R`, `G`, or `B`).
+    #[inline]
+    #[must_use]
+    pub const fn is_rgb(self) -> bool {
+        matches!(self, Self::R | Self::G | Self::B)
+    }
+
+    /// Whether this role is a YCbCr plane (`Y`, `Cb`, `Cr`, `CbCr`, or `CrCb`).
+    #[inline]
+    #[must_use]
+    pub const fn is_ycbcr(self) -> bool {
+        matches!(
+            self,
+            Self::Y | Self::Cb | Self::Cr | Self::CbCr | Self::CrCb
+        )
+    }
 }
 
 /// Rectangular pixel region specified by top-left origin `(x, y)` and `(width, height)` in pixels.
@@ -1147,6 +1171,23 @@ impl PlaneFormat {
     #[must_use]
     pub const fn with_subsampling_411(mut self) -> Self {
         self.subsampling = Self::SUBSAMPLING_411;
+        self
+    }
+
+    /// Set subsampling divisors matching a [`ChromaSubsampling`](crate::ChromaSubsampling)
+    /// (`Mono` and `Yuv444` map to `(1, 1)`).
+    #[inline]
+    #[must_use]
+    pub const fn with_chroma_subsampling(mut self, subsampling: crate::ChromaSubsampling) -> Self {
+        self.subsampling = match subsampling {
+            crate::ChromaSubsampling::Mono | crate::ChromaSubsampling::Yuv444 => {
+                Self::SUBSAMPLING_444
+            }
+            crate::ChromaSubsampling::Yuv422 => Self::SUBSAMPLING_422,
+            crate::ChromaSubsampling::Yuv420 => Self::SUBSAMPLING_420,
+            crate::ChromaSubsampling::Yuv440 => Self::SUBSAMPLING_440,
+            crate::ChromaSubsampling::Yuv411 => Self::SUBSAMPLING_411,
+        };
         self
     }
 
@@ -1392,25 +1433,425 @@ pub enum LayoutError {
     UnsupportedBitPacking,
     /// Bit packing is redundant with a canonical variant (e.g. `Shifted` with `bits + shift == sample.bits()`, which must use `Msb`).
     NonCanonicalBitPacking,
-    /// Plane subsampling divisor is zero.
+    /// Plane subsampling divisor is zero or disagrees with the declared [`ChromaSubsampling`](crate::ChromaSubsampling).
     InvalidSubsampling,
     /// Stride or byte-size computation overflowed `usize`.
     GeometryOverflow,
+    /// A plane component appears more than once in a [`PlanarLayout`].
+    DuplicatePlaneRole(PlaneRole),
+    /// A [`PlanarLayout`] mixes YCbCr and RGB planes.
+    MixedColorFamilies,
+    /// A required plane role is missing from a [`PlanarLayout`].
+    MissingPlaneRole(PlaneRole),
+    /// A supplied plane slice has the wrong number of planes for a [`PlanarLayout`].
+    PlaneCountMismatch {
+        /// Planes declared by the layout.
+        expected: usize,
+        /// Planes supplied.
+        actual: usize,
+    },
+    /// A supplied plane's [`PlaneFormat`] differs from the layout's format at `index`.
+    PlaneFormatMismatch {
+        /// Plane index.
+        index: usize,
+    },
+    /// A supplied plane's `(width, height)` in elements differs from what the layout requires.
+    PlaneDimensionMismatch {
+        /// Plane index.
+        index: usize,
+        /// Required `(width, height)` in plane elements.
+        expected: (u32, u32),
+        /// Supplied `(width, height)` in plane elements.
+        actual: (u32, u32),
+    },
+    /// Requested plane index is outside a [`PlanarLayout`].
+    PlaneIndexOutOfBounds {
+        /// Requested index.
+        index: usize,
+        /// Available plane count.
+        count: usize,
+    },
 }
 
 impl fmt::Display for LayoutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::InvalidChannelCount => "invalid channel count for layout",
-            Self::InvalidBitDepth => "bit-packing depth or shift exceeds storage word",
-            Self::UnsupportedBitPacking => "bit packing is unsupported for this sample type",
-            Self::NonCanonicalBitPacking => {
-                "non-canonical bit packing (use BitPacking::Msb when bits + shift == sample width)"
+        match self {
+            Self::InvalidChannelCount => f.write_str("invalid channel count for layout"),
+            Self::InvalidBitDepth => f.write_str("bit-packing depth or shift exceeds storage word"),
+            Self::UnsupportedBitPacking => {
+                f.write_str("bit packing is unsupported for this sample type")
             }
-            Self::InvalidSubsampling => "plane subsampling divisor must be non-zero",
-            Self::GeometryOverflow => "row stride or byte size overflow",
-        })
+            Self::NonCanonicalBitPacking => f.write_str(
+                "non-canonical bit packing (use BitPacking::Msb when bits + shift == sample width)",
+            ),
+            Self::InvalidSubsampling => f.write_str(
+                "plane subsampling divisor is zero or disagrees with chroma subsampling",
+            ),
+            Self::GeometryOverflow => f.write_str("row stride or byte size overflow"),
+            Self::DuplicatePlaneRole(r) => write!(f, "planar layout holds {r:?} twice"),
+            Self::MixedColorFamilies => f.write_str("planar layout mixes YCbCr and RGB components"),
+            Self::MissingPlaneRole(r) => write!(f, "planar layout lacks {r:?}"),
+            Self::PlaneCountMismatch { expected, actual } => {
+                write!(f, "planar layout expects {expected} planes, got {actual}")
+            }
+            Self::PlaneFormatMismatch { index } => {
+                write!(f, "plane {index} format differs from planar layout")
+            }
+            Self::PlaneDimensionMismatch {
+                index,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "plane {index} is {}x{} elements, layout requires {}x{}",
+                actual.0, actual.1, expected.0, expected.1
+            ),
+            Self::PlaneIndexOutOfBounds { index, count } => {
+                write!(f, "plane index {index} out of bounds for {count} planes")
+            }
+        }
     }
 }
 
 impl core::error::Error for LayoutError {}
+
+/// Validated, buffer-free planar schema: 1..=4 [`PlaneFormat`] descriptors with
+/// [`ChromaSubsampling`](crate::ChromaSubsampling) and [`ChromaSiting`](crate::ChromaSiting).
+///
+/// Plane order is the order of [`planes`](Self::planes); it is not implied by roles.
+/// Stores all planes inline with zero heap allocation (`Copy + Eq + Hash`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PlanarLayout {
+    planes: [PlaneFormat; 4],
+    len: u8,
+    subsampling: crate::ChromaSubsampling,
+    siting: crate::ChromaSiting,
+}
+
+impl fmt::Debug for PlanarLayout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlanarLayout")
+            .field("planes", &self.planes())
+            .field("subsampling", &self.subsampling)
+            .field("siting", &self.siting)
+            .finish()
+    }
+}
+
+impl PlanarLayout {
+    /// Sentinel value used to canonicalize unused inline slots so `Eq`/`Hash` are exact.
+    const EMPTY_SLOT: PlaneFormat = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+
+    /// Validate and construct a buffer-free planar layout (1..=4 planes).
+    ///
+    /// Rules:
+    /// - Every plane's [`PlaneFormat::validate`] must succeed.
+    /// - Each color/alpha component appears at most once (`Cb`/`Cr` cannot overlap `CbCr`/`CrCb`).
+    /// - YCbCr and planar RGB components cannot be mixed.
+    /// - Planar RGB layouts require `R`, `G`, `B` (optional `Alpha`), `ChromaSubsampling::Yuv444`,
+    ///   and `(1, 1)` plane subsampling divisors.
+    /// - Non-RGB layouts hold either a lone `Alpha` plane (`Mono`), or `Y` with optional complete
+    ///   chroma (`Cb` + `Cr`, or `CbCr`/`CrCb`) and optional `Alpha`. Chroma planes must match
+    ///   `subsampling.factors()` and non-chroma planes must use `(1, 1)`.
+    pub fn new(
+        planes: &[PlaneFormat],
+        subsampling: crate::ChromaSubsampling,
+        siting: crate::ChromaSiting,
+    ) -> Result<Self, LayoutError> {
+        if planes.is_empty() || planes.len() > 4 {
+            return Err(LayoutError::InvalidChannelCount);
+        }
+        for p in planes {
+            p.validate()?;
+        }
+        let has = |r: PlaneRole| planes.iter().any(|p| p.role() == r);
+        let (mut cb, mut cr) = (false, false);
+        for (i, p) in planes.iter().enumerate() {
+            let role = p.role();
+            if planes[..i].iter().any(|q| q.role() == role) {
+                return Err(LayoutError::DuplicatePlaneRole(role));
+            }
+            let (holds_cb, holds_cr) = match role {
+                PlaneRole::Cb => (true, false),
+                PlaneRole::Cr => (false, true),
+                PlaneRole::CbCr | PlaneRole::CrCb => (true, true),
+                _ => (false, false),
+            };
+            if (holds_cb && cb) || (holds_cr && cr) {
+                return Err(LayoutError::DuplicatePlaneRole(role));
+            }
+            cb |= holds_cb;
+            cr |= holds_cr;
+        }
+        let rgb = planes.iter().any(|p| p.role().is_rgb());
+        let ycbcr = has(PlaneRole::Y) || cb || cr;
+        if rgb && ycbcr {
+            return Err(LayoutError::MixedColorFamilies);
+        }
+        if rgb {
+            for r in [PlaneRole::R, PlaneRole::G, PlaneRole::B] {
+                if !has(r) {
+                    return Err(LayoutError::MissingPlaneRole(r));
+                }
+            }
+            if subsampling != crate::ChromaSubsampling::Yuv444 {
+                return Err(LayoutError::InvalidSubsampling);
+            }
+            if planes.iter().any(|p| p.subsampling_divisors() != (1, 1)) {
+                return Err(LayoutError::InvalidSubsampling);
+            }
+        } else {
+            let alpha_only = planes.len() == 1 && has(PlaneRole::Alpha);
+            if !has(PlaneRole::Y) && !alpha_only {
+                return Err(LayoutError::MissingPlaneRole(PlaneRole::Y));
+            }
+            if cb != cr {
+                let missing = if cb { PlaneRole::Cr } else { PlaneRole::Cb };
+                return Err(LayoutError::MissingPlaneRole(missing));
+            }
+            if cb == (subsampling == crate::ChromaSubsampling::Mono) {
+                return Err(LayoutError::InvalidSubsampling);
+            }
+            let expected_chroma = subsampling.factors();
+            for p in planes {
+                let expected = if p.role().is_chroma() {
+                    expected_chroma.ok_or(LayoutError::InvalidSubsampling)?
+                } else {
+                    (1, 1)
+                };
+                if p.subsampling_divisors() != expected {
+                    return Err(LayoutError::InvalidSubsampling);
+                }
+            }
+        }
+
+        let mut slots = [Self::EMPTY_SLOT; 4];
+        slots[..planes.len()].copy_from_slice(planes);
+        Ok(Self {
+            planes: slots,
+            len: planes.len() as u8,
+            subsampling,
+            siting,
+        })
+    }
+
+    /// Declared planes in storage order.
+    #[inline]
+    #[must_use]
+    pub const fn planes(&self) -> &[PlaneFormat] {
+        self.planes.split_at(self.len as usize).0
+    }
+
+    /// Number of declared planes (`1..=4`).
+    #[inline]
+    #[must_use]
+    pub const fn plane_count(&self) -> usize {
+        self.len as usize
+    }
+
+    /// Iterator over plane roles in storage order.
+    #[inline]
+    pub fn roles(&self) -> impl Iterator<Item = PlaneRole> + '_ {
+        self.planes().iter().map(|p| p.role())
+    }
+
+    /// Chroma subsampling (`Mono` without chroma; `Yuv444` for planar RGB).
+    #[inline]
+    #[must_use]
+    pub const fn subsampling(&self) -> crate::ChromaSubsampling {
+        self.subsampling
+    }
+
+    /// Declared chroma sample siting.
+    #[inline]
+    #[must_use]
+    pub const fn siting(&self) -> crate::ChromaSiting {
+        self.siting
+    }
+
+    /// Whether this layout includes a separate [`PlaneRole::Alpha`] plane.
+    #[inline]
+    #[must_use]
+    pub fn has_alpha(&self) -> bool {
+        self.planes().iter().any(|p| p.role() == PlaneRole::Alpha)
+    }
+
+    /// Required `(width, height)` in plane elements for plane `index` in a `width × height` picture.
+    #[inline]
+    #[must_use]
+    pub const fn plane_dimensions(
+        &self,
+        index: usize,
+        width: u32,
+        height: u32,
+    ) -> Option<(u32, u32)> {
+        if index >= self.len as usize {
+            return None;
+        }
+        Some(self.planes[index].plane_dimensions_for_frame(width, height))
+    }
+
+    /// Validate that a single [`PlaneView`](crate::PlaneView) matches plane `index` of this layout
+    /// for a `width × height` picture.
+    pub fn validate_plane_view(
+        &self,
+        index: usize,
+        plane: &crate::PlaneView<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<(), LayoutError> {
+        let spec = self
+            .planes()
+            .get(index)
+            .ok_or(LayoutError::PlaneIndexOutOfBounds {
+                index,
+                count: self.plane_count(),
+            })?;
+        if plane.format() != *spec {
+            return Err(LayoutError::PlaneFormatMismatch { index });
+        }
+        let expected = spec.plane_dimensions_for_frame(width, height);
+        let actual = (plane.width(), plane.height());
+        if actual != expected {
+            return Err(LayoutError::PlaneDimensionMismatch {
+                index,
+                expected,
+                actual,
+            });
+        }
+        Ok(())
+    }
+
+    /// Validate that `planes` match every plane of this layout for a `width × height` picture.
+    pub fn validate_views(
+        &self,
+        planes: &[crate::PlaneView<'_>],
+        width: u32,
+        height: u32,
+    ) -> Result<(), LayoutError> {
+        if planes.len() != self.plane_count() {
+            return Err(LayoutError::PlaneCountMismatch {
+                expected: self.plane_count(),
+                actual: planes.len(),
+            });
+        }
+        for (index, plane) in planes.iter().enumerate() {
+            self.validate_plane_view(index, plane, width, height)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod planar_layout_tests {
+    use super::*;
+    use crate::{ChromaSiting, ChromaSubsampling, PlaneView};
+
+    #[test]
+    fn planar_layout_validates_420_nv12_rgb_and_mono() {
+        let i420 = PlanarLayout::new(
+            &[
+                PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+                PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420(),
+                PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling_420(),
+            ],
+            ChromaSubsampling::Yuv420,
+            ChromaSiting::Left,
+        )
+        .unwrap();
+        assert_eq!(i420.plane_count(), 3);
+        assert!(!i420.has_alpha());
+        assert_eq!(i420.plane_dimensions(0, 15, 9), Some((15, 9)));
+        assert_eq!(i420.plane_dimensions(1, 15, 9), Some((8, 5)));
+        assert_eq!(i420.plane_dimensions(3, 15, 9), None);
+
+        let y_data = [0u8; 15 * 9];
+        let c_data = [128u8; 8 * 5];
+        let yv = PlaneView::from_samples(&y_data, 15, 9, i420.planes()[0]).unwrap();
+        let cbv = PlaneView::from_samples(&c_data, 8, 5, i420.planes()[1]).unwrap();
+        let crv = PlaneView::from_samples(&c_data, 8, 5, i420.planes()[2]).unwrap();
+        assert_eq!(i420.validate_views(&[yv, cbv, crv], 15, 9), Ok(()));
+        assert_eq!(
+            i420.validate_views(&[yv, cbv], 15, 9),
+            Err(LayoutError::PlaneCountMismatch {
+                expected: 3,
+                actual: 2
+            })
+        );
+
+        let nv12 = PlanarLayout::new(
+            &[
+                PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+                PlaneFormat::new(PlaneRole::CbCr, SampleType::U8).with_subsampling_420(),
+            ],
+            ChromaSubsampling::Yuv420,
+            ChromaSiting::Center,
+        )
+        .unwrap();
+        assert_eq!(nv12.plane_count(), 2);
+
+        let gbr = PlanarLayout::new(
+            &[
+                PlaneFormat::new(PlaneRole::G, SampleType::U16),
+                PlaneFormat::new(PlaneRole::B, SampleType::U16),
+                PlaneFormat::new(PlaneRole::R, SampleType::U16),
+                PlaneFormat::new(PlaneRole::Alpha, SampleType::U16),
+            ],
+            ChromaSubsampling::Yuv444,
+            ChromaSiting::Unknown,
+        )
+        .unwrap();
+        assert!(gbr.has_alpha());
+
+        let mono = PlanarLayout::new(
+            &[PlaneFormat::new(PlaneRole::Y, SampleType::U8)],
+            ChromaSubsampling::Mono,
+            ChromaSiting::Unknown,
+        )
+        .unwrap();
+        assert_eq!(mono.plane_count(), 1);
+    }
+
+    #[test]
+    fn planar_layout_rejects_inconsistencies() {
+        assert_eq!(
+            PlanarLayout::new(&[], ChromaSubsampling::Mono, ChromaSiting::Unknown),
+            Err(LayoutError::InvalidChannelCount)
+        );
+        assert_eq!(
+            PlanarLayout::new(
+                &[
+                    PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+                    PlaneFormat::new(PlaneRole::Cb, SampleType::U8),
+                    PlaneFormat::new(PlaneRole::Cr, SampleType::U8),
+                ],
+                ChromaSubsampling::Yuv420,
+                ChromaSiting::Center,
+            ),
+            Err(LayoutError::InvalidSubsampling)
+        );
+        assert_eq!(
+            PlanarLayout::new(
+                &[
+                    PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+                    PlaneFormat::new(PlaneRole::R, SampleType::U8),
+                ],
+                ChromaSubsampling::Mono,
+                ChromaSiting::Unknown,
+            ),
+            Err(LayoutError::MixedColorFamilies)
+        );
+        assert_eq!(
+            PlanarLayout::new(
+                &[
+                    PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+                    PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420(),
+                    PlaneFormat::new(PlaneRole::CbCr, SampleType::U8).with_subsampling_420(),
+                ],
+                ChromaSubsampling::Yuv420,
+                ChromaSiting::Center,
+            ),
+            Err(LayoutError::DuplicatePlaneRole(PlaneRole::CbCr))
+        );
+    }
+}
