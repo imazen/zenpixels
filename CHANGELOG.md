@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/zenpixels/latest?style=flat-square)](https://github.com/imazen/zenpixels/releases)
+
 All notable changes to `zenpixels` and `zenpixels-convert` are documented in this file.
 Versions `0.2.17`, `0.3.x`, and `0.4.x` were internal development milestones that were never
 published to crates.io; their surviving changes are consolidated below under `0.5.0`.
