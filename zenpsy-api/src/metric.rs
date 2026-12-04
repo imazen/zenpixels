@@ -123,6 +123,14 @@ pub trait Metric {
     type Output: Evaluation;
     /// Effective scoring configuration and actual implementation provenance.
     fn id(&self) -> MetricId;
+    /// Optional preferred spatial map key for iterative encoder steering.
+    ///
+    /// Metrics that expose multiple diagnostic maps can return the single key
+    /// intended for spatial quantization steering so generic loops request it
+    /// via [`EvalOpts::with_map`] instead of computing unrelated diagnostics.
+    fn steering_map_key(&self) -> Option<&str> {
+        None
+    }
     /// Native comparison. Poll controls and join owned workers before return.
     /// Use [`score`] for admission and returned-score checks.
     fn evaluate(
@@ -139,6 +147,11 @@ pub trait PrepareReference: Metric {
     type Prepared<'a>: WarmReference<Output = Self::Output>
     where
         Self: 'a;
+    /// Optional pre-allocation memory estimate (in bytes) for preparing a
+    /// `width × height` reference, for caller memory budgets.
+    fn estimated_reference_bytes(&self, _width: u32, _height: u32) -> Option<u64> {
+        None
+    }
     /// Prepare work preserving cold-result scalar bits.
     fn warm_reference(
         &mut self,
@@ -151,6 +164,18 @@ pub trait PrepareReference: Metric {
 pub trait WarmReference {
     /// Same structured result as the corresponding cold scorer.
     type Output: Evaluation;
+    /// Whether repeated evaluations of identical candidate pixels return
+    /// bit-identical outputs with no call-dependent side effects.
+    ///
+    /// Iterative encoder loops may use this to stop early at a fixed point.
+    fn is_deterministic(&self) -> bool {
+        false
+    }
+    /// Release reusable transient evaluation scratch (pyramids, diffmap pools)
+    /// while retaining the prepared reference for future comparisons.
+    ///
+    /// Memory-bounded callers invoke this at phase boundaries to lower Peak RSS.
+    fn release_scratch(&mut self) {}
     /// Score with fresh operation-local controls.
     fn evaluate(
         &mut self,
@@ -164,6 +189,18 @@ pub struct PreparedReference<P> {
     inner: P,
 }
 impl<P: WarmReference> PreparedReference<P> {
+    /// Dimensions `(width, height)` bound at reference preparation.
+    pub const fn size(&self) -> (u32, u32) {
+        self.size
+    }
+    /// Whether this prepared reference evaluates identically on repeated identical inputs.
+    pub fn is_deterministic(&self) -> bool {
+        self.inner.is_deterministic()
+    }
+    /// Release reusable transient evaluation scratch while retaining prepared reference state.
+    pub fn release_scratch(&mut self) {
+        self.inner.release_scratch();
+    }
     /// Check candidate dimensions and return a validated native assessment.
     #[track_caller]
     pub fn score(&mut self, image: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<P::Output> {
@@ -208,24 +245,52 @@ fn validate(result: &impl Evaluation) -> MetricResult<()> {
     validate_scores(crate::EvaluationRef::new(result))
 }
 
-// Borrow descriptor keys for this assessment; reserve before pushing so
-// allocation failures retain their Resource classification.
-#[track_caller]
-fn insert_name<'a>(names: &mut Vec<&'a str>, key: &'a str) -> MetricResult<()> {
-    if key.is_empty() || names.contains(&key) {
-        return fail(
-            MetricError::new(ErrorKind::Internal).with_message("empty or duplicate output key"),
-        );
-    }
-    names
-        .try_reserve(1)
-        .map_err(|e| whereat::at(MetricError::from_detail(ErrorKind::Resource, e)))?;
-    names.push(key);
-    Ok(())
+// Borrow descriptor keys for this assessment without heap allocation on the
+// common hot-loop path (<= 8 keys); spill to Vec only for wider assessments,
+// retaining Resource classification on allocation failure.
+const INLINE_KEY_CAP: usize = 8;
+
+struct KeySet<'a> {
+    inline: [&'a str; INLINE_KEY_CAP],
+    inline_len: usize,
+    overflow: Vec<&'a str>,
 }
+
+impl<'a> KeySet<'a> {
+    const fn new() -> Self {
+        Self {
+            inline: [""; INLINE_KEY_CAP],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[track_caller]
+    fn insert(&mut self, key: &'a str) -> MetricResult<()> {
+        if key.is_empty()
+            || self.inline[..self.inline_len].contains(&key)
+            || self.overflow.contains(&key)
+        {
+            return fail(
+                MetricError::new(ErrorKind::Internal).with_message("empty or duplicate output key"),
+            );
+        }
+        if self.inline_len < INLINE_KEY_CAP {
+            self.inline[self.inline_len] = key;
+            self.inline_len += 1;
+            return Ok(());
+        }
+        self.overflow
+            .try_reserve(1)
+            .map_err(|e| whereat::at(MetricError::from_detail(ErrorKind::Resource, e)))?;
+        self.overflow.push(key);
+        Ok(())
+    }
+}
+
 #[track_caller]
 pub(crate) fn validate_scores(result: crate::EvaluationRef<'_>) -> MetricResult<()> {
-    let mut names = Vec::new();
+    let mut names = KeySet::new();
     let mut status = Ok(());
     let mut count = 0;
     result.visit_scores(|score| {
@@ -239,7 +304,7 @@ pub(crate) fn validate_scores(result: crate::EvaluationRef<'_>) -> MetricResult<
             status =
                 fail(MetricError::new(ErrorKind::Internal).with_message("invalid native score"));
         } else {
-            status = insert_name(&mut names, score.spec.key());
+            status = names.insert(score.spec.key());
         }
     });
     status?;
@@ -336,7 +401,7 @@ pub(crate) fn validate_map_views(
     if !opts.diagnostics() {
         return Ok(());
     }
-    let mut names = Vec::new();
+    let mut names = KeySet::new();
     let mut found = false;
     let mut status = Ok(());
     result.visit_maps(|map| {
@@ -353,7 +418,7 @@ pub(crate) fn validate_map_views(
             return;
         }
         found |= matches!(opts.maps, MapRequest::Named(key) if key == map.spec.key());
-        status = insert_name(&mut names, map.spec.key());
+        status = names.insert(map.spec.key());
     });
     status?;
     if matches!(opts.maps, MapRequest::Named(_)) && !found {
