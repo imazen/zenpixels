@@ -13,7 +13,7 @@ publish = false
 [dependencies]
 archmage = "0.9.33"
 magetypes = "0.9.33"
-zenbench = "0.1.2"
+zenbench = "0.1.12"
 
 [profile.release]
 debug = 1

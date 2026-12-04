@@ -19,7 +19,7 @@ bytemuck = "1.21"
 archmage = "0.9.33"
 
 [dev-dependencies]
-zenbench = "0.1.11"
+zenbench = "0.1.12"
 lz4_flex = { version = "0.14.0", default-features = false, features = ["safe-decode"] }
 
 [[bench]]

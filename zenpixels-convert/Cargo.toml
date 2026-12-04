@@ -82,7 +82,7 @@ lcms = { version = "0.1.0", optional = true }
 zenpixels = { workspace = true, features = ["imgref", "image", "hash"] }
 rgb = { version = "0.8.53", default-features = false, features = ["bytemuck"] }
 lcms = { version = "0.1.0", features = ["little-cms-api"] }
-zenbench = { version = "0.1.11" }
+zenbench = { version = "0.1.12" }
 archmage = { version = "0.9.33", features = ["testable_dispatch"] }
 half = "2.7.1"
 allocation-counter = "0.8.1"

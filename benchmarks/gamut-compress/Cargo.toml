@@ -9,7 +9,7 @@ archmage = { version = "0.9.33", default-features = false, features = ["std", "m
 magetypes = { version = "0.9.33", default-features = false, features = ["std"] }
 zenpixels = { path = "../../zenpixels", default-features = false }
 zenpixels-convert = { path = "../../zenpixels-convert", default-features = false, features = ["std", "hdr-experimental"] }
-zenbench = "0.1.11"
+zenbench = "0.1.12"
 serde_json = "1.0.145"
 bytemuck = "1.25.2"
 png = "0.18.1"

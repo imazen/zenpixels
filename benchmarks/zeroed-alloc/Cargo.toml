@@ -6,7 +6,7 @@ publish = false
 [workspace]
 [dependencies]
 bytemuck = { version = "1.25", features = ["extern_crate_alloc"] }
-zenbench = "0.1.11"
+zenbench = "0.1.12"
 [[bench]]
 name = "z"
 harness = false
