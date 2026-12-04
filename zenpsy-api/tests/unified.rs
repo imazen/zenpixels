@@ -558,3 +558,33 @@ fn paired_cold_scoring_does_not_require_clone() {
     assert_eq!(out.score("loss").unwrap().value, 8.0);
     assert_eq!(out.score("loss_ref").unwrap().value, 4.0);
 }
+#[test]
+fn map_view_sample_f64_rejects_partial_bit_packing() {
+    use core::num::NonZeroU8;
+    let spec = ScoreSpec::new("err", Direction::Lower).with_perfect(0.0);
+    let grid = MapGrid::new(2, 1).unwrap();
+    let samples: [u16; 2] = [64, 0xFC01];
+    let bytes: &[u8] = bytemuck::cast_slice(&samples);
+    for packing in [
+        BitPacking::P010,
+        BitPacking::U10_LSB,
+        BitPacking::Shifted {
+            bits: NonZeroU8::new(10).unwrap(),
+            shift: NonZeroU8::new(2).unwrap(),
+        },
+    ] {
+        let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+            .try_with_packing(packing)
+            .unwrap();
+        let plane = PlaneView::new(bytes, 2, 1, 4, fmt).unwrap();
+        let view = MapView::new(&spec, plane, grid);
+        assert_eq!(view.sample_f64(0, 0), None);
+        assert_eq!(view.sample_f64(1, 0), None);
+        assert_eq!(view.loss_at(0, 0), None);
+    }
+    let full = PlaneFormat::new(PlaneRole::Y, SampleType::U16);
+    let full_plane = PlaneView::new(bytes, 2, 1, 4, full).unwrap();
+    let full_view = MapView::new(&spec, full_plane, grid);
+    assert_eq!(full_view.sample_f64(0, 0), Some(64.0));
+    assert_eq!(full_view.loss_at(0, 0), Some(64.0));
+}

@@ -14,7 +14,8 @@ pub enum FrameView<'a> {
     Planar(PlanarView<'a>),
 }
 impl FrameView<'_> {
-    /// Storage dimensions in pixels; pending nonidentity orientation is refused.
+    /// Storage dimensions in pixels. Checked entry points refuse pending
+    /// nonidentity orientation.
     pub fn size(&self) -> (u32, u32) {
         match self {
             Self::Packed(p) => (p.width(), p.height()),

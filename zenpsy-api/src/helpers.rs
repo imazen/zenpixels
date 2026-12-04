@@ -216,6 +216,10 @@ pub struct Assessment {
 impl Assessment {
     /// Check cardinality, keys, scalar validity and consistent native input grids.
     /// Descriptors supply explicit semantics; no perfect value is inferred.
+    ///
+    /// Outer score storage is reserved fallibly; static `ScoreSpec` descriptors
+    /// clone without extra heap allocations, whereas runtime-owned `Cow::Owned`
+    /// keys/units clone via `ScoreSpec::clone`.
     pub fn new(specs: &[ScoreSpec], values: Vec<f64>, maps: Vec<MapData>) -> MetricResult<Self> {
         if specs.len() != values.len() || specs.is_empty() {
             return fail(MetricError::new(ErrorKind::Internal).with_message("score cardinality"));

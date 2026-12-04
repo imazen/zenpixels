@@ -136,7 +136,7 @@ impl<'a> MapView<'a> {
         if x >= self.values.width()
             || y >= self.values.height()
             || fmt.components() != 1
-            || fmt.packing().is_packed_word()
+            || !fmt.packing().is_full()
         {
             return None;
         }
