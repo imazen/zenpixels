@@ -689,14 +689,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         GainMapColorSpace::Base,
     )
     .unwrap();
-    let dv = ImageView::with_gain_map(
-        base1.as_view(),
-        gm128.as_view(),
-        meta2,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dv = ImageView::with_gain_map(base1.as_view(), gm128.as_view(), meta2, None).unwrap();
     let out =
         apply_gain_map_with(&dv, &GainMapApplyConfig::from_headroom_stops(2.0), None).unwrap();
     let expected_val = (2.0_f64).powf(2.0 * 128.0 / 255.0) as f32;
@@ -727,14 +720,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     )
     .unwrap();
     let gm255 = PixelBuf::from_typed(vec![255u8], 1, 1, gm_spec.clone()).unwrap();
-    let dv31 = ImageView::with_gain_map(
-        base1.as_view(),
-        gm255.as_view(),
-        meta31,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dv31 = ImageView::with_gain_map(base1.as_view(), gm255.as_view(), meta31, None).unwrap();
     let out31_scalar = apply_gain_map_with(
         &dv31,
         &GainMapApplyConfig::from_headroom_stops(31.0)
@@ -767,14 +753,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     let base4 =
         PixelBuf::from_typed(vec![1.0f32; 4 * 3], 4, 1, PixelFormat::RGBF32_LINEAR).unwrap();
     let gm128w = PixelBuf::from_typed(vec![128u8; 128], 128, 1, gm_spec.clone()).unwrap();
-    let dv128 = ImageView::with_gain_map(
-        base4.as_view(),
-        gm128w.as_view(),
-        meta2,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dv128 = ImageView::with_gain_map(base4.as_view(), gm128w.as_view(), meta2, None).unwrap();
     let cfg_bi =
         GainMapApplyConfig::from_headroom_stops(2.0).with_resample(GainMapResample::Bilinear);
     let out128 = apply_gain_map_with(&dv128, &cfg_bi, None).unwrap();
@@ -792,14 +771,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         );
     }
     let gm132w = PixelBuf::from_typed(vec![128u8; 132], 132, 1, gm_spec.clone()).unwrap();
-    let dv132 = ImageView::with_gain_map(
-        base4.as_view(),
-        gm132w.as_view(),
-        meta2,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dv132 = ImageView::with_gain_map(base4.as_view(), gm132w.as_view(), meta2, None).unwrap();
     assert_eq!(
         *apply_gain_map_with(&dv132, &cfg_bi, None)
             .unwrap_err()
@@ -839,14 +811,8 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         gm_spec,
     )
     .unwrap();
-    let dv_g15 = ImageView::with_gain_map(
-        base67.as_view(),
-        gm34.as_view(),
-        meta_g15,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dv_g15 =
+        ImageView::with_gain_map(base67.as_view(), gm34.as_view(), meta_g15, None).unwrap();
     let o_g15_scalar = apply_gain_map_with(
         &dv_g15,
         &GainMapApplyConfig::from_headroom_stops(2.0)

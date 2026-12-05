@@ -641,7 +641,7 @@ fn gain_maps_planar_rgb_and_raw_groups_keep_semantics_and_lockstep_orientation()
                 .iter()
                 .all(|g| g.raster().orientation() == image.orientation())
         );
-        let view = image.as_view().unwrap();
+        let view = image.as_view();
         let crop = view.crop(PixelRect::new(1, 1, 9, 17)).unwrap();
         assert_eq!(crop.groups()[0].raster().size(), (9, 17));
         assert!(core::ptr::eq(
@@ -776,4 +776,267 @@ fn raw_runtime_owner_borrows_without_color_or_pixel_copy() {
         borrowed.interleaved().unwrap().row_bytes_slice(0),
         raw.grid().row_bytes_slice(0)
     );
+}
+
+#[test]
+fn cold_image_symmetry_and_raw_group_readback() {
+    use zenpixels::*;
+    let mut image =
+        ImageBuf::from_primary(PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB).unwrap().into());
+    let depths = GridBuf::from_vec(vec![1.25f32; 8], 4, 2, SampleLayout::GRAYF32).unwrap();
+    let data = GridBuf::from_vec(vec![[7u16, 11]; 8], 4, 2, SampleLayout::GRAYA16).unwrap();
+    image
+        .add_group(
+            GroupRole::Depth {
+                kind: DepthKind::Linear,
+            },
+            GridRegistration::CoSited,
+            Raster::<_, Interleaved<_, RawSignal>>::from_raw_grid(depths).into(),
+        )
+        .unwrap();
+    image
+        .add_group(
+            GroupRole::Data { id: 9, name: None },
+            GridRegistration::CoSited,
+            Raster::<_, Interleaved<_, RawSignal>>::from_raw_grid(data).into(),
+        )
+        .unwrap();
+    let view = image.as_view();
+    assert_eq!(image.size(), (4, 2));
+    assert_eq!((image.width(), image.height()), (4, 2));
+    assert_eq!(view.size(), image.try_as_view().unwrap().size());
+    assert_eq!((view.width(), view.height()), (4, 2));
+    assert_eq!(
+        view.groups()[0]
+            .raster()
+            .try_typed_grid::<f32>()
+            .unwrap()
+            .row(1),
+        &[1.25; 4]
+    );
+    assert_eq!(
+        view.groups()[1]
+            .raster()
+            .try_typed_grid::<[u16; 2]>()
+            .unwrap()
+            .row(0),
+        &[[7, 11]; 4]
+    );
+    assert!(view.groups()[0].raster().color().is_none());
+    let base = PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB)
+        .unwrap()
+        .with_orientation(Orientation::Rotate90);
+    let map_fmt = PixelFormat::new(
+        SampleLayout::GRAY8,
+        ColorSpace::Untagged {
+            total_channels: 1,
+            alpha: AlphaMode::None,
+        },
+    )
+    .unwrap();
+    let map = PixelBuf::new(2, 1, map_fmt)
+        .unwrap()
+        .with_orientation(Orientation::Rotate90);
+    let borrowed = ImageView::with_gain_map(
+        base.as_view(),
+        map.as_view(),
+        GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(borrowed.size(), (4, 2));
+    assert_eq!(borrowed.orientation(), Orientation::Rotate90);
+    assert_eq!(borrowed.display_dimensions(), (2, 4));
+    let changed = borrowed.with_orientation(Orientation::Rotate180);
+    assert_eq!(
+        changed.groups()[0].raster().orientation(),
+        Orientation::Rotate180
+    );
+}
+#[test]
+fn cold_plane_samples_accept_strided_p010_words_and_refuse_mismatches() {
+    use zenpixels::*;
+    let fmt = PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
+        .try_with_packing(BitPacking::P010)
+        .unwrap();
+    let mut words = [64u16, 128, 192, 256, 999, 999, 320, 384, 448, 512];
+    let p = PlaneView::from_samples(&words, 2, 2, 6, fmt).unwrap();
+    assert_eq!(p.stride_bytes(), 12);
+    assert_eq!(p.row_as::<u16>(1).unwrap(), &[320, 384, 448, 512]);
+    assert_eq!(p.data().as_ptr(), words.as_ptr().cast());
+    assert!(PlaneView::from_samples(&[0u8; 20], 2, 2, 6, fmt).is_err());
+    assert!(PlaneView::from_samples(&words, 2, 2, usize::MAX, fmt).is_err());
+    let mut p = PlaneViewMut::from_samples_mut(&mut words, 2, 2, 6, fmt).unwrap();
+    p.row_as_mut::<u16>(1).unwrap()[2] = 576;
+    assert_eq!(words[8], 576);
+}
+#[test]
+fn cold_typed_grid_fast_path_and_banded_refusal() {
+    use zenpixels::*;
+    fn kernel(g: TypedGridView<'_, [f32; 4]>) -> f32 {
+        g.row(1)[0][0]
+    }
+    let mut image = PixelBuf::from_typed(
+        vec![[0.25f32, 0.5, 0.75, 1.0]; 8],
+        4,
+        2,
+        PixelFormat::RGBAF32_LINEAR,
+    )
+    .unwrap();
+    let view = image.as_view();
+    assert_eq!(kernel(view.try_typed_grid().unwrap()), 0.25);
+    let raster: RasterView<'_> = view.into();
+    let grid = raster.try_typed_grid::<[f32; 4]>().unwrap();
+    assert_eq!(grid.row(0).as_ptr().cast::<u8>(), image.row(0).as_ptr());
+    assert!(raster.try_typed_grid::<[u16; 4]>().is_err());
+    image
+        .as_view_mut()
+        .try_typed_grid_mut::<[f32; 4]>()
+        .unwrap()
+        .row_mut(1)[0][0] = 0.875;
+    assert_eq!(kernel(image.as_view().try_typed_grid().unwrap()), 0.875);
+    let bands = BandedBuf::from_view(&image.as_view(), BandSizing::RowsPerBand(1)).unwrap();
+    let raster: RasterView<'_> = bands.as_view().into();
+    assert!(raster.try_typed_grid::<[f32; 4]>().is_err());
+    let mut strips = raster.strips(1).unwrap();
+    let row = strips.next_strip().unwrap().unwrap();
+    assert_eq!(
+        row.strip
+            .as_view()
+            .try_typed_grid::<[f32; 4]>()
+            .unwrap()
+            .row(0)[0][0],
+        0.25
+    );
+}
+#[cfg(feature = "imgref")]
+#[test]
+fn cold_grid_imgref_roundtrip_preserves_stride_capacity_and_mutability() {
+    use zenpixels::*;
+    let mut values = Vec::with_capacity(13);
+    values.extend_from_slice(&[[1u16, 2, 3]; 11]);
+    let ptr = values.as_ptr();
+    let cap = values.capacity();
+    let img = imgref::ImgVec::new_stride(values, 2, 3, 4);
+    let grid = Grid::from_imgvec(img).unwrap();
+    assert_eq!(grid.row(2), &[[1, 2, 3]; 2]);
+    let view = grid.as_view();
+    let img = view.as_imgref();
+    assert_eq!(img.stride(), 4);
+    assert_eq!(img.buf().as_ptr(), ptr);
+    let back = Grid::from_imgref(img).unwrap();
+    assert_eq!(back.row(1).as_ptr(), ptr.wrapping_add(4));
+    let v = grid.into_vec_zero_copy::<[u16; 3]>().unwrap_err(); // Padded rows are not a tight Vec.
+    let slab = v.into_slab();
+    let values = slab.into_vec_zero_copy::<[u16; 3]>().unwrap();
+    assert_eq!(values.as_ptr(), ptr);
+    assert_eq!(values.capacity(), cap);
+    let one_row = [[0u16; 3]; 2];
+    let one = Grid::from_imgref(imgref::ImgRef::new_stride(&one_row[..], 2, 1, 4)).unwrap();
+    assert_eq!(one.as_imgref().stride(), 4);
+    let single = GridView::new(&[0u8; 6], 2, 1, 7, SampleLayout::RGB8)
+        .unwrap()
+        .try_typed::<[u8; 3]>()
+        .unwrap();
+    assert_eq!(single.as_imgref().stride(), 2); // No second row observes the byte-only pitch.
+    let mut data = [[0u8; 3]; 7];
+    let mut grid =
+        Grid::from_imgref_mut(imgref::ImgRefMut::new_stride(&mut data[..], 2, 2, 4)).unwrap();
+    grid.as_imgref_mut().buf_mut()[4] = [5, 6, 7];
+    assert_eq!(data[4], [5, 6, 7]);
+    let bytes = [0u8; 13];
+    let raw = GridView::new(&bytes, 2, 2, 7, SampleLayout::RGB8).unwrap();
+    assert!(raw.try_typed::<[u8; 3]>().is_err()); // whole-pixel stride proof for infallible imgref export
+    let aligned =
+        TypedGridBuf::<[u8; 3]>::new_aligned(2, 2, Typed::default(), RowAlign::PixelCache64)
+            .unwrap();
+    assert_eq!(aligned.as_view().as_imgref().stride(), 64);
+    assert!(TypedGridView::<[u8; 3]>::new(&bytes, 2, 2, 7, Typed::default()).is_err());
+    assert!(
+        BandedGridBuf::new_aligned(
+            2,
+            2,
+            Typed::<[u8; 3]>::default(),
+            BandSizing::RowsPerBand(2),
+            RowAlign::Cache64
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn cold_resident_carriers_have_uniform_strip_and_replay_factories() {
+    use zenpixels::*;
+    fn replay<T: OpenStripSource<ReplayError = At<BufferError>>>(source: &T) {
+        for _ in 0..2 {
+            let mut cursor = source.open_strips(2).unwrap();
+            let first = cursor.next_strip().unwrap().unwrap();
+            assert_eq!(first.strip.as_view().height(), 2);
+        }
+    }
+    fn consume<T: IntoStripSource>(source: T)
+    where
+        T::Source: StripSource<Error = At<BufferError>>,
+    {
+        let mut cursor = source.into_strip_source(2).unwrap();
+        assert_eq!(
+            cursor
+                .next_strip()
+                .unwrap()
+                .unwrap()
+                .strip
+                .as_view()
+                .height(),
+            2
+        );
+    }
+    let pixel = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
+    let planar = PlanarBuf::new(4, 4, &[PlaneFormat::new(PlaneRole::Y, SampleType::U8)]).unwrap();
+    let banded = BandedBuf::from_view(&pixel.as_view(), BandSizing::RowsPerBand(2)).unwrap();
+    let banded_planar =
+        BandedPlanarBuf::from_view(&planar.as_view(), BandSizing::RowsPerBand(2)).unwrap();
+    let raster: RasterBuf = pixel.clone().into();
+    macro_rules! check {
+        ($p:expr) => {{
+            let view = $p;
+            assert!(view.strips(0).is_err());
+            assert_eq!(
+                view.strips(2)
+                    .unwrap()
+                    .next_strip()
+                    .unwrap()
+                    .unwrap()
+                    .strip
+                    .as_view()
+                    .height(),
+                2
+            );
+            assert!(
+                view.windows(WindowedConfig::new(2, 1).unwrap())
+                    .unwrap()
+                    .next_window()
+                    .unwrap()
+                    .is_some()
+            );
+            replay(&view);
+            replay(&&view);
+            consume(view.clone());
+            consume(&view);
+        }};
+    }
+    check!(pixel.as_view());
+    check!(planar.as_view());
+    check!(banded.as_view());
+    check!(banded_planar.as_view());
+    check!(raster.as_view());
+    replay(&pixel);
+    replay(&planar);
+    replay(&banded);
+    replay(&banded_planar);
+    replay(&raster);
+    consume(&pixel);
+    consume(&planar);
+    consume(&banded);
+    consume(&banded_planar);
+    consume(&raster);
 }

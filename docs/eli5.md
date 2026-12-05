@@ -43,7 +43,8 @@ choices behind the everyday aliases. `SampleLayout` describes physical samples;
 records the original file declarations and never overrides current color meaning.
 Relabeling changes metadata; conversion changes sample values.
 
-The layout dial can be dynamic (`SampleLayout`) or checked once (`Typed<P>`).
+The layout dial can be dynamic (`SampleLayout`) or checked once (`Typed<P>`);
+use the short `TypedGridView<P>` alias and `.try_typed_grid::<P>()` in kernels.
 A typed **Grid** view is Copy and exactly four machine words (32 bytes on a
 64-bit target); `row(y)` returns `&[P]` without repeating layout checks. A typed
 Raster still carries its color/metadata, so it is not the same 32-byte object.
@@ -51,8 +52,8 @@ Raster still carries its color/metadata, so it is not the same 32-byte object.
 `ImageBuf` attaches `GroupRole::GainMap`, `Depth`, `Matte`, or `Data` to separate
 rasters with explicit spatial registration. Borrowed planar descriptors stay
 inline for 1–5 planes; owned planar descriptors use heap storage. Borrowing
-`ImageBuf::as_view()` is fallible because its group descriptors may allocate;
-its pixel data is still zero-copy.
+`ImageBuf::as_view()` borrows pixels while allocating group descriptors;
+`try_as_view()` reports reservation failure instead of panicking. Pixel data stays zero-copy.
 
 ### Streaming without a full-frame intermediate
 

@@ -183,7 +183,7 @@ fn dual_layer_hdr_gain_map_extract_and_apply_roundtrip() {
 
     // At headroom = 0.0 stops -> exact SDR base luminance!
     let at_sdr = apply_gain_map_with(
-        &dual.as_view().unwrap(),
+        &dual.as_view(),
         &GainMapApplyConfig::from_headroom_stops(0.0),
         None,
     )
@@ -197,7 +197,7 @@ fn dual_layer_hdr_gain_map_extract_and_apply_roundtrip() {
 
     // At headroom = 2.5 stops -> reconstructed 4x HDR luminance!
     let at_hdr = apply_gain_map_with(
-        &dual.as_view().unwrap(),
+        &dual.as_view(),
         &GainMapApplyConfig::from_headroom_stops(2.5),
         None,
     )
@@ -272,7 +272,7 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
         GainMapApplier, GainMapApplyConfig, GainMapResample, apply_gain_map_with,
     };
     use zenpixels_convert::{
-        AlphaMode, BandSizing, BandedBuf, ImageView, Orientation, PixelSource, SampleLayout,
+        AlphaMode, BandSizing, BandedBuf, ImageView, PixelSource, SampleLayout,
     };
 
     let (w, h) = (32u32, 32u32);
@@ -306,14 +306,7 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
         }
     }
     let meta = GainMapMetadata::sdr_to_hdr_stops(3.0).unwrap();
-    let dual = ImageView::with_gain_map(
-        base.as_view(),
-        gm.as_view(),
-        meta,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dual = ImageView::with_gain_map(base.as_view(), gm.as_view(), meta, None).unwrap();
 
     // 1. Sequential Bilinear pull fetches each ¼-res gain-map row AT MOST ONCE (8 total fetches for 32 output rows)!
     let cfg_bi =
@@ -430,8 +423,8 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
 fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
     use core::num::NonZeroU32;
     use zenpixels_convert::{
-        AlphaMode, GainMapChannels, GainMapColorSpace, GainMapComponent, ImageView, Orientation,
-        SampleLayout, SignedFraction, UnsignedFraction,
+        AlphaMode, GainMapChannels, GainMapColorSpace, GainMapComponent, ImageView, SampleLayout,
+        SignedFraction, UnsignedFraction,
         gainmap::{
             GainMapApplyConfig, GainMapResample, apply_gain_map_with,
             display_boost_to_headroom_stops, full_reconstruction_headroom_stops, signed_weight,
@@ -469,14 +462,8 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
     for y in 0..5 {
         gm_const.as_view_mut().row_mut(y).fill(128);
     }
-    let dual_const = ImageView::with_gain_map(
-        base.as_view(),
-        gm_const.as_view(),
-        meta,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dual_const =
+        ImageView::with_gain_map(base.as_view(), gm_const.as_view(), meta, None).unwrap();
     for resample in [
         GainMapResample::Bilinear,
         GainMapResample::Bicubic,
@@ -511,14 +498,8 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
             }
         }
     }
-    let dual_step = ImageView::with_gain_map(
-        base.as_view(),
-        gm_step.as_view(),
-        meta,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dual_step =
+        ImageView::with_gain_map(base.as_view(), gm_step.as_view(), meta, None).unwrap();
     let lin_180 = linear_srgb::precise::srgb_to_linear(180.0 / 255.0);
     let k = 1.0 / 64.0;
     let min_expected = lin_180 - 1e-4;
@@ -556,14 +537,8 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
         GainMapColorSpace::Base,
     )
     .unwrap();
-    let dual_adv = ImageView::with_gain_map(
-        base.as_view(),
-        gm_step.as_view(),
-        adv_meta,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dual_adv =
+        ImageView::with_gain_map(base.as_view(), gm_step.as_view(), adv_meta, None).unwrap();
     let out_adv = apply_gain_map_with(
         &dual_adv,
         &GainMapApplyConfig::from_headroom_stops(40.0).with_resample(GainMapResample::Bilinear),
@@ -661,7 +636,7 @@ fn gainmap_row_extractor_streaming_and_contract_33() {
 #[test]
 fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
     use zenpixels_convert::{
-        ConvertError, GainMapColorSpace, ImageView, Orientation, Stop, StopOnly, StopReason,
+        ConvertError, GainMapColorSpace, ImageView, Stop, StopOnly, StopReason,
         gainmap::{
             CONTENT_FIT_MIN_SPAN_STOPS, GainMapApplyConfig, GainMapDownsample,
             GainMapExtractConfig, GainMapResample, apply_gain_map_with, extract_gain_map_only,
@@ -717,14 +692,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         let (gm_buf, meta) =
             extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &cfg, None).unwrap();
         assert_eq!((gm_buf.width(), gm_buf.height()), (8, 6));
-        let dual = ImageView::with_gain_map(
-            sdr.as_view(),
-            gm_buf.as_view(),
-            meta,
-            None,
-            Orientation::Identity,
-        )
-        .unwrap();
+        let dual = ImageView::with_gain_map(sdr.as_view(), gm_buf.as_view(), meta, None).unwrap();
         let rec = apply_gain_map_with(
             &dual,
             &GainMapApplyConfig::from_headroom_stops(meta.alternate_hdr_headroom().to_f32())
@@ -805,14 +773,7 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
             assert!(code <= 1023, "10-bit Lsb gain code overflowed: {code}");
         }
     }
-    let dual_10 = ImageView::with_gain_map(
-        sdr.as_view(),
-        gm_10.as_view(),
-        meta_10,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dual_10 = ImageView::with_gain_map(sdr.as_view(), gm_10.as_view(), meta_10, None).unwrap();
     let rec_10 = apply_gain_map_with(
         &dual_10,
         &GainMapApplyConfig::from_headroom_stops(2.5),
@@ -855,8 +816,9 @@ fn gainmap_extract_only_subsampling_content_fit_10bit_alternate_and_stop() {
         sdr_flat.as_view(),
         gm_alt.as_view(),
         meta_alt,
-        Some(p3_hdr_spec.color()),
-        Orientation::Identity,
+        Some(std::sync::Arc::new(zenpixels::ColorSpace::clone(
+            p3_hdr_spec.color(),
+        ))),
     )
     .unwrap();
     let rec_alt = apply_gain_map_with(
@@ -972,7 +934,6 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
     assert_eq!(
         base_dual
             .as_view()
-            .unwrap()
             .compose_orientation(Orientation::Rotate270)
             .display_dimensions(),
         (h, w)
@@ -991,7 +952,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
     ];
     for orient in all_orients {
         let dual = base_dual.clone().with_orientation(orient);
-        let view = dual.as_view().unwrap();
+        let view = dual.as_view();
         let (ow, oh) = orient.output_dimensions(w, h);
 
         // Model A: Passthrough -> stored-frame coordinates (zero transpose) + preserved pending orient.
@@ -1040,7 +1001,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
 
         // High-level apply_gain_map_with defaults to Bake too!
         let hl_baked = apply_gain_map_with(
-            &dual.as_view().unwrap(),
+            &dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(2.0),
             None,
         )
@@ -1099,7 +1060,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
             (gm_ow, gm_oh)
         );
         let rec_from_baked = apply_gain_map_with(
-            &dual_baked.as_view().unwrap(),
+            &dual_baked.as_view(),
             &GainMapApplyConfig::from_headroom_stops(2.0),
             None,
         )
@@ -1119,7 +1080,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
     // Model E: `bake_image_orientation_after` composes pending orientation + additional delta physically!
     let pre_rot = base_dual.clone().with_orientation(Orientation::Rotate90);
     let phys_rot180 =
-        bake_image_orientation_after(&pre_rot.as_view().unwrap(), Orientation::Rotate90).unwrap();
+        bake_image_orientation_after(&pre_rot.as_view(), Orientation::Rotate90).unwrap();
     assert_eq!(phys_rot180.orientation(), Orientation::Identity);
     assert_eq!(
         (
@@ -1132,8 +1093,7 @@ fn gainmap_orientation_models_bake_passthrough_require_identity_and_dual_layer_r
         &base_dual
             .clone()
             .with_orientation(Orientation::Rotate180)
-            .as_view()
-            .unwrap(),
+            .as_view(),
     )
     .unwrap();
     for y in 0..h {
@@ -1178,7 +1138,7 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
     use core::num::NonZeroU32;
     use zenpixels_convert::{
         Accelerators, AlphaMode, ChannelOrder, ConvertError, GainMapChannels, GainMapColorSpace,
-        GainMapComponent, ImageView, Orientation, SampleLayout, SignedFraction, UnsignedFraction,
+        GainMapComponent, ImageView, SampleLayout, SignedFraction, UnsignedFraction,
         gainmap::{
             GainMapApplier, GainMapApplyConfig, GainMapExtractConfig, GainMapLayer,
             GainMapResample, GainMapRowExtractor, GainMapTarget, apply_gain_map_with,
@@ -1232,14 +1192,7 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
     .unwrap();
     let mut gm = PixelBuf::new(4, 3, gm_spec.clone()).unwrap();
     gm.as_view_mut().row_mut(0).fill(200);
-    let dual = ImageView::with_gain_map(
-        base.as_view(),
-        gm.as_view(),
-        close_meta,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dual = ImageView::with_gain_map(base.as_view(), gm.as_view(), close_meta, None).unwrap();
     let out_s = apply_gain_map_with(
         &dual,
         &GainMapApplyConfig::alternate_rendition()
@@ -1456,7 +1409,6 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         gm.as_view(),
         GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
         None,
-        Orientation::Identity,
     )
     .unwrap();
     let rgb_out = apply_gain_map_with(

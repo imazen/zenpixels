@@ -9,25 +9,25 @@
 ## summary
 #
 #   pub modules                                18
-#   pub types (struct/enum/trait/alias)       370
+#   pub types (struct/enum/trait/alias)       384
 #   pub consts/statics                       1065
-#   free functions                             29
-#   inherent methods                         1499
+#   free functions                             37
+#   inherent methods                         1535
 #   struct fields                             275
 #   enum variants                             559
 #   re-exports                                  1
-#   trait roster entries (type × trait)       850
+#   trait roster entries (type × trait)       866
 #   conditional trait impls (verbatim)         14
 #   auto-trait-complete types                 113
 #   auto-trait exceptions                      27
 #
 # per-module pub lines:
-#   (root)                         2617
+#   (root)                         2672
 #   cicp                            102
 #   claims                           36
 #   color                           424
 #   formats                          25
-#   grid                             37
+#   grid                             40
 #   groups                           29
 #   hdr                              31
 #   icc                              25
@@ -39,7 +39,7 @@
 #   storage                          97
 #   stream                           50
 
-## items (3270 lines)
+## items (3317 lines)
 
 pub mod zenpixels
 pub use At
@@ -617,18 +617,20 @@ pub fn Grid<SliceMut<'a>, L>::new(&'a mut [u8], u32, u32, usize, L) -> core::res
 pub fn Grid<SliceMut<'a>, L>::row(&self, u32) -> &[<L as LayoutSpec>::Elem]
 pub fn Grid<SliceMut<'a>, L>::row_mut(&mut self, u32) -> &mut [<L as LayoutSpec>::Elem]
 pub fn Grid<SliceMut<'a>, L>::try_row_mut(&mut self, u32) -> core::result::Result<&mut [<L as LayoutSpec>::Elem], whereat::at::At<BufferError>>
+pub fn Grid<AnyRef<'a>, layout::SampleLayout>::try_typed_grid<P: PixelElement>(&self) -> core::result::Result<TypedGridView<'a, P>, whereat::at::At<BufferError>>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::as_code_plane(self, usize) -> core::result::Result<CodePlane<'a>, CodePlaneError>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::as_code_plane_with(self, usize, sample::SampleEncoding) -> core::result::Result<CodePlane<'a>, CodePlaneError>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::code_u32(&self, u32, u32, usize) -> core::option::Option<u32>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::data(&self) -> &'a [u8]
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::format(&self) -> layout::PlaneFormat
-pub fn Grid<Slice<'a>, layout::PlaneFormat>::from_samples<S: storage::StorageSample>(&'a [S], u32, u32, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Grid<Slice<'a>, layout::PlaneFormat>::from_samples<S: storage::StorageSample>(&'a [S], u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::from_samples_strided<S: storage::StorageSample>(&'a [S], u32, u32, layout::SampleStride, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::stride_bytes(&self) -> usize
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::data(&self) -> &[u8]
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::data_mut(&mut self) -> &mut [u8]
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::format(&self) -> layout::PlaneFormat
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::from_samples<S: storage::StorageSample>(&'a mut [S], u32, u32, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::from_samples_mut<S: storage::StorageSample>(&'a mut [S], u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::from_samples_strided<S: storage::StorageSample>(&'a mut [S], u32, u32, layout::SampleStride, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::into_code_plane_mut(self, usize) -> core::result::Result<CodePlaneMut<'a>, CodePlaneError>
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::into_code_plane_mut_with(self, usize, sample::SampleEncoding) -> core::result::Result<CodePlaneMut<'a>, CodePlaneError>
@@ -1107,15 +1109,19 @@ pub raster::SignalDomain::RawData
 pub raster::SignalDomainOwned::Color(color::ColorSpace)
 pub raster::SignalDomainOwned::RawData
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::add_group(&mut self, GroupRole, GridRegistration, RasterBuf) -> core::result::Result<(), whereat::at::At<BufferError>>
-pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::as_view(&self) -> core::result::Result<ImageView<'_>, whereat::at::At<BufferError>>
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::as_view(&self) -> ImageView<'_>
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::compose_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::display_dimensions(&self) -> (u32, u32)
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::from_parts(RasterBuf, Groups<AnyOwned>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::from_primary(RasterBuf) -> Self
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::groups(&self) -> &[PlaneGroup<AnyOwned>]
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::height(&self) -> u32
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::into_parts(self) -> (RasterBuf, Groups<AnyOwned>)
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::orientation(&self) -> orientation::Orientation
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::primary(&self) -> RasterView<'_>
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::size(&self) -> (u32, u32)
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::try_as_view(&self) -> core::result::Result<ImageView<'_>, whereat::at::At<BufferError>>
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::width(&self) -> u32
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::with_gain_map(impl core::convert::Into<RasterBuf>, impl core::convert::Into<RasterBuf>, color::GainMapMetadata, core::option::Option<alloc::sync::Arc<color::ColorSpace>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::with_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::alternate_color_space(&self) -> core::option::Option<&color::ColorSpace>
@@ -1147,6 +1153,10 @@ pub fn Raster<AnyOwned, AnySignalOwned>::planes_mut(&mut self) -> core::option::
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::compose_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::display_dimensions(&self) -> (u32, u32)
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::with_orientation(self, orientation::Orientation) -> Self
+pub fn Raster<Banded<'_>, Interleaved<layout::SampleLayout, &color::PixelFormat>>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
+pub fn Raster<Banded<'_>, Interleaved<layout::SampleLayout, &color::PixelFormat>>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
+pub fn Raster<Banded<'_>, Planar<core::option::Option<ColorCow<'_>>>>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
+pub fn Raster<Banded<'_>, Planar<core::option::Option<ColorCow<'_>>>>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
 pub fn Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>::as_view(&self) -> BandedView<'_>
 pub fn Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>::assume_band_claims(&mut self, usize, claims::SampleClaims) -> core::result::Result<(), whereat::at::At<BufferError>>
 pub fn Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>::assume_claims(&mut self, claims::SampleClaims)
@@ -1325,8 +1335,11 @@ pub fn Raster<Owned, Planar>::windows(&self, WindowedConfig) -> core::result::Re
 pub fn Raster<Slice<'_>, AnySignal<'_>>::as_view(&self) -> RasterView<'_>
 pub fn Raster<Slice<'_>, AnySignal<'_>>::height(&self) -> u32
 pub fn Raster<Slice<'_>, AnySignal<'_>>::width(&self) -> u32
+pub fn Raster<Slice<'_>, Interleaved<layout::SampleLayout, color::FormatCow<'_>>>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
 pub fn Raster<Slice<'_>, Interleaved<layout::SampleLayout, color::FormatCow<'_>>>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
+pub fn Raster<Slice<'_>, Planar<core::option::Option<ColorCow<'_>>>>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
 pub fn Raster<Slice<'_>, Planar<core::option::Option<ColorCow<'_>>>>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
+pub fn Raster<SliceMut<'_>, Interleaved<layout::SampleLayout, color::FormatCow<'_>>>::try_typed_grid_mut<P: PixelElement>(&mut self) -> core::result::Result<TypedGridViewMut<'_, P>, whereat::at::At<BufferError>>
 pub fn Raster<Banded<'a>, Interleaved<Typed<T>, C>>::row(&self, u32) -> &'a [T]
 pub fn Raster<Slice<'a>, Interleaved<Typed<T>, C>>::row(&self, u32) -> &'a [T]
 pub fn Raster<Banded<'a>, Interleaved<RawWords<T>, C>>::row(&self, u32) -> &'a [T]
@@ -1338,9 +1351,12 @@ pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::gain_map_metadata(
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::gain_map_raster(&self) -> core::option::Option<RasterView<'a>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::crop(&self, layout::PixelRect) -> core::result::Result<ImageView<'a>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::groups(&self) -> &[PlaneGroup<AnyRef<'a>>]
+pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::height(&self) -> u32
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::orientation(&self) -> orientation::Orientation
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::primary(&self) -> RasterView<'a>
-pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::with_gain_map(impl core::convert::Into<RasterView<'a>>, impl core::convert::Into<RasterView<'a>>, color::GainMapMetadata, core::option::Option<&color::ColorSpace>, orientation::Orientation) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::size(&self) -> (u32, u32)
+pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::width(&self) -> u32
+pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::with_gain_map(impl core::convert::Into<RasterView<'a>>, impl core::convert::Into<RasterView<'a>>, color::GainMapMetadata, core::option::Option<alloc::sync::Arc<color::ColorSpace>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::as_pixel_view(&self) -> core::result::Result<PixelView<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::as_planar_view(&self) -> core::result::Result<PlanarView<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::as_view(&self) -> RasterView<'_>
@@ -1366,6 +1382,7 @@ pub fn Raster<AnyRef<'a>, AnySignal<'a>>::windows(&self, WindowedConfig) -> core
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::into_pixel_view(self) -> core::result::Result<PixelView<'a>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::into_planar_view(self) -> core::result::Result<PlanarView<'a>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::into_strip(self) -> core::result::Result<Strip<'a>, whereat::at::At<BufferError>>
+pub fn Raster<AnyRef<'a>, AnySignal<'a>>::try_typed_grid<P: PixelElement>(&self) -> core::result::Result<TypedGridView<'a, P>, whereat::at::At<BufferError>>
 pub fn Raster<Banded<'a>, Interleaved<layout::SampleLayout, &'a color::PixelFormat>>::crop(&self, layout::PixelRect) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<Banded<'a>, Interleaved<layout::SampleLayout, &'a color::PixelFormat>>::format(&self) -> &color::PixelFormat
 pub fn Raster<Banded<'a>, Interleaved<layout::SampleLayout, &'a color::PixelFormat>>::row(&self, u32) -> &'a [u8]
@@ -1425,6 +1442,7 @@ pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>
 pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>::with_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>::with_origin(self, &'a color::ColorOrigin) -> Self
 pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>::as_view(&self) -> PixelView<'_>
+pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>::try_typed_grid<P: PixelElement>(&self) -> core::result::Result<TypedGridView<'a, P>, whereat::at::At<BufferError>>
 pub fn Raster<Slice<'a>, Planar<core::option::Option<ColorCow<'a>>>>::color(&self) -> core::option::Option<&color::ColorSpace>
 pub fn Raster<Slice<'a>, Planar<core::option::Option<ColorCow<'a>>>>::effective_alpha(&self) -> core::option::Option<color::AlphaMode>
 pub fn Raster<Slice<'a>, Planar<core::option::Option<ColorCow<'a>>>>::effective_range(&self) -> core::option::Option<color::SignalRange>
@@ -1727,10 +1745,18 @@ pub type &'a BandedBuf::Source = ResidentStrips<'a> [also: (root)]
 pub fn &'a BandedBuf::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
 pub type &'a BandedPlanarBuf::Source = ResidentStrips<'a> [also: (root)]
 pub fn &'a BandedPlanarBuf::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
+pub type &'a BandedPlanarView<'_>::Source = ResidentStrips<'a> [also: (root)]
+pub fn &'a BandedPlanarView<'_>::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
+pub type &'a BandedView<'_>::Source = ResidentStrips<'a> [also: (root)]
+pub fn &'a BandedView<'_>::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
 pub type &'a PixelBuf::Source = ResidentStrips<'a> [also: (root)]
 pub fn &'a PixelBuf::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
+pub type &'a PixelView<'_>::Source = ResidentStrips<'a> [also: (root)]
+pub fn &'a PixelView<'_>::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
 pub type &'a PlanarBuf::Source = ResidentStrips<'a> [also: (root)]
 pub fn &'a PlanarBuf::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
+pub type &'a PlanarView<'_>::Source = ResidentStrips<'a> [also: (root)]
+pub fn &'a PlanarView<'_>::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
 pub type &'a RasterBuf::Source = ResidentStrips<'a> [also: (root)]
 pub fn &'a RasterBuf::into_strip_source(self, u32) -> core::result::Result<Self::Source, whereat::at::At<BufferError>> [also: (root)]
 pub type &'a RasterView<'_>::Source = ResidentStrips<'a> [also: (root)]
@@ -2447,18 +2473,20 @@ pub fn Grid<SliceMut<'a>, L>::new(&'a mut [u8], u32, u32, usize, L) -> core::res
 pub fn Grid<SliceMut<'a>, L>::row(&self, u32) -> &[<L as LayoutSpec>::Elem]
 pub fn Grid<SliceMut<'a>, L>::row_mut(&mut self, u32) -> &mut [<L as LayoutSpec>::Elem]
 pub fn Grid<SliceMut<'a>, L>::try_row_mut(&mut self, u32) -> core::result::Result<&mut [<L as LayoutSpec>::Elem], whereat::at::At<BufferError>>
+pub fn Grid<AnyRef<'a>, layout::SampleLayout>::try_typed_grid<P: PixelElement>(&self) -> core::result::Result<TypedGridView<'a, P>, whereat::at::At<BufferError>>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::as_code_plane(self, usize) -> core::result::Result<CodePlane<'a>, CodePlaneError>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::as_code_plane_with(self, usize, sample::SampleEncoding) -> core::result::Result<CodePlane<'a>, CodePlaneError>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::code_u32(&self, u32, u32, usize) -> core::option::Option<u32>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::data(&self) -> &'a [u8]
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::format(&self) -> layout::PlaneFormat
-pub fn Grid<Slice<'a>, layout::PlaneFormat>::from_samples<S: storage::StorageSample>(&'a [S], u32, u32, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Grid<Slice<'a>, layout::PlaneFormat>::from_samples<S: storage::StorageSample>(&'a [S], u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::from_samples_strided<S: storage::StorageSample>(&'a [S], u32, u32, layout::SampleStride, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Grid<Slice<'a>, layout::PlaneFormat>::stride_bytes(&self) -> usize
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::data(&self) -> &[u8]
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::data_mut(&mut self) -> &mut [u8]
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::format(&self) -> layout::PlaneFormat
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::from_samples<S: storage::StorageSample>(&'a mut [S], u32, u32, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::from_samples_mut<S: storage::StorageSample>(&'a mut [S], u32, u32, usize, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::from_samples_strided<S: storage::StorageSample>(&'a mut [S], u32, u32, layout::SampleStride, layout::PlaneFormat) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::into_code_plane_mut(self, usize) -> core::result::Result<CodePlaneMut<'a>, CodePlaneError>
 pub fn Grid<SliceMut<'a>, layout::PlaneFormat>::into_code_plane_mut_with(self, usize, sample::SampleEncoding) -> core::result::Result<CodePlaneMut<'a>, CodePlaneError>
@@ -2672,15 +2700,19 @@ pub fn PlaneGroup<B>::registration(&self) -> GridRegistration
 pub fn PlaneGroup<B>::role(&self) -> &GroupRole
 pub struct Raster<B: RasterBacking, S: Signal<B>, G> [also: raster]
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::add_group(&mut self, GroupRole, GridRegistration, RasterBuf) -> core::result::Result<(), whereat::at::At<BufferError>>
-pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::as_view(&self) -> core::result::Result<ImageView<'_>, whereat::at::At<BufferError>>
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::as_view(&self) -> ImageView<'_>
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::compose_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::display_dimensions(&self) -> (u32, u32)
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::from_parts(RasterBuf, Groups<AnyOwned>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::from_primary(RasterBuf) -> Self
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::groups(&self) -> &[PlaneGroup<AnyOwned>]
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::height(&self) -> u32
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::into_parts(self) -> (RasterBuf, Groups<AnyOwned>)
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::orientation(&self) -> orientation::Orientation
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::primary(&self) -> RasterView<'_>
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::size(&self) -> (u32, u32)
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::try_as_view(&self) -> core::result::Result<ImageView<'_>, whereat::at::At<BufferError>>
+pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::width(&self) -> u32
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::with_gain_map(impl core::convert::Into<RasterBuf>, impl core::convert::Into<RasterBuf>, color::GainMapMetadata, core::option::Option<alloc::sync::Arc<color::ColorSpace>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::with_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<AnyOwned, AnySignalOwned, Groups<AnyOwned>>::alternate_color_space(&self) -> core::option::Option<&color::ColorSpace>
@@ -2712,6 +2744,10 @@ pub fn Raster<AnyOwned, AnySignalOwned>::planes_mut(&mut self) -> core::option::
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::compose_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::display_dimensions(&self) -> (u32, u32)
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::with_orientation(self, orientation::Orientation) -> Self
+pub fn Raster<Banded<'_>, Interleaved<layout::SampleLayout, &color::PixelFormat>>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
+pub fn Raster<Banded<'_>, Interleaved<layout::SampleLayout, &color::PixelFormat>>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
+pub fn Raster<Banded<'_>, Planar<core::option::Option<ColorCow<'_>>>>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
+pub fn Raster<Banded<'_>, Planar<core::option::Option<ColorCow<'_>>>>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
 pub fn Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>::as_view(&self) -> BandedView<'_>
 pub fn Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>::assume_band_claims(&mut self, usize, claims::SampleClaims) -> core::result::Result<(), whereat::at::At<BufferError>>
 pub fn Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>::assume_claims(&mut self, claims::SampleClaims)
@@ -2890,8 +2926,11 @@ pub fn Raster<Owned, Planar>::windows(&self, WindowedConfig) -> core::result::Re
 pub fn Raster<Slice<'_>, AnySignal<'_>>::as_view(&self) -> RasterView<'_>
 pub fn Raster<Slice<'_>, AnySignal<'_>>::height(&self) -> u32
 pub fn Raster<Slice<'_>, AnySignal<'_>>::width(&self) -> u32
+pub fn Raster<Slice<'_>, Interleaved<layout::SampleLayout, color::FormatCow<'_>>>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
 pub fn Raster<Slice<'_>, Interleaved<layout::SampleLayout, color::FormatCow<'_>>>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
+pub fn Raster<Slice<'_>, Planar<core::option::Option<ColorCow<'_>>>>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
 pub fn Raster<Slice<'_>, Planar<core::option::Option<ColorCow<'_>>>>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
+pub fn Raster<SliceMut<'_>, Interleaved<layout::SampleLayout, color::FormatCow<'_>>>::try_typed_grid_mut<P: PixelElement>(&mut self) -> core::result::Result<TypedGridViewMut<'_, P>, whereat::at::At<BufferError>>
 pub fn Raster<Banded<'a>, Interleaved<Typed<T>, C>>::row(&self, u32) -> &'a [T]
 pub fn Raster<Slice<'a>, Interleaved<Typed<T>, C>>::row(&self, u32) -> &'a [T]
 pub fn Raster<Banded<'a>, Interleaved<RawWords<T>, C>>::row(&self, u32) -> &'a [T]
@@ -2903,9 +2942,12 @@ pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::gain_map_metadata(
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::gain_map_raster(&self) -> core::option::Option<RasterView<'a>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::crop(&self, layout::PixelRect) -> core::result::Result<ImageView<'a>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::groups(&self) -> &[PlaneGroup<AnyRef<'a>>]
+pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::height(&self) -> u32
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::orientation(&self) -> orientation::Orientation
 pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::primary(&self) -> RasterView<'a>
-pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::with_gain_map(impl core::convert::Into<RasterView<'a>>, impl core::convert::Into<RasterView<'a>>, color::GainMapMetadata, core::option::Option<&color::ColorSpace>, orientation::Orientation) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::size(&self) -> (u32, u32)
+pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::width(&self) -> u32
+pub fn Raster<AnyRef<'a>, AnySignal<'a>, Groups<AnyRef<'a>>>::with_gain_map(impl core::convert::Into<RasterView<'a>>, impl core::convert::Into<RasterView<'a>>, color::GainMapMetadata, core::option::Option<alloc::sync::Arc<color::ColorSpace>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::as_pixel_view(&self) -> core::result::Result<PixelView<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::as_planar_view(&self) -> core::result::Result<PlanarView<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::as_view(&self) -> RasterView<'_>
@@ -2931,6 +2973,7 @@ pub fn Raster<AnyRef<'a>, AnySignal<'a>>::windows(&self, WindowedConfig) -> core
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::into_pixel_view(self) -> core::result::Result<PixelView<'a>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::into_planar_view(self) -> core::result::Result<PlanarView<'a>, whereat::at::At<BufferError>>
 pub fn Raster<AnyRef<'a>, AnySignal<'a>>::into_strip(self) -> core::result::Result<Strip<'a>, whereat::at::At<BufferError>>
+pub fn Raster<AnyRef<'a>, AnySignal<'a>>::try_typed_grid<P: PixelElement>(&self) -> core::result::Result<TypedGridView<'a, P>, whereat::at::At<BufferError>>
 pub fn Raster<Banded<'a>, Interleaved<layout::SampleLayout, &'a color::PixelFormat>>::crop(&self, layout::PixelRect) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<Banded<'a>, Interleaved<layout::SampleLayout, &'a color::PixelFormat>>::format(&self) -> &color::PixelFormat
 pub fn Raster<Banded<'a>, Interleaved<layout::SampleLayout, &'a color::PixelFormat>>::row(&self, u32) -> &'a [u8]
@@ -2990,6 +3033,7 @@ pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>
 pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>::with_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>::with_origin(self, &'a color::ColorOrigin) -> Self
 pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>::as_view(&self) -> PixelView<'_>
+pub fn Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>::try_typed_grid<P: PixelElement>(&self) -> core::result::Result<TypedGridView<'a, P>, whereat::at::At<BufferError>>
 pub fn Raster<Slice<'a>, Planar<core::option::Option<ColorCow<'a>>>>::color(&self) -> core::option::Option<&color::ColorSpace>
 pub fn Raster<Slice<'a>, Planar<core::option::Option<ColorCow<'a>>>>::effective_alpha(&self) -> core::option::Option<color::AlphaMode>
 pub fn Raster<Slice<'a>, Planar<core::option::Option<ColorCow<'a>>>>::effective_range(&self) -> core::option::Option<color::SignalRange>
@@ -3311,15 +3355,23 @@ pub type PlaneViewMut<'a, L> = Grid<SliceMut<'a>, L>
 pub type RasterBuf = Raster<AnyOwned, AnySignalOwned> [also: raster]
 pub type RasterView<'a> = Raster<AnyRef<'a>, AnySignal<'a>> [also: raster]
 pub type Strip<'a> = Raster<Slice<'a>, AnySignal<'a>> [also: raster]
+pub type TypedGridBuf<P> = Grid<Owned, Typed<P>> [also: grid]
+pub type TypedGridView<'a, P> = Grid<Slice<'a>, Typed<P>> [also: grid]
+pub type TypedGridViewMut<'a, P> = Grid<SliceMut<'a>, Typed<P>> [also: grid]
 
-## trait impls (179 types)
+## trait impls (192 types)
 
 &'a BandedBuf: IntoStripSource
 &'a BandedPlanarBuf: IntoStripSource
+&'a BandedPlanarView<'_>: IntoStripSource
+&'a BandedView<'_>: IntoStripSource
 &'a PixelBuf: IntoStripSource
+&'a PixelView<'_>: IntoStripSource
 &'a PlanarBuf: IntoStripSource
+&'a PlanarView<'_>: IntoStripSource
 &'a RasterBuf: IntoStripSource
 &'a RasterView<'_>: IntoStripSource
+&T: OpenStripSource
 &[T]: storage::ByteStorage
 &mut [T]: storage::ByteStorage, storage::ByteStorageMut
 AnyOwned: Backing, Clone, Debug, RasterBacking
@@ -3335,8 +3387,13 @@ BandViews<'_>: DoubleEndedIterator, ExactSizeIterator, FusedIterator
 BandViews<'a>: Clone, Debug, Iterator
 Banded<'_>: Backing
 Banded<'a>: Clone, Copy, Debug, RasterBacking
-BandedBuf: PixelSink, PixelSource
+BandedBuf: OpenStripSource, PixelSink, PixelSource
 BandedOwned: Backing, Clone, Debug, RasterBacking
+BandedPlanarBuf: OpenStripSource
+BandedPlanarView<'_>: OpenStripSource
+BandedPlanarView<'a>: IntoStripSource
+BandedView<'_>: OpenStripSource
+BandedView<'a>: IntoStripSource
 Bgrx: Clone, Copy, Debug, Default, Eq, Hash, PartialEq, PixelElement, TypedElement, bytemuck::pod::Pod, bytemuck::zeroable::Zeroable
 BitPackingAccess: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 BitPackingRead<Norm>: Clone, Copy, Debug
@@ -3367,15 +3424,18 @@ InterleavedCodeLayout: Clone, Copy, Debug, Eq, Hash, PartialEq
 MatteKind: Clone, Copy, Debug, Eq, PartialEq
 NoGroups: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 Owned: Backing, Clone, Debug, RasterBacking
-PixelBuf: PixelSink, PixelSource
+PixelBuf: OpenStripSource, PixelSink, PixelSource
 PixelBufParts: Debug
 PixelCow<'a>: Clone, Debug
 PixelView<'_>: OpenStripSource, PixelSource
 PixelView<'a>: IntoStripSource
 PixelViewMut<'_>: PixelSink
 Planar<C>: Clone, Copy, Debug, Signal<B>
+PlanarBuf: OpenStripSource
 PlanarInfo<'a>: Clone, Debug
-RasterBuf: From<Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>>, From<Raster<BandedOwned, Planar>>, From<Raster<Owned, Interleaved<L, RawSignal>>>, From<Raster<Owned, Interleaved<layout::SampleLayout, color::PixelFormat>>>, From<Raster<Owned, Planar>>
+PlanarView<'_>: OpenStripSource
+PlanarView<'a>: IntoStripSource
+RasterBuf: From<Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>>, From<Raster<BandedOwned, Planar>>, From<Raster<Owned, Interleaved<L, RawSignal>>>, From<Raster<Owned, Interleaved<layout::SampleLayout, color::PixelFormat>>>, From<Raster<Owned, Planar>>, OpenStripSource
 RasterInfo<'a>: Clone, Debug
 RasterView<'_>: OpenStripSource
 RasterView<'a>: From<Raster<Banded<'a>, Interleaved<layout::SampleLayout, &'a color::PixelFormat>>>, From<Raster<Banded<'a>, Planar<core::option::Option<ColorCow<'a>>>>>, From<Raster<Slice<'a>, AnySignal<'a>>>, From<Raster<Slice<'a>, Interleaved<L, RawSignal>>>, From<Raster<Slice<'a>, Interleaved<layout::SampleLayout, color::FormatCow<'a>>>>, From<Raster<Slice<'a>, Planar<core::option::Option<ColorCow<'a>>>>>, IntoStripSource

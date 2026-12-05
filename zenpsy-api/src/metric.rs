@@ -524,6 +524,7 @@ mod tests {
                         &CELL,
                         1,
                         1,
+                        usize::from((PlaneFormat::new(PlaneRole::Y, SampleType::F32)).components()),
                         PlaneFormat::new(PlaneRole::Y, SampleType::F32),
                     )
                     .unwrap(),

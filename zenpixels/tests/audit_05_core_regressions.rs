@@ -444,7 +444,7 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     assert_eq!(hdr.primary().width(), 4);
     assert_eq!(hdr.groups()[0].raster().width(), 2);
     assert_eq!(hdr.orientation(), Orientation::Rotate90);
-    let view = hdr.as_view().unwrap();
+    let view = hdr.as_view();
     assert_eq!(view.primary().width(), 4);
     assert_eq!(view.groups()[0].raster().width(), 2);
     assert_eq!(view.orientation(), Orientation::Rotate90);
@@ -675,7 +675,7 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
         six_buf.primary().planes().unwrap().len() + six_buf.groups().len(),
         6
     );
-    let six_view = six_buf.as_view().unwrap();
+    let six_view = six_buf.as_view();
     assert_eq!(
         six_view.primary().planes().unwrap().len() + six_view.groups().len(),
         6
@@ -1503,6 +1503,7 @@ fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
         &y_data,
         2,
         2,
+        2usize * usize::from((PlaneFormat::new(PlaneRole::Y, SampleType::U16)).components()),
         PlaneFormat::new(PlaneRole::Y, SampleType::U16),
     )
     .unwrap();

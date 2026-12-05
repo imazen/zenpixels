@@ -1,7 +1,7 @@
 # 0.6 raster and conversion streaming
 
 `ImageBuf::with_gain_map(base, map, metadata, alternate_color)` accepts packed or
-primary-planar rasters. `ImageBuf::as_view()` fallibly allocates group descriptors;
+primary-planar rasters. `ImageBuf::as_view()` allocates group descriptors (`try_as_view()` is fallible);
 the pixels remain borrowed. Gain-map application reconstructs base and map rows
 on demand. `gainmap::bake_image_orientation*` transforms primary and all registered
 co-sited/proportional groups, refusing unregistered groups for nonidentity transforms.

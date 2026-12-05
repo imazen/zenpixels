@@ -159,6 +159,16 @@ See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated b
 
 ## Known Bugs
 
+- Fixed (0.6 Stage 4): InlinePlanes mapping expanded each closure across all
+  1–5-plane branches. Single-loop construction and out-of-line packing/unpacking
+  reduce default-feature x86_64 release core `.text*` from 440,544 to 363,952 bytes
+  with rustc 1.99.1; see docs/speed-and-size.md for the measured scope.
+- Fixed (0.6 Stage 4): borrowed planar/banded carriers lacked symmetric strip and
+  replay entry points. Typed Grid aliases/narrowing, raw-group readback, direct
+  Grid/imgref interop and sample-strided P010 plane ingress now have cold-start
+  regressions. Typed multi-row grids require whole-pixel strides for infallible
+  imgref export; runtime byte layouts retain sample-aligned padding.
+
 - Fixed (0.6 Stage 2): the `bt2446a,perceptual` converter test combination imported
   `DiffuseWhite` only under `gainmap`; its HDR streaming test now imports it under
   the same feature condition as the test. Pixel assertions remain unchanged.

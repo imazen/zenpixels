@@ -106,7 +106,7 @@ fn planar_gain_map_two_pass_tone_map_fuses_into_banded_sink() {
         None,
     )
     .unwrap();
-    let view = image.as_view().unwrap();
+    let view = image.as_view();
     let cfg = GainMapApplyConfig::alternate_rendition();
     let hdr = apply_gain_map_with(&view, &cfg, None).unwrap();
     let policy =
@@ -287,5 +287,47 @@ impl zenpixels_convert::tonemap::ToneMapper for PeakMapper {
     }
     fn name(&self) -> &'static str {
         "lazy-parity-peak-normalized-clamp"
+    }
+}
+
+#[test]
+fn cold_cropped_planar_view_streams_without_erasure_ceremony() {
+    let planar = fixture(9, 11);
+    let parent = planar.as_view();
+    let cropped = parent.crop(PixelRect::new(1, 3, 4, 4)).unwrap();
+    let expected = reconstruct_planar_to_buf(
+        &cropped,
+        SampleLayout::RGBF32,
+        &PlanarReconstructionOptions::bilinear(),
+    )
+    .unwrap();
+    let actual = cropped
+        .strips(4)
+        .unwrap()
+        .lazy_reconstruct(PlanarReconstructionOptions::bilinear())
+        .unwrap()
+        .collect_buf(None)
+        .unwrap();
+    for y in 0..4 {
+        assert_eq!(actual.row(y), expected.row(y));
+    }
+    // Both consuming and borrowed replay factories accept the native view itself.
+    let actual = cropped
+        .clone()
+        .into_strip_source(4)
+        .unwrap()
+        .lazy_reconstruct(PlanarReconstructionOptions::bilinear())
+        .unwrap()
+        .collect_buf(None)
+        .unwrap();
+    let replay = cropped
+        .open_strips(4)
+        .unwrap()
+        .lazy_reconstruct(PlanarReconstructionOptions::bilinear())
+        .unwrap()
+        .collect_buf(None)
+        .unwrap();
+    for y in 0..4 {
+        assert_eq!(actual.row(y), replay.row(y));
     }
 }

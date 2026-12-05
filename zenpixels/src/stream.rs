@@ -2,7 +2,7 @@
 use crate::dynamic::{RawSignalRef, raw_crop_signal, raw_size};
 use crate::grid::*;
 use crate::pixel_ops::err_at;
-use crate::planar::{inline_from_iter, inline_try_map};
+use crate::planar::{from_iter_inline, try_map_inline};
 use crate::raster::*;
 use crate::{
     AlignedSamples, AlphaMode, At, BufferError, ChromaSiting, ColorOrigin, FormatCow, HdrMetadata,
@@ -251,14 +251,31 @@ resident_packed!(PixelBuf);
 resident_packed!(BandedBuf);
 resident_packed!(PlanarBuf);
 resident_packed!(BandedPlanarBuf);
-impl PixelView<'_> {
-    /// Clipped resident halo windows.
-    #[inline]
-    pub fn windows(&self, cfg: WindowedConfig) -> Result<Windows<'_>, At<BufferError>> {
-        raw_windows(self.as_view().into(), cfg)
-    }
+resident_packed!(PixelView<'_>);
+macro_rules! resident_banded_view {
+    ($t:ty, $borrow:path) => {
+        impl $t {
+            /// Replayable resident strips without copying sample storage.
+            #[inline]
+            pub fn strips(&self, max_rows: u32) -> Result<ResidentStrips<'_>, At<BufferError>> {
+                raw_resident_cursor($borrow(self), max_rows)
+            }
+            /// Clipped halo windows over resident bands.
+            #[inline]
+            pub fn windows(&self, cfg: WindowedConfig) -> Result<Windows<'_>, At<BufferError>> {
+                raw_windows($borrow(self), cfg)
+            }
+        }
+    };
 }
+resident_banded_view!(BandedView<'_>, raw_borrow_banded);
+resident_banded_view!(BandedPlanarView<'_>, raw_borrow_banded_planar);
 impl PlanarView<'_> {
+    /// Replayable primary-signal strips borrowing resident pixels.
+    #[inline]
+    pub fn strips(&self, max_rows: u32) -> Result<ResidentStrips<'_>, At<BufferError>> {
+        raw_resident_cursor(self.reborrow().into(), max_rows)
+    }
     /// Clipped resident halo windows.
     #[inline]
     pub fn windows(&self, cfg: WindowedConfig) -> Result<Windows<'_>, At<BufferError>> {
@@ -372,9 +389,9 @@ fn raw_info_signal<'a>(
             }
         }
         AnySignalData::Planar(s) => SignalInfo::Planar(PlanarInfo {
-            planes: inline_from_iter!(
+            planes: from_iter_inline(
                 s.planes.as_slice().iter().map(|g| g.layout()),
-                s.planes.as_slice().len()
+                s.planes.as_slice().len(),
             ),
             crop_origin: s.crop_origin,
             chroma_siting: s.chroma_siting,
@@ -549,7 +566,7 @@ fn raw_erase_strip(s: Strip<'_>) -> RasterView<'_> {
             AnySignalData::Planar(PlanarData {
                 width: s.width,
                 height: s.height,
-                planes: inline_from_iter!(s.planes.into_iter().map(Into::into), n),
+                planes: from_iter_inline(s.planes.into_iter().map(Into::into), n),
                 crop_origin: s.crop_origin,
                 chroma_siting: s.chroma_siting,
                 color: s.color,
@@ -598,9 +615,9 @@ fn raw_borrow_strip<'s>(p: &'s Strip<'_>) -> RasterView<'s> {
         AnySignalData::Planar(s) => AnySignalData::Planar(PlanarData {
             width: s.width,
             height: s.height,
-            planes: inline_from_iter!(
+            planes: from_iter_inline(
                 s.planes.as_slice().iter().map(|g| g.as_any_view()),
-                s.planes.as_slice().len()
+                s.planes.as_slice().len(),
             ),
             crop_origin: s.crop_origin,
             chroma_siting: s.chroma_siting,
@@ -752,7 +769,7 @@ fn raw_strip_from_bytes<'s>(
         AnySignalData::Planar(s) => {
             let mut i = 0;
             let planes =
-                inline_try_map!(s.planes.as_slice(), |g: &Grid<AnyRef<'s>, PlaneFormat>| {
+                try_map_inline(s.planes.as_slice(), |g: &Grid<AnyRef<'s>, PlaneFormat>| {
                     let data = &bytes[offsets[i]..offsets[i] + g.row_bytes() * g.height() as usize];
                     i += 1;
                     Grid::<Slice<'_>, PlaneFormat>::new(
@@ -762,7 +779,7 @@ fn raw_strip_from_bytes<'s>(
                         g.row_bytes(),
                         g.layout(),
                     )
-                });
+                })?;
             let _ = i;
             AnySignalData::Planar(PlanarData {
                 width: s.width,
@@ -1248,7 +1265,7 @@ fn raw_lazy_strip<'s>(
         }
         SignalInfo::Planar(s) => {
             let mut index = 0;
-            let out = inline_try_map!(s.planes.as_slice(), |f: &PlaneFormat| {
+            let out = try_map_inline(s.planes.as_slice(), |f: &PlaneFormat| {
                 let p = planes[index];
                 index += 1;
                 Grid::<Slice<'_>, PlaneFormat>::new(
@@ -1258,7 +1275,7 @@ fn raw_lazy_strip<'s>(
                     p.row_bytes,
                     *f,
                 )
-            });
+            })?;
             let _ = index;
             AnySignalData::Planar(PlanarData {
                 width: r.width,
@@ -1430,29 +1447,102 @@ impl OpenStripSource for ResidentStrips<'_> {
         self.view.strips(max_rows)
     }
 }
-impl OpenStripSource for RasterView<'_> {
-    type ReplayError = At<BufferError>;
+macro_rules! resident_replay {
+    ($($t:ty),* $(,)?) => {$(
+        impl OpenStripSource for $t {
+            type ReplayError = At<BufferError>;
+            type Cursor<'a> = ResidentStrips<'a> where Self: 'a;
+            #[inline]
+            fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
+                self.strips(max_rows)
+            }
+        }
+    )*};
+}
+resident_replay!(
+    RasterView<'_>,
+    PixelView<'_>,
+    PlanarView<'_>,
+    BandedView<'_>,
+    BandedPlanarView<'_>,
+    RasterBuf,
+    PixelBuf,
+    PlanarBuf,
+    BandedBuf,
+    BandedPlanarBuf
+);
+impl<T: OpenStripSource + ?Sized> OpenStripSource for &T {
+    type ReplayError = T::ReplayError;
     type Cursor<'a>
-        = ResidentStrips<'a>
+        = T::Cursor<'a>
     where
         Self: 'a;
+    #[inline]
     fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
-        self.strips(max_rows)
+        T::open_strips(self, max_rows)
     }
 }
-impl OpenStripSource for crate::PixelView<'_> {
-    type ReplayError = At<BufferError>;
-    type Cursor<'a>
-        = ResidentStrips<'a>
-    where
-        Self: 'a;
-    fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
-        raw_resident_cursor(self.as_view().into(), max_rows)
-    }
+macro_rules! view_source {
+    ($($t:ty),* $(,)?) => {$(
+        impl<'a> IntoStripSource for $t {
+            type Source = ResidentStrips<'a>;
+            #[inline]
+            fn into_strip_source(self, max_rows: u32) -> Result<Self::Source, At<BufferError>> {
+                raw_resident_cursor(self.into(), max_rows)
+            }
+        }
+    )*};
 }
+view_source!(PlanarView<'a>, BandedView<'a>, BandedPlanarView<'a>);
+source_factory!(PixelView<'_>);
+source_factory!(PlanarView<'_>);
+source_factory!(BandedView<'_>);
+source_factory!(BandedPlanarView<'_>);
 impl<S: StripSource> Windowed<S> {
     /// Borrow the upstream source for opening an independent replay pass.
     pub fn source(&self) -> &S {
         &self.source
+    }
+}
+
+#[inline(never)]
+fn raw_borrow_banded<'s>(p: &'s BandedView<'_>) -> RasterView<'s> {
+    Raster {
+        signal: AnySignalData::Interleaved(InterleavedData {
+            grid: p.signal.grid.as_any_view(),
+            color: AnyColor::Format(FormatCow::Borrowed(p.signal.color)),
+        }),
+        metadata: raw_reborrow_metadata(&p.metadata),
+        groups: NoGroups,
+    }
+}
+#[inline(never)]
+fn raw_borrow_banded_planar<'s>(p: &'s BandedPlanarView<'_>) -> RasterView<'s> {
+    let s = &p.signal;
+    Raster {
+        signal: AnySignalData::Planar(PlanarData {
+            width: s.width,
+            height: s.height,
+            planes: from_iter_inline(
+                s.planes.as_slice().iter().map(Grid::as_any_view),
+                s.planes.as_slice().len(),
+            ),
+            crop_origin: s.crop_origin,
+            chroma_siting: s.chroma_siting,
+            color: s.color.as_ref().map(|c| ColorCow::Borrowed(c.as_color())),
+            matrix_coefficients: s.matrix_coefficients,
+            range: s.range,
+            alpha: s.alpha,
+        }),
+        metadata: raw_reborrow_metadata(&p.metadata),
+        groups: NoGroups,
+    }
+}
+fn raw_reborrow_metadata<'s>(m: &'s BorrowedMetadata<'_>) -> BorrowedMetadata<'s> {
+    BorrowedMetadata {
+        claims: m.claims,
+        hdr: m.hdr.as_ref().map_or(HdrCow::Empty, HdrCow::Borrowed),
+        origin: m.origin,
+        orientation: m.orientation,
     }
 }

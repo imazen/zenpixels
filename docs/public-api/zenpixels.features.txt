@@ -12,21 +12,26 @@
 #   pub modules                                 1
 #   pub types (struct/enum/trait/alias)         4
 #   pub consts/statics                          4
-#   inherent methods                           78
+#   inherent methods                           88
 #   enum variants                               6
 #   trait roster entries (type × trait)        35
 #   auto-trait-complete types                   1
 #
 # per-module pub lines:
-#   (root)                           87
+#   (root)                           97
 #   hashing                           4
 #   interop                           2
 
-## items (90 lines)
+## items (100 lines)
 
 pub fn Grid<Owned, layout::PlaneFormat>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn Grid<Slice<'_>, layout::PlaneFormat>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn Grid<SliceMut<'_>, layout::PlaneFormat>::hash_with(&self, hashing::HashInclusions) -> u64
+pub fn Grid<Slice<'a>, Typed<P>>::as_imgref(&self) -> imgref::ImgRef<'a, P>
+pub fn Grid<Slice<'a>, Typed<P>>::from_imgref(imgref::ImgRef<'a, P>) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Grid<SliceMut<'a>, Typed<P>>::as_imgref_mut(&mut self) -> imgref::ImgRefMut<'_, P>
+pub fn Grid<SliceMut<'a>, Typed<P>>::from_imgref_mut(imgref::ImgRefMut<'a, P>) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Grid<Owned, Typed<P>>::from_imgvec(imgref::ImgVec<P>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub mod hashing
 pub hashing::HashInclusions::PixelsAndColor
 pub hashing::HashInclusions::PixelsColorAndClaims
@@ -79,6 +84,11 @@ pub fn CodePlaneMut<'_>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn Grid<Owned, layout::PlaneFormat>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn Grid<Slice<'_>, layout::PlaneFormat>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn Grid<SliceMut<'_>, layout::PlaneFormat>::hash_with(&self, hashing::HashInclusions) -> u64
+pub fn Grid<Slice<'a>, Typed<P>>::as_imgref(&self) -> imgref::ImgRef<'a, P>
+pub fn Grid<Slice<'a>, Typed<P>>::from_imgref(imgref::ImgRef<'a, P>) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Grid<SliceMut<'a>, Typed<P>>::as_imgref_mut(&mut self) -> imgref::ImgRefMut<'_, P>
+pub fn Grid<SliceMut<'a>, Typed<P>>::from_imgref_mut(imgref::ImgRefMut<'a, P>) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn Grid<Owned, Typed<P>>::from_imgvec(imgref::ImgVec<P>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<BandedOwned, Interleaved<layout::SampleLayout, color::PixelFormat>>::hash_with(&self, hashing::HashInclusions) -> u64
 pub fn Raster<Owned, Interleaved<layout::SampleLayout, color::PixelFormat>>::from_pixels_with_color<P: interop::PixelType>(alloc::vec::Vec<P>, u32, u32, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<Owned, Interleaved<layout::SampleLayout, color::PixelFormat>>::from_dynamic_image(image::images::dynimage::DynamicImage) -> core::result::Result<Self, whereat::at::At<BufferError>>

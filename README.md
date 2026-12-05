@@ -38,7 +38,7 @@ supporting `no_std + alloc` (disable default `std` feature).
 In 0.6 these names are aliases over `Grid<B, L>` (physical memory) and
 `Raster<B, S, G>` (current interpretation). Use `RasterView` when packed/planar
 shape is dynamic and `ImageBuf`/`ImageView` when gain maps, raw depth, or data
-must travel beside the primary. Narrow to a Copy `Typed<P>` Grid only in hot
+must travel beside the primary. Narrow to a Copy `TypedGridView<P>` only in hot
 kernels. See the [0.6 recipes](docs/guide.md#06-memory-interpretation-and-registered-image-groups).
 
 ## Quick start
@@ -71,10 +71,10 @@ assert_eq!(view.row(0), &[10, 20, 30, 40, 50, 60]);
 
 ```toml
 # Storage, views, color spaces, CICP, HDR metadata, planes (lightweight — use in codecs)
-zenpixels = "0.5.0"
+zenpixels = "0.6.0"
 
 # Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (re-exports zenpixels::*)
-zenpixels-convert = "0.5.0"
+zenpixels-convert = "0.6.0"
 ```
 
 ## What else is included?
@@ -83,7 +83,7 @@ See [docs/guide.md](docs/guide.md) for copy-pasteable recipes covering every are
 
 - **External zero-copy ownership, cropping & fallible tightening:** `PixelBuf::from_external` / `from_external_mut` (`Arc<[u8]>`, `Box<[T]>`, FFI), O(1) zero-copy `PixelBuf::into_crop`, symmetric `crop_view` / `crop_view_mut` / `sub_rows` / `sub_rows_mut` across carriers, fallible copy-on-write `try_cow_view_mut` / `into_tight_rows`, `into_vec_zero_copy`, and explicit metadata relabeling (`relabel_color`, `relabel_format`, `reinterpret_bytes`).
 - **Sound `AlphaMode::Opaque` & fast fill-then-retag:** `PixelBuf::new` (black + max alpha), `new_signal_white`, and `new_raw_zeroed` (refuses unverified `Opaque`) paired with `into_opaque_verified` / `into_opaque_filled` / `assume_opaque`.
-- **Planar, banded & dual-layer HDR:** `PlanarBuf` / `PlanarView` / `PlaneBuf` / `PlaneView` (tight typed `from_samples(samples, w, h, spec)`, strided `from_samples_strided(..., SampleStride(n), spec)`, typed 1-byte `MatrixCoefficients`, `CodePlane` bit-packed inspection), `BandedBuf` for gigapixel images, and `ImageBuf` for ISO 21496-1 / UltraHDR gain maps.
+- **Planar, banded & dual-layer HDR:** `PlanarBuf` / `PlanarView` / `PlaneBuf` / `PlaneView` (typed `PlaneView::from_samples(samples, w, h, stride_samples, spec)`, strided `from_samples_strided(..., SampleStride(n), spec)`, typed 1-byte `MatrixCoefficients`, `CodePlane` bit-packed inspection), `BandedBuf` for gigapixel images, and `ImageBuf` for ISO 21496-1 / UltraHDR gain maps.
 - **Lossless CICP & ICC.1 `cicpType`:** all H.273 codes plus 44-byte signed `s15Fixed16` custom primaries (`CicpTag`, `CustomPrimaries::ACES_AP0` / `ACES_CG` / `PROPHOTO_RGB`, Annex 1 D50 matrices) and ISO 15076-1 structural ICC validation (`validate_icc_structure`).
 - **Orientation on every carrier:** O(1) `with_orientation` / `compose_orientation` / `display_dimensions()`.
 

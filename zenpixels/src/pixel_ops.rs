@@ -958,3 +958,14 @@ pub(crate) fn read_sample_u32(sample: SampleType, b: &[u8]) -> u32 {
         _ => 0,
     }
 }
+
+// Shared format construction keeps ColorSpace validation/error mapping out of
+// per-storage and per-layout Raster wrappers.
+#[inline(never)]
+pub(crate) fn raw_make_format(
+    layout: SampleLayout,
+    color: ColorSpace,
+) -> Result<PixelFormat, At<crate::BufferError>> {
+    PixelFormat::new(layout, color)
+        .map_err(|e| err_at(crate::BufferError::InvalidFormat(*e.error())))
+}

@@ -56,15 +56,18 @@ use `*_with_peak` for explicit `PeakSource::Declared` / `Fixed`.
 
 ## Lazy strips (0.6)
 
-`LazyConvertExt` adds `lazy_reconstruct`, `lazy_gain_map`, `lazy_convert`, and
+Owned and borrowed packed/planar/banded carriers share `.strips(rows)` and
+`.windows(config)`; native views also implement consuming and replay factories.
+
+`LazyConvertExt` adds `windowed`, `lazy_reconstruct`, `lazy_gain_map`, `lazy_convert`, and
 `lazy_convert_with_peak`; `LazyImageExt::lazy_hdr` reads the attached gain-map group.
 `pipe_into` converts directly into a `PixelSink`; `collect_buf` and `collect_banded`
 allocate only the requested final owner. Replay uses `OpenStripSource::open_strips`
 and consuming `IntoStripSource` cursors, without cloning pixel buffers.
 
 Packed identity conversion preserves the original row pointers. Bilinear planar
-reconstruction retains real-edge context across odd-origin strips. One-pass producers may supply arbitrary strip heights; scratch grows fallibly to
-the largest strip. Resident replay factories choose strips near 64 KiB.
+reconstruction retains real-edge context across odd-origin strips. One-pass
+producers may supply arbitrary strip heights; scratch grows fallibly to the largest strip. Resident replay factories choose strips near 64 KiB.
 
 ## Streaming rows (`RowPlan`)
 

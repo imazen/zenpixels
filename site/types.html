@@ -971,7 +971,7 @@ assert_eq!(buf.stride_bytes() % 3, 0);`,
       'Borrowed planar carriers store 1..5 planes inline; owned carriers heap-store descriptors to keep moves compact.',
     ],
     gotchas: [
-      'PlaneView::from_samples takes 4 args (tight); padded sample strides require SampleStride(n) via from_samples_strided so byte strides and sample strides can never be confused.',
+      'PlaneView::from_samples takes an explicit stride_samples argument; from_samples_mut is its exclusive counterpart. Byte-strided constructors remain separate.',
       'BandedPlanarBuf and BandedPlanarView preserve resident physical bands; borrowed crops retain parent chroma phase.',
     ],
     rustdoc: 'rustdoc/zenpixels/raster/type.PlanarBuf.html',
@@ -985,9 +985,9 @@ assert_eq!(buf.stride_bytes() % 3, 0);`,
 let y = [512u16; 16];
 let cb = [512u16; 4];
 let cr = [512u16; 4];
-let py = PlaneView::from_samples(&y, 4, 4, PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?)?;
-let pcb = PlaneView::from_samples(&cb, 2, 2, PlaneFormat::new(PlaneRole::Cb, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?.with_subsampling(2, 2))?;
-let pcr = PlaneView::from_samples(&cr, 2, 2, PlaneFormat::new(PlaneRole::Cr, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?.with_subsampling(2, 2))?;
+let py = PlaneView::from_samples(&y, 4, 4, 4, PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?)?;
+let pcb = PlaneView::from_samples(&cb, 2, 2, 2, PlaneFormat::new(PlaneRole::Cb, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?.with_subsampling(2, 2))?;
+let pcr = PlaneView::from_samples(&cr, 2, 2, 2, PlaneFormat::new(PlaneRole::Cr, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?.with_subsampling(2, 2))?;
 let frame = PlanarView::new(4, 4, &[py, pcb, pcr])?
     .with_color(ColorSpace::SRGB)
     .with_matrix_coefficients(MatrixCoefficients::BT709)
@@ -1049,7 +1049,7 @@ assert_eq!(p010_uv.subsampling_divisors(), (2, 2));`,
 
 let y = [512u16; 4];
 let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::U10_LSB)?;
-let plane = PlaneView::from_samples(&y, 2, 2, fmt)?;
+let plane = PlaneView::from_samples(&y, 2, 2, 2, fmt)?;
 let cp = plane.as_code_plane(0)?;
 assert_eq!(cp.code(0, 0), Some(512));
 let map = CodeMap::new(
@@ -1115,7 +1115,7 @@ assert_eq!(yuv.planes().len(), 3);`,
       'SampleStride makes byte-vs-sample stride mixups a compile-time type error.',
     ],
     gotchas: [
-      'PlaneView::new takes raw byte stride; PlaneView::from_samples_strided takes SampleStride(samples); PlaneView::from_samples takes 4 args for tight slices.',
+      'PlaneView::new takes raw byte stride; PlaneView::from_samples_strided takes SampleStride(samples); PlaneView::from_samples takes an explicit sample stride as its fourth argument.',
     ],
     rustdoc: 'rustdoc/zenpixels/layout/struct.SampleStride.html',
     drilldown: 'types-and-relationships.html',
@@ -1153,9 +1153,9 @@ assert_eq!(MatrixCoefficients::BT709.code(), 1);`,
 
 let y = [128u8; 4]; let cb = [128u8; 1]; let cr = [128u8; 1];
 let planes = [
-    PlaneView::from_samples(&y, 2, 2, PlaneFormat::new(PlaneRole::Y, SampleType::U8))?,
-    PlaneView::from_samples(&cb, 1, 1, PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2))?,
-    PlaneView::from_samples(&cr, 1, 1, PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2))?,
+    PlaneView::from_samples(&y, 2, 2, 2, PlaneFormat::new(PlaneRole::Y, SampleType::U8))?,
+    PlaneView::from_samples(&cb, 1, 1, 1, PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2))?,
+    PlaneView::from_samples(&cr, 1, 1, 1, PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2))?,
 ];
 let pv = PlanarView::new(2, 2, &planes)?.with_color(ColorSpace::SRGB).with_matrix_coefficients(MatrixCoefficients::BT709).with_chroma_siting(ChromaSiting::Center);
 let rgb = pv.reconstruct_to_buf(SampleLayout::RGB8, &PlanarReconstructionOptions::bilinear())?;
@@ -1315,7 +1315,7 @@ let sdr = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB)?;
 let hdr = PixelBuf::from_typed(vec![2.0f32; 4 * 2 * 3], 4, 2, PixelFormat::RGBF32_LINEAR)?;
 let (gm, meta) = extract_gain_map_only(&sdr.as_view(), &hdr.as_view(), &GainMapExtractConfig::default(), None)?;
 let dual = ImageBuf::with_gain_map(sdr, gm, meta, None)?.compose_orientation(Orientation::Rotate90);
-let out = apply_gain_map_with(&dual.as_view()?, &GainMapApplyConfig::from_display_boost_linear(2.0), None)?;
+let out = apply_gain_map_with(&dual.as_view(), &GainMapApplyConfig::from_display_boost_linear(2.0), None)?;
 assert_eq!((out.width(), out.height()), (2, 4));`,
   },
   {
@@ -1649,7 +1649,7 @@ assert_eq!(small.format().layout(), SampleLayout::GRAY8);`,
       ['Signaling & bounds', 'OutputSignalingUnavailable, OutputSignalingMismatch, DimensionMismatch, AllocationFailed'],
     ],
     contracts: [
-      'Every fallible allocation uses try_reserve_exact (no OOM aborts); recovery constructors return Err((At<BufferError>, OriginalInput)).',
+      'Fallible constructors use checked reservations; ImageBuf::try_as_view handles group-descriptor reservation failure. Conventional as_view/clone can panic on allocation failure; recovery constructors preserve original input.',
     ],
     gotchas: [
       'Match *err.error() (not err directly) because carrier/converter errors are wrapped in whereat::At<E>.',
@@ -1663,9 +1663,9 @@ let rgba = PixelBuf::new(2, 2, PixelFormat::RGBA8_SRGB)?;
 let err = rgba.convert_to(&formats::RGB8_SRGB, &ConvertPolicy::lossless()).unwrap_err();
 assert_eq!(*err.error(), ConvertError::AlphaLossForbidden);`,
   },
-  {"id": "Grid", "name": "Grid<B, L> / Typed<P>", "kind": "struct", "crate": "zenpixels", "layer": 2, "node": {"x": 212, "y": 158, "w": 184, "h": 52, "sub": "Physical memory + layout"}, "badges": ["Color-free", "Typed Grid = 4 words", "Copy borrowed view"], "summary": "Physical two-dimensional samples: dimensions, stride, backing and layout. Runtime SampleLayout or checked Typed<P> selects the layout dial; no color or auxiliary meaning is inferred.", "anatomy": [["B", "Slice / Owned / Banded / AnyRef backing"], ["L", "SampleLayout / PlaneFormat / Typed<P> / Samples<S> / RawWords<S>"]], "contracts": ["A checked typed Grid view is exactly four machine words, 32 B on 64-bit; row(y) returns &[P] without repeating layout checks.", "Raster metadata is separate: a typed Raster is not the same 32-byte object."], "gotchas": ["Exact Vec deallocation layout includes slack capacity and alignment.", "Grid describes sample memory, not color."], "rustdoc": "rustdoc/zenpixels/grid/struct.Grid.html", "drilldown": "types-and-relationships.html#grid-physical-storage-and-a-layout-dial", "keywords": "physical memory typed proof copy samples raw layout", "code": "use zenpixels::{PixelBuf, PixelFormat};\nlet image = PixelBuf::from_typed(vec![[0.25f32, 0.5, 0.75, 1.0]; 8], 4, 2, PixelFormat::RGBAF32_LINEAR)?;\nlet typed = image.as_view().into_grid().try_typed::<[f32; 4]>()?;\nlet copy = typed;\nassert_eq!(copy.row(1)[0], [0.25, 0.5, 0.75, 1.0]);\nassert_eq!(std::mem::size_of_val(&typed), 4 * std::mem::size_of::<usize>());"},
-  {"id": "Raster", "name": "Raster<B, S, G>", "kind": "struct", "crate": "zenpixels", "layer": 2, "node": {"x": 644, "y": 158, "w": 214, "h": 52, "sub": "Interpretation + metadata"}, "badges": ["Everyday aliases", "Color or raw domain"], "summary": "Current signal interpretation and metadata over physical Grid storage. Use PixelView, PlanarView, RasterView and ImageView in ordinary code; inspect B/S/G only at advanced boundaries.", "anatomy": [["B", "Backing storage"], ["S", "Interleaved, Planar, AnySignal"], ["G", "NoGroups or registered Groups"]], "contracts": ["RawSignal keeps depth or application data color-free.", "RasterView erases primary shape; ImageView adds independent auxiliary groups."], "gotchas": ["ImageBuf::as_view is fallible for group descriptors while pixel data stays borrowed.", "Erasing topology does not make multiple bands contiguous."], "rustdoc": "rustdoc/zenpixels/raster/struct.Raster.html", "drilldown": "types-and-relationships.html#raster-signal-and-interpretation", "keywords": "raster semantic raw color aliases anyref groups", "code": "use zenpixels::{PixelBuf, PixelFormat, RasterView};\nlet pixels = PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB)?;\nlet raster: RasterView<'_> = pixels.as_view().into();\nlet packed = raster.into_pixel_view()?;\nassert_eq!(packed.size(), (4, 2));"},
-  {"id": "StripSource", "name": "StripSource / replay factories", "kind": "trait", "crate": "zenpixels", "layer": 5, "node": {"x": 24, "y": 748, "w": 250, "h": 52, "sub": "One pass / consume / reopen"}, "badges": ["Lending", "Real-edge windows"], "summary": "StripSource is one forward lending pass. IntoStripSource consumes a handle into a cursor. OpenStripSource borrows a replayable source for an independent measured-peak pass.", "anatomy": [["RasterInfo", "Complete frame layout, interpretation, metadata and planar phase"], ["StripEntry", "Global start_y and a contiguous borrowed Strip"], ["Windowed", "Clipped context and a non-overlapping core"]], "contracts": ["One-pass producers may provide 8/16/64-row strips; scratch grows fallibly to the largest strip.", "Resident factories target about 64 KiB of strip pixels."], "gotchas": ["A producer returning a full frame as one strip can require frame-sized retention.", "Bilinear chroma needs real neighbor rows; duplicate boundary samples must agree."], "rustdoc": "rustdoc/zenpixels/stream/trait.StripSource.html", "drilldown": "types-and-relationships.html#streaming-and-conversion-contracts", "keywords": "stream strips windowed halo border replay lending", "code": "use zenpixels_convert::*;\nlet image = PixelBuf::new(4, 20, PixelFormat::RGB8_SRGB)?;\nlet mut windows = image.strips(8)?.windowed(WindowedConfig::new(8, 2)?)?;\nlet first = windows.next_window()?.unwrap();\nassert_eq!(first.window.height(), 10);\nassert_eq!(first.core_start_y, 0);"},
+  {"id": "Grid", "name": "Grid / TypedGridView<P>", "kind": "struct", "crate": "zenpixels", "layer": 2, "node": {"x": 212, "y": 158, "w": 184, "h": 52, "sub": "Physical memory + layout"}, "badges": ["Color-free", "Typed Grid = 4 words", "Copy borrowed view"], "summary": "Physical two-dimensional samples: dimensions, stride, backing and layout. Runtime SampleLayout or checked Typed<P> selects the layout dial; no color or auxiliary meaning is inferred.", "anatomy": [["B", "Slice / Owned / Banded / AnyRef backing"], ["L", "SampleLayout / PlaneFormat / Typed<P> / Samples<S> / RawWords<S>"]], "contracts": ["A checked typed Grid view is exactly four machine words, 32 B on 64-bit; row(y) returns &[P] without repeating layout checks.", "Raster metadata is separate: a typed Raster is not the same 32-byte object."], "gotchas": ["Exact Vec deallocation layout includes slack capacity and alignment.", "Grid describes sample memory, not color."], "rustdoc": "rustdoc/zenpixels/grid/struct.Grid.html", "drilldown": "types-and-relationships.html#grid-physical-storage-and-a-layout-dial", "keywords": "physical memory TypedGridView TypedGridViewMut TypedGridBuf try_typed_grid imgref proof copy samples raw layout", "code": "use zenpixels::{PixelBuf, PixelFormat};\nlet image = PixelBuf::from_typed(vec![[0.25f32, 0.5, 0.75, 1.0]; 8], 4, 2, PixelFormat::RGBAF32_LINEAR)?;\nlet typed = image.as_view().try_typed_grid::<[f32; 4]>()?;\nlet copy = typed;\nassert_eq!(copy.row(1)[0], [0.25, 0.5, 0.75, 1.0]);\nassert_eq!(std::mem::size_of_val(&typed), 4 * std::mem::size_of::<usize>());"},
+  {"id": "Raster", "name": "Raster<B, S, G>", "kind": "struct", "crate": "zenpixels", "layer": 2, "node": {"x": 644, "y": 158, "w": 214, "h": 52, "sub": "Interpretation + metadata"}, "badges": ["Everyday aliases", "Color or raw domain"], "summary": "Current signal interpretation and metadata over physical Grid storage. Use PixelView, PlanarView, RasterView and ImageView in ordinary code; inspect B/S/G only at advanced boundaries.", "anatomy": [["B", "Backing storage"], ["S", "Interleaved, Planar, AnySignal"], ["G", "NoGroups or registered Groups"]], "contracts": ["RawSignal keeps depth or application data color-free.", "RasterView erases primary shape; ImageView adds independent auxiliary groups."], "gotchas": ["ImageBuf::as_view allocates group descriptors; try_as_view reports reservation failure. Pixels stay borrowed.", "Erasing topology does not make multiple bands contiguous."], "rustdoc": "rustdoc/zenpixels/raster/struct.Raster.html", "drilldown": "types-and-relationships.html#raster-signal-and-interpretation", "keywords": "raster semantic raw color aliases anyref groups", "code": "use zenpixels::{PixelBuf, PixelFormat, RasterView};\nlet pixels = PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB)?;\nlet raster: RasterView<'_> = pixels.as_view().into();\nlet packed = raster.into_pixel_view()?;\nassert_eq!(packed.size(), (4, 2));"},
+  {"id": "StripSource", "name": "StripSource / replay factories", "kind": "trait", "crate": "zenpixels", "layer": 5, "node": {"x": 24, "y": 748, "w": 250, "h": 52, "sub": "One pass / consume / reopen"}, "badges": ["Lending", "Real-edge windows"], "summary": "StripSource is one forward lending pass. Packed, planar, banded and dynamic view/owned carriers share strips/windows. IntoStripSource consumes a handle; OpenStripSource opens a replayable measured-peak pass.", "anatomy": [["RasterInfo", "Complete frame layout, interpretation, metadata and planar phase"], ["StripEntry", "Global start_y and a contiguous borrowed Strip"], ["Windowed", "Clipped context and a non-overlapping core"]], "contracts": ["One-pass producers may provide 8/16/64-row strips; scratch grows fallibly to the largest strip.", "Resident factories target about 64 KiB of strip pixels."], "gotchas": ["A producer returning a full frame as one strip can require frame-sized retention.", "Bilinear chroma needs real neighbor rows; duplicate boundary samples must agree."], "rustdoc": "rustdoc/zenpixels/stream/trait.StripSource.html", "drilldown": "types-and-relationships.html#streaming-and-conversion-contracts", "keywords": "stream strips windowed halo border replay lending", "code": "use zenpixels_convert::*;\nlet image = PixelBuf::new(4, 20, PixelFormat::RGB8_SRGB)?;\nlet mut windows = image.strips(8)?.windowed(WindowedConfig::new(8, 2)?)?;\nlet first = windows.next_window()?.unwrap();\nassert_eq!(first.window.height(), 10);\nassert_eq!(first.core_start_y, 0);"},
   {"id": "LazyConvert", "name": "LazyReconstruct / LazyGainMap / LazyConvert", "kind": "struct", "crate": "zenpixels-convert", "layer": 5, "node": {"x": 644, "y": 748, "w": 214, "h": 52, "sub": "Shared math → direct sink"}, "badges": ["Global dither phase", "No frame intermediate"], "summary": "Lazy adapters reuse planar, gain-map and RowPlan numerical drivers. LazyConvert::pipe_into writes directly into destination rows; collect_buf and collect_banded allocate only the chosen final output owner.", "anatomy": [["lazy_reconstruct", "Packed passthrough or planar chroma reconstruction"], ["lazy_hdr / lazy_gain_map", "Resident packed/planar map and streaming base"], ["lazy_convert_with_peak", "Measure when needed, reopen, convert"], ["pipe_into", "Direct row fusion and shared eager metadata completion"]], "contracts": ["Identity packed conversion preserves original pixel pointers.", "Ordered dither uses global frame y; cancellation preserves StopReason without completing a parent phase."], "gotchas": ["Forward gain-map streams require Identity or explicit Passthrough orientation.", "64 KiB is a resident strip target, not a total-memory ceiling."], "rustdoc": "rustdoc/zenpixels_convert/lazy/struct.LazyConvert.html", "drilldown": "guide.html#06-memory-interpretation-and-registered-image-groups", "keywords": "lazy reconstruct gainmap hdr convert fused sink peak", "code": "use zenpixels_convert::*;\nlet image = PixelBuf::new(37, 29, PixelFormat::RGB8_SRGB)?;\nlet output = image.strips(16)?.lazy_convert(&formats::RGBA8_SRGB, &ConvertPolicy::lossless(), None)?\n    .collect_banded(BandSizing::RowsPerBand(7), None)?;\nassert_eq!(output.size(), (37, 29));"},
 ];
 
@@ -1753,7 +1753,7 @@ const ALL_RELATIONS = [
 
 // Global alias table so EVERY referenced Rust type name anywhere is clickable!
 const ALIASES = {
-  Typed: 'Grid', Samples: 'Grid', RawWords: 'Grid', RawSignal: 'Raster', RasterBuf: 'Raster', RasterView: 'Raster',
+  TypedGridView: 'Grid', TypedGridViewMut: 'Grid', TypedGridBuf: 'Grid', Typed: 'Grid', Samples: 'Grid', RawWords: 'Grid', RawSignal: 'Raster', RasterBuf: 'Raster', RasterView: 'Raster',
   GroupRole: 'ImageBuf', Groups: 'ImageBuf', GridRegistration: 'ImageBuf', ImageView: 'ImageBuf',
   IntoStripSource: 'StripSource', OpenStripSource: 'StripSource', Windowed: 'StripSource', WindowedStrip: 'StripSource',
   LazyReconstruct: 'LazyConvert', LazyGainMap: 'LazyConvert', LazyConvertExt: 'LazyConvert', LazyImageExt: 'LazyConvert',

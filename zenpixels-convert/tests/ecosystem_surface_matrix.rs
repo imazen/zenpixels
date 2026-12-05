@@ -515,6 +515,11 @@ fn planar_semiplanar_auxiliary_crop_and_parallel_plane_mutation() {
         &uv_samples,
         2,
         1,
+        2usize
+            * usize::from(
+                (PlaneFormat::new(PlaneRole::CbCr, SampleType::U8).with_subsampling_420())
+                    .components(),
+            ),
         PlaneFormat::new(PlaneRole::CbCr, SampleType::U8).with_subsampling_420(),
     )
     .unwrap();
@@ -663,7 +668,7 @@ fn bandedbuf_external_band_parallel_facts_and_pixel_source_sink() {
 #[test]
 fn dual_layer_hdr_borrowed_owned_and_concurrent() {
     let dual = make_dual(8, 6);
-    let view = dual.as_view().unwrap();
+    let view = dual.as_view();
     let mut stripe_sums = Vec::new();
     std::thread::scope(|scope| {
         let mut joins = Vec::new();
@@ -752,7 +757,7 @@ fn dual_layer_hdr_gainmap_roundtrip() {
     let meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
     let extracted = extract_gain_map(&sdr.as_view(), &hdr_lin.as_view(), meta).unwrap();
     let reconstructed = apply_gain_map_with(
-        &extracted.as_view().unwrap(),
+        &extracted.as_view(),
         &GainMapApplyConfig::alternate_rendition(),
         None,
     )
@@ -768,8 +773,9 @@ fn dual_layer_hdr_gainmap_roundtrip() {
         sdr.as_view(),
         gm_only.as_view(),
         stack_meta,
-        Some(&alt_color),
-        Orientation::Identity,
+        Some(std::sync::Arc::new(zenpixels::ColorSpace::clone(
+            &alt_color,
+        ))),
     )
     .unwrap();
     assert_eq!(borrowed.gain_map_metadata().unwrap(), stack_meta);

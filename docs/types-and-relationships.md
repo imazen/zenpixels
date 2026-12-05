@@ -28,6 +28,8 @@ flowchart TD
 
 | Alias | Physical backing | Signal / groups | Typical use |
 |---|---|---|---|
+| `TypedGridView<'a, P>` / `TypedGridViewMut<'a, P>` | Slice / SliceMut | Grid with Typed<P> | Checked physical rows for kernels |
+| `TypedGridBuf<P>` | Owned | Grid with Typed<P> | Own physical typed rows without color |
 | `PixelBuf` | Owned | Interleaved runtime layout + PixelFormat | Own packed color samples |
 | `PixelView<'a>` / `PixelViewMut<'a>` | Slice / SliceMut | Interleaved + FormatCow | Borrow strided packed pixels |
 | `BandedBuf` / `BandedView<'a>` | BandedOwned / Banded | Interleaved + packed format | Large packed images |
@@ -77,7 +79,7 @@ allocation alignment; the copying extraction route is a separate choice.
 ```rust
 use zenpixels::{PixelBuf, PixelFormat};
 let image = PixelBuf::from_typed(vec![[1.0f32, 0.0, 0.0, 1.0]; 6], 3, 2, PixelFormat::RGBAF32_LINEAR)?;
-let typed = image.as_view().into_grid().try_typed::<[f32; 4]>()?;
+let typed = image.as_view().try_typed_grid::<[f32; 4]>()?;
 let copy = typed;
 assert_eq!(copy.row(1), &[[1.0, 0.0, 0.0, 1.0]; 3]);
 assert_eq!(std::mem::size_of_val(&typed), 4 * std::mem::size_of::<usize>());
@@ -85,7 +87,11 @@ assert_eq!(std::mem::size_of_val(&typed), 4 * std::mem::size_of::<usize>());
 ```
 
 This Copy **Grid view** is exactly 32 B on a 64-bit target, 16 B on a 32-bit
-target. Typed Raster views retain color and metadata and are larger. Runtime
+target. Typed Raster views retain color and metadata and are larger.
+The aliases `TypedGridView<P>`, `TypedGridViewMut<P>` and `TypedGridBuf<P>`
+name this layer directly; `.try_typed_grid()` narrows packed or raw data without
+manual erasure. Typed multi-row strides are whole pixels, enabling infallible
+imgref export; untyped byte layouts retain arbitrary sample-aligned strides. Runtime
 casts remain available at dynamic boundaries; typed layout checks move once to
 the narrowing operation before a hot loop.
 
@@ -153,7 +159,9 @@ require co-sited groups; eager image orientation baking supports co-sited and
 proportional groups and refuses unregistered groups for nonidentity transforms.
 
 `ImageBuf::as_view()` may allocate **group descriptors**, while all pixel storage
-stays borrowed. Pixel zero-copy and descriptor zero-allocation are separate
+stays borrowed. `try_as_view()` is the fallible alternative to the conventional
+`as_view()` allocation behavior. ImageBuf/ImageView share stored `.size()`,
+`.width()`/`.height()` and a four-argument `with_gain_map` constructor. Pixel zero-copy and descriptor zero-allocation are separate
 claims. `ImageBuf::with_gain_map` supports packed or planar base/map rasters.
 `gainmap::apply_gain_map_with` reconstructs rows on demand; extraction returns an
 ImageBuf with an attached GainMap group. Depth and Data use RawSignal rather

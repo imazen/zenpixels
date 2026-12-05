@@ -312,12 +312,10 @@ impl<'a> Grid<Slice<'a>, PlaneFormat> {
         samples: &'a [S],
         width: u32,
         height: u32,
+        stride_samples: usize,
         format: PlaneFormat,
     ) -> Result<Self, At<BufferError>> {
-        let tight_samples = (width as usize)
-            .checked_mul(usize::from(format.components()))
-            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
-        Self::from_samples_strided(samples, width, height, SampleStride(tight_samples), format)
+        Self::from_samples_strided(samples, width, height, SampleStride(stride_samples), format)
     }
     #[inline]
     pub fn from_samples_strided<S: StorageSample>(
@@ -389,6 +387,17 @@ impl<'a> Grid<Slice<'a>, PlaneFormat> {
     }
 }
 impl<'a> Grid<SliceMut<'a>, PlaneFormat> {
+    /// Borrow typed storage words with an explicit stride measured in samples.
+    #[inline]
+    pub fn from_samples_mut<S: StorageSample>(
+        samples: &'a mut [S],
+        width: u32,
+        height: u32,
+        stride_samples: usize,
+        format: PlaneFormat,
+    ) -> Result<Self, At<BufferError>> {
+        Self::from_samples_strided(samples, width, height, SampleStride(stride_samples), format)
+    }
     #[inline]
     pub fn from_samples<S: StorageSample>(
         samples: &'a mut [S],

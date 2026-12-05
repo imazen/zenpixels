@@ -408,6 +408,7 @@ impl<'a> HdrCow<'a> {
 impl<T> IntoIterator for InlinePlanes<T> {
     type Item = T;
     type IntoIter = core::iter::Flatten<core::array::IntoIter<Option<T>, 5>>;
+    #[inline(never)]
     fn into_iter(self) -> Self::IntoIter {
         match self {
             Self::One([a]) => [Some(a), None, None, None, None],

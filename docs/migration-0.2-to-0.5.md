@@ -340,7 +340,7 @@ The filename remains stable so published teaching-page URLs keep working.
 | `DualLayerHdrBuf` / `DualLayerHdrView` | `ImageBuf` / `ImageView`, `GroupRole::GainMap`, `ImageBuf::with_gain_map` |
 | `new_with_alternate_color(base, map, metadata, color)` | `with_gain_map(base, map, metadata, Some(Arc::new(color)))` |
 | Dual-layer `base()` / `gain_map()` | `primary()` / `gain_map_raster()`, narrowed with `into_pixel_view` or `into_planar_view` when needed |
-| Infallible dual-layer `as_view()` | Fallible `ImageBuf::as_view()?`; pixels remain borrowed, group descriptors may allocate |
+| Infallible dual-layer `as_view()` | `ImageBuf::as_view()`; use `try_as_view()?` for fallible group descriptor reservation |
 | Auxiliary `PlaneRole::{GainMap,Depth,Matte,Extra}` | Independent `GroupRole::{GainMap,Depth,Matte,Data}` with explicit grid registration |
 | Typed sample variants in `PixelStorage` | `Slab::{W1,W2,W4,W8,Align64,External,ExternalMut}`; W8 is `Vec<Word8>` |
 | Runtime row casts in hot loops | `try_typed::<P>()` once, then infallible typed Grid rows |

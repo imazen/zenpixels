@@ -751,7 +751,6 @@ fn main() {
                                 gm_ref.as_view(),
                                 meta,
                                 None,
-                                Orientation::Identity,
                             )
                             .unwrap();
                             let mut cfg = GainMapApplyConfig::from_headroom_stops(2.0)

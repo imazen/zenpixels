@@ -316,10 +316,7 @@ impl<'a> PixelView<'a> {
             width,
             height,
             stride_bytes,
-            FormatCow::from_owned(
-                PixelFormat::new(P::LAYOUT, color)
-                    .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
-            ),
+            FormatCow::from_owned(raw_make_format(P::LAYOUT, color)?),
         )
     }
 
@@ -734,66 +731,7 @@ impl<'a> PixelView<'a> {
     /// RGBX/BGRX padding is ignored. Integer sample types return [`FloatClaims::NONE`].
     #[must_use]
     pub fn measure_float_claims(&self) -> FloatClaims {
-        let h = self.signal.grid.height();
-        let layout = self.format().layout();
-        let has_padding = layout.order().has_padding_slot();
-        match layout.sample() {
-            SampleType::F32 => {
-                let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
-                for y in 0..h {
-                    let row = self.row(y);
-                    if let Ok(floats) = bytemuck::try_cast_slice::<u8, f32>(row) {
-                        if has_padding {
-                            for pixel in floats.chunks_exact(4) {
-                                acc = acc & FloatClaims::measure_f32_slice(&pixel[..3]);
-                            }
-                        } else {
-                            acc = acc & FloatClaims::measure_f32_slice(floats);
-                        }
-                    } else {
-                        return FloatClaims::NONE;
-                    }
-                }
-                acc
-            }
-            SampleType::F16 => {
-                let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
-                for y in 0..h {
-                    let row = self.row(y);
-                    if let Ok(halves) =
-                        bytemuck::try_cast_slice::<u8, crate::pixel_types::F16Sample>(row)
-                    {
-                        if has_padding {
-                            for pixel in halves.chunks_exact(4) {
-                                acc = acc & FloatClaims::measure_f16_slice(&pixel[..3]);
-                            }
-                        } else {
-                            acc = acc & FloatClaims::measure_f16_slice(halves);
-                        }
-                    } else {
-                        return FloatClaims::NONE;
-                    }
-                }
-                acc
-            }
-            SampleType::F64 => {
-                let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
-                for y in 0..h {
-                    let Ok(floats) = bytemuck::try_cast_slice::<u8, f64>(self.row(y)) else {
-                        return FloatClaims::NONE;
-                    };
-                    if has_padding {
-                        for pixel in floats.chunks_exact(4) {
-                            acc = acc & FloatClaims::measure_f64_slice(&pixel[..3]);
-                        }
-                    } else {
-                        acc = acc & FloatClaims::measure_f64_slice(floats);
-                    }
-                }
-                acc
-            }
-            _ => FloatClaims::NONE,
-        }
+        raw_measure_float_claims(self)
     }
 }
 
@@ -1519,13 +1457,7 @@ impl PixelBuf {
         height: u32,
         color: crate::ColorSpace,
     ) -> Result<Self, At<BufferError>> {
-        Self::from_pod_bytes(
-            pixels,
-            width,
-            height,
-            PixelFormat::new(P::LAYOUT, color)
-                .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?,
-        )
+        Self::from_pod_bytes(pixels, width, height, raw_make_format(P::LAYOUT, color)?)
     }
 
     /// Explicitly reinterpret any tightly packed `Vec<P: bytemuck::Pod + Send + Sync + 'static>` in native endianness
@@ -1839,23 +1771,8 @@ impl PixelBuf {
     /// Does **not** convert pixel values (use `zenpixels-convert` to convert colors). Resets
     /// [`ColorOrigin`] to [`ColorOrigin::assumed`] when `color` changes and clears cached
     /// [`SampleClaims`] when signal range, alpha mode, or color model changes.
-    pub fn relabel_color(mut self, color: crate::ColorSpace) -> Result<Self, At<BufferError>> {
-        let new_spec = PixelFormat::new(self.signal.color.layout(), color)
-            .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-        let color_changed = new_spec.color() != self.signal.color.color();
-        let same_claims_domain = new_spec.color().range() == self.signal.color.color().range()
-            && new_spec.color().alpha() == self.signal.color.color().alpha()
-            && core::mem::discriminant(new_spec.color())
-                == core::mem::discriminant(self.signal.color.color());
-        self.signal.grid.layout = new_spec.layout();
-        self.signal.color = new_spec;
-        if !same_claims_domain {
-            self.metadata.claims = SampleClaims::NONE;
-        }
-        if color_changed {
-            self.metadata.origin = None;
-        }
-        Ok(self)
+    pub fn relabel_color(self, color: crate::ColorSpace) -> Result<Self, At<BufferError>> {
+        raw_relabel_color(self, color)
     }
 
     /// Deliberately reinterpret the raw pixel bytes under a new [`PixelFormat`] with identical
@@ -2652,55 +2569,7 @@ impl PixelBuf {
     /// Refuses channel-count changes, packed-word layouts, and unsupported channel orders with
     /// [`BufferError::IncompatibleLayout`].
     pub fn swizzle_in_place(&mut self, target_order: ChannelOrder) -> Result<(), At<BufferError>> {
-        let src_order = self.signal.color.layout().order();
-        if src_order == target_order {
-            return Ok(());
-        }
-        if self.signal.color.layout().packing().is_packed_word() {
-            return Err(err_at(BufferError::IncompatibleLayout));
-        }
-        let sz = self.signal.color.layout().sample().byte_size();
-        match (src_order, target_order) {
-            (ChannelOrder::Rgb, ChannelOrder::Bgr)
-            | (ChannelOrder::Bgr, ChannelOrder::Rgb)
-            | (ChannelOrder::Rgba, ChannelOrder::Bgra)
-            | (ChannelOrder::Bgra, ChannelOrder::Rgba)
-            | (ChannelOrder::Rgbx, ChannelOrder::Bgrx)
-            | (ChannelOrder::Bgrx, ChannelOrder::Rgbx) => {
-                let new_layout =
-                    SampleLayout::new(self.signal.color.layout().sample(), target_order)
-                        .try_with_packing(self.signal.color.layout().packing())
-                        .map_err(|e| {
-                            whereat::at!(BufferError::InvalidFormat(crate::ColorError::Layout(e)))
-                        })?;
-                let new_spec = PixelFormat::new(new_layout, self.signal.color.color().clone())
-                    .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-                self.make_mut()?;
-                let bpp = new_layout.bytes_per_pixel();
-                let rb = ((self.signal.grid.width as u32) as usize) * bpp;
-                let off = self.signal.grid.backing.byte_offset;
-                let stride = self.signal.grid.backing.stride_bytes;
-                let bytes = self.signal.grid.backing.slab.as_bytes_mut();
-                for y in 0..self.signal.grid.height as usize {
-                    let row = &mut bytes[off + y * stride..off + y * stride + rb];
-                    if sz == 1 {
-                        for px in row.chunks_exact_mut(bpp) {
-                            px.swap(0, 2);
-                        }
-                    } else {
-                        let c2 = 2 * sz;
-                        for px in row.chunks_exact_mut(bpp) {
-                            let (first, rest) = px.split_at_mut(c2);
-                            first[..sz].swap_with_slice(&mut rest[..sz]);
-                        }
-                    }
-                }
-                self.signal.grid.layout = new_spec.layout();
-                self.signal.color = new_spec;
-                Ok(())
-            }
-            _ => Err(err_at(BufferError::IncompatibleLayout)),
-        }
+        raw_swizzle_in_place(self, target_order)
     }
 
     /// Losslessly drop a redundant 4th lane (undefined padding in `Rgbx`/`Bgrx`, or
@@ -2718,70 +2587,7 @@ impl PixelBuf {
         &mut self,
         target_order: ChannelOrder,
     ) -> Result<(), At<BufferError>> {
-        let src_order = self.signal.color.layout().order();
-        if self.signal.color.layout().packing().is_packed_word() {
-            return Err(err_at(BufferError::IncompatibleLayout));
-        }
-        let sz = self.signal.color.layout().sample().byte_size();
-        match (src_order, target_order) {
-            (
-                ChannelOrder::Rgbx | ChannelOrder::Bgrx | ChannelOrder::Rgba | ChannelOrder::Bgra,
-                ChannelOrder::Rgb | ChannelOrder::Bgr,
-            ) => {
-                let is_alpha_src = matches!(src_order, ChannelOrder::Rgba | ChannelOrder::Bgra);
-                if is_alpha_src && self.signal.color.color().alpha() != AlphaMode::Opaque {
-                    return Err(err_at(BufferError::IncompatibleLayout));
-                }
-                let new_color = self
-                    .signal
-                    .color
-                    .color()
-                    .clone()
-                    .with_alpha(AlphaMode::None);
-                let new_layout =
-                    SampleLayout::new(self.signal.color.layout().sample(), target_order)
-                        .try_with_packing(self.signal.color.layout().packing())
-                        .map_err(|e| {
-                            whereat::at!(BufferError::InvalidFormat(crate::ColorError::Layout(e)))
-                        })?;
-                let new_spec = PixelFormat::new(new_layout, new_color)
-                    .map_err(|e| whereat::at!(BufferError::InvalidFormat(*e.error())))?;
-                self.make_mut()?;
-                let swap_rb = matches!(
-                    (src_order, target_order),
-                    (ChannelOrder::Rgbx | ChannelOrder::Rgba, ChannelOrder::Bgr)
-                        | (ChannelOrder::Bgrx | ChannelOrder::Bgra, ChannelOrder::Rgb)
-                );
-                let src_bpp = 4 * sz;
-                let dst_bpp = 3 * sz;
-                let w = (self.signal.grid.width as u32) as usize;
-                let off = self.signal.grid.backing.byte_offset;
-                let stride = self.signal.grid.backing.stride_bytes;
-                let bytes = self.signal.grid.backing.slab.as_bytes_mut();
-                let mut tmp = [0u8; 24];
-                for y in 0..self.signal.grid.height as usize {
-                    let row_start = off + y * stride;
-                    let row = &mut bytes[row_start..row_start + w * src_bpp];
-                    for i in 0..w {
-                        let s = i * src_bpp;
-                        let d = i * dst_bpp;
-                        if swap_rb {
-                            tmp[..sz].copy_from_slice(&row[s + 2 * sz..s + 3 * sz]);
-                            tmp[sz..2 * sz].copy_from_slice(&row[s + sz..s + 2 * sz]);
-                            tmp[2 * sz..3 * sz].copy_from_slice(&row[s..s + sz]);
-                            row[d..d + dst_bpp].copy_from_slice(&tmp[..dst_bpp]);
-                        } else if s != d {
-                            row.copy_within(s..s + dst_bpp, d);
-                        }
-                    }
-                }
-                self.signal.grid.layout = new_spec.layout();
-                self.signal.color = new_spec;
-                self.metadata.claims = SampleClaims::NONE;
-                Ok(())
-            }
-            _ => Err(err_at(BufferError::IncompatibleLayout)),
-        }
+        raw_drop_unused_lane_in_place(self, target_order)
     }
 
     /// Move the backing allocation into a tightly packed `Vec<P>` **strictly zero-copy**.
@@ -3677,4 +3483,243 @@ fn raw_owned_cast_bytes<'p>(
     }
     p.metadata.claims = SampleClaims::NONE;
     Ok(&mut p.signal.grid.backing.slab.as_bytes_mut()[start..start + len])
+}
+
+impl<'a> PixelView<'a> {
+    /// Check the pixel representation once and borrow a physical typed grid.
+    #[inline]
+    pub fn try_typed_grid<P: crate::PixelElement>(
+        &self,
+    ) -> Result<crate::TypedGridView<'a, P>, At<BufferError>> {
+        self.signal.grid.as_view().try_typed()
+    }
+}
+impl PixelViewMut<'_> {
+    /// Check the pixel representation once and exclusively borrow a typed grid.
+    #[inline]
+    pub fn try_typed_grid_mut<P: crate::PixelElement>(
+        &mut self,
+    ) -> Result<crate::TypedGridViewMut<'_, P>, At<BufferError>> {
+        let w = self.width();
+        let h = self.height();
+        let stride = self.stride_bytes();
+        let layout = self.format().layout();
+        crate::Grid::<crate::SliceMut<'_>, crate::SampleLayout>::new(
+            self.signal.grid.backing.data,
+            w,
+            h,
+            stride,
+            layout,
+        )?
+        .try_typed()
+    }
+}
+
+#[inline(never)]
+fn raw_measure_float_claims(view: &PixelView<'_>) -> FloatClaims {
+    let h = view.signal.grid.height();
+    let layout = view.format().layout();
+    let has_padding = layout.order().has_padding_slot();
+    match layout.sample() {
+        SampleType::F32 => {
+            let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
+            for y in 0..h {
+                let row = view.row(y);
+                if let Ok(floats) = bytemuck::try_cast_slice::<u8, f32>(row) {
+                    if has_padding {
+                        for pixel in floats.chunks_exact(4) {
+                            acc = acc & FloatClaims::measure_f32_slice(&pixel[..3]);
+                        }
+                    } else {
+                        acc = acc & FloatClaims::measure_f32_slice(floats);
+                    }
+                } else {
+                    return FloatClaims::NONE;
+                }
+            }
+            acc
+        }
+        SampleType::F16 => {
+            let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
+            for y in 0..h {
+                let row = view.row(y);
+                if let Ok(halves) =
+                    bytemuck::try_cast_slice::<u8, crate::pixel_types::F16Sample>(row)
+                {
+                    if has_padding {
+                        for pixel in halves.chunks_exact(4) {
+                            acc = acc & FloatClaims::measure_f16_slice(&pixel[..3]);
+                        }
+                    } else {
+                        acc = acc & FloatClaims::measure_f16_slice(halves);
+                    }
+                } else {
+                    return FloatClaims::NONE;
+                }
+            }
+            acc
+        }
+        SampleType::F64 => {
+            let mut acc = FloatClaims::NORMAL_UNIT_INTERVAL | FloatClaims::POSITIVE;
+            for y in 0..h {
+                let Ok(floats) = bytemuck::try_cast_slice::<u8, f64>(view.row(y)) else {
+                    return FloatClaims::NONE;
+                };
+                if has_padding {
+                    for pixel in floats.chunks_exact(4) {
+                        acc = acc & FloatClaims::measure_f64_slice(&pixel[..3]);
+                    }
+                } else {
+                    acc = acc & FloatClaims::measure_f64_slice(floats);
+                }
+            }
+            acc
+        }
+        _ => FloatClaims::NONE,
+    }
+}
+
+#[inline(never)]
+fn raw_swizzle_in_place(
+    view: &mut PixelBuf,
+    target_order: ChannelOrder,
+) -> Result<(), At<BufferError>> {
+    let src_order = view.signal.color.layout().order();
+    if src_order == target_order {
+        return Ok(());
+    }
+    if view.signal.color.layout().packing().is_packed_word() {
+        return Err(err_at(BufferError::IncompatibleLayout));
+    }
+    let sz = view.signal.color.layout().sample().byte_size();
+    match (src_order, target_order) {
+        (ChannelOrder::Rgb, ChannelOrder::Bgr)
+        | (ChannelOrder::Bgr, ChannelOrder::Rgb)
+        | (ChannelOrder::Rgba, ChannelOrder::Bgra)
+        | (ChannelOrder::Bgra, ChannelOrder::Rgba)
+        | (ChannelOrder::Rgbx, ChannelOrder::Bgrx)
+        | (ChannelOrder::Bgrx, ChannelOrder::Rgbx) => {
+            let new_layout = SampleLayout::new(view.signal.color.layout().sample(), target_order)
+                .try_with_packing(view.signal.color.layout().packing())
+                .map_err(|e| {
+                    whereat::at!(BufferError::InvalidFormat(crate::ColorError::Layout(e)))
+                })?;
+            let new_spec = raw_make_format(new_layout, view.signal.color.color().clone())?;
+            view.make_mut()?;
+            let bpp = new_layout.bytes_per_pixel();
+            let rb = ((view.signal.grid.width as u32) as usize) * bpp;
+            let off = view.signal.grid.backing.byte_offset;
+            let stride = view.signal.grid.backing.stride_bytes;
+            let bytes = view.signal.grid.backing.slab.as_bytes_mut();
+            for y in 0..view.signal.grid.height as usize {
+                let row = &mut bytes[off + y * stride..off + y * stride + rb];
+                if sz == 1 {
+                    for px in row.chunks_exact_mut(bpp) {
+                        px.swap(0, 2);
+                    }
+                } else {
+                    let c2 = 2 * sz;
+                    for px in row.chunks_exact_mut(bpp) {
+                        let (first, rest) = px.split_at_mut(c2);
+                        first[..sz].swap_with_slice(&mut rest[..sz]);
+                    }
+                }
+            }
+            view.signal.grid.layout = new_spec.layout();
+            view.signal.color = new_spec;
+            Ok(())
+        }
+        _ => Err(err_at(BufferError::IncompatibleLayout)),
+    }
+}
+
+#[inline(never)]
+fn raw_drop_unused_lane_in_place(
+    view: &mut PixelBuf,
+    target_order: ChannelOrder,
+) -> Result<(), At<BufferError>> {
+    let src_order = view.signal.color.layout().order();
+    if view.signal.color.layout().packing().is_packed_word() {
+        return Err(err_at(BufferError::IncompatibleLayout));
+    }
+    let sz = view.signal.color.layout().sample().byte_size();
+    match (src_order, target_order) {
+        (
+            ChannelOrder::Rgbx | ChannelOrder::Bgrx | ChannelOrder::Rgba | ChannelOrder::Bgra,
+            ChannelOrder::Rgb | ChannelOrder::Bgr,
+        ) => {
+            let is_alpha_src = matches!(src_order, ChannelOrder::Rgba | ChannelOrder::Bgra);
+            if is_alpha_src && view.signal.color.color().alpha() != AlphaMode::Opaque {
+                return Err(err_at(BufferError::IncompatibleLayout));
+            }
+            let new_color = view
+                .signal
+                .color
+                .color()
+                .clone()
+                .with_alpha(AlphaMode::None);
+            let new_layout = SampleLayout::new(view.signal.color.layout().sample(), target_order)
+                .try_with_packing(view.signal.color.layout().packing())
+                .map_err(|e| {
+                    whereat::at!(BufferError::InvalidFormat(crate::ColorError::Layout(e)))
+                })?;
+            let new_spec = raw_make_format(new_layout, new_color)?;
+            view.make_mut()?;
+            let swap_rb = matches!(
+                (src_order, target_order),
+                (ChannelOrder::Rgbx | ChannelOrder::Rgba, ChannelOrder::Bgr)
+                    | (ChannelOrder::Bgrx | ChannelOrder::Bgra, ChannelOrder::Rgb)
+            );
+            let src_bpp = 4 * sz;
+            let dst_bpp = 3 * sz;
+            let w = (view.signal.grid.width as u32) as usize;
+            let off = view.signal.grid.backing.byte_offset;
+            let stride = view.signal.grid.backing.stride_bytes;
+            let bytes = view.signal.grid.backing.slab.as_bytes_mut();
+            let mut tmp = [0u8; 24];
+            for y in 0..view.signal.grid.height as usize {
+                let row_start = off + y * stride;
+                let row = &mut bytes[row_start..row_start + w * src_bpp];
+                for i in 0..w {
+                    let s = i * src_bpp;
+                    let d = i * dst_bpp;
+                    if swap_rb {
+                        tmp[..sz].copy_from_slice(&row[s + 2 * sz..s + 3 * sz]);
+                        tmp[sz..2 * sz].copy_from_slice(&row[s + sz..s + 2 * sz]);
+                        tmp[2 * sz..3 * sz].copy_from_slice(&row[s..s + sz]);
+                        row[d..d + dst_bpp].copy_from_slice(&tmp[..dst_bpp]);
+                    } else if s != d {
+                        row.copy_within(s..s + dst_bpp, d);
+                    }
+                }
+            }
+            view.signal.grid.layout = new_spec.layout();
+            view.signal.color = new_spec;
+            view.metadata.claims = SampleClaims::NONE;
+            Ok(())
+        }
+        _ => Err(err_at(BufferError::IncompatibleLayout)),
+    }
+}
+
+#[inline(never)]
+fn raw_relabel_color(
+    mut view: PixelBuf,
+    color: crate::ColorSpace,
+) -> Result<PixelBuf, At<BufferError>> {
+    let new_spec = raw_make_format(view.signal.color.layout(), color)?;
+    let color_changed = new_spec.color() != view.signal.color.color();
+    let same_claims_domain = new_spec.color().range() == view.signal.color.color().range()
+        && new_spec.color().alpha() == view.signal.color.color().alpha()
+        && core::mem::discriminant(new_spec.color())
+            == core::mem::discriminant(view.signal.color.color());
+    view.signal.grid.layout = new_spec.layout();
+    view.signal.color = new_spec;
+    if !same_claims_domain {
+        view.metadata.claims = SampleClaims::NONE;
+    }
+    if color_changed {
+        view.metadata.origin = None;
+    }
+    Ok(view)
 }

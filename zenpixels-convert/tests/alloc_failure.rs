@@ -227,9 +227,7 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
     // returns AllocationFailed on CoW OOM without panicking.
     #[cfg(feature = "gainmap")]
     {
-        use zenpixels::{
-            AlphaMode, ColorSpace, GainMapMetadata, ImageView, Orientation, SampleLayout,
-        };
+        use zenpixels::{AlphaMode, ColorSpace, GainMapMetadata, ImageView, SampleLayout};
         use zenpixels_convert::gainmap::{GainMapApplier, GainMapApplyConfig};
 
         let base = PixelBuf::new(64, 64, PixelFormat::RGB8_SRGB).unwrap();
@@ -243,14 +241,7 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
         .unwrap();
         let gm = PixelBuf::new(64, 64, gm_fmt).unwrap();
         let meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
-        let dual = ImageView::with_gain_map(
-            base.as_view(),
-            gm.as_view(),
-            meta,
-            None,
-            Orientation::Identity,
-        )
-        .unwrap();
+        let dual = ImageView::with_gain_map(base.as_view(), gm.as_view(), meta, None).unwrap();
         let cfg = GainMapApplyConfig::from_headroom_stops(1.0)
             .with_destination_format(PixelFormat::RGB8_SRGB);
         let mut applier = GainMapApplier::for_view(&dual, &cfg).unwrap();

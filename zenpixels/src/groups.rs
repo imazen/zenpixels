@@ -177,6 +177,24 @@ impl ImageBuf {
     pub fn primary(&self) -> RasterView<'_> {
         raw_image_primary(self)
     }
+    /// Stored primary width, before pending orientation.
+    #[inline]
+    pub fn width(&self) -> u32 {
+        self.size().0
+    }
+    /// Stored primary height, before pending orientation.
+    #[inline]
+    pub fn height(&self) -> u32 {
+        self.size().1
+    }
+    /// Stored primary dimensions, before pending orientation.
+    #[inline]
+    pub fn size(&self) -> (u32, u32) {
+        match &self.signal {
+            AnySignalData::Interleaved(s) => s.grid.size(),
+            AnySignalData::Planar(s) => (s.width, s.height),
+        }
+    }
     /// Auxiliary groups.
     #[inline]
     pub fn groups(&self) -> &[PlaneGroup<AnyOwned>] {
@@ -205,9 +223,16 @@ impl ImageBuf {
         let p = self.primary();
         self.orientation().output_dimensions(p.width(), p.height())
     }
-    /// Fallibly borrow pixels with heap-backed group descriptors; pixel allocations stay borrowed.
+    /// Borrow pixels with newly allocated group descriptors.
+    /// Panics if descriptor allocation fails; use [`Self::try_as_view`] for fallible admission.
     #[inline]
-    pub fn as_view(&self) -> Result<ImageView<'_>, At<BufferError>> {
+    pub fn as_view(&self) -> ImageView<'_> {
+        self.try_as_view()
+            .expect("image group descriptor allocation failed")
+    }
+    /// Fallibly reserve borrowed group descriptors; pixel allocations remain borrowed.
+    #[inline]
+    pub fn try_as_view(&self) -> Result<ImageView<'_>, At<BufferError>> {
         raw_image_view(self)
     }
     /// Decompose the primary owner and all auxiliary owners without changing metadata.
@@ -249,6 +274,21 @@ impl<'a> ImageView<'a> {
             metadata: self.metadata.clone(),
             groups: NoGroups,
         }
+    }
+    /// Stored primary width, before pending orientation.
+    #[inline]
+    pub fn width(&self) -> u32 {
+        self.size().0
+    }
+    /// Stored primary height, before pending orientation.
+    #[inline]
+    pub fn height(&self) -> u32 {
+        self.size().1
+    }
+    /// Stored primary dimensions, before pending orientation.
+    #[inline]
+    pub fn size(&self) -> (u32, u32) {
+        crate::dynamic::raw_size(&self.signal)
     }
     /// Auxiliary group descriptors.
     #[inline]
@@ -563,10 +603,9 @@ impl<'a> ImageView<'a> {
         base: impl Into<RasterView<'a>>,
         map: impl Into<RasterView<'a>>,
         metadata: GainMapMetadata,
-        alternate: Option<&ColorSpace>,
-        orientation: Orientation,
+        alternate_color: Option<Arc<ColorSpace>>,
     ) -> Result<Self, At<BufferError>> {
-        raw_borrowed_gain_image(base.into(), map.into(), metadata, alternate, orientation)
+        raw_borrowed_gain_image(base.into(), map.into(), metadata, alternate_color)
     }
 }
 #[inline(never)]
@@ -574,17 +613,15 @@ fn raw_borrowed_gain_image<'a>(
     mut base: RasterView<'a>,
     mut map: RasterView<'a>,
     metadata: GainMapMetadata,
-    alternate: Option<&ColorSpace>,
-    orientation: Orientation,
+    alternate_color: Option<Arc<ColorSpace>>,
 ) -> Result<ImageView<'a>, At<BufferError>> {
-    if base.orientation() != map.orientation()
-        || base.orientation() != Orientation::Identity && base.orientation() != orientation
-    {
+    let orientation = base.orientation();
+    if base.orientation() != map.orientation() {
         return Err(err_at(BufferError::IncompatibleLayout));
     }
     let role = GroupRole::GainMap {
         metadata,
-        alternate_color: alternate.map(|c| Arc::new(c.clone())),
+        alternate_color,
     };
     let registration = if base.size() == map.size() {
         GridRegistration::CoSited

@@ -313,17 +313,17 @@ measurement report for exact values rather than extrapolating historical tables.
 
 ### Measured 0.5 → 0.6 archive comparison
 
-Baseline: `06a44260` (0.5.0). The 0.6 row is this greenfield revision.
+Baseline: `06a44260` (0.5.0). The 0.6 row includes Stage 4 codegen and usability polish.
 Both use rustc 1.99.1, x86_64 Linux, default features, `cargo build --release`,
 opt-level 3, debug info off, and empty RUSTFLAGS. Values are bytes, not KiB.
 
 | Crate | Measurement | 0.5 | 0.6 | Change |
 |---|---|---:|---:|---:|
-| zenpixels | physical source lines | 24,399 | 27,864 | +14.2% |
-| zenpixels | production SLOC | 17,712 | 21,595 | +21.9% |
-| zenpixels | default API snapshot bytes | 218,695 | 303,249 | +38.7% |
-| zenpixels | public declaration lines | 2,592 | 3,210 | +23.8% |
-| zenpixels | release rlib .text* bytes | 225,928 | 440,544 | +95.0% |
+| zenpixels | physical source lines | 24,399 | 28,328 | +16.1% |
+| zenpixels | production SLOC | 17,712 | 21,961 | +24.0% |
+| zenpixels | default API snapshot bytes | 218,695 | 309,899 | +41.7% |
+| zenpixels | public declaration lines | 2,592 | 3,257 | +25.7% |
+| zenpixels | release rlib .text* bytes | 225,928 | 363,952 | +61.1% |
 | zenpixels-convert | physical source lines | 39,177 | 40,464 | +3.3% |
 | zenpixels-convert | production SLOC | 30,707 | 31,914 | +3.9% |
 | zenpixels-convert | default API snapshot bytes | 100,940 | 114,337 | +13.3% |
@@ -340,3 +340,12 @@ The core archive grows substantially. The physical/signal algebra and streaming
 contracts add functionality and surface; shared numerical drivers do not imply
 a smaller overall library. These archive measurements establish that growth,
 not its per-component cause, final executable impact, or throughput.
+
+
+Stage 4 replaces the repeated 15-way inline-plane mapping expansion with one
+loop and shared out-of-line packing/unpacking, and factors concrete Raster
+operations and format validation. Against Stage 3 (`ed45f089`), core archive
+`.text*` falls from **440,544 to 363,952 bytes**: **76,592 bytes (17.4%)** saved,
+even with the added carrier/typed-grid ergonomics. Converter archive `.text*`
+is unchanged at **901,593 bytes**. The core remains larger than 0.5; no runtime
+throughput improvement or final linked-binary reduction was measured here.

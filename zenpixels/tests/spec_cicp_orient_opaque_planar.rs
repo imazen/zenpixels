@@ -542,15 +542,10 @@ fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
         BufferError::IncompatibleLayout
     );
     assert_eq!(
-        *ImageView::with_gain_map(
-            base_r90.as_view(),
-            gm_id.as_view(),
-            meta,
-            None,
-            Orientation::Rotate90,
-        )
-        .unwrap_err()
-        .error(),
+        *ImageView::with_gain_map(base_r90.as_view(), gm_id.as_view(), meta, None)
+            .map(|image| image.with_orientation(Orientation::Rotate90))
+            .unwrap_err()
+            .error(),
         BufferError::IncompatibleLayout
     );
 
@@ -579,7 +574,14 @@ fn planar_zero_copy_codec_apis_and_strict_role_validation() {
     assert_eq!(y_samples[4], 512);
     assert_eq!(y_samples[7], 1023);
 
-    let pv = PlaneView::from_samples(&y_samples, 4, 2, y_spec).unwrap();
+    let pv = PlaneView::from_samples(
+        &y_samples,
+        4,
+        2,
+        4usize * usize::from((y_spec).components()),
+        y_spec,
+    )
+    .unwrap();
     assert_eq!(pv.data().as_ptr() as *const u16, y_ptr);
     assert_eq!(pv.row_as::<u16>(1).unwrap(), &[512, 600, 700, 1023]);
     assert_eq!(pv.code_u32(3, 1, 0), Some(1023));
@@ -1271,7 +1273,14 @@ fn option_1_sample_stride_matrix_coefficients_and_crop_symmetry() {
         assert_eq!(pvm.row_as::<u16>(1).unwrap(), &[50, 60, 70, 80]);
         pvm.row_as_mut::<u16>(0).unwrap()[1] = 25;
     }
-    let pv_tight = PlaneView::from_samples(&cbcr_tight, 2, 2, cbcr_spec).unwrap();
+    let pv_tight = PlaneView::from_samples(
+        &cbcr_tight,
+        2,
+        2,
+        2usize * usize::from((cbcr_spec).components()),
+        cbcr_spec,
+    )
+    .unwrap();
     assert_eq!(pv_tight.stride_bytes(), 8);
     assert_eq!(pv_tight.row_as::<u16>(0).unwrap(), &[10, 25, 30, 40]);
     let pb_tight = PlaneBuf::from_samples(cbcr_tight, 2, 2, cbcr_spec).unwrap();
@@ -1618,14 +1627,14 @@ fn option3_tier1_tier2_contracts_and_invariants() {
             .unwrap(),
         &[50u16; 3]
     );
-    let view = aux_planar.as_view().unwrap();
+    let view = aux_planar.as_view();
     let id_crop = view.crop(PixelRect::new(0, 0, 16, 12)).unwrap();
     assert_eq!(id_crop.groups()[0].raster().width(), 7);
     assert_eq!(
         *view.crop(PixelRect::new(0, 0, 8, 6)).unwrap_err().error(),
         BufferError::IncompatibleLayout
     );
-    let pvm = aux_planar.as_view().unwrap();
+    let pvm = aux_planar.as_view();
     assert_eq!(pvm.groups()[0].raster().width(), 7);
     assert_eq!(
         *pvm.crop(PixelRect::new(0, 0, 8, 6)).unwrap_err().error(),

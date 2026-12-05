@@ -1729,9 +1729,30 @@ mod planar_layout_tests {
 
         let y_data = [0u8; 15 * 9];
         let c_data = [128u8; 8 * 5];
-        let yv = PlaneView::from_samples(&y_data, 15, 9, i420.planes()[0]).unwrap();
-        let cbv = PlaneView::from_samples(&c_data, 8, 5, i420.planes()[1]).unwrap();
-        let crv = PlaneView::from_samples(&c_data, 8, 5, i420.planes()[2]).unwrap();
+        let yv = PlaneView::from_samples(
+            &y_data,
+            15,
+            9,
+            15usize * usize::from((i420.planes()[0]).components()),
+            i420.planes()[0],
+        )
+        .unwrap();
+        let cbv = PlaneView::from_samples(
+            &c_data,
+            8,
+            5,
+            8usize * usize::from((i420.planes()[1]).components()),
+            i420.planes()[1],
+        )
+        .unwrap();
+        let crv = PlaneView::from_samples(
+            &c_data,
+            8,
+            5,
+            8usize * usize::from((i420.planes()[2]).components()),
+            i420.planes()[2],
+        )
+        .unwrap();
         assert_eq!(i420.validate_views(&[yv, cbv, crv], 15, 9), Ok(()));
         assert_eq!(
             i420.validate_views(&[yv, cbv], 15, 9),

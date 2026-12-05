@@ -1166,7 +1166,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         assert_eq!(dual.gain_map_metadata().unwrap(), per_ch_meta);
 
         let applied = apply_gain_map_with(
-            &dual.as_view().unwrap(),
+            &dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(1.0),
             None,
         )
@@ -1216,19 +1216,19 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         .unwrap();
         let rev_dual = ImageBuf::with_gain_map(hdr_base, rev_gm, rev_meta, None).unwrap();
         let at_h0 = apply_gain_map_with(
-            &rev_dual.as_view().unwrap(),
+            &rev_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(0.0),
             None,
         )
         .unwrap();
         let at_h1 = apply_gain_map_with(
-            &rev_dual.as_view().unwrap(),
+            &rev_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(1.0),
             None,
         )
         .unwrap();
         let at_h2 = apply_gain_map_with(
-            &rev_dual.as_view().unwrap(),
+            &rev_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(2.0),
             None,
         )
@@ -1280,7 +1280,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         let bypass_dual =
             ImageBuf::with_gain_map(base_half, gm_10bit, unequal_off_meta, None).unwrap();
         let at_zero = apply_gain_map_with(
-            &bypass_dual.as_view().unwrap(),
+            &bypass_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(0.0)
                 .with_policy(ConvertPolicy::working_linear()),
             None,
@@ -1340,7 +1340,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         )
         .unwrap();
         let alt_out = apply_gain_map_with(
-            &alt_with_p3.as_view().unwrap(),
+            &alt_with_p3.as_view(),
             &GainMapApplyConfig::from_headroom_stops(1.0),
             None,
         )

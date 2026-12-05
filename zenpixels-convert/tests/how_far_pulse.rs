@@ -664,7 +664,7 @@ fn gainmap_multistage_bake_content_fit_and_dual_layer_orient_pulse() {
     let cfg_bake =
         GainMapApplyConfig::from_headroom_stops(1.5).with_orientation(GainMapOrientation::Bake);
     let (out, orient) =
-        apply_gain_map_oriented(&dual.as_view().unwrap(), &cfg_bake, Some(&pulse_bake)).unwrap();
+        apply_gain_map_oriented(&dual.as_view(), &cfg_bake, Some(&pulse_bake)).unwrap();
     assert_eq!(orient, Orientation::Identity);
     assert_eq!((out.width(), out.height()), (h, w));
     assert_eq!(rec_bake.splits.load(Ordering::Relaxed), 1);
@@ -675,8 +675,7 @@ fn gainmap_multistage_bake_content_fit_and_dual_layer_orient_pulse() {
     // 3. bake_image_orientation_with_pulse reports 2 stages (base + gainmap)
     let rec_dl = RecordingPulse::new();
     let pulse_dl = SharedRecordingPulse(Arc::clone(&rec_dl));
-    let baked_dl =
-        bake_image_orientation_with_pulse(&dual.as_view().unwrap(), Some(&pulse_dl)).unwrap();
+    let baked_dl = bake_image_orientation_with_pulse(&dual.as_view(), Some(&pulse_dl)).unwrap();
     assert_eq!(baked_dl.orientation(), Orientation::Identity);
     assert_eq!(rec_dl.splits.load(Ordering::Relaxed), 1);
     assert_eq!(rec_dl.finished_ok.load(Ordering::Relaxed), 2);

@@ -38,6 +38,12 @@ mod rgb_pixels {
 /// Compile-time pixel representation, with no runtime storage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Typed<P>(PhantomData<fn() -> P>);
+/// Borrowed checked pixel grid; four machine words and Copy.
+pub type TypedGridView<'a, P> = Grid<Slice<'a>, Typed<P>>;
+/// Exclusive checked pixel grid.
+pub type TypedGridViewMut<'a, P> = Grid<SliceMut<'a>, Typed<P>>;
+/// Owned checked pixel grid.
+pub type TypedGridBuf<P> = Grid<Owned, Typed<P>>;
 /// Proven full-width scalar samples with a runtime channel order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Samples<S> {
@@ -61,6 +67,11 @@ pub trait LayoutSpec: sealed::Layout + Copy {
     fn bytes_per_element(self) -> usize;
     /// Required sample alignment.
     fn alignment(self) -> usize;
+    /// Stride unit required by the layout proof (typed pixels use whole pixels).
+    #[doc(hidden)]
+    fn stride_unit(self) -> usize {
+        self.alignment()
+    }
     /// Plane compatibility access may expose shifted native words.
     #[doc(hidden)]
     fn plane_words(self) -> bool {
@@ -118,6 +129,10 @@ impl LayoutSpec for PlaneFormat {
 impl<P: PixelElement> sealed::Layout for Typed<P> {}
 impl<P: PixelElement> LayoutSpec for Typed<P> {
     type Elem = P;
+    #[inline]
+    fn stride_unit(self) -> usize {
+        core::mem::size_of::<P>()
+    }
     #[inline]
     fn sample_layout(self) -> SampleLayout {
         P::LAYOUT
@@ -473,6 +488,7 @@ impl<B: Backing, L: LayoutSpec> Grid<B, L> {
             core::mem::align_of::<P>(),
             true,
         )?;
+        raw_check_element_stride(self.backing.raw(), self.height(), core::mem::size_of::<P>())?;
         Ok(Grid {
             backing: self.backing,
             width: self.width,
@@ -680,6 +696,7 @@ impl<'a, L: LayoutSpec> Grid<Slice<'a>, L> {
         stride_bytes: usize,
         layout: L,
     ) -> Result<Self, At<BufferError>> {
+        raw_check_stride(stride_bytes, height, layout.stride_unit())?;
         raw_validate(
             data,
             width,
@@ -714,6 +731,7 @@ impl<'a, L: LayoutSpec> Grid<SliceMut<'a>, L> {
         stride_bytes: usize,
         layout: L,
     ) -> Result<Self, At<BufferError>> {
+        raw_check_stride(stride_bytes, height, layout.stride_unit())?;
         raw_validate(
             data,
             width,
@@ -783,6 +801,7 @@ impl<L: LayoutSpec> Grid<Owned, L> {
             layout.alignment(),
             align,
         )?;
+        raw_check_stride(backing.stride_bytes, height, layout.stride_unit())?;
         Ok(Self {
             backing,
             width: width as usize,
@@ -809,6 +828,7 @@ impl<L: LayoutSpec> Grid<Owned, L> {
             layout.bytes_per_element(),
             layout.alignment(),
         )?;
+        raw_check_stride(backing.stride_bytes, height, layout.stride_unit())?;
         Ok(Self {
             backing,
             width: width as usize,
@@ -1534,6 +1554,7 @@ impl<L: LayoutSpec> Grid<BandedOwned, L> {
             align,
             None,
         )?;
+        raw_check_element_stride(backing.raw(), h, layout.stride_unit())?;
         Ok(Self {
             backing,
             width: w as usize,
@@ -2109,4 +2130,151 @@ fn raw_owned_code_plane_mut(
         component,
     )
     .map_err(|_| err_at(BufferError::IncompatibleLayout))
+}
+
+impl<'a> Grid<AnyRef<'a>, SampleLayout> {
+    /// Narrow one contiguous physical fragment to a typed grid, including raw data.
+    /// Cross-band rectangles refuse; use resident strips for those inputs.
+    #[inline]
+    pub fn try_typed_grid<P: PixelElement>(&self) -> Result<TypedGridView<'a, P>, At<BufferError>> {
+        let (data, stride, rows) = raw_fragment(
+            self.raw_borrowed(),
+            self.size(),
+            self.bytes_per_element(),
+            0,
+        );
+        if rows != self.height() {
+            return Err(err_at(BufferError::IncompatibleLayout));
+        }
+        Grid::<Slice<'a>, SampleLayout>::new(
+            data,
+            self.width(),
+            self.height(),
+            stride,
+            self.layout,
+        )?
+        .try_typed()
+    }
+}
+
+#[inline(never)]
+fn raw_check_stride(stride: usize, height: u32, unit: usize) -> Result<(), At<BufferError>> {
+    if height > 1 && (unit == 0 || stride % unit != 0) {
+        return Err(err_at(BufferError::IncompatibleLayout));
+    }
+    Ok(())
+}
+#[inline(never)]
+fn raw_check_element_stride(
+    raw: RawBackingRef<'_>,
+    height: u32,
+    unit: usize,
+) -> Result<(), At<BufferError>> {
+    match raw {
+        RawBackingRef::Slice { stride, .. } => raw_check_stride(stride, height, unit),
+        RawBackingRef::Banded(b) => {
+            for band in b.bands {
+                raw_check_stride(band.storage.stride_bytes, height, unit)?;
+            }
+            Ok(())
+        }
+    }
+}
+#[cfg(feature = "imgref")]
+impl<'a, P: PixelElement> Grid<Slice<'a>, Typed<P>> {
+    /// Borrow typed imgref pixels without attaching color metadata.
+    #[inline]
+    pub fn from_imgref(img: imgref::ImgRef<'a, P>) -> Result<Self, At<BufferError>> {
+        let (w, h, stride) = raw_imgref_grid_geometry(
+            img.width(),
+            img.height(),
+            img.stride(),
+            core::mem::size_of::<P>(),
+        )?;
+        Self::new(
+            bytemuck::cast_slice(img.buf()),
+            w,
+            h,
+            stride,
+            Typed(PhantomData),
+        )
+    }
+    /// Export the proven whole-pixel stride without conversion or allocation.
+    #[inline]
+    pub fn as_imgref(&self) -> imgref::ImgRef<'a, P> {
+        let stride = if self.backing.stride_bytes % core::mem::size_of::<P>() == 0 {
+            self.backing.stride_bytes / core::mem::size_of::<P>()
+        } else {
+            self.width // Only one-row grids may have a non-pixel byte pitch.
+        };
+        imgref::ImgRef::new_stride(
+            bytemuck::cast_slice(self.backing.data),
+            self.width,
+            self.height() as usize,
+            stride,
+        )
+    }
+}
+#[cfg(feature = "imgref")]
+impl<'a, P: PixelElement> Grid<SliceMut<'a>, Typed<P>> {
+    /// Borrow mutable imgref pixels with an explicit physical typed proof.
+    #[inline]
+    pub fn from_imgref_mut(img: imgref::ImgRefMut<'a, P>) -> Result<Self, At<BufferError>> {
+        let (w, h, stride) = raw_imgref_grid_geometry(
+            img.width(),
+            img.height(),
+            img.stride(),
+            core::mem::size_of::<P>(),
+        )?;
+        Self::new(
+            bytemuck::cast_slice_mut(img.into_buf()),
+            w,
+            h,
+            stride,
+            Typed(PhantomData),
+        )
+    }
+    /// Export the proven whole-pixel stride with an exclusive borrow.
+    #[inline]
+    pub fn as_imgref_mut(&mut self) -> imgref::ImgRefMut<'_, P> {
+        let w = self.width;
+        let h = self.height() as usize;
+        let stride = if self.backing.stride_bytes % core::mem::size_of::<P>() == 0 {
+            self.backing.stride_bytes / core::mem::size_of::<P>()
+        } else {
+            w // Only one-row grids may have a non-pixel byte pitch.
+        };
+        imgref::ImgRefMut::new_stride(bytemuck::cast_slice_mut(self.backing.data), w, h, stride)
+    }
+}
+#[cfg(feature = "imgref")]
+impl<P: PixelElement> Grid<Owned, Typed<P>> {
+    /// Adopt imgref storage, preserving stride, spare capacity and sample allocation.
+    #[inline]
+    pub fn from_imgvec(img: imgref::ImgVec<P>) -> Result<Self, At<BufferError>> {
+        let (w, h, stride) = raw_imgref_grid_geometry(
+            img.width(),
+            img.height(),
+            img.stride(),
+            core::mem::size_of::<P>(),
+        )?;
+        let slab = Slab::adopt_vec(img.into_buf(), core::mem::align_of::<P>())
+            .map_err(|_| err_at(BufferError::IncompatibleLayout))?;
+        Self::from_slab(slab, 0, w, h, stride, Typed(PhantomData))
+    }
+}
+#[cfg(feature = "imgref")]
+#[inline(never)]
+fn raw_imgref_grid_geometry(
+    w: usize,
+    h: usize,
+    stride: usize,
+    bpp: usize,
+) -> Result<(u32, u32, usize), At<BufferError>> {
+    let w = u32::try_from(w).map_err(|_| err_at(BufferError::InvalidDimensions))?;
+    let h = u32::try_from(h).map_err(|_| err_at(BufferError::InvalidDimensions))?;
+    let stride = stride
+        .checked_mul(bpp)
+        .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
+    Ok((w, h, stride))
 }

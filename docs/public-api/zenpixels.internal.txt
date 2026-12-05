@@ -10,22 +10,22 @@
 ## summary
 #
 #   pub types (struct/enum/trait/alias)        66
-#   inherent methods                          161
+#   inherent methods                          168
 #   struct fields                               8
 #   enum variants                              36
 #   trait roster entries (type × trait)       118
 #   conditional trait impls (verbatim)          4
 #
 # per-module pub lines:
-#   (root)                          159
+#   (root)                          163
 #   cicp                              5
 #   claims                            2
 #   color                            24
-#   grid                              9
+#   grid                             10
 #   hashing                           1
 #   hdr                               7
 #   icc                               4
-#   layout                           15
+#   layout                           17
 #   orientation                       1
 #   pixel_types                       2
 #   raster                           36
@@ -33,7 +33,7 @@
 #   storage                           2
 #   stream                            2
 
-## items (260 lines)
+## items (267 lines)
 
 pub enum AnyColor<'a> [also: raster]
 pub enum AnyColorOwned [also: raster]
@@ -91,6 +91,7 @@ pub fn InterleavedCodeLayout::assert_fields_are_eq(&self)
 pub fn InterleavedData<B, L, C>::clone(&self) -> InterleavedData<B, L, C>
 pub fn InterleavedData<B, L, C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn LayoutSpec::plane_words(self) -> bool
+pub fn LayoutSpec::stride_unit(self) -> usize
 pub fn MatteKind::assert_fields_are_eq(&self)
 pub fn MetadataAccess::claims(&self) -> claims::SampleClaims
 pub fn MetadataAccess::hdr_ref(&self) -> core::option::Option<&color::HdrMetadata>
@@ -117,9 +118,11 @@ pub fn RawBackingRef<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt
 pub fn RawSignal::assert_fields_are_eq(&self)
 pub fn RawWords<S>::assert_fields_are_eq(&self)
 pub fn RawWords<S>::plane_words(self) -> bool
+pub fn RawWords<S>::stride_unit(self) -> usize
 pub fn Rgbx::assert_fields_are_eq(&self)
 pub fn Samples<S>::assert_fields_are_eq(&self)
 pub fn Samples<S>::plane_words(self) -> bool
+pub fn Samples<S>::stride_unit(self) -> usize
 pub fn Slice<'_>::height(&self, Self::Height, u32, usize) -> u32
 pub fn Slice<'_>::raw(&self) -> RawBackingRef<'_>
 pub fn SliceMut<'_>::height(&self, Self::Height, u32, usize) -> u32
@@ -127,6 +130,7 @@ pub fn SliceMut<'_>::raw(&self) -> RawBackingRef<'_>
 pub fn StaticColor<Tag>::assert_fields_are_eq(&self)
 pub fn Typed<P>::assert_fields_are_eq(&self)
 pub fn Typed<P>::plane_words(self) -> bool
+pub fn Typed<P>::stride_unit(self) -> usize
 pub fn WindowedConfig::assert_fields_are_eq(&self)
 pub fn cicp::Cicp::assert_fields_are_eq(&self)
 pub fn cicp::CicpError::assert_fields_are_eq(&self)
@@ -162,6 +166,7 @@ pub fn color::WhitePoint::assert_fields_are_eq(&self)
 pub fn grid::Backing::height(&self, Self::Height, u32, usize) -> u32
 pub fn grid::Backing::raw(&self) -> RawBackingRef<'_>
 pub fn grid::LayoutSpec::plane_words(self) -> bool
+pub fn grid::LayoutSpec::stride_unit(self) -> usize
 pub fn hashing::HashInclusions::assert_fields_are_eq(&self)
 pub fn hdr::ClliCodes::assert_fields_are_eq(&self)
 pub fn hdr::ContentLightLevel::assert_fields_are_eq(&self)
@@ -183,10 +188,12 @@ pub fn layout::PlanarLayout::assert_fields_are_eq(&self)
 pub fn layout::PlaneComponents::assert_fields_are_eq(&self)
 pub fn layout::PlaneFormat::assert_fields_are_eq(&self)
 pub fn layout::PlaneFormat::plane_words(self) -> bool
+pub fn layout::PlaneFormat::stride_unit(self) -> usize
 pub fn layout::PlaneRole::assert_fields_are_eq(&self)
 pub fn layout::RowAlign::assert_fields_are_eq(&self)
 pub fn layout::SampleLayout::assert_fields_are_eq(&self)
 pub fn layout::SampleLayout::plane_words(self) -> bool
+pub fn layout::SampleLayout::stride_unit(self) -> usize
 pub fn layout::SampleStride::assert_fields_are_eq(&self)
 pub fn layout::SampleType::assert_fields_are_eq(&self)
 pub fn orientation::Orientation::assert_fields_are_eq(&self)

@@ -2,7 +2,7 @@
 use crate::grid::*;
 use crate::pixel_ops::err_at;
 use crate::planar::{
-    borrowed_metadata, inline_from_iter, inline_try_map, raw_new_origin, raw_plane_crop,
+    borrowed_metadata, from_iter_inline, raw_new_origin, raw_plane_crop, try_map_inline,
 };
 use crate::raster::*;
 use crate::{
@@ -300,12 +300,16 @@ pub(crate) fn raw_crop_signal<'a>(
         }),
         AnySignalData::Planar(s) => {
             let o = raw_new_origin((s.width, s.height), s.crop_origin, r)?;
-            let planes = inline_try_map!(s.planes.as_slice(), |p: &Grid<
-                AnyRef<'a>,
-                PlaneFormat,
-            >| p.crop(
-                raw_plane_crop(p.layout(), s.crop_origin, o, r.width, r.height)?
-            ));
+            let planes =
+                try_map_inline(s.planes.as_slice(), |p: &Grid<AnyRef<'a>, PlaneFormat>| {
+                    p.crop(raw_plane_crop(
+                        p.layout(),
+                        s.crop_origin,
+                        o,
+                        r.width,
+                        r.height,
+                    )?)
+                })?;
             AnySignalData::Planar(PlanarData {
                 width: r.width,
                 height: r.height,
@@ -334,9 +338,9 @@ fn raw_reborrow<'s>(r: &'s RasterView<'_>) -> RasterView<'s> {
         AnySignalData::Planar(s) => AnySignalData::Planar(PlanarData {
             width: s.width,
             height: s.height,
-            planes: inline_from_iter!(
+            planes: from_iter_inline(
                 s.planes.as_slice().iter().map(|p| p.as_any_view()),
-                s.planes.as_slice().len()
+                s.planes.as_slice().len(),
             ),
             crop_origin: s.crop_origin,
             chroma_siting: s.chroma_siting,
@@ -381,7 +385,7 @@ pub(crate) fn raw_borrow_owned_data(
         AnySignalData::Planar(s) => AnySignalData::Planar(PlanarData {
             width: s.width,
             height: s.height,
-            planes: inline_from_iter!(s.planes.iter().map(|p| p.as_view()), s.planes.len()),
+            planes: from_iter_inline(s.planes.iter().map(|p| p.as_view()), s.planes.len()),
             crop_origin: s.crop_origin,
             chroma_siting: s.chroma_siting,
             color: s.color.as_deref().map(ColorCow::Borrowed),
@@ -494,7 +498,7 @@ fn raw_erase_planar(p: PlanarView<'_>) -> RasterView<'_> {
         signal: AnySignalData::Planar(PlanarData {
             width: s.width,
             height: s.height,
-            planes: inline_from_iter!(s.planes.into_iter().map(Into::into), n),
+            planes: from_iter_inline(s.planes.into_iter().map(Into::into), n),
             crop_origin: s.crop_origin,
             chroma_siting: s.chroma_siting,
             color: s.color,
@@ -589,7 +593,7 @@ fn raw_erase_banded_planar(p: BandedPlanarView<'_>) -> RasterView<'_> {
         signal: AnySignalData::Planar(PlanarData {
             width: s.width,
             height: s.height,
-            planes: inline_from_iter!(s.planes.into_iter().map(Into::into), n),
+            planes: from_iter_inline(s.planes.into_iter().map(Into::into), n),
             crop_origin: s.crop_origin,
             chroma_siting: s.chroma_siting,
             color: s.color,
@@ -705,4 +709,15 @@ fn raw_clone_dynamic(p: &RasterBuf) -> Result<RasterBuf, At<BufferError>> {
         metadata: p.metadata.clone(),
         groups: NoGroups,
     })
+}
+
+impl<'a> RasterView<'a> {
+    /// Borrow a contiguous interleaved typed grid without changing interpretation.
+    /// This also reads raw Depth/Data groups; planar or cross-band input refuses.
+    #[inline]
+    pub fn try_typed_grid<P: PixelElement>(&self) -> Result<TypedGridView<'a, P>, At<BufferError>> {
+        self.interleaved()
+            .ok_or_else(|| err_at(BufferError::IncompatibleLayout))?
+            .try_typed_grid()
+    }
 }

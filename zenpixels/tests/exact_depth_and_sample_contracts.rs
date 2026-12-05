@@ -442,16 +442,7 @@ fn dual_layer_hdr_strict_alternate_into_parts_and_try_symmetric() {
     let base = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
     let gm = PixelBuf::new(2, 2, gm_spec).unwrap();
     assert!(ImageBuf::with_gain_map(base.clone(), gm.clone(), alt_meta, None).is_err());
-    assert!(
-        ImageView::with_gain_map(
-            base.as_view(),
-            gm.as_view(),
-            alt_meta,
-            None,
-            Orientation::Identity
-        )
-        .is_err()
-    );
+    assert!(ImageView::with_gain_map(base.as_view(), gm.as_view(), alt_meta, None).is_err());
 
     let dual = ImageBuf::with_gain_map(
         base,

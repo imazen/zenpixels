@@ -145,45 +145,63 @@ fn validate_slice<B: Backing>(
     raw_validate_plane_iter(w, h, origin, p.len(), &mut p.iter().map(plane_info))
 }
 
-macro_rules! inline_from_iter {
-    ($iter:expr,$n:expr) => {{
-        let mut it = $iter;
-        macro_rules! p {
-            () => {
-                it.next().expect("validated primary-plane count")
-            };
-        }
-        match $n {
-            1 => InlinePlanes::One([p!()]),
-            2 => InlinePlanes::Two([p!(), p!()]),
-            3 => InlinePlanes::Three([p!(), p!(), p!()]),
-            4 => InlinePlanes::Four([p!(), p!(), p!(), p!()]),
-            5 => InlinePlanes::Five([p!(), p!(), p!(), p!(), p!()]),
-            _ => unreachable!("validated primary-plane count"),
-        }
-    }};
+// Fill once, then move into the compact enum out of line. Keeping the packer
+// separate prevents each fallible mapping closure from being unrolled 15 times.
+#[inline(never)]
+pub(crate) fn from_iter_inline<U>(mut it: impl Iterator<Item = U>, n: usize) -> InlinePlanes<U> {
+    let mut slots = core::array::from_fn(|_| None);
+    for slot in &mut slots[..n] {
+        *slot = Some(it.next().expect("validated primary-plane count"));
+    }
+    pack_inline_planes(n, slots)
 }
-pub(crate) use inline_from_iter;
-macro_rules! inline_try_map {
-    ($slice:expr,|$g:ident:$ty:ty|$body:expr) => {{
-        let p = $slice;
-        macro_rules! f {
-            ($x:expr) => {{
-                let $g: $ty = $x;
-                $body
-            }};
-        }
-        match p {
-            [a] => InlinePlanes::One([f!(a)?]),
-            [a, b] => InlinePlanes::Two([f!(a)?, f!(b)?]),
-            [a, b, c] => InlinePlanes::Three([f!(a)?, f!(b)?, f!(c)?]),
-            [a, b, c, d] => InlinePlanes::Four([f!(a)?, f!(b)?, f!(c)?, f!(d)?]),
-            [a, b, c, d, e] => InlinePlanes::Five([f!(a)?, f!(b)?, f!(c)?, f!(d)?, f!(e)?]),
-            _ => return Err(err_at(BufferError::InvalidDimensions)),
-        }
-    }};
+#[inline(never)]
+pub(crate) fn try_map_inline<I, U>(
+    src: I,
+    mut f: impl FnMut(I::Item) -> Result<U, At<BufferError>>,
+) -> Result<InlinePlanes<U>, At<BufferError>>
+where
+    I: IntoIterator,
+    I::IntoIter: ExactSizeIterator,
+{
+    let it = src.into_iter();
+    let n = it.len();
+    if !(1..=5).contains(&n) {
+        return Err(err_at(BufferError::InvalidDimensions));
+    }
+    let mut slots = core::array::from_fn(|_| None);
+    for (slot, item) in slots.iter_mut().zip(it) {
+        *slot = Some(f(item)?);
+    }
+    Ok(pack_inline_planes(n, slots))
 }
-pub(crate) use inline_try_map;
+#[inline(never)]
+fn pack_inline_planes<U>(len: usize, slots: [Option<U>; 5]) -> InlinePlanes<U> {
+    let [a, b, c, d, e] = slots;
+    match len {
+        1 => InlinePlanes::One([a.expect("filled plane")]),
+        2 => InlinePlanes::Two([a.expect("filled plane"), b.expect("filled plane")]),
+        3 => InlinePlanes::Three([
+            a.expect("filled plane"),
+            b.expect("filled plane"),
+            c.expect("filled plane"),
+        ]),
+        4 => InlinePlanes::Four([
+            a.expect("filled plane"),
+            b.expect("filled plane"),
+            c.expect("filled plane"),
+            d.expect("filled plane"),
+        ]),
+        5 => InlinePlanes::Five([
+            a.expect("filled plane"),
+            b.expect("filled plane"),
+            c.expect("filled plane"),
+            d.expect("filled plane"),
+            e.expect("filled plane"),
+        ]),
+        _ => unreachable!("validated primary-plane count"),
+    }
+}
 
 impl<B: RasterBacking, C> Raster<B, Planar<C>> {
     /// Stored luma width.
@@ -609,7 +627,7 @@ pub(crate) fn borrowed_metadata(m: &OwnedMetadata) -> BorrowedMetadata<'_> {
 }
 #[inline(never)]
 fn raw_borrow_planar(p: &PlanarBuf) -> PlanarView<'_> {
-    let planes = inline_from_iter!(p.planes().iter().map(|g| g.as_view()), p.planes().len());
+    let planes = from_iter_inline(p.planes().iter().map(|g| g.as_view()), p.planes().len());
     Raster {
         signal: PlanarData {
             width: p.width(),
@@ -633,8 +651,9 @@ fn raw_borrow_planar_mut(p: &mut PlanarBuf) -> Result<PlanarViewMut<'_>, At<Buff
     }
     let n = p.signal.planes.len();
     let s = &mut p.signal;
-    let planes = inline_try_map!(s.planes.as_mut_slice(), |g: &mut PlaneBuf| g
-        .try_cow_view_mut());
+    let planes = try_map_inline(s.planes.as_mut_slice(), |g: &mut PlaneBuf| {
+        g.try_cow_view_mut()
+    })?;
     p.metadata.claims = SampleClaims::NONE;
     let _ = n;
     Ok(Raster {
@@ -672,7 +691,7 @@ impl<'a> PlanarView<'a> {
             signal: PlanarData {
                 width: w,
                 height: h,
-                planes: inline_from_iter!(p.iter().copied(), p.len()),
+                planes: from_iter_inline(p.iter().copied(), p.len()),
                 crop_origin: o,
                 chroma_siting: s,
                 color: None,
@@ -706,13 +725,15 @@ fn raw_crop_planar<'a>(
     r: PixelRect,
 ) -> Result<PlanarView<'a>, At<BufferError>> {
     let o = raw_new_origin(p.size(), p.crop_origin(), r)?;
-    let planes = inline_try_map!(p.planes(), |g: &PlaneView<'a>| g.crop(raw_plane_crop(
-        g.layout(),
-        p.crop_origin(),
-        o,
-        r.width,
-        r.height
-    )?));
+    let planes = try_map_inline(p.planes(), |g: &PlaneView<'a>| {
+        g.crop(raw_plane_crop(
+            g.layout(),
+            p.crop_origin(),
+            o,
+            r.width,
+            r.height,
+        )?)
+    })?;
     Ok(Raster {
         signal: PlanarData {
             width: r.width,
@@ -750,7 +771,7 @@ impl<'a> PlanarViewMut<'a> {
             h,
             o,
             s,
-            inline_from_iter!(p.into_iter(), n),
+            from_iter_inline(p.into_iter(), n),
         ))
     }
     /// Adopt an inline array without allocating descriptor storage.
@@ -777,7 +798,7 @@ impl<'a> PlanarViewMut<'a> {
             h,
             o,
             s,
-            inline_from_iter!(p.into_iter(), N),
+            from_iter_inline(p.into_iter(), N),
         ))
     }
     /// Exclusive primary descriptors; sample evidence is invalidated.
@@ -858,7 +879,7 @@ fn raw_mut_as_view<'p>(p: &'p PlanarViewMut<'_>) -> PlanarView<'p> {
         signal: PlanarData {
             width: p.width(),
             height: p.height(),
-            planes: inline_from_iter!(p.planes().iter().map(|g| g.as_view()), p.planes().len()),
+            planes: from_iter_inline(p.planes().iter().map(|g| g.as_view()), p.planes().len()),
             crop_origin: p.crop_origin(),
             chroma_siting: p.chroma_siting(),
             color: p.color().map(ColorCow::Borrowed),
@@ -879,7 +900,7 @@ fn raw_mut_as_view<'p>(p: &'p PlanarViewMut<'_>) -> PlanarView<'p> {
 fn raw_mut_into_view<'a>(p: PlanarViewMut<'a>) -> Result<PlanarView<'a>, At<BufferError>> {
     let n = p.planes().len();
     let s = p.signal;
-    let planes = inline_from_iter!(s.planes.into_iter().map(Grid::into_view), n);
+    let planes = from_iter_inline(s.planes.into_iter().map(Grid::into_view), n);
     Ok(Raster {
         signal: PlanarData {
             width: s.width,
@@ -904,8 +925,9 @@ fn raw_mut_crop<'p>(
     let o = raw_new_origin(p.size(), p.crop_origin(), r)?;
     let s = &mut p.signal;
     let old = s.crop_origin;
-    let planes = inline_try_map!(s.planes.as_mut_slice(), |g: &mut PlaneViewMut<'_>| g
-        .crop_mut(raw_plane_crop(g.layout(), old, o, r.width, r.height)?));
+    let planes = try_map_inline(s.planes.as_mut_slice(), |g: &mut PlaneViewMut<'_>| {
+        g.crop_mut(raw_plane_crop(g.layout(), old, o, r.width, r.height)?)
+    })?;
     p.metadata.claims = SampleClaims::NONE;
     Ok(Raster {
         signal: PlanarData {
@@ -1083,7 +1105,7 @@ fn raw_borrow_banded_planar(p: &BandedPlanarBuf) -> BandedPlanarView<'_> {
         signal: PlanarData {
             width: p.width(),
             height: p.height(),
-            planes: inline_from_iter!(p.planes().iter().map(|g| g.as_view()), p.planes().len()),
+            planes: from_iter_inline(p.planes().iter().map(|g| g.as_view()), p.planes().len()),
             crop_origin: p.crop_origin(),
             chroma_siting: p.chroma_siting(),
             color: p.color().map(ColorCow::Borrowed),
@@ -1121,9 +1143,15 @@ fn raw_crop_banded_planar<'a>(
     r: PixelRect,
 ) -> Result<BandedPlanarView<'a>, At<BufferError>> {
     let o = raw_new_origin(p.size(), p.crop_origin(), r)?;
-    let planes = inline_try_map!(p.planes(), |g: &BandedPlaneView<'a>| g.crop(
-        raw_plane_crop(g.layout(), p.crop_origin(), o, r.width, r.height)?
-    ));
+    let planes = try_map_inline(p.planes(), |g: &BandedPlaneView<'a>| {
+        g.crop(raw_plane_crop(
+            g.layout(),
+            p.crop_origin(),
+            o,
+            r.width,
+            r.height,
+        )?)
+    })?;
     Ok(Raster {
         signal: PlanarData {
             width: r.width,
@@ -1147,16 +1175,18 @@ impl PlanarView<'_> {
 }
 #[inline(never)]
 fn raw_reborrow_planar<'s>(p: &'s PlanarView<'_>) -> PlanarView<'s> {
-    let planes = inline_from_iter!(
-        p.planes().iter().map(|g| crate::PlaneView::new(
-            g.data(),
-            g.width(),
-            g.height(),
-            g.stride_bytes(),
-            g.layout()
-        )
-        .expect("validated plane")),
-        p.planes().len()
+    let planes = from_iter_inline(
+        p.planes().iter().map(|g| {
+            crate::PlaneView::new(
+                g.data(),
+                g.width(),
+                g.height(),
+                g.stride_bytes(),
+                g.layout(),
+            )
+            .expect("validated plane")
+        }),
+        p.planes().len(),
     );
     Raster {
         signal: PlanarData {
@@ -1200,4 +1230,41 @@ fn raw_validate_plane_iter(
         info[i] = p;
     }
     raw_validate_planes(w, h, origin, &info[..count])
+}
+
+#[cfg(test)]
+mod inline_builder_tests {
+    use super::*;
+    #[test]
+    fn every_inline_length_preserves_order() {
+        for n in 1..=5 {
+            let planes = from_iter_inline(0..n, n);
+            assert_eq!(planes.as_slice(), &(0..n).collect::<Vec<_>>());
+            let mapped = try_map_inline(planes.as_slice(), |v| Ok(v + 10)).unwrap();
+            assert_eq!(mapped.as_slice(), &(10..10 + n).collect::<Vec<_>>());
+        }
+    }
+    #[test]
+    fn fallible_mapping_drops_initialized_slots_once() {
+        use core::cell::Cell;
+        struct Witness<'a>(&'a Cell<usize>);
+        impl Drop for Witness<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let drops = Cell::new(0);
+        let visits = Cell::new(0);
+        let result = try_map_inline(&[0, 1, 2, 3, 4], |i| {
+            visits.set(visits.get() + 1);
+            if *i == 3 {
+                Err(err_at(BufferError::OutOfBounds))
+            } else {
+                Ok(Witness(&drops))
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(visits.get(), 4);
+        assert_eq!(drops.get(), 3);
+    }
 }

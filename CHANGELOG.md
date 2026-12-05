@@ -24,6 +24,14 @@ published to crates.io; their surviving changes are consolidated below under `0.
 - Producer strip heights are unrestricted; reusable scratch grows fallibly.
   Resident replay factories use a roughly 64 KiB strip target.
 
+- Loop-based inline-plane construction and shared concrete Raster operations reduce release codegen.
+- Borrowed and owned packed/planar/banded carriers now share strip/window and replay factories.
+- `ImageBuf::as_view` is conventional and infallible; `try_as_view` retains fallible descriptor reservation.
+  Image dimensions and four-argument borrowed gain-map construction match the owned API.
+- Typed Grid aliases, direct narrowing, raw-group readback, sample-strided plane ingress and Grid/imgref interop
+  simplify codec and kernel boundaries. Typed multi-row grids require whole-pixel strides; byte-layout grids
+  keep arbitrary sample-aligned byte strides.
+
 #### Workspace and documentation
 
 - Ported the verified zenpsy-api improvements to 0.6 views; synchronized standalone
