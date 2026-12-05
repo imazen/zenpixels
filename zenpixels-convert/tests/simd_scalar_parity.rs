@@ -811,7 +811,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
     use core::num::NonZeroU32;
     use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapResample, apply_gain_map_with};
     use zenpixels_convert::{
-        DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata,
+        GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata, ImageView,
         Orientation, PixelBuf, SignedFraction, UnsignedFraction,
     };
 
@@ -1018,7 +1018,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
     ];
 
     for (label, base, gm, meta, headroom, destination_format) in cases {
-        let dual = DualLayerHdrView::new(
+        let dual = ImageView::with_gain_map(
             base.as_view(),
             gm.as_view(),
             meta,

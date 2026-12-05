@@ -63,7 +63,8 @@ pub enum HdrCow<'a> {
     Owned(Arc<HdrMetadata>),
 }
 impl HdrCow<'_> {
-    pub(crate) fn as_ref(&self) -> Option<&HdrMetadata> {
+    /// Borrow the optional HDR declaration.
+    pub fn as_ref(&self) -> Option<&HdrMetadata> {
         match self {
             Self::Empty => None,
             Self::Borrowed(h) => Some(h),
@@ -164,7 +165,8 @@ pub enum InlinePlanes<T> {
 }
 impl<T> InlinePlanes<T> {
     #[inline]
-    pub(crate) fn as_slice(&self) -> &[T] {
+    /// Borrow the inline descriptors.
+    pub fn as_slice(&self) -> &[T] {
         match self {
             Self::One(p) => p,
             Self::Two(p) => p,

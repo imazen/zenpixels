@@ -17,10 +17,9 @@ use zenpixels_convert::gainmap::{
 };
 use zenpixels_convert::{
     Accelerators, AlphaMode, AlphaPolicy, BitPacking, ChannelOrder, Color, ColorSpace,
-    ConvertPolicy, DepthPolicy, DiffuseWhite, DualLayerHdrView, GainMapMetadata, GamutPolicy,
-    HlgMode, HlgRendering, LumaCoefficients, Nits, Orientation, PerceptualSpace, PixelBuf,
-    PixelFormat, Primaries, RowPlan, SampleLayout, SampleType, SignalRange, Transfer,
-    apply_orientation_into,
+    ConvertPolicy, DepthPolicy, DiffuseWhite, GainMapMetadata, GamutPolicy, HlgMode, HlgRendering,
+    ImageView, LumaCoefficients, Nits, Orientation, PerceptualSpace, PixelBuf, PixelFormat,
+    Primaries, RowPlan, SampleLayout, SampleType, SignalRange, Transfer, apply_orientation_into,
 };
 
 const W: u32 = 3840;
@@ -747,7 +746,7 @@ fn main() {
                         let gm_ref = Arc::clone(&gm_ref);
                         let destination_format = destination_format.clone();
                         g.bench(tier, move |b| {
-                            let dual = DualLayerHdrView::new(
+                            let dual = ImageView::with_gain_map(
                                 base_ref.as_view(),
                                 gm_ref.as_view(),
                                 meta,

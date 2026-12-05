@@ -14,6 +14,8 @@ pub enum GridRegistration {
     CoSited,
     /// Independent dimensions with no declared pixel mapping. Spatial crops refuse this group.
     Unregistered,
+    /// Pixel-center proportional mapping across the complete primary extent.
+    Proportional,
 }
 /// Physical interpretation of depth values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,7 +277,7 @@ fn raw_gain_image(
     let registration = if image.primary().size() == map.size() {
         GridRegistration::CoSited
     } else {
-        GridRegistration::Unregistered
+        GridRegistration::Proportional
     };
     image.add_group(
         GroupRole::GainMap {
@@ -587,7 +589,7 @@ fn raw_borrowed_gain_image<'a>(
     let registration = if base.size() == map.size() {
         GridRegistration::CoSited
     } else {
-        GridRegistration::Unregistered
+        GridRegistration::Proportional
     };
     raw_validate_group(&base, &role, registration, &map)?;
     base.metadata.orientation = orientation;
@@ -635,4 +637,79 @@ fn raw_clone_groups(g: &Groups<AnyOwned>) -> Result<Groups<AnyOwned>, At<BufferE
         });
     }
     Ok(Groups { entries })
+}
+
+impl ImageBuf {
+    /// Borrow the gain-map raster, if present.
+    pub fn gain_map_raster(&self) -> Option<RasterView<'_>> {
+        self.groups().iter().find_map(|g| {
+            matches!(g.role(), GroupRole::GainMap { .. }).then(|| g.raster().as_view())
+        })
+    }
+}
+impl<'a> ImageView<'a> {
+    /// Borrow the gain-map raster, if present.
+    pub fn gain_map_raster(&self) -> Option<RasterView<'a>> {
+        self.groups().iter().find_map(|g| {
+            matches!(g.role(), GroupRole::GainMap { .. }).then(|| {
+                g.raster()
+                    .crop(PixelRect::new(
+                        0,
+                        0,
+                        g.raster().width(),
+                        g.raster().height(),
+                    ))
+                    .expect("validated group extent")
+            })
+        })
+    }
+    /// Gain-map metadata, if present.
+    pub fn gain_map_metadata(&self) -> Option<GainMapMetadata> {
+        self.groups().iter().find_map(|g| match g.role() {
+            GroupRole::GainMap { metadata, .. } => Some(*metadata),
+            _ => None,
+        })
+    }
+    /// Alternate gain-map application color space, if declared.
+    pub fn alternate_color_space(&self) -> Option<&ColorSpace> {
+        self.groups().iter().find_map(|g| match g.role() {
+            GroupRole::GainMap {
+                alternate_color, ..
+            } => alternate_color.as_deref(),
+            _ => None,
+        })
+    }
+}
+
+impl ImageView<'_> {
+    /// Change pending orientation of every borrowed signal together.
+    pub fn with_orientation(mut self, orientation: Orientation) -> Self {
+        self.metadata.orientation = orientation;
+        for g in &mut self.groups.entries {
+            g.raster.metadata.orientation = orientation;
+        }
+        self
+    }
+    /// Compose pending orientation of every signal without touching pixels.
+    pub fn compose_orientation(self, delta: Orientation) -> Self {
+        let orientation = self.orientation().then(delta);
+        self.with_orientation(orientation)
+    }
+    /// Display dimensions after the pending transform.
+    pub fn display_dimensions(&self) -> (u32, u32) {
+        let p = self.primary();
+        self.orientation().output_dimensions(p.width(), p.height())
+    }
+}
+impl Groups<AnyOwned> {
+    /// Mutable auxiliary owners; reassembly validates shared orientation.
+    pub fn as_mut_slice(&mut self) -> &mut [PlaneGroup<AnyOwned>] {
+        &mut self.entries
+    }
+}
+impl PlaneGroup<AnyOwned> {
+    /// Mutably borrow this auxiliary owner.
+    pub fn raster_mut(&mut self) -> &mut RasterBuf {
+        &mut self.raster
+    }
 }

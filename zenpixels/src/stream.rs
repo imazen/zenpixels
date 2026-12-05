@@ -1346,3 +1346,113 @@ fn raw_validate_info(info: &RasterInfo<'_>) -> Result<(), At<BufferError>> {
     }
     Ok(())
 }
+
+impl<'a> Strip<'a> {
+    /// Recover a packed specialization without copying pixels or allocating.
+    pub fn into_pixel_view(self) -> Result<crate::PixelView<'a>, At<BufferError>> {
+        match self.signal {
+            AnySignalData::Interleaved(InterleavedData {
+                grid,
+                color: AnyColor::Format(color),
+            }) => Ok(Raster {
+                signal: InterleavedData { grid, color },
+                metadata: self.metadata,
+                groups: NoGroups,
+            }),
+            _ => Err(err_at(BufferError::IncompatibleLayout)),
+        }
+    }
+    /// Recover a primary-planar specialization without copying pixels or allocating.
+    pub fn into_planar_view(self) -> Result<crate::PlanarView<'a>, At<BufferError>> {
+        match self.signal {
+            AnySignalData::Planar(signal) => Ok(Raster {
+                signal,
+                metadata: self.metadata,
+                groups: NoGroups,
+            }),
+            _ => Err(err_at(BufferError::IncompatibleLayout)),
+        }
+    }
+}
+impl<'a> RasterView<'a> {
+    /// Borrow a packed specialization when its rows share one physical fragment.
+    pub fn as_pixel_view(&self) -> Result<crate::PixelView<'_>, At<BufferError>> {
+        self.as_view().into_strip()?.into_pixel_view()
+    }
+    /// Borrow a planar specialization when each plane shares one physical fragment.
+    pub fn as_planar_view(&self) -> Result<crate::PlanarView<'_>, At<BufferError>> {
+        self.as_view().into_strip()?.into_planar_view()
+    }
+}
+
+impl<'a> RasterView<'a> {
+    /// Recover a packed specialization retaining the original borrowed lifetime.
+    pub fn into_pixel_view(self) -> Result<crate::PixelView<'a>, At<BufferError>> {
+        self.into_strip()?.into_pixel_view()
+    }
+    /// Recover a planar specialization retaining the original borrowed lifetime.
+    pub fn into_planar_view(self) -> Result<crate::PlanarView<'a>, At<BufferError>> {
+        self.into_strip()?.into_planar_view()
+    }
+}
+
+impl IntoStripSource for ResidentStrips<'_> {
+    type Source = Self;
+    fn into_strip_source(self, max_rows: u32) -> Result<Self, At<BufferError>> {
+        raw_resident_cursor(self.view, max_rows)
+    }
+}
+impl<'a> IntoStripSource for crate::PixelView<'a> {
+    type Source = ResidentStrips<'a>;
+    fn into_strip_source(self, max_rows: u32) -> Result<Self::Source, At<BufferError>> {
+        raw_resident_cursor(self.into(), max_rows)
+    }
+}
+
+/// Borrowing factory for repeatable passes without cloning pixels or fallible state.
+pub trait OpenStripSource {
+    /// Error shared by every fresh cursor.
+    type ReplayError;
+    /// Fresh cursor borrowing this source.
+    type Cursor<'a>: StripSource<Error = Self::ReplayError>
+    where
+        Self: 'a;
+    /// Open a fresh forward pass with a bounded requested strip height.
+    fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>>;
+}
+impl OpenStripSource for ResidentStrips<'_> {
+    type ReplayError = At<BufferError>;
+    type Cursor<'a>
+        = ResidentStrips<'a>
+    where
+        Self: 'a;
+    fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
+        self.view.strips(max_rows)
+    }
+}
+impl OpenStripSource for RasterView<'_> {
+    type ReplayError = At<BufferError>;
+    type Cursor<'a>
+        = ResidentStrips<'a>
+    where
+        Self: 'a;
+    fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
+        self.strips(max_rows)
+    }
+}
+impl OpenStripSource for crate::PixelView<'_> {
+    type ReplayError = At<BufferError>;
+    type Cursor<'a>
+        = ResidentStrips<'a>
+    where
+        Self: 'a;
+    fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
+        raw_resident_cursor(self.as_view().into(), max_rows)
+    }
+}
+impl<S: StripSource> Windowed<S> {
+    /// Borrow the upstream source for opening an independent replay pass.
+    pub fn source(&self) -> &S {
+        &self.source
+    }
+}

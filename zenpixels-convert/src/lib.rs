@@ -1,4 +1,4 @@
-//! # zenpixels-convert 0.5 — Pixel Conversion Engine
+//! # zenpixels-convert 0.6 — Pixel Conversion Engine
 //!
 //! Composable, `no_std + alloc` (disable default `std` feature), `#![forbid(unsafe_code)]`
 //! pixel conversion, HDR tone mapping, gamut compression, ICC/CMS routing, gain-map
@@ -82,7 +82,11 @@ pub mod gamut;
 #[cfg(feature = "hdr-transfers")]
 pub(crate) mod hlg_render;
 pub mod icc_profiles;
+pub mod lazy;
 pub mod measure;
+pub use lazy::{IntoConvertError, LazyConvert, LazyConvertExt, LazyReconstruct};
+#[cfg(feature = "gainmap")]
+pub use lazy::{LazyGainMap, LazyImageExt};
 pub mod negotiate;
 #[cfg(feature = "oklab")]
 pub mod oklab;
@@ -95,6 +99,8 @@ pub mod planar;
 pub mod planar_capture;
 pub mod policy;
 pub(crate) mod pulse;
+#[cfg(feature = "gainmap")]
+pub(crate) mod raster_rows;
 pub mod scan;
 pub(crate) mod strip;
 pub(crate) mod strip_simd;

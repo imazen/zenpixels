@@ -17,8 +17,8 @@
 //!   its base address is always 64-byte aligned (divisible by `1, 2, 4, 8, 16,
 //!   32, 64` for zero-copy slice borrowing via `bytemuck::cast_slice`), and it
 //!   always deallocates with `align = 64` (never UB-cast to `Vec<u8>`).
-//! - On 32-bit targets where `align_of::<u64>()` may differ from
-//!   `align_of::<f64>()`, `F64` checks exact alignment equality before casting.
+//! - [`Word8`] has exact eight-byte size and alignment on every target. Native
+//!   u64/f64 vectors with four-byte alignment route through four-byte words.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -482,6 +482,11 @@ macro_rules! samples { ($($ty:ty => $sample:ident),* $(,)?) => {$(
 )*}; }
 samples! { u8=>U8,i8=>I8,u16=>U16,i16=>I16,F16Sample=>F16,u32=>U32,i32=>I32,f32=>F32,u64=>U64,i64=>I64,f64=>F64 }
 
+/// Eight-byte allocation word with target-independent size and alignment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Zeroable, bytemuck::Pod)]
+#[repr(C, align(8))]
+pub struct Word8(pub [u8; 8]);
+
 /// Owned bytes classified by their exact allocation word size and alignment.
 /// Vec casts preserve both byte capacity and deallocation alignment. External
 /// owners retain their original drop glue; immutable owners promote on mutation.
@@ -493,10 +498,8 @@ pub enum Slab {
     W2(Vec<u16>),
     /// Four-byte allocation words.
     W4(Vec<u32>),
-    /// Eight-byte words with the platform's u64 alignment.
-    W8(Vec<u64>),
-    /// Eight-byte floating words when their alignment differs from u64.
-    F64(Vec<f64>),
+    /// Exactly eight-byte allocation words.
+    W8(Vec<Word8>),
     /// Explicitly 64-byte aligned allocation.
     Align64(AlignedSamples),
     /// Immutable external owner.
@@ -539,20 +542,10 @@ impl Slab {
             };
         }
         match core::mem::align_of::<P>() {
-            a if a == core::mem::align_of::<f64>()
-                && a != core::mem::align_of::<u64>()
-                && core::mem::size_of::<P>() % 8 == 0 =>
-            {
-                cast!(f64, F64)
-            }
             1 => cast!(u8, W1),
             2 => cast!(u16, W2),
-            4 if core::mem::size_of::<P>() % 8 == 0 && core::mem::align_of::<u64>() == 4 => {
-                cast!(u64, W8)
-            }
             4 => cast!(u32, W4),
-            8 if core::mem::align_of::<u64>() == 8 => cast!(u64, W8),
-            8 if core::mem::align_of::<f64>() == 8 => cast!(f64, F64),
+            8 => cast!(Word8, W8),
             _ => Ok(Self::from_external_mut(v)),
         }
     }
@@ -569,7 +562,6 @@ impl Slab {
             Self::W2(v) => cast!(v, W2),
             Self::W4(v) => cast!(v, W4),
             Self::W8(v) => cast!(v, W8),
-            Self::F64(v) => cast!(v, F64),
             Self::ExternalMut(e) => e.into_inner::<Vec<P>>().map_err(Self::ExternalMut),
             other => Err(other),
         }
@@ -580,9 +572,8 @@ impl Slab {
             1 => Self::W1(zeroed(byte_len)?),
             2 => Self::W2(zeroed(byte_len)?),
             4 => Self::W4(zeroed(byte_len)?),
-            8 if core::mem::align_of::<u64>() == 8 => Self::W8(zeroed(byte_len)?),
-            8 if core::mem::align_of::<f64>() == 8 => Self::F64(zeroed(byte_len)?),
-            8 | 16 | 32 | 64 => Self::Align64(AlignedSamples::zeroed_bytes(byte_len)?),
+            8 => Self::W8(zeroed(byte_len)?),
+            16 | 32 | 64 => Self::Align64(AlignedSamples::zeroed_bytes(byte_len)?),
             _ => return Err(allocation_failed()),
         })
     }
@@ -622,7 +613,6 @@ impl Slab {
             Self::W2(v) => bytemuck::cast_slice(v),
             Self::W4(v) => bytemuck::cast_slice(v),
             Self::W8(v) => bytemuck::cast_slice(v),
-            Self::F64(v) => bytemuck::cast_slice(v),
             Self::Align64(v) => v.as_bytes(),
             Self::External(v) => v.as_bytes(),
             Self::ExternalMut(v) => v.as_bytes(),
@@ -640,7 +630,6 @@ impl Slab {
             Self::W2(v) => bytemuck::cast_slice_mut(v),
             Self::W4(v) => bytemuck::cast_slice_mut(v),
             Self::W8(v) => bytemuck::cast_slice_mut(v),
-            Self::F64(v) => bytemuck::cast_slice_mut(v),
             Self::Align64(v) => v.as_bytes_mut(),
             Self::ExternalMut(v) => v.as_bytes_mut(),
             Self::External(_) => unreachable!("promoted above"),
@@ -702,8 +691,7 @@ impl Slab {
             Self::W1(_) => 1,
             Self::W2(_) => 2,
             Self::W4(_) => 4,
-            Self::W8(_) => core::mem::align_of::<u64>(),
-            Self::F64(_) => core::mem::align_of::<f64>(),
+            Self::W8(_) => 8,
             Self::Align64(_) => 64,
             _ => 1,
         }
@@ -715,7 +703,6 @@ impl Slab {
             Self::W2(v) => v.capacity() * 2,
             Self::W4(v) => v.capacity() * 4,
             Self::W8(v) => v.capacity() * 8,
-            Self::F64(v) => v.capacity() * 8,
             Self::Align64(v) => v.len(),
             Self::External(v) => v.len(),
             Self::ExternalMut(v) => v.len(),
@@ -746,7 +733,7 @@ impl Slab {
             Self::W1(_) => 1,
             Self::W2(_) => 2,
             Self::W4(_) => 4,
-            Self::W8(_) | Self::F64(_) => 8,
+            Self::W8(_) => 8,
             _ => 1,
         }
     }
@@ -757,7 +744,6 @@ impl Slab {
             Self::W2(v) => v.truncate(bytes.div_ceil(2)),
             Self::W4(v) => v.truncate(bytes.div_ceil(4)),
             Self::W8(v) => v.truncate(bytes.div_ceil(8)),
-            Self::F64(v) => v.truncate(bytes.div_ceil(8)),
             Self::Align64(v) => v.truncate(bytes),
             Self::External(v) => v.truncate(bytes),
             Self::ExternalMut(v) => v.truncate(bytes),

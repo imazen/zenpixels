@@ -720,12 +720,12 @@ fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
     .unwrap();
     let base_buf = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB).unwrap();
     let gm_buf = PixelBuf::new(4, 2, gm_spec).unwrap();
-    let dual = zenpixels_convert::DualLayerHdrBuf::new(base_buf, gm_buf, shared_meta)
+    let dual = zenpixels_convert::ImageBuf::with_gain_map(base_buf, gm_buf, shared_meta, None)
         .unwrap()
         .with_orientation(Orientation::Rotate90);
     let cfg = GainMapApplyConfig::from_headroom_stops(2.0)
         .with_orientation(GainMapOrientation::Passthrough);
-    let (out, out_orient) = apply_gain_map_oriented(&dual.as_view(), &cfg, None).unwrap();
+    let (out, out_orient) = apply_gain_map_oriented(&dual.as_view().unwrap(), &cfg, None).unwrap();
     assert_eq!(out_orient, Orientation::Rotate90);
     assert_eq!(out.orientation(), Orientation::Rotate90);
     assert_eq!(out.display_dimensions(), (2, 4));

@@ -1,6 +1,6 @@
-## 0.5 Greenfield Architecture (Current Branch)
+## 0.6 Greenfield Architecture (Current Branch)
 
-The workspace is on the `0.5.0` greenfield architecture (`zenpixels` MSRV 1.85,
+The workspace is on the `0.6.0` greenfield architecture (`zenpixels` MSRV 1.85,
 `zenpixels-convert` MSRV 1.89, `#![forbid(unsafe_code)]`, `no_std + alloc` default):
 
 - **Core (`zenpixels`):** `SampleLayout` (`SampleType`, `ChannelOrder`, `BitPacking`),
@@ -20,6 +20,7 @@ The workspace is on the `0.5.0` greenfield architecture (`zenpixels` MSRV 1.85,
   pluggable `CmsBackend` (`MoxCms`, `Lcms`), and ergonomic `to_rgb8..to_bgra8`.
 - **Feature layout:** `zenpixels` has no `planar` feature (always compiled); `zenpixels-convert`
   keeps `icc-db` and `fast` default-off (`tools/icc-collapse-no-db` verifies minimal no-db builds).
+- **0.6 streaming:** [docs/greenfield-0.6-streaming.md](docs/greenfield-0.6-streaming.md) describes registered gain maps, replay factories, direct sink fusion, and bounded one-pass admission.
 - **Migration guide:** `docs/migration-0.2-to-0.5.md`.
 - **Recent 0.5 fixes recorded for regression tracking:**
   - `Transfer::DciCinema` (SMPTE ST 428-1) OETF must multiply by `48.0 / 52.37` *before*
@@ -157,6 +158,13 @@ When preparing to publish:
 See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated breaks for batched release.
 
 ## Known Bugs
+
+- Fixed (0.6 Stage 2): the `bt2446a,perceptual` converter test combination imported
+  `DiffuseWhite` only under `gainmap`; its HDR streaming test now imports it under
+  the same feature condition as the test. Pixel assertions remain unchanged.
+- 0.6 buffered one-pass lazy adapters refuse oversized producer strips before
+  copying (`max(64 KiB, width * 32)` active bytes). Use bounded producer chunks;
+  replayable gain-map factories request one-row input. See the 0.6 streaming guide.
 
 - The 0.5 portability matrix uses QEMU 10.2.1 for s390x user-mode
   tests. The same debug executable produced 0 instead of 237 for the

@@ -184,33 +184,33 @@ fn chroma_scale_params(
     }
 }
 
-enum ParsedPlanar<'a> {
+enum ParsedPlanar<'a, 'p> {
     Monochrome {
-        y: &'a PlaneView<'a>,
-        alpha: Option<&'a PlaneView<'a>>,
+        y: &'a PlaneView<'p>,
+        alpha: Option<&'a PlaneView<'p>>,
     },
     YcbcrPlanar {
-        y: &'a PlaneView<'a>,
-        cb: &'a PlaneView<'a>,
-        cr: &'a PlaneView<'a>,
-        alpha: Option<&'a PlaneView<'a>>,
+        y: &'a PlaneView<'p>,
+        cb: &'a PlaneView<'p>,
+        cr: &'a PlaneView<'p>,
+        alpha: Option<&'a PlaneView<'p>>,
     },
     YcbcrSemi {
-        y: &'a PlaneView<'a>,
-        uv: &'a PlaneView<'a>,
+        y: &'a PlaneView<'p>,
+        uv: &'a PlaneView<'p>,
         swapped: bool,
-        alpha: Option<&'a PlaneView<'a>>,
+        alpha: Option<&'a PlaneView<'p>>,
     },
     PlanarRgb {
-        r: &'a PlaneView<'a>,
-        g: &'a PlaneView<'a>,
-        b: &'a PlaneView<'a>,
-        alpha: Option<&'a PlaneView<'a>>,
+        r: &'a PlaneView<'p>,
+        g: &'a PlaneView<'p>,
+        b: &'a PlaneView<'p>,
+        alpha: Option<&'a PlaneView<'p>>,
     },
 }
 
-impl<'a> ParsedPlanar<'a> {
-    fn alpha_plane(&self) -> Option<&'a PlaneView<'a>> {
+impl<'a, 'p> ParsedPlanar<'a, 'p> {
+    fn alpha_plane(&self) -> Option<&'a PlaneView<'p>> {
         match *self {
             Self::Monochrome { alpha, .. }
             | Self::YcbcrPlanar { alpha, .. }
@@ -224,7 +224,7 @@ impl<'a> ParsedPlanar<'a> {
     }
 }
 
-fn parse_planar<'a>(src: &'a PlanarView<'a>) -> Result<ParsedPlanar<'a>, At<ConvertError>> {
+fn parse_planar<'a, 'p>(src: &'a PlanarView<'p>) -> Result<ParsedPlanar<'a, 'p>, At<ConvertError>> {
     let w = src.width();
     let h = src.height();
     let (ox, oy) = src.crop_origin();
@@ -355,7 +355,7 @@ struct ResolvedPlanarSource {
 
 fn resolve_planar_source(
     src: &PlanarView<'_>,
-    parsed: &ParsedPlanar<'_>,
+    parsed: &ParsedPlanar<'_, '_>,
     dst_layout: SampleLayout,
 ) -> Result<ResolvedPlanarSource, At<ConvertError>> {
     let has_alpha = parsed.alpha_plane().is_some();
@@ -763,6 +763,7 @@ pub fn reconstruct_planar_to_buf_with_pulse(
         &parsed,
         &resolved,
         options,
+        0,
         &mut out.as_view_mut(),
         pulse,
     )?;
@@ -803,19 +804,20 @@ pub fn reconstruct_planar_into_with_pulse(
         resolved.has_alpha,
         dst_layout,
     )?;
-    reconstruct_parsed_into(src, &parsed, &resolved, options, dst, pulse)
+    reconstruct_parsed_into(src, &parsed, &resolved, options, 0, dst, pulse)
 }
 
 fn reconstruct_parsed_into(
     src: &PlanarView<'_>,
-    parsed: &ParsedPlanar<'_>,
+    parsed: &ParsedPlanar<'_, '_>,
     resolved: &ResolvedPlanarSource,
     options: &PlanarReconstructionOptions,
+    start_y: u32,
     dst: &mut PixelViewMut<'_>,
     pulse: Option<&dyn Pulse>,
 ) -> Result<(), At<ConvertError>> {
     let w = src.width();
-    let h = src.height();
+    let h = dst.height();
     let (ox, oy) = src.crop_origin();
     let dst_layout = dst.format().layout();
     let writer = DstWriter::from_layout(dst_layout, resolved.has_alpha, parsed.is_monochrome())?;
@@ -833,8 +835,8 @@ fn reconstruct_parsed_into(
             let y_spec = y_plane.format();
             let (y_off, y_span) = luma_scale_params(y_spec, resolved.range)?;
             for y in 0..h {
-                let y_row = y_plane.row(y);
-                let alpha_row = alpha.map(|ap| (ap.format(), ap.row(y)));
+                let y_row = y_plane.row(y + start_y);
+                let alpha_row = alpha.map(|ap| (ap.format(), ap.row(y + start_y)));
                 let dst_row = dst.row_mut(y);
                 for x in 0..w {
                     let yn = (read_plane_f32(y_spec, y_row, x as usize, 0) - y_off) / y_span;
@@ -852,10 +854,10 @@ fn reconstruct_parsed_into(
             let (g_off, g_span) = luma_scale_params(g_spec, resolved.range)?;
             let (b_off, b_span) = luma_scale_params(b_spec, resolved.range)?;
             for y in 0..h {
-                let r_row = r.row(y);
-                let g_row = g.row(y);
-                let b_row = b.row(y);
-                let alpha_row = alpha.map(|ap| (ap.format(), ap.row(y)));
+                let r_row = r.row(y + start_y);
+                let g_row = g.row(y + start_y);
+                let b_row = b.row(y + start_y);
+                let alpha_row = alpha.map(|ap| (ap.format(), ap.row(y + start_y)));
                 let dst_row = dst.row_mut(y);
                 for x in 0..w {
                     let xu = x as usize;
@@ -893,6 +895,7 @@ fn reconstruct_parsed_into(
                 resolved.range,
                 options,
                 writer,
+                start_y,
                 dst,
                 pulse,
             )?;
@@ -922,6 +925,7 @@ fn reconstruct_parsed_into(
                 resolved.range,
                 options,
                 writer,
+                start_y,
                 dst,
                 pulse,
             )?;
@@ -965,6 +969,7 @@ fn reconstruct_ycbcr_planes(
     range: SignalRange,
     options: &PlanarReconstructionOptions,
     writer: DstWriter,
+    start_y: u32,
     dst: &mut PixelViewMut<'_>,
     pulse: Option<&dyn Pulse>,
 ) -> Result<(), At<ConvertError>> {
@@ -1081,9 +1086,9 @@ fn reconstruct_ycbcr_planes(
     let cr_h_max = cr_plane.height() - 1;
 
     for y in 0..h {
-        let y_row = y_plane.row(y);
-        let gy = oy + y;
-        let alpha_row = alpha.map(|ap| (ap.format(), ap.row(y)));
+        let y_row = y_plane.row(y + start_y);
+        let gy = oy + y + start_y;
+        let alpha_row = alpha.map(|ap| (ap.format(), ap.row(y + start_y)));
         let dst_row = dst.row_mut(y);
 
         let (cby0, cby1, cb_ty) = if bilinear && cb_vy > 1 {
@@ -1448,4 +1453,36 @@ fn read_plane_code(spec: PlaneFormat, row: &[u8], x: usize, comp: usize) -> u32 
         _ => 0,
     };
     spec.packing().extract_code(spec.sample(), comp, w)
+}
+
+/// Resolve the canonical interleaved float descriptor without allocating pixels.
+pub(crate) fn reconstruction_format(src: &PlanarView<'_>) -> Result<PixelFormat, At<ConvertError>> {
+    let parsed = parse_planar(src)?;
+    let layout = if parsed.alpha_plane().is_some() {
+        SampleLayout::RGBAF32
+    } else if parsed.is_monochrome() {
+        SampleLayout::GRAYF32
+    } else {
+        SampleLayout::RGBF32
+    };
+    let resolved = resolve_planar_source(src, &parsed, layout)?;
+    PixelFormat::new(layout, resolved.dst_color).map_err(|e| err_at((*e.error()).into()))
+}
+/// Reconstruct only requested output rows while retaining the full source edge domain.
+pub(crate) fn reconstruct_rows(
+    src: &PlanarView<'_>,
+    start_y: u32,
+    dst: &mut PixelViewMut<'_>,
+    options: &PlanarReconstructionOptions,
+) -> Result<(), At<ConvertError>> {
+    if start_y
+        .checked_add(dst.height())
+        .is_none_or(|end| end > src.height())
+        || dst.width() != src.width()
+    {
+        return Err(err_at(ConvertError::DimensionMismatch));
+    }
+    let parsed = parse_planar(src)?;
+    let resolved = resolve_planar_source(src, &parsed, dst.format().layout())?;
+    reconstruct_parsed_into(src, &parsed, &resolved, options, start_y, dst, None)
 }

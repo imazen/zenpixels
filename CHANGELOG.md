@@ -6,6 +6,24 @@ All notable changes to `zenpixels` and `zenpixels-convert` are documented in thi
 Versions `0.2.17`, `0.3.x`, and `0.4.x` were internal development milestones that were never
 published to crates.io; their surviving changes are consolidated below under `0.5.0`.
 
+## [Unreleased]
+
+### QUEUED BREAKING CHANGES
+
+#### zenpixels 0.6
+
+- `74d3fcf3`: core `Slab`, `Grid`, `Raster`, registered `Image` groups and lending strips.
+- Eight-byte allocation words now have exact eight-byte alignment on every target;
+  native i686 u64/f64 allocations use the four-byte word class.
+
+#### zenpixels-convert 0.6
+
+- Gain-map APIs consume `ImageView`/`ImageBuf` and reconstruct planar base/map rows on demand.
+- Lazy reconstruction, gain-map and conversion adapters support replayed peak measurement,
+  exact bilinear seams and ordered-dither row phase, and direct destination fusion.
+- Buffered one-pass strips have an explicit bounded admission contract; oversized
+  strips are refused before copying. Replay factories request bounded input strips.
+
 ## [0.5.0] - 2026-12-02
 
 Major `0.5.0` release unifying pixel descriptors, color authority, zero-copy and

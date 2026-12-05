@@ -2079,15 +2079,7 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub fn as_contiguous_bytes(&self) -> Option<&[u8]> {
-        if self.is_contiguous() {
-            let total = self.row_bytes() * (self.signal.grid.height as usize);
-            Some(
-                &self.signal.grid.backing.slab.as_bytes()[self.signal.grid.backing.byte_offset
-                    ..self.signal.grid.backing.byte_offset + total],
-            )
-        } else {
-            None
-        }
+        self.signal.grid.as_contiguous_bytes()
     }
 
     /// Zero-copy layout-checked typed slice view of row `y`

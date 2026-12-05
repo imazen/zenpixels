@@ -228,7 +228,7 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
     #[cfg(feature = "gainmap")]
     {
         use zenpixels::{
-            AlphaMode, ColorSpace, DualLayerHdrView, GainMapMetadata, Orientation, SampleLayout,
+            AlphaMode, ColorSpace, GainMapMetadata, ImageView, Orientation, SampleLayout,
         };
         use zenpixels_convert::gainmap::{GainMapApplier, GainMapApplyConfig};
 
@@ -243,7 +243,7 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
         .unwrap();
         let gm = PixelBuf::new(64, 64, gm_fmt).unwrap();
         let meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
-        let dual = DualLayerHdrView::new(
+        let dual = ImageView::with_gain_map(
             base.as_view(),
             gm.as_view(),
             meta,

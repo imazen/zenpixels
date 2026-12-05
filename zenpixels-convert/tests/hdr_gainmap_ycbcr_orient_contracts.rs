@@ -656,8 +656,8 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     use core::num::NonZeroU32;
     use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapResample, apply_gain_map_with};
     use zenpixels_convert::{
-        Accelerators, DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent,
-        GainMapMetadata, SignedFraction, UnsignedFraction,
+        Accelerators, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata,
+        ImageView, SignedFraction, UnsignedFraction,
     };
     let gm_spec = PixelFormat::new(
         SampleLayout::GRAY8,
@@ -689,7 +689,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         GainMapColorSpace::Base,
     )
     .unwrap();
-    let dv = DualLayerHdrView::new(
+    let dv = ImageView::with_gain_map(
         base1.as_view(),
         gm128.as_view(),
         meta2,
@@ -727,7 +727,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     )
     .unwrap();
     let gm255 = PixelBuf::from_typed(vec![255u8], 1, 1, gm_spec.clone()).unwrap();
-    let dv31 = DualLayerHdrView::new(
+    let dv31 = ImageView::with_gain_map(
         base1.as_view(),
         gm255.as_view(),
         meta31,
@@ -767,7 +767,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     let base4 =
         PixelBuf::from_typed(vec![1.0f32; 4 * 3], 4, 1, PixelFormat::RGBF32_LINEAR).unwrap();
     let gm128w = PixelBuf::from_typed(vec![128u8; 128], 128, 1, gm_spec.clone()).unwrap();
-    let dv128 = DualLayerHdrView::new(
+    let dv128 = ImageView::with_gain_map(
         base4.as_view(),
         gm128w.as_view(),
         meta2,
@@ -792,7 +792,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         );
     }
     let gm132w = PixelBuf::from_typed(vec![128u8; 132], 132, 1, gm_spec.clone()).unwrap();
-    let dv132 = DualLayerHdrView::new(
+    let dv132 = ImageView::with_gain_map(
         base4.as_view(),
         gm132w.as_view(),
         meta2,
@@ -839,7 +839,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         gm_spec,
     )
     .unwrap();
-    let dv_g15 = DualLayerHdrView::new(
+    let dv_g15 = ImageView::with_gain_map(
         base67.as_view(),
         gm34.as_view(),
         meta_g15,

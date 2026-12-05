@@ -54,6 +54,20 @@ and range scaling, and preserves extended float gamut. Opt in explicitly to
 `PeakSource::Measured` (measured only when HDR tone mapping actually needs a peak);
 use `*_with_peak` for explicit `PeakSource::Declared` / `Fixed`.
 
+## Lazy strips (0.6)
+
+`LazyConvertExt` adds `lazy_reconstruct`, `lazy_gain_map`, `lazy_convert`, and
+`lazy_convert_with_peak`; `LazyImageExt::lazy_hdr` reads the attached gain-map group.
+`pipe_into` converts directly into a `PixelSink`; `collect_buf` and `collect_banded`
+allocate only the requested final owner. Replay uses `OpenStripSource::open_strips`
+and consuming `IntoStripSource` cursors, without cloning pixel buffers.
+
+Packed identity conversion preserves the original row pointers. Bilinear planar
+reconstruction retains real-edge context across odd-origin strips. Buffered
+one-pass strips admit at most `max(64 KiB, width * 32)` active bytes and refuse
+larger chunks before copying; replay factories request bounded chunks. Direct
+packed `LazyConvert::pipe_into` accepts larger input strips without output scratch.
+
 ## Streaming rows (`RowPlan`)
 
 ```rust
@@ -77,9 +91,9 @@ per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
 
 ## Key capabilities (see [docs/guide.md](../docs/guide.md) for recipes)
 
-- **Orientation & `DualLayerHdrBuf`:** `compose_orientation` updates metadata in
+- **Orientation & `ImageBuf`:** `compose_orientation` updates metadata in
   O(1); `apply_orientation*` physically applies an explicit transform;
-  `bake_orientation*` / `gainmap::bake_dual_layer_orientation*` bake pending
+  `bake_orientation*` / `gainmap::bake_image_orientation*` bake pending
   orientation (zero-copy when already `Identity`). Apply gain maps via
   `gainmap::apply_gain_map_with` or `gainmap::apply_gain_map_oriented` with
   explicit `gainmap::GainMapApplyConfig::from_headroom_stops` (log₂ stops) or
