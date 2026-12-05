@@ -15,14 +15,14 @@ use zenpixels_convert::{
     Accelerators, AlphaMode, BandMut, BandSizing, BandedBuf, Bgrx, BitPacking, BitPackingAccess,
     BitPackingRead, BitPackingTransform, CaptureScratch, ChannelOrder, ChromaDownsample,
     ChromaSiting, ChromaUpsample, Cicp, CicpTag, ColorOrigin, ColorSpace, ContentLightLevel,
-    ConvertPolicy, CustomPrimaries, DualLayerHdrBuf, DualLayerHdrView, FormatCow, GainMapMetadata,
-    HdrMetadata, ImagePlan, MatrixCoefficients, Orientation, OutputPlan, OutputSignaling,
-    PeakSource, PerceptualSpace, PixelBuf, PixelConvertExt, PixelCow, PixelFormat, PixelRect,
-    PixelSink, PixelSource, PixelView, PixelViewMut, PlanarBuf, PlanarCapturePlan,
-    PlanarCaptureSpec, PlanarConvertExt, PlanarReconstructionOptions, PlanarView, PlanarViewMut,
-    PlaneBuf, PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, Primaries, RenderingIntent,
-    RowAlign, RowPlan, SampleClaims, SampleEncoding, SampleLayout, SampleStride, SampleType,
-    SignalRange, Transfer, formats,
+    ConvertPolicy, CustomPrimaries, FormatCow, GainMapMetadata, HdrMetadata, ImageBuf, ImagePlan,
+    ImageView, MatrixCoefficients, Orientation, OutputPlan, OutputSignaling, PeakSource,
+    PerceptualSpace, PixelBuf, PixelConvertExt, PixelCow, PixelFormat, PixelRect, PixelSink,
+    PixelSource, PixelView, PixelViewMut, PlanarBuf, PlanarCapturePlan, PlanarCaptureSpec,
+    PlanarConvertExt, PlanarReconstructionOptions, PlanarView, PlanarViewMut, PlaneBuf,
+    PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, Primaries, RenderingIntent, RowAlign, RowPlan,
+    SampleClaims, SampleEncoding, SampleLayout, SampleStride, SampleType, SignalRange, Transfer,
+    formats,
 };
 
 fn minimal_icc_with_cicp(tag: CicpTag) -> Vec<u8> {
@@ -55,7 +55,7 @@ fn gray_gain_format() -> PixelFormat {
     .unwrap()
 }
 
-fn make_dual(width: u32, height: u32) -> DualLayerHdrBuf {
+fn make_dual(width: u32, height: u32) -> ImageBuf {
     let mut base = PixelBuf::new(width, height, PixelFormat::RGB8_SRGB).unwrap();
     for y in 0..height {
         let row = base.row_mut(y);
@@ -70,7 +70,13 @@ fn make_dual(width: u32, height: u32) -> DualLayerHdrBuf {
     for y in 0..gain.height() {
         gain.row_mut(y).fill(112);
     }
-    DualLayerHdrBuf::new(base, gain, GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap()).unwrap()
+    ImageBuf::with_gain_map(
+        base,
+        gain,
+        GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+        None,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -457,21 +463,43 @@ fn planar_semiplanar_auxiliary_crop_and_parallel_plane_mutation() {
     )
     .unwrap();
     assert_eq!(planar_cmyk.planes().len(), 4);
-    let aux = PlanarBuf::new(
+    // Auxiliary roles now live in independently registered rasters, never primary planes.
+    let mut aux =
+        ImageBuf::from_primary(PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap().into());
+    let gain = PixelBuf::new(
         2,
         2,
-        &[
-            PlaneFormat::new(PlaneRole::Y, SampleType::U8),
-            PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
-            PlaneFormat::new(PlaneRole::GainMap, SampleType::U8),
-            PlaneFormat::new(PlaneRole::Depth, SampleType::U16),
-            PlaneFormat::new(PlaneRole::Matte, SampleType::U8),
-            PlaneFormat::new(PlaneRole::extra(7), SampleType::U8),
-        ],
+        PixelFormat::new(
+            SampleLayout::GRAY8,
+            ColorSpace::Untagged {
+                total_channels: 1,
+                alpha: AlphaMode::None,
+            },
+        )
+        .unwrap(),
     )
     .unwrap();
-    assert!(aux.plane_by_role(PlaneRole::GainMap).is_some());
-    assert!(aux.plane_by_role(PlaneRole::extra(7)).is_some());
+    aux.add_group(
+        zenpixels_convert::GroupRole::GainMap {
+            metadata: GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+            alternate_color: None,
+        },
+        zenpixels_convert::GridRegistration::CoSited,
+        gain.into(),
+    )
+    .unwrap();
+    aux.add_group(
+        zenpixels_convert::GroupRole::Data { id: 7, name: None },
+        zenpixels_convert::GridRegistration::CoSited,
+        PixelBuf::new(2, 2, PixelFormat::GRAY8_SRGB).unwrap().into(),
+    )
+    .unwrap();
+    assert!(aux.gain_map_raster().is_some());
+    assert!(
+        aux.groups()
+            .iter()
+            .any(|g| matches!(g.role(), zenpixels_convert::GroupRole::Data { id: 7, .. }))
+    );
 
     let y_samples = [0u8; 12];
     let uv_samples = [128u8; 12];
@@ -487,6 +515,11 @@ fn planar_semiplanar_auxiliary_crop_and_parallel_plane_mutation() {
         &uv_samples,
         2,
         1,
+        2usize
+            * usize::from(
+                (PlaneFormat::new(PlaneRole::CbCr, SampleType::U8).with_subsampling_420())
+                    .components(),
+            ),
         PlaneFormat::new(PlaneRole::CbCr, SampleType::U8).with_subsampling_420(),
     )
     .unwrap();
@@ -645,15 +678,29 @@ fn dual_layer_hdr_borrowed_owned_and_concurrent() {
                 let mut sum = 0usize;
                 for y in stripe * 2..(stripe * 2 + 2) {
                     sum += shared
-                        .base()
+                        .primary()
+                        .into_pixel_view()
+                        .unwrap()
                         .row(y)
                         .iter()
                         .map(|v| *v as usize)
                         .sum::<usize>();
                     sum += shared
-                        .gain_map()
-                        .row((y / 2).min(shared.gain_map().height() - 1))[0]
-                        as usize;
+                        .gain_map_raster()
+                        .unwrap()
+                        .into_pixel_view()
+                        .unwrap()
+                        .row(
+                            (y / 2).min(
+                                shared
+                                    .gain_map_raster()
+                                    .unwrap()
+                                    .into_pixel_view()
+                                    .unwrap()
+                                    .height()
+                                    - 1,
+                            ),
+                        )[0] as usize;
                 }
                 sum
             }));
@@ -664,23 +711,29 @@ fn dual_layer_hdr_borrowed_owned_and_concurrent() {
     });
     assert_eq!(stripe_sums.len(), 3);
 
-    let metadata = dual.metadata();
+    let metadata = dual.gain_map_metadata().unwrap();
     let copied = metadata;
     assert_eq!(metadata, copied);
-    let mut parts = dual.into_parts();
-    let metadata = parts.metadata;
+    drop(view);
+    let (mut base, mut groups) = dual.into_parts();
     std::thread::scope(|scope| {
-        let base = &mut parts.base;
-        let gain = &mut parts.gain_map;
+        let base = base.interleaved_row_bytes_mut(0).unwrap().unwrap();
+        let gain = groups.as_mut_slice()[0]
+            .raster_mut()
+            .interleaved_row_bytes_mut(0)
+            .unwrap()
+            .unwrap();
         scope.spawn(move || {
-            base.row_mut(0)[0] = base.row(0)[0].saturating_add(1);
+            let value = base[0].saturating_add(1);
+            base[0] = value;
         });
         scope.spawn(move || {
-            gain.row_mut(0)[0] = gain.row(0)[0].saturating_add(1);
+            let value = gain[0].saturating_add(1);
+            gain[0] = value;
         });
     });
-    let reassembled = DualLayerHdrBuf::from_parts(parts).unwrap();
-    assert_eq!(reassembled.metadata(), metadata);
+    let reassembled = ImageBuf::from_parts(base, groups).unwrap();
+    assert_eq!(reassembled.gain_map_metadata().unwrap(), metadata);
 }
 
 #[cfg(feature = "gainmap")]
@@ -717,22 +770,23 @@ fn dual_layer_hdr_gainmap_roundtrip() {
         extract_gain_map_only(&sdr.as_view(), &hdr_lin.as_view(), &config, None).unwrap();
     let stack_meta = gm_meta;
     let alt_color = ColorSpace::LINEAR_SRGB;
-    let borrowed = DualLayerHdrView::new(
+    let borrowed = ImageView::with_gain_map(
         sdr.as_view(),
         gm_only.as_view(),
         stack_meta,
-        Some(&alt_color),
-        Orientation::Identity,
+        Some(std::sync::Arc::new(zenpixels::ColorSpace::clone(
+            &alt_color,
+        ))),
     )
     .unwrap();
-    assert_eq!(borrowed.metadata(), stack_meta);
+    assert_eq!(borrowed.gain_map_metadata().unwrap(), stack_meta);
     assert!(borrowed.alternate_color_space().is_some());
 
-    let alt_dual = DualLayerHdrBuf::new_with_alternate_color(
+    let alt_dual = ImageBuf::with_gain_map(
         sdr.try_clone().unwrap(),
         gm_only.try_clone().unwrap(),
         gm_meta,
-        ColorSpace::LINEAR_SRGB,
+        Some(std::sync::Arc::new(ColorSpace::LINEAR_SRGB)),
     )
     .unwrap();
     assert_eq!(
@@ -854,7 +908,7 @@ fn concurrency_send_sync_static_assertions_and_streaming_traits() {
     assert_send_sync::<RowPlan>();
     assert_send_sync::<PixelView<'static>>();
     assert_send_sync::<PlanarView<'static>>();
-    assert_send_sync::<DualLayerHdrView<'static>>();
+    assert_send_sync::<ImageView<'static>>();
     assert_send::<BandMut<'static>>();
     assert_send::<PixelViewMut<'static>>();
     assert_send::<PlaneViewMut<'static>>();

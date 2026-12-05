@@ -813,8 +813,7 @@ const fn round_up_checked(val: usize, step: usize) -> Option<usize> {
     }
 }
 
-/// Validated interleaved component count (`1..=4`) for variable-arity plane roles
-/// ([`PlaneRole::Packed`] and [`PlaneRole::Extra`]).
+/// Validated physical interleaved component count (`1..=4`).
 ///
 /// Makes `0` or `> 4` components unrepresentable at compile time while keeping
 /// [`PlaneFormat`] 16 bytes (zero wasted alignment padding inside [`PlaneView`](crate::PlaneView)).
@@ -854,116 +853,79 @@ impl PlaneComponents {
     }
 }
 
-/// Role of a single plane inside a multi-plane image ([`PlanarBuf`](crate::PlanarBuf)).
-///
-/// Fixed-arity roles (`Y`/`Cb`/`Cr`/`R`/`G`/`B`/`Cyan`/`Magenta`/`Yellow`/`Key`/`Alpha`/
-/// `GainMap`/`Depth`/`Matte`/`Thermal` = 1 component; `CbCr`/`CrCb` = 2 components) encode
-/// their arity implicitly so mismatched component counts are unrepresentable at compile time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Primary color or alpha component. Auxiliary images live in raster groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PlaneRole {
-    /// Interleaved packed plane (`1..=4` components).
-    Packed(PlaneComponents),
-    /// Luma (`Y'`).
+    /// Luma.
     Y,
-    /// Blue-difference chroma (`Cb` / `U`).
+    /// Blue-difference chroma.
     Cb,
-    /// Red-difference chroma (`Cr` / `V`).
+    /// Red-difference chroma.
     Cr,
-    /// Semi-planar interleaved chroma (`[Cb, Cr]`, e.g. NV12 / P010).
+    /// Interleaved blue/red chroma.
     CbCr,
-    /// Semi-planar reversed interleaved chroma (`[Cr, Cb]`, e.g. NV21).
+    /// Interleaved red/blue chroma.
     CrCb,
-    /// Separate red plane (`GBR` / planar RGB).
+    /// Red component.
     R,
-    /// Separate green plane.
+    /// Green component.
     G,
-    /// Separate blue plane.
+    /// Blue component.
     B,
-    /// Separate cyan ink plane (planar CMYK/CMYKA).
+    /// Cyan ink.
     Cyan,
-    /// Separate magenta ink plane.
+    /// Magenta ink.
     Magenta,
-    /// Separate yellow ink plane.
+    /// Yellow ink.
     Yellow,
-    /// Separate black/key ink plane.
+    /// Black/key ink.
     Key,
-    /// Separate alpha plane.
+    /// Alpha coverage.
     Alpha,
-    /// HDR gain-map plane (ISO 21496-1 / UltraHDR).
-    GainMap,
-    /// Depth / disparity map plane (HEIF/AVIF/JXL/TIFF depth auxiliary image).
-    Depth,
-    /// Segmentation / foreground matte plane (HEIF/AVIF portrait matte).
-    Matte,
-    /// Thermal / infrared radiance plane.
-    Thermal,
-    /// Indexed auxiliary / extra channel plane (JXL extra channels, TIFF extra/multispectral bands).
-    Extra {
-        /// Zero-based extra-channel identifier (must be unique within one [`PlanarBuf`](crate::PlanarBuf)).
-        id: u16,
-        /// Interleaved component count per element (`1..=4`).
-        components: PlaneComponents,
-    },
 }
-
+// Keep the established hash/v2 primary-role discriminants despite removal of Packed.
+impl core::hash::Hash for PlaneRole {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        let id: isize = match self {
+            Self::Y => 1,
+            Self::Cb => 2,
+            Self::Cr => 3,
+            Self::CbCr => 4,
+            Self::CrCb => 5,
+            Self::R => 6,
+            Self::G => 7,
+            Self::B => 8,
+            Self::Cyan => 9,
+            Self::Magenta => 10,
+            Self::Yellow => 11,
+            Self::Key => 12,
+            Self::Alpha => 13,
+        };
+        core::hash::Hash::hash(&id, state);
+    }
+}
 impl PlaneRole {
-    /// Convenience constructor for a single-component indexed extra plane (`Extra { id, components: One }`).
+    /// Number of storage components per plane element.
     #[inline]
-    #[must_use]
-    pub const fn extra(id: u16) -> Self {
-        Self::Extra {
-            id,
-            components: PlaneComponents::One,
-        }
-    }
-
-    /// Convenience constructor for a multi-component indexed extra plane (`1..=4` components).
-    #[inline]
-    #[must_use]
-    pub const fn extra_multi(id: u16, components: PlaneComponents) -> Self {
-        Self::Extra { id, components }
-    }
-
-    /// Number of interleaved components per plane element (`1..=4`), guaranteed valid by type.
-    #[inline]
-    #[must_use]
     pub const fn components(self) -> u8 {
         match self {
             Self::CbCr | Self::CrCb => 2,
-            Self::Packed(c) | Self::Extra { components: c, .. } => c.get(),
             _ => 1,
         }
     }
-
-    /// Whether this role is an auxiliary plane (`GainMap`, `Depth`, `Matte`, `Thermal`, `Extra`)
-    /// whose dimensions may differ independently from the primary luma/color frame divisor grid.
+    /// Whether this component carries chroma.
     #[inline]
-    #[must_use]
-    pub const fn is_auxiliary(self) -> bool {
-        matches!(
-            self,
-            Self::GainMap | Self::Depth | Self::Matte | Self::Thermal | Self::Extra { .. }
-        )
-    }
-
-    /// Whether this role is a chroma plane (`Cb`, `Cr`, `CbCr`, or `CrCb`).
-    #[inline]
-    #[must_use]
     pub const fn is_chroma(self) -> bool {
         matches!(self, Self::Cb | Self::Cr | Self::CbCr | Self::CrCb)
     }
-
-    /// Whether this role is a planar RGB component (`R`, `G`, or `B`).
+    /// Whether this component is planar RGB.
     #[inline]
-    #[must_use]
     pub const fn is_rgb(self) -> bool {
         matches!(self, Self::R | Self::G | Self::B)
     }
-
-    /// Whether this role is a YCbCr plane (`Y`, `Cb`, `Cr`, `CbCr`, or `CrCb`).
+    /// Whether this component belongs to YCbCr.
     #[inline]
-    #[must_use]
     pub const fn is_ycbcr(self) -> bool {
         matches!(
             self,
@@ -1767,9 +1729,30 @@ mod planar_layout_tests {
 
         let y_data = [0u8; 15 * 9];
         let c_data = [128u8; 8 * 5];
-        let yv = PlaneView::from_samples(&y_data, 15, 9, i420.planes()[0]).unwrap();
-        let cbv = PlaneView::from_samples(&c_data, 8, 5, i420.planes()[1]).unwrap();
-        let crv = PlaneView::from_samples(&c_data, 8, 5, i420.planes()[2]).unwrap();
+        let yv = PlaneView::from_samples(
+            &y_data,
+            15,
+            9,
+            15usize * usize::from((i420.planes()[0]).components()),
+            i420.planes()[0],
+        )
+        .unwrap();
+        let cbv = PlaneView::from_samples(
+            &c_data,
+            8,
+            5,
+            8usize * usize::from((i420.planes()[1]).components()),
+            i420.planes()[1],
+        )
+        .unwrap();
+        let crv = PlaneView::from_samples(
+            &c_data,
+            8,
+            5,
+            8usize * usize::from((i420.planes()[2]).components()),
+            i420.planes()[2],
+        )
+        .unwrap();
         assert_eq!(i420.validate_views(&[yv, cbv, crv], 15, 9), Ok(()));
         assert_eq!(
             i420.validate_views(&[yv, cbv], 15, 9),

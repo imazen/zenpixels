@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Conversion Kernel Browser · zenpixels 0.5</title>
-<meta name="description" content="Explore every live-extracted 0.5 ByteFastPath, FastRow, StripBuf MicroOp, SIMD kernel, planar engine, orientation transpose, and scan predicate in zenpixels-convert — and inspect exact const Accelerators preset coverage.">
+<title>Conversion Kernel Browser · zenpixels 0.6</title>
+<meta name="description" content="Explore every live-extracted 0.6 ByteFastPath, FastRow, StripBuf MicroOp, SIMD kernel, planar engine, orientation transpose, and scan predicate in zenpixels-convert — and inspect exact const Accelerators preset coverage.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;600&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
@@ -113,13 +113,13 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
   <a href="rustdoc/zenpixels/index.html">Rustdoc API</a>
 </nav>
 
-<p class="eyebrow">zenpixels-convert 0.5 · live-extracted architecture</p>
-<h1>0.5 conversion kernels &amp; dead-stripping SIMD</h1>
-<p class="lede">Every valid native pixel pair runs in <strong>one</strong> compact 64-pixel stack strip loop (<code>strip::exec_strip_row</code>, 1 KiB L1 stack, 0 B heap scratch). On top of that universal core, <code>zenpixels-convert 0.5</code> layers zero-float <code>ByteFastPath</code>s, direct <code>FastRow</code> passes, composable <code>StripBuf</code> <code>MicroOp</code>s, planar YCbCr engines, and opt-in function-pointer <code>Accelerators</code> slots with verified <strong>0-bit SIMD/scalar parity</strong>.</p>
+<p class="eyebrow">zenpixels-convert 0.6 · live-extracted architecture</p>
+<h1>0.6 conversion kernels &amp; dead-stripping SIMD</h1>
+<p class="lede">Every valid native pixel pair runs in <strong>one</strong> compact 64-pixel stack strip loop (<code>strip::exec_strip_row</code>, 1 KiB L1 stack, 0 B heap scratch). On top of that universal core, <code>zenpixels-convert 0.6</code> layers zero-float <code>ByteFastPath</code>s, direct <code>FastRow</code> passes, composable <code>StripBuf</code> <code>MicroOp</code>s, planar YCbCr engines, and opt-in function-pointer <code>Accelerators</code> slots with verified <strong>0-bit SIMD/scalar parity</strong>.</p>
 
 <main class="story">
   <section class="sec" aria-labelledby="h-why">
-    <div class="sec-head"><span class="num">01</span><h2 id="h-why">The 0.5 3-tier execution engine + specialized modules</h2></div>
+    <div class="sec-head"><span class="num">01</span><h2 id="h-why">The 0.6 3-tier execution engine + specialized modules</h2></div>
     <div class="kpis" id="kpis"></div>
     <div class="axes">
       <article class="axis" style="--c:#f6c85f">
@@ -220,7 +220,7 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
 <script src="kernels-data.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const CAT = window.KERNEL_CATALOG || { ref: 'feat/0.5-greenfield', total: 0, byKind: {}, byFamily: {}, entries: [] };
+const CAT = window.KERNEL_CATALOG || { ref: 'feat/zenpixels-06-greenfield', total: 0, byKind: {}, byFamily: {}, entries: [] };
 let activePreset = 'any';
 
 function presetMatches(entry, preset) {
@@ -240,7 +240,7 @@ function presetMatches(entry, preset) {
 
 function initMeta() {
   const kpis = [
-    ['Total catalog entries', CAT.total, 'Live-extracted from 0.5 src'],
+    ['Total catalog entries', CAT.total, 'Live-extracted from 0.6 src'],
     ['ByteFastPath variants', CAT.byKind['ByteFastPath'] || 0, 'Zero-float byte/int fast paths'],
     ['FastRow + Strip MicroOp', (CAT.byKind['FastRow'] || 0) + (CAT.byKind['Strip MicroOp'] || 0), 'Direct row + 1 KiB SoA ops'],
     ['SIMD row kernels', CAT.byKind['SIMD Kernel'] || 0, 'Strip / gamut / transfer / HDR / Oklab / GainMap'],
@@ -284,7 +284,7 @@ function renderList() {
   const fam = $('f-family').value;
   const kind = $('f-kind').value;
   const feat = $('f-feat').value;
-  const gitRef = encodeURI(CAT.ref || 'feat/0.5-greenfield');
+  const gitRef = encodeURI(CAT.ref || 'feat/zenpixels-06-greenfield');
 
   const filtered = CAT.entries.filter(e => {
     if (!presetMatches(e, activePreset)) return false;
@@ -301,7 +301,7 @@ function renderList() {
   const suffix = activePreset === 'HDR' || activePreset === 'OKLAB' || activePreset === 'GAINMAP'
     ? ` (showing SIMD/fast-path kernels enabled by Accelerators::${activePreset}; scalar core is always available)`
     : '';
-  $('match-count').textContent = `Showing ${filtered.length} of ${CAT.total} real 0.5 kernels/steps in zenpixels-convert${suffix}.`;
+  $('match-count').textContent = `Showing ${filtered.length} of ${CAT.total} real 0.6 kernels/steps in zenpixels-convert${suffix}.`;
   $('klist').innerHTML = filtered.map(e => {
     const ghUrl = `https://github.com/imazen/zenpixels/blob/${gitRef}/${e.file}#L${e.line}`;
     return `<details class="kitem">

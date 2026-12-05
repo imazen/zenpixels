@@ -224,6 +224,7 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
 </style>
 </head>
 <body>
+<p style="margin:12px 5%;color:#b8c2dc">0.6 memory model: <a href="types.html#Grid">Grid</a> describes these physical samples; <a href="types.html#Raster">Raster</a> adds current color meaning. Ordinary code uses PixelView; raw depth/data carry no invented grayscale color.</p>
 <div class="wrap">
 <nav class="site-nav" aria-label="Documentation"><a href="index.html">Quick starts</a><a href="types.html">Data structures</a><a href="explorer.html" aria-current="page">Explore bytes</a><a href="guide.html">Guide</a><a href="types-and-relationships.html">Type drilldown</a><a href="transfers.html">Transfer functions</a><a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a><a href="kernels.html">Kernel browser</a><a href="speed-and-size.html">Speed &amp; light builds</a><a href="eli5.html">ELI5</a><a href="rustdoc/zenpixels/index.html">Rustdoc API</a><a href="color-explorer/">Color decisions</a></nav>
 <header class="hero">
@@ -415,7 +416,7 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
       <div class="controls">
         <div class="field"><label for="hlg-peak">Display peak (nits)</label><input id="hlg-peak" type="number" value="1000" min="0.001" step="any"></div>
         <div class="field"><label for="hlg-black">Display black (nits)</label><input id="hlg-black" type="number" value="0" min="0" step="any"></div>
-        <div class="field"><label for="hlg-gamma">Effective system gamma</label><input id="hlg-gamma" type="number" value="1.2" min="0.5" max="3" step="any"></div>
+        <div class="field"><label for="hlg-gamma">Effective system gamma</label><input id="hlg-gamma" type="number" value="1.2" min="0.6" max="3" step="any"></div>
       </div>
       <p>Checking the box explicitly selects the displayed conditions. Gamma includes the caller’s surround assumption. HLG ICC synthesis remains unavailable. <a href="transfers.html#h-hlg-web">Explore HLG display presets, black lift &amp; coupled OOTF →</a></p>
     </fieldset>

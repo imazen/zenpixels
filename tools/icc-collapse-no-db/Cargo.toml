@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-zenpixels = { path = "../../zenpixels", default-features = false, features = ["icc"] }
-zenpixels-convert = { path = "../../zenpixels-convert", default-features = false, features = ["rgb"] }
+zenpixels = { version = "0.6.0", path = "../../zenpixels", default-features = false, features = ["icc"] }
+zenpixels-convert = { version = "0.6.0", path = "../../zenpixels-convert", default-features = false, features = ["rgb"] }

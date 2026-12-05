@@ -1,8 +1,8 @@
-# zenpixels 0.5 User Guide & Cookbook
+# zenpixels 0.6 User Guide & Cookbook
 
 A task-oriented guide to storing, borrowing, and converting pixels in Rust with `zenpixels` and `zenpixels-convert`. Both crates are `#![forbid(unsafe_code)]` and support `no_std + alloc` (disable default `std` features for `no_std`).
 
-If you want an interactive visual diagram & inspector, open the **[Data Structures Atlas](types.html)** (or read the [Type Atlas drilldown](types-and-relationships.md)). If you are upgrading from `zenpixels` 0.2 or 0.4, see the [0.2 / 0.4 → 0.5 migration guide](migration-0.2-to-0.5.md). Unfamiliar term (`SampleFacts`, `DiffuseWhite`, `CICP`, `ChromaSiting`, `whereat::At<E>`)? Jump to the [Quick Glossary](#11-quick-glossary).
+If you want an interactive visual diagram & inspector, open the **[Data Structures Atlas](types.html)** (or read the [Type Atlas drilldown](types-and-relationships.md)). If you are upgrading from `zenpixels` 0.2, 0.4 or 0.5, see the [migration mapping through 0.6](migration-0.2-to-0.5.md). Unfamiliar term (`SampleFacts`, `DiffuseWhite`, `CICP`, `ChromaSiting`, `whereat::At<E>`)? Jump to the [Quick Glossary](#11-quick-glossary).
 
 ---
 
@@ -509,7 +509,8 @@ assert_eq!(*err.error(), ConvertError::OutputSignalingUnavailable);
 ## 5. Planar YCbCr, GBR, Planar RGB & Monochrome (`planar`)
 
 Plane constructors (`PlaneView`, `PlaneViewMut`, `PlaneBuf`) keep byte vs. sample strides unambiguous:
-- **Tight typed samples (4 args):** `from_samples(samples, width, height, plane_spec)` derives tight stride `width * spec.components()` automatically (`width` for luma `Y`, `width * 2` for semi-planar `CbCr`).
+- **Borrowed typed words (5 args):** `PlaneView::from_samples(samples, width, height, stride_samples, plane_spec)` and `PlaneViewMut::from_samples_mut(...)` take scalar-sample strides directly (`width` for tight luma, `width * 2` for tight semi-planar UV).
+- **Owned tight samples (4 args):** `PlaneBuf::from_samples(samples, width, height, plane_spec)` derives the tight scalar-sample stride.
 - **Strided typed samples (5 args):** `from_samples_strided(samples, width, height, SampleStride(stride_samples), plane_spec)` takes an explicit [`SampleStride`] measured in **`S` elements** (not bytes).
 - **Strided raw bytes (5 args):** `new` / `from_external` take `(data, width, height, stride_bytes, plane_spec)`; `.stride_bytes()` always returns **bytes**.
 - `code_u32(x, y, component)` and `as_code_plane(component)` take `component = 0` for 1-channel planes (`Y`, `Cb`, `Cr`, `R`, `G`, `B`, `Alpha`) and `0` or `1` for semi-planar `CbCr`/`CrCb`.
@@ -536,9 +537,9 @@ let cr_spec = PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
 # let y_u16 = vec![512u16; 16];
 # let cb_u16 = vec![512u16; 4];
 # let cr_u16 = vec![512u16; 4];
-let py = PlaneView::from_samples(&y_u16, 4, 4, y_spec)?;
-let pcb = PlaneView::from_samples(&cb_u16, 2, 2, cb_spec)?;
-let pcr = PlaneView::from_samples(&cr_u16, 2, 2, cr_spec)?;
+let py = PlaneView::from_samples(&y_u16, 4, 4, 4, y_spec)?;
+let pcb = PlaneView::from_samples(&cb_u16, 2, 2, 2, cb_spec)?;
+let pcr = PlaneView::from_samples(&cr_u16, 2, 2, 2, cr_spec)?;
 
 let planar = PlanarView::new(4, 4, &[py, pcb, pcr])?
     .with_color(ColorSpace::SRGB)
@@ -609,7 +610,7 @@ assert_eq!(baked.orientation(), Orientation::Identity);
 | Physically apply **explicit** `o` into a new/owned buffer (ignores pending metadata) | `apply_orientation(&view, o)` / `apply_orientation_owned(buf, o)` / `apply_orientation_banded(&bands, o, sizing)` | Yes (`apply_orientation_owned(_, Identity)` is zero-copy) | `Identity` |
 | Physically apply **explicit** `o` into a caller sink | `apply_orientation_into(&view, o, &mut dst)` / `apply_orientation_banded_into(&bands, o, &mut dst_bands)` | Yes (zero allocation) | Unchanged on caller's `dst` (pixel write only) |
 | Physically **bake** pending metadata | `bake_orientation(&view)` / `bake_orientation_owned(buf)` / `bake_orientation_banded(&bands, sizing)` | Yes (`bake_orientation_owned` is zero-copy when `Identity`) | `Identity` |
-| Dual-layer gain-map physical bake | `gainmap::bake_dual_layer_orientation(&view)` / `gainmap::bake_dual_layer_orientation_after(&view, delta)` | Both layers | `Identity` |
+| Dual-layer gain-map physical bake | `gainmap::bake_image_orientation(&view)` / `gainmap::bake_image_orientation_after(&view, delta)` | Both layers | `Identity` |
 
 ### Gigapixel `BandedBuf`
 
@@ -675,25 +676,25 @@ let m = CustomPrimaries::ACES_AP0.to_icc_d50_matrix_f64().unwrap();
 
 ---
 
-## 8. UltraHDR / ISO 21496-1 Gain Maps (`DualLayerHdrBuf` & `gainmap::*`)
+## 8. UltraHDR / ISO 21496-1 Gain Maps (`ImageBuf` & `gainmap::*`)
 
-- Core gain-map data types (`DualLayerHdrBuf`, `DualLayerHdrView`, `GainMapMetadata`, `GainMapColorSpace`, etc.) live at the `zenpixels` / `zenpixels_convert` root; gain-map **conversion, extraction, and resampling APIs** live under `zenpixels_convert::gainmap::*`.
+- Core gain-map data types (`ImageBuf`, `ImageView`, `GainMapMetadata`, `GainMapColorSpace`, etc.) live at the `zenpixels` / `zenpixels_convert` root; gain-map **conversion, extraction, and resampling APIs** live under `zenpixels_convert::gainmap::*`.
 - Cancellable gain-map and whole-image `*_with_pulse` APIs accept `Option<&dyn Pulse>` (from `how-far`, re-exported at `zenpixels_convert::{Pulse, NoPulse, StopOnly}`). Pass **`None`** when no cancellation or progress reporting is needed.
 - Always state units explicitly via `gainmap::GainMapApplyConfig::from_headroom_stops(stops)` (log₂ stops) or `from_display_boost_linear(boost)` (linear multiplier, e.g. `2.5×`), and apply with `gainmap::apply_gain_map_with` or `gainmap::apply_gain_map_oriented`.
-- Use `DualLayerHdrBuf::new_with_alternate_color(base, gain_map, metadata, color)` when `metadata.application_space == GainMapColorSpace::Alternate` (inherits layer orientation; chain `.with_orientation(...)` to replace it). When reconstructing via `DualLayerHdrBuf::from_parts(DualLayerHdrBufParts)`, both `parts.base.orientation()` and `parts.gain_map.orientation()` must equal `parts.orientation` (or both be `Identity`).
+- Use `ImageBuf::with_gain_map(base, gain_map, metadata, Some(Arc::new(color)))` when `metadata.application_space == GainMapColorSpace::Alternate` (inherits layer orientation; chain `.with_orientation(...)` to replace it). Reassembly uses `ImageBuf::from_parts(primary, groups)` and validates shared orientation. Borrow the primary via `primary()` and find auxiliaries through `groups()` or `gain_map_raster()`.
 
 ```rust
 use zenpixels_convert::gainmap::{
     GainMapApplyConfig, GainMapExtractConfig, GainMapOrientation, apply_gain_map_oriented,
     apply_gain_map_with, extract_gain_map_only,
 };
-use zenpixels_convert::{DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat};
+use zenpixels_convert::{ImageBuf, Orientation, PixelBuf, PixelFormat};
 
 # let sdr_base = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB)?;
 # let hdr_alt = PixelBuf::from_typed(vec![2.0f32; 4 * 2 * 3], 4, 2, PixelFormat::RGBF32_LINEAR)?;
 let cfg = GainMapExtractConfig::default();
 let (gain_map, meta) = extract_gain_map_only(&sdr_base.as_view(), &hdr_alt.as_view(), &cfg, None)?;
-let dual = DualLayerHdrBuf::new(sdr_base, gain_map, meta)?
+let dual = ImageBuf::with_gain_map(sdr_base, gain_map, meta, None)?
     .compose_orientation(Orientation::Rotate90); // O(1) EXIF orientation update
 
 let apply_bake = GainMapApplyConfig::from_display_boost_linear(2.5)
@@ -776,7 +777,7 @@ let p3_from_image = PixelBuf::from_dynamic_image_with_color(dyn_img, ColorSpace:
 
 ## 11. Quick Glossary
 
-| Term | Meaning in `zenpixels` 0.5 |
+| Term | Meaning in `zenpixels` 0.6 |
 |---|---|
 | **`whereat::At<E>`** | Error wrapper pairing the typed error `E` with source-location trace frames. Match the inner enum via `*err.error()` (or take `(E, trace)` via `err.decompose()`). |
 | **`SampleClaims`** | Proven or caller-asserted content invariants (`all_opaque`, `all_grayscale`, `binary_alpha`, `float`, `depth`). Measured via `view.measure_claims()` / `into_opaque_verified()`, seeded by `PixelBuf::new`/`new_signal_white`/`new_raw_zeroed`, or asserted via `assume_claims` / `with_assumed_claims` / `policy.with_source_claims`. Cleared on mutable access. |
@@ -795,3 +796,264 @@ let p3_from_image = PixelBuf::from_dynamic_image_with_color(dyn_img, ColorSpace:
 | **`HlgMode`** | Distinguishes `HlgMode::Scene` (scene-referred ARIB STD-B67, representable in 4-byte CICP) from `HlgMode::Display(HlgRendering)` (BT.2100 display-rendered at e.g. `1000` nits; cannot be carried by CICP alone). |
 | **`FormatCow<'a>`** | Borrow-or-share `PixelFormat` wrapper inside views (`Borrowed(&'a PixelFormat)` for 0-alloc views vs `Owned(Arc<PixelFormat>)` for dynamic specs). |
 | **`try_cow_view_mut` / `make_mut`** | Fallible copy-on-write (CoW) promotion for `PixelBuf` / `PlaneBuf` / `PlanarBuf` backed by immutable external storage (`Arc<[u8]>`, `&'static [u8]`, FFI pools). |
+
+
+## 0.6: memory, interpretation, and registered image groups
+
+Start with `PixelBuf`/`PixelView` for packed color, `PlanarView` for primary planes,
+`RasterView` for either shape, and `ImageView` when auxiliary groups matter.
+`Grid<B, L>` is the physical memory layer beneath these aliases. `Raster<B, S, G>`
+adds interpretation; the default aliases hide backing, signal and group parameters.
+
+### Narrow once for a hot kernel
+
+```rust
+use zenpixels::{PixelBuf, PixelFormat};
+let image = PixelBuf::from_typed(vec![[0.25f32, 0.5, 0.75, 1.0]; 8], 4, 2, PixelFormat::RGBAF32_LINEAR)?;
+let grid = image.as_view().try_typed_grid::<[f32; 4]>()?;
+assert_eq!(std::mem::size_of_val(&grid), 4 * std::mem::size_of::<usize>());
+let copy = grid; // Copy: no allocation and no metadata refcount operation.
+let row: &[[f32; 4]] = copy.row(1); // Infallible layout access after one check.
+assert_eq!(row[0], [0.25, 0.5, 0.75, 1.0]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+That exact four-word proof applies to the typed Grid, not a metadata-bearing Raster.
+
+### Depth and data remain raw
+
+```rust
+use zenpixels::{ChannelOrder, DepthKind, Grid, GridRegistration, GroupRole, ImageBuf,
+    PixelBuf, PixelFormat, Raster, RasterBuf, SampleLayout, SampleType};
+let primary = PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB)?;
+let layout = SampleLayout::new(SampleType::F32, ChannelOrder::Generic(1));
+let depth: RasterBuf = Raster::from_raw_grid(Grid::from_vec(vec![2.0f32; 8], 4, 2, layout)?).into();
+assert!(depth.color().is_none());
+let mut image = ImageBuf::from_primary(primary.into());
+image.add_group(GroupRole::Depth { kind: DepthKind::Linear }, GridRegistration::CoSited, depth)?;
+let data: RasterBuf = Raster::from_raw_grid(Grid::from_vec(vec![7.0f32; 8], 4, 2, layout)?).into();
+image.add_group(GroupRole::Data { id: 7, name: None }, GridRegistration::CoSited, data)?;
+assert_eq!(image.as_view().groups().len(), 2);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+A gain-map image uses `ImageBuf::with_gain_map(base, map, metadata, alternate_color)`.
+Both signals can be packed or planar. Smaller maps receive proportional pixel-center
+registration. Full-image orientation baking transforms registered groups together;
+unregistered groups refuse nonidentity spatial transforms.
+
+### Planar reconstruction, conversion, and direct output
+
+```rust
+use zenpixels_convert::*;
+let source = PlanarBuf::new(37, 29, &[
+    PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420(),
+    PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling_420(),
+])?.with_color(ColorSpace::SRGB).with_chroma_siting(ChromaSiting::Center)
+  .with_matrix_coefficients(MatrixCoefficients::BT709);
+let mut dst = PixelBuf::new(37, 29, PixelFormat::RGBA8_SRGB)?;
+source.strips(16)?.lazy_reconstruct(PlanarReconstructionOptions::bilinear())?
+    .lazy_convert(&formats::RGBA8_SRGB, &ConvertPolicy::permissive(), None)?
+    .pipe_into(&mut dst, None)?;
+assert_eq!(dst.size(), (37, 29));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Bilinear reconstruction retains boundary chroma and clamps only at real frame edges.
+It preserves odd crop phase and rejects contradictory duplicated boundary samples.
+The direct conversion sink uses `RowPlan::convert_row_at(global_y, ...)`, so ordered
+dither retains its phase. A supplied pulse steps per completed output row; the
+adapter never completes the parent's phase.
+
+```rust
+use zenpixels_convert::*;
+use zenpixels_convert::gainmap::GainMapApplyConfig;
+let base = PixelBuf::new_signal_white(8, 8, PixelFormat::RGB8_SRGB)?;
+let raw_map = PixelFormat::new(SampleLayout::GRAY8, ColorSpace::Untagged { total_channels: 1, alpha: AlphaMode::None })?;
+let map = PixelBuf::from_typed(vec![255u8; 4], 2, 2, raw_map)?;
+let image = ImageBuf::with_gain_map(base, map, GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(), None)?;
+let view = image.as_view();
+let cfg = GainMapApplyConfig::alternate_rendition();
+let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap());
+let output = view.lazy_hdr(&cfg)?.lazy_convert_with_peak(&formats::RGBA8_SRGB, &policy, PeakSource::Measured)?
+    .collect_banded(BandSizing::RowsPerBand(4), None)?;
+assert_eq!(output.size(), (8, 8));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Forward gain-map streaming requires identity orientation or explicit Passthrough.
+Use eager `apply_gain_map_oriented` for nonidentity physical Bake.
+
+### Clipped halo windows
+
+```rust
+use zenpixels_convert::*;
+let image = PixelBuf::new(4, 20, PixelFormat::RGB8_SRGB)?;
+let mut windows = image.strips(8)?.windowed(WindowedConfig::new(8, 2)?)?;
+let first = windows.next_window()?.unwrap();
+assert_eq!(first.window_start_y, 0);
+assert_eq!(first.core_start_y, 0);
+assert_eq!(first.window.height(), 10); // Real top edge: no synthetic padding.
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`collect_buf` allocates the requested final image; `collect_banded` allocates final
+bands. Neither promises constant total memory when the caller chooses to collect.
+Lazy intermediate memory scales with producer strip size, lookahead and row taps.
+
+### Borrow P010 decoder words and stream a gain-map rendition
+
+The fourth `PlaneView::from_samples` argument is **stride in scalar samples**,
+including interleaved UV components and row padding. `PlaneViewMut::from_samples_mut`
+uses the same convention. Code packing remains explicit; P010 means 10-bit codes
+in the high bits of u16 words, not unshifted ten-bit integers.
+
+```rust
+use zenpixels::*;
+use zenpixels_convert::{ConvertPolicy, LazyConvertExt, LazyImageExt};
+use zenpixels_convert::gainmap::GainMapApplyConfig;
+let y = [256u16 << 6; 4 * 4];
+let uv = [512u16 << 6; 2 * 2 * 2];
+let yf = PlaneFormat::new(PlaneRole::Y, SampleType::U16).try_with_packing(BitPacking::P010)?;
+let uvf = PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
+    .try_with_packing(BitPacking::P010)?.with_subsampling_420();
+let base = PlanarView::new(4, 4, &[
+    PlaneView::from_samples(&y, 4, 4, 4, yf)?,
+    PlaneView::from_samples(&uv, 2, 2, 4, uvf)?,
+])?.with_color(ColorSpace::SRGB).with_chroma_siting(ChromaSiting::Center)
+   .with_matrix_coefficients(MatrixCoefficients::BT709);
+let map_format = PixelFormat::new(SampleLayout::GRAY8,
+    ColorSpace::Untagged { total_channels: 1, alpha: AlphaMode::None })?;
+let map_samples = [128u8; 4];
+let map = PixelView::from_bytes(&map_samples, 2, 2, &map_format)?;
+// Four arguments, like ImageBuf::with_gain_map. Base/map orientations must agree.
+let image = ImageView::with_gain_map(base, map,
+    GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(), None)?;
+assert_eq!(image.size(), (4, 4));
+let cfg = GainMapApplyConfig::alternate_rendition();
+let policy = ConvertPolicy::permissive();
+let mut windows = image.lazy_hdr(&cfg)?
+    .lazy_convert(&formats::RGBAF32_LINEAR, &policy, None)?
+    .windowed(WindowedConfig::new(2, 1)?)?;
+let first = windows.next_window()?.unwrap();
+assert_eq!(first.core.height, 2);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+### A typed inner kernel with a strip fallback
+
+```rust
+use zenpixels::*;
+fn red_sum(grid: TypedGridView<'_, [f32; 4]>) -> f32 {
+    (0..grid.height()).flat_map(|y| grid.row(y)).map(|p| p[0]).sum()
+}
+fn visit(raster: &RasterView<'_>) -> Result<f32, At<BufferError>> {
+    if let Ok(grid) = raster.try_typed_grid::<[f32; 4]>() {
+        return Ok(red_sum(grid)); // contiguous fast path, no pixel copy
+    }
+    let mut strips = raster.strips(1)?;
+    let mut sum = 0.0;
+    while let Some(entry) = strips.next_strip()? {
+        sum += red_sum(entry.strip.as_view().try_typed_grid::<[f32; 4]>()?);
+    }
+    Ok(sum)
+}
+let image = PixelBuf::from_typed(vec![[0.25f32, 0.5, 0.75, 1.0]; 8],
+    4, 2, PixelFormat::RGBAF32_LINEAR)?;
+assert_eq!(visit(&image.as_view().into())?, 2.0);
+let banded = BandedBuf::from_view(&image.as_view(), BandSizing::RowsPerBand(1))?;
+assert_eq!(visit(&banded.as_view().into())?, 2.0);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`TypedGridView`, `TypedGridViewMut` and `TypedGridBuf` name the physical proof,
+without color metadata. Typed grids require a whole-pixel stride for multi-row
+images, making `as_imgref()` infallible. Use `RowAlign::PixelCache64` for aligned
+typed owners. Byte-layout grids and PixelView still
+accept arbitrary sample-aligned byte padding; one-row strips can narrow those.
+The fallback handles band topology, not pixel-format conversion: incompatible
+representations still return an error.
+
+### Read raw auxiliary samples back
+
+```rust
+use zenpixels::*;
+let mut image = ImageBuf::from_primary(PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB)?.into());
+let depth = GridBuf::from_vec(vec![2.0f32; 8], 4, 2, SampleLayout::GRAYF32)?;
+image.add_group(GroupRole::Depth { kind: DepthKind::Linear }, GridRegistration::CoSited,
+    Raster::<_, Interleaved<_, RawSignal>>::from_raw_grid(depth).into())?;
+let data = GridBuf::from_vec(vec![[7u16, 11]; 8], 4, 2, SampleLayout::GRAYA16)?;
+image.add_group(GroupRole::Data { id: 7, name: None }, GridRegistration::CoSited,
+    Raster::<_, Interleaved<_, RawSignal>>::from_raw_grid(data).into())?;
+let borrowed = image.as_view(); // conventional allocation behavior for descriptor Vec
+assert_eq!(image.try_as_view()?.size(), (4, 2)); // explicit fallible reservation alternative
+for group in borrowed.groups() {
+    assert!(group.raster().color().is_none());
+    match group.role() {
+        GroupRole::Depth { .. } => assert_eq!(group.raster().try_typed_grid::<f32>()?.row(1), &[2.0; 4]),
+        GroupRole::Data { .. } => assert_eq!(group.raster().try_typed_grid::<[u16; 2]>()?.row(0), &[[7, 11]; 4]),
+        _ => {}
+    }
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`GRAYA16` here describes the physical two-word layout only; `RawSignal` gives it
+no grayscale or alpha meaning. GroupRole carries the application interpretation.
+`as_view()` can allocate descriptors and panic on reservation failure; use
+`try_as_view()` for untrusted admission. Neither copies pixel allocations.
+
+### Byte ownership, typed ownership, and imgref
+
+```rust
+use zenpixels::*;
+let bytes = PixelBuf::from_bytes(vec![1u8, 2, 3, 4, 5, 6], 2, 1, PixelFormat::RGB8_SRGB)?;
+assert_eq!(bytes.row(0), &[1, 2, 3, 4, 5, 6]);
+let mut pixels = Vec::with_capacity(13); // capacity can exceed active dimensions
+pixels.extend_from_slice(&[[1u16, 2, 3]; 4]);
+let ptr = pixels.as_ptr();
+let cap = pixels.capacity();
+let image = PixelBuf::from_typed(pixels, 2, 2, PixelFormat::RGB16_SRGB)?;
+let recovered = image.into_vec_zero_copy::<[u16; 3]>().unwrap();
+assert_eq!(recovered.as_ptr(), ptr);
+assert_eq!(recovered.capacity(), cap);
+let img = imgref::ImgRef::new_stride(&recovered[..], 2, 2, 2);
+let physical = Grid::from_imgref(img)?; // no color required
+assert_eq!(physical.as_imgref().buf().as_ptr(), ptr);
+let rgb_pixels = [rgb::Rgb::new(1u16, 2, 3); 4];
+let interpreted = PixelView::from_imgref(
+    imgref::ImgRef::new(&rgb_pixels[..], 2, 2), ColorSpace::SRGB)?;
+assert_eq!(interpreted.size(), (2, 2));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`from_bytes` treats a byte vector as raw native-endian storage and copies only
+when stronger sample alignment requires it. `from_typed` validates element
+meaning and preserves exact allocation alignment and spare capacity. A zero-copy
+extraction into a different element type can refuse when its alignment or capacity
+divisibility differs; `.into_vec()` is the explicit fallible copying alternative.
+`Grid::from_imgref_mut` / `as_imgref_mut` preserve exclusive borrows;
+`Grid::from_imgvec` adopts owned storage while retaining padded row strides.
+
+
+### Mutate an erased raster without replacing its descriptors
+
+```rust
+use zenpixels::*;
+let mut image: RasterBuf = PixelBuf::new(3, 2, PixelFormat::RGB8_SRGB)?.into();
+image.interleaved_row_bytes_mut(1)?.unwrap()[0] = 42;
+assert_eq!(image.format(), Some(&PixelFormat::RGB8_SRGB));
+assert_eq!(image.size(), (3, 2));
+assert_eq!(image.attached_claims(), SampleClaims::NONE);
+let mut planes: RasterBuf = PlanarBuf::new(3, 2,
+    &[PlaneFormat::new(PlaneRole::Y, SampleType::U8)])?.into();
+planes.plane_row_bytes_mut(0, 1)?.unwrap()[2] = 99;
+assert_eq!(planes.planes().unwrap()[0].row(1), &[0, 0, 99]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+These row methods preserve shape, roles, subsampling and interpretation. They
+return `None` for the other signal shape, and `OutOfBounds` for invalid row/plane
+indices. External immutable owners promote through fallible CoW. Replace a whole
+raster through its checked constructors, rather than swapping an interior Grid.

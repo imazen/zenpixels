@@ -621,9 +621,9 @@ fn planar_capture_reconstruct_measure_and_compact_pulse_contracts() {
 fn gainmap_multistage_bake_content_fit_and_dual_layer_orient_pulse() {
     use zenpixels_convert::gainmap::{
         GainMapApplyConfig, GainMapExtractConfig, GainMapOrientation, apply_gain_map_oriented,
-        bake_dual_layer_orientation_with_pulse, extract_gain_map_only, extract_gain_map_with_pulse,
+        bake_image_orientation_with_pulse, extract_gain_map_only, extract_gain_map_with_pulse,
     };
-    use zenpixels_convert::{DualLayerHdrBuf, GainMapMetadata};
+    use zenpixels_convert::{GainMapMetadata, ImageBuf};
 
     let (w, h) = (16u32, 12u32);
     let sdr = PixelBuf::from_typed(
@@ -656,7 +656,7 @@ fn gainmap_multistage_bake_content_fit_and_dual_layer_orient_pulse() {
     assert_eq!(rec_fit.abandoned.load(Ordering::Relaxed), 0);
 
     // 2. apply_gain_map_oriented with Bake + Rotate90 reports 2 stages (apply + orient)
-    let dual = DualLayerHdrBuf::new(sdr.clone(), gm, meta)
+    let dual = ImageBuf::with_gain_map(sdr.clone(), gm, meta, None)
         .unwrap()
         .compose_orientation(Orientation::Rotate90);
     let rec_bake = RecordingPulse::new();
@@ -672,11 +672,10 @@ fn gainmap_multistage_bake_content_fit_and_dual_layer_orient_pulse() {
     assert_eq!(rec_bake.issues.load(Ordering::Relaxed), 0);
     assert_eq!(rec_bake.abandoned.load(Ordering::Relaxed), 0);
 
-    // 3. bake_dual_layer_orientation_with_pulse reports 2 stages (base + gainmap)
+    // 3. bake_image_orientation_with_pulse reports 2 stages (base + gainmap)
     let rec_dl = RecordingPulse::new();
     let pulse_dl = SharedRecordingPulse(Arc::clone(&rec_dl));
-    let baked_dl =
-        bake_dual_layer_orientation_with_pulse(&dual.as_view(), Some(&pulse_dl)).unwrap();
+    let baked_dl = bake_image_orientation_with_pulse(&dual.as_view(), Some(&pulse_dl)).unwrap();
     assert_eq!(baked_dl.orientation(), Orientation::Identity);
     assert_eq!(rec_dl.splits.load(Ordering::Relaxed), 1);
     assert_eq!(rec_dl.finished_ok.load(Ordering::Relaxed), 2);

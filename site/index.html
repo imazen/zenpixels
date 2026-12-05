@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>zenpixels 0.5 · Quick Starts &amp; Documentation</title>
-<meta name="description" content="Copy-ready zenpixels 0.5 quick starts for manual codec transcoding, arbitrary input to sRGB8, HDR tone mapping, streaming rows, ICC/CMYK CMS, planar YCbCr, and zero-copy crops.">
+<title>zenpixels 0.6 · Quick Starts &amp; Documentation</title>
+<meta name="description" content="Copy-ready zenpixels 0.6 quick starts for manual codec transcoding, arbitrary input to sRGB8, HDR tone mapping, streaming rows, ICC/CMYK CMS, planar YCbCr, and zero-copy crops.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Martian+Mono:wght@400;600&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
@@ -190,9 +190,9 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
 <header class="hero">
   <div class="hero-grid">
     <div style="display:grid;gap:14px">
-      <p class="eyebrow">zenpixels 0.5 · rust pixel interchange &amp; color conversion</p>
+      <p class="eyebrow">zenpixels 0.6 · rust pixel interchange &amp; color conversion</p>
       <h1>Copy-ready quick starts for real image pipelines</h1>
-      <p class="lede">Start with the task you actually need: transcoding between codecs with matching CICP/ICC tags, turning arbitrary decoded images into 8-bit sRGB, tone-mapping HDR PQ/HLG, streaming rows with zero heap scratch, or encoding planar YCbCr. Every snippet below is compiled and executed against the live 0.5 workspace — click any type name to jump straight into the <a href="types.html">Interactive Data Structures Atlas</a>.</p>
+      <p class="lede">Start with the task you actually need: transcoding between codecs with matching CICP/ICC tags, turning arbitrary decoded images into 8-bit sRGB, tone-mapping HDR PQ/HLG, lazy strip pipelines with reusable scratch, or encoding planar YCbCr. Every snippet below is compiled and executed against the live 0.6 workspace — click any type name to jump straight into the <a href="types.html">Interactive Data Structures Atlas</a>.</p>
       <div class="cta-row">
         <a class="cta-btn primary" href="types.html">Explore Data Structures Atlas →</a>
         <a class="cta-btn" href="explorer.html">Inspect One Pixel's Bytes</a>
@@ -207,10 +207,10 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
         <span class="badge feat">#![forbid(unsafe_code)] · no_std + alloc</span>
       </div>
       <pre><code><span class="tok-com"># Codec / pipeline boundary (interchange types only):</span>
-zenpixels = <span class="tok-str">"0.5"</span>
+zenpixels = <span class="tok-str">"0.6"</span>
 
 <span class="tok-com"># Conversion engine (re-exports all of zenpixels::*):</span>
-zenpixels-convert = <span class="tok-str">"0.5"</span>
+zenpixels-convert = <span class="tok-str">"0.6"</span>
 <span class="tok-com"># Optional: features = ["bt2446a", "cms-moxcms", "fast"]</span></code></pre>
       <p style="font-size:.84rem;color:var(--muted)"><code>ConvertPolicy::default()</code> equals <code>ConvertPolicy::lossless()</code> — silent alpha drop, bit-depth truncation, gamut clipping, and unanchored HDR conversions fail loudly until you opt in.</p>
     </aside>
@@ -255,7 +255,7 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
       <span class="num">02</span>
       <div>
         <h2 id="h-explore">Interactive tools, guides &amp; API exports</h2>
-        <p class="sub">Go deeper into pixel memory layout, transfer math, HDR headroom, SIMD kernels, and full 0.5 API signatures.</p>
+        <p class="sub">Go deeper into pixel memory layout, transfer math, HDR headroom, SIMD kernels, and full 0.6 API signatures.</p>
       </div>
     </div>
 
@@ -263,16 +263,16 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
       <a class="ecard" href="types.html">
         <span class="ek">Interactive Atlas</span>
         <strong>Data Structures &amp; Connections</strong>
-        <p>Clickable 5-layer SVG architecture map of all 38 0.5 type families with contracts, gotchas, and syntax-highlighted examples.</p>
+        <p>Clickable memory-to-streaming architecture map of the 0.6 Grid/Raster, alias and conversion families with contracts, gotchas, and syntax-highlighted examples.</p>
       </a>
       <a class="ecard" href="explorer.html">
         <span class="ek">Live WASM Specimen</span>
         <strong>Pixel Format Byte Explorer</strong>
-        <p>Inspect one pixel's exact bytes, stride padding, narrow range, and live <code>zenpixels-convert</code> 0.5 WASM conversions.</p>
+        <p>Inspect one pixel's exact bytes, stride padding, narrow range, and live <code>zenpixels-convert</code> 0.6 WASM conversions.</p>
       </a>
       <a class="ecard" href="guide.html">
         <span class="ek">Practical Guide</span>
-        <strong>Complete 0.5 Walkthrough</strong>
+        <strong>Complete 0.6 Walkthrough</strong>
         <p>End-to-end guide covering ownership, zero-copy crops, policies, negotiation, planar YCbCr, and error tracing.</p>
       </a>
       <a class="ecard" href="types-and-relationships.html">
@@ -283,7 +283,7 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
       <a class="ecard" href="transfers.html">
         <span class="ek">Interactive Plots</span>
         <strong>Transfer Functions (EOTF / OETF)</strong>
-        <p>Compare sRGB, BT.709, Gamma 2.2, PQ, and HLG curves, bit-allocation density, and live 0.5 Rust codegen.</p>
+        <p>Compare sRGB, BT.709, Gamma 2.2, PQ, and HLG curves, bit-allocation density, and live 0.6 Rust codegen.</p>
       </a>
       <a class="ecard" href="color-hdr.html">
         <span class="ek">CIE + Tone Map</span>
@@ -293,7 +293,7 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
       <a class="ecard" href="kernels.html">
         <span class="ek">Live Source Catalog</span>
         <strong>Conversion Kernel Browser</strong>
-        <p>Inspect every 0.5 ByteFastPath, FastRow, StripBuf MicroOp, planar engine, and exact <code>Accelerators</code> preset coverage.</p>
+        <p>Inspect every 0.6 ByteFastPath, FastRow, StripBuf MicroOp, planar engine, and exact <code>Accelerators</code> preset coverage.</p>
       </a>
       <a class="ecard" href="speed-and-size.html">
         <span class="ek">Performance &amp; Budgets</span>
@@ -302,8 +302,8 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
       </a>
       <a class="ecard" href="migration-0.2-to-0.5.html">
         <span class="ek">Upgrading</span>
-        <strong>Migration: 0.2 / 0.4 → 0.5</strong>
-        <p>Side-by-side mapping from legacy <code>PixelDescriptor</code> / <code>PixelSlice</code> / <code>RowConverter</code> to 0.5.</p>
+        <strong>Migration: 0.2 / 0.4 / 0.5 → 0.6</strong>
+        <p>Side-by-side mapping from legacy <code>PixelDescriptor</code> / <code>PixelSlice</code> / <code>RowConverter</code> through the 0.5 bridge to 0.6.</p>
       </a>
       <a class="ecard" href="eli5.html">
         <span class="ek">Mental Model</span>
@@ -342,11 +342,12 @@ const TYPE_LINKS = {
   Orientation: 'Orientation', SampleClaims: 'SampleClaims', FloatClaims: 'SampleClaims',
   ExactDepth: 'SampleClaims', PixelRect: 'PixelRect', Nits: 'Nits', PeakSource: 'Nits',
   PixelBuf: 'PixelBuf', PixelView: 'PixelView', PixelViewMut: 'PixelViewMut',
-  PixelCow: 'PixelCow', PixelStorage: 'PixelStorage', BandedBuf: 'BandedBuf',
+  Grid: 'Grid', Raster: 'Raster', RasterView: 'Raster', ImageBuf: 'ImageBuf', GroupRole: 'ImageBuf', StripSource: 'StripSource', LazyConvert: 'LazyConvert',
+  PixelCow: 'PixelCow', Slab: 'Slab', BandedBuf: 'BandedBuf',
   PixelSource: 'PixelSource', PixelSink: 'PixelSource',
   PlanarBuf: 'PlanarBuf', PlanarView: 'PlanarBuf', PlanarViewMut: 'PlanarBuf',
   PlaneBuf: 'PlaneBuf', PlaneView: 'PlaneBuf', PlaneFormat: 'PlaneBuf', PlaneRole: 'PlaneBuf',
-  ChromaSiting: 'PlaneBuf', DualLayerHdrBuf: 'DualLayerHdrBuf', GainMapMetadata: 'Orientation',
+  ChromaSiting: 'PlaneBuf', GainMapMetadata: 'Orientation',
   ConvertPolicy: 'ConvertPolicy', AlphaPolicy: 'ConvertPolicy', DepthPolicy: 'ConvertPolicy',
   GamutPolicy: 'ConvertPolicy', RangePolicy: 'ConvertPolicy', Color: 'ConvertPolicy',
   ColorServices: 'ColorServices', CmsBinding: 'CmsBinding', CmsBackend: 'CmsBinding',
@@ -722,7 +723,7 @@ function renderRecipes() {
         <div class="recipe-tags" aria-label="Related types in Data Structures Atlas">
           ${r.types.map(t => `<a href="types.html#${TYPE_LINKS[t] || t}">${t} →</a>`).join('')}
         </div>
-        <span>Compiled &amp; tested against <code>zenpixels-convert 0.5</code></span>
+        <span>Compiled &amp; tested against <code>zenpixels-convert 0.6</code></span>
       </div>
     </article>
   `).join('');

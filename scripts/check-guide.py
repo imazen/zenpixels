@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile and run the Markdown examples against this checkout's real 0.5 crates."""
+"""Compile and run the Markdown examples against this checkout's real 0.6 crates."""
 import argparse
 import json
 import os

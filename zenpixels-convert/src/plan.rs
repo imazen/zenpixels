@@ -1358,31 +1358,7 @@ impl ImagePlan {
             &built_plan
         };
 
-        let preserves_icc_hdr = matches!(self.dst.color(), ColorSpace::Icc { .. })
-            && !(self.src.layout().sample().is_float() && !self.dst.layout().sample().is_float());
-        let out_hdr = if same_photometry(self.src.color(), self.dst.color())
-            && (self.dst.can_represent_hdr() || preserves_icc_hdr)
-        {
-            src.source_hdr()
-        } else {
-            HdrMetadata::default()
-        };
-        let out_facts = match &row_plan.exec {
-            RowExec::Byte(bp) => {
-                derive_output_facts_byte(&self.src, &self.dst, merged_src_facts, *bp)
-            }
-            _ => row_plan.output_claims(),
-        };
-        if same_color_meaning(self.src.color(), self.dst.color())
-            && let Some(orig) = src.source_origin()
-        {
-            dst.sink_set_origin(orig.clone());
-        } else {
-            // Clear any stale `ColorOrigin` on a reused sink when color meaning changed!
-            dst.sink_set_origin(zenpixels::ColorOrigin::assumed());
-        }
-        dst.sink_set_orientation(src.source_orientation());
-        dst.sink_finish(out_facts, out_hdr);
+        finish_conversion(row_plan, src, dst, &self.policy);
         Ok(())
     }
 
@@ -1667,7 +1643,7 @@ impl ImagePlan {
         )
     }
 
-    fn needs_measured_peak_pass(&self, policy: &ConvertPolicy) -> bool {
+    pub(crate) fn needs_measured_peak_pass(&self, policy: &ConvertPolicy) -> bool {
         if self.peak != PeakSource::Measured || !policy.tone_map_hdr_to_sdr {
             return false;
         }
@@ -1690,7 +1666,7 @@ impl ImagePlan {
     }
 
     #[inline(never)]
-    fn resolve_peak_dyn(
+    pub(crate) fn resolve_peak_dyn(
         &self,
         src: &dyn PixelSource,
         policy: &ConvertPolicy,
@@ -3073,4 +3049,40 @@ fn derive_output_facts_math(
         .with_all_opaque(all_opaque)
         .with_all_grayscale(all_grayscale)
         .with_binary_alpha(binary_alpha)
+}
+
+/// Shared metadata completion for eager and directly fused lazy sinks.
+pub(crate) fn finish_conversion(
+    row_plan: &RowPlan,
+    src: &dyn PixelSource,
+    dst: &mut dyn PixelSink,
+    policy: &ConvertPolicy,
+) {
+    let merged_src_facts = merge_facts(policy.source_claims, src.source_claims());
+    let preserves_icc_hdr = matches!(row_plan.dst.color(), ColorSpace::Icc { .. })
+        && !(row_plan.src.layout().sample().is_float()
+            && !row_plan.dst.layout().sample().is_float());
+    let out_hdr = if same_photometry(row_plan.src.color(), row_plan.dst.color())
+        && (row_plan.dst.can_represent_hdr() || preserves_icc_hdr)
+    {
+        src.source_hdr()
+    } else {
+        HdrMetadata::default()
+    };
+    let out_facts = match &row_plan.exec {
+        RowExec::Byte(bp) => {
+            derive_output_facts_byte(&row_plan.src, &row_plan.dst, merged_src_facts, *bp)
+        }
+        _ => row_plan.output_claims(),
+    };
+    if same_color_meaning(row_plan.src.color(), row_plan.dst.color())
+        && let Some(orig) = src.source_origin()
+    {
+        dst.sink_set_origin(orig.clone());
+    } else {
+        // Clear any stale `ColorOrigin` on a reused sink when color meaning changed!
+        dst.sink_set_origin(zenpixels::ColorOrigin::assumed());
+    }
+    dst.sink_set_orientation(src.source_orientation());
+    dst.sink_finish(out_facts, out_hdr);
 }

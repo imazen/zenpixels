@@ -328,6 +328,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
         &y_data,
         1,
         1,
+        usize::from((PlaneFormat::new(PlaneRole::Y, SampleType::U8)).components()),
         PlaneFormat::new(PlaneRole::Y, SampleType::U8),
     )
     .unwrap();
@@ -335,6 +336,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
         &cg_data,
         1,
         1,
+        usize::from((PlaneFormat::new(PlaneRole::Cb, SampleType::U8)).components()),
         PlaneFormat::new(PlaneRole::Cb, SampleType::U8),
     )
     .unwrap();
@@ -342,6 +344,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
         &co_data,
         1,
         1,
+        usize::from((PlaneFormat::new(PlaneRole::Cr, SampleType::U8)).components()),
         PlaneFormat::new(PlaneRole::Cr, SampleType::U8),
     )
     .unwrap();
@@ -388,12 +391,23 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
     // 2x2 chroma grid: top-left=0, top-right=255, bottom-left=0, bottom-right=255 (horizontal gradient)
     let cb_2x2 = [0u8, 255, 0, 255];
     let cr_2x2 = [128u8; 4];
-    let y_p = PlaneView::from_samples(&y_4x4, 4, 4, PlaneFormat::new(PlaneRole::Y, SampleType::U8))
-        .unwrap();
+    let y_p = PlaneView::from_samples(
+        &y_4x4,
+        4,
+        4,
+        4usize * usize::from((PlaneFormat::new(PlaneRole::Y, SampleType::U8)).components()),
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    )
+    .unwrap();
     let cb_p = PlaneView::from_samples(
         &cb_2x2,
         2,
         2,
+        2usize
+            * usize::from(
+                (PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2))
+                    .components(),
+            ),
         PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
     )
     .unwrap();
@@ -401,6 +415,11 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
         &cr_2x2,
         2,
         2,
+        2usize
+            * usize::from(
+                (PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2))
+                    .components(),
+            ),
         PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
     )
     .unwrap();
@@ -720,7 +739,7 @@ fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
     .unwrap();
     let base_buf = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB).unwrap();
     let gm_buf = PixelBuf::new(4, 2, gm_spec).unwrap();
-    let dual = zenpixels_convert::DualLayerHdrBuf::new(base_buf, gm_buf, shared_meta)
+    let dual = zenpixels_convert::ImageBuf::with_gain_map(base_buf, gm_buf, shared_meta, None)
         .unwrap()
         .with_orientation(Orientation::Rotate90);
     let cfg = GainMapApplyConfig::from_headroom_stops(2.0)

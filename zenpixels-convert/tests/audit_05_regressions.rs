@@ -1083,30 +1083,24 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
     let px_a = rgba_out.as_view().row_as::<f32>(0).unwrap();
     assert!((px_a[3] - 128.0 / 255.0).abs() < 1e-5);
 
-    let gm_extra = PlaneView::new(
+    // Primary constructors reject mixed component models before conversion; auxiliary
+    // gain maps have a separate GroupRole and cannot enter this primary-only path.
+    let wrong_component = PlaneView::new(
         &[0u8; 16],
         4,
         4,
         4,
-        PlaneFormat::new(PlaneRole::GainMap, SampleType::U8),
+        PlaneFormat::new(PlaneRole::R, SampleType::U8),
     )
     .unwrap();
-    let planar_gm = PlanarView::new(4, 4, &[y_ok, cb_ok, cr_ok, gm_extra])
-        .unwrap()
-        .with_color(srgb_narrow_alpha)
-        .with_matrix_coefficients(YcbcrMatrix::Bt709.to_matrix_coefficients());
     assert!(
-        reconstruct_planar_f32(
-            &planar_gm,
-            &zenpixels_convert::PlanarReconstructionOptions::nearest()
-        )
-        .is_err(),
-        "YCbCr must reject PlaneRole::GainMap rather than silently dropping it"
+        PlanarView::new(4, 4, &[y_ok, cb_ok, cr_ok, wrong_component]).is_err(),
+        "YCbCr must reject non-primary components rather than silently dropping them"
     );
 
     // 2. GainMap: preserves base DiffuseWhite, supports 3-ch & 1-ch extraction,
     // Reverse HDR-base signed weight, zero-weight identity bypass, negative offsets,
-    // Alternate primaries, bit-packed Untagged gain map, and DualLayerHdrView!
+    // Alternate primaries, bit-packed Untagged gain map, and ImageView!
     #[cfg(feature = "gainmap")]
     {
         use core::num::NonZeroU32;
@@ -1114,7 +1108,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             GainMapApplyConfig, apply_gain_map_with, extract_gain_map,
         };
         use zenpixels_convert::{
-            DualLayerHdrBuf, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata,
+            GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata, ImageBuf,
             SignedFraction, UnsignedFraction,
         };
 
@@ -1160,8 +1154,16 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
         )
         .unwrap();
         let dual = extract_gain_map(&sdr.as_view(), &hdr_buf.as_view(), per_ch_meta).unwrap();
-        assert_eq!(dual.gain_map().format().layout(), SampleLayout::RGB8);
-        assert_eq!(dual.metadata(), per_ch_meta);
+        assert_eq!(
+            dual.gain_map_raster()
+                .unwrap()
+                .into_pixel_view()
+                .unwrap()
+                .format()
+                .layout(),
+            SampleLayout::RGB8
+        );
+        assert_eq!(dual.gain_map_metadata().unwrap(), per_ch_meta);
 
         let applied = apply_gain_map_with(
             &dual.as_view(),
@@ -1212,7 +1214,7 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             GainMapColorSpace::Base,
         )
         .unwrap();
-        let rev_dual = DualLayerHdrBuf::new(hdr_base, rev_gm, rev_meta).unwrap();
+        let rev_dual = ImageBuf::with_gain_map(hdr_base, rev_gm, rev_meta, None).unwrap();
         let at_h0 = apply_gain_map_with(
             &rev_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(0.0),
@@ -1275,7 +1277,8 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             GainMapColorSpace::Base,
         )
         .unwrap();
-        let bypass_dual = DualLayerHdrBuf::new(base_half, gm_10bit, unequal_off_meta).unwrap();
+        let bypass_dual =
+            ImageBuf::with_gain_map(base_half, gm_10bit, unequal_off_meta, None).unwrap();
         let at_zero = apply_gain_map_with(
             &bypass_dual.as_view(),
             &GainMapApplyConfig::from_headroom_stops(0.0)
@@ -1323,17 +1326,17 @@ fn ycbcr_gainmap_and_orient_safety_regressions() {
             PixelFormat::new(SampleLayout::GRAY8, untagged_1).unwrap(),
         )
         .unwrap();
-        // B26: DualLayerHdrBuf::new refuses GainMapColorSpace::Alternate without alternate_color_space
-        // at construction time; DualLayerHdrBuf::new_with_alternate_color supplies the required color space.
+        // B26: ImageBuf::with_gain_map refuses GainMapColorSpace::Alternate without alternate_color_space
+        // at construction time; ImageBuf::with_gain_map accepts the explicit alternate color space.
         assert!(
-            DualLayerHdrBuf::new(srgb_red.clone(), full_gm.clone(), alt_meta).is_err(),
-            "DualLayerHdrBuf::new must refuse GainMapColorSpace::Alternate without alternate_color_space"
+            ImageBuf::with_gain_map(srgb_red.clone(), full_gm.clone(), alt_meta, None).is_err(),
+            "ImageBuf::with_gain_map must refuse GainMapColorSpace::Alternate without alternate_color_space"
         );
-        let alt_with_p3 = DualLayerHdrBuf::new_with_alternate_color(
+        let alt_with_p3 = ImageBuf::with_gain_map(
             srgb_red,
             full_gm,
             alt_meta,
-            ColorSpace::DISPLAY_P3,
+            Some(std::sync::Arc::new(ColorSpace::DISPLAY_P3)),
         )
         .unwrap();
         let alt_out = apply_gain_map_with(

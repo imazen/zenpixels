@@ -10,6 +10,48 @@ Re-exports `zenpixels::*` at the crate root with zero module name collisions.
 Start with the [Type Atlas & Visual Drilldown](../docs/types-and-relationships.md),
 [docs/guide.md](../docs/guide.md), or [docs/migration-0.2-to-0.5.md](../docs/migration-0.2-to-0.5.md).
 
+## Which Type & Entry Point Should I Use?
+
+| Caller task | Carrier and entry point |
+|---|---|
+| Ordinary packed color pixels | `PixelBuf` / `PixelView` → `ImagePlan` / `PixelConvertExt` in zenpixels-convert |
+| Typed numerical kernel, without color metadata | `TypedGridView<P>`; `try_typed_grid` once at the boundary, then `as_imgref` / `row(y)` |
+| Mixed packed-or-planar primary carrier | `RasterBuf` / `RasterView`; narrow with `into_pixel_view`, or `lazy_reconstruct` before packed conversion |
+| Subsampled YCbCr or planar RGB | `PlanarView` → `reconstruct_planar_*` / `PlanarConvertExt`, or `.strips(n).lazy_reconstruct(...)` |
+| GainMap, Depth, Matte or Data groups | `ImageBuf` / `ImageView`; `view.lazy_hdr(...)` / `apply_gain_map_with` for gain maps, `view.groups()` + `try_typed_grid` for raw Depth/Data |
+
+`ImagePlan` accepts packed `PixelSource`, not a multi-group `ImageBuf` or an
+arbitrary planar `RasterBuf`. Selecting `primary()` does not apply a gain map.
+Borrow `ImageBuf` once outside loops: `as_view()` may allocate group descriptors;
+`try_as_view()` reports descriptor allocation failure. Both borrow the pixels.
+
+## Eager vs Lazy Contract
+
+`ImagePlan::convert` measures HDR peak automatically when the route needs it.
+`lazy_convert(..., None)` means no resolved peak was supplied; it does not request
+measurement. A one-pass source must supply the required resolved `Option<Nits>`.
+`lazy_convert_with_peak` requires both `IntoStripSource` and `OpenStripSource`.
+It opens a bounded 32-row cursor to inspect metadata, reads a measured pass only
+when needed, then opens a fresh consuming cursor for output. Reopening starts at
+the beginning, even after a resident cursor was partially consumed.
+
+`LazyConvert::pipe_into` fuses the final conversion into destination rows using
+its conversion policy. `LazyReconstruct::pipe_into` and `LazyGainMap::pipe_into`
+use `ConvertPolicy::lossless()`: the destination must match the emitted
+`PixelFormat` and `HdrMetadata`. Chain `.lazy_convert(...)` to change channels or
+metadata, or use `.collect_buf(None)` to allocate a matching output.
+
+| Stage | Pixel storage / copying |
+|---|---|
+| Packed identity `LazyConvert::next_strip` | Borrows original rows and pitch with finalized metadata |
+| Nonidentity `LazyConvert::next_strip` | Reuses an output scratch strip |
+| `LazyConvert::pipe_into` | Avoids that final output scratch; upstream scratch remains |
+| One-pass `Windowed` / planar reconstruction / gain-map application | Owns retained input chunks / reuses bounded window or output scratch; no full-frame intermediate required |
+
+Planar reconstruction emits up to 16 core rows at once. Nearest-neighbor and
+vertically full-resolution planes use no vertical halo; vertically subsampled
+bilinear input retains clipped chroma context at real edges.
+
 ## Which API should I pick?
 
 | Need | API |
@@ -54,6 +96,21 @@ and range scaling, and preserves extended float gamut. Opt in explicitly to
 `PeakSource::Measured` (measured only when HDR tone mapping actually needs a peak);
 use `*_with_peak` for explicit `PeakSource::Declared` / `Fixed`.
 
+## Lazy strips (0.6)
+
+Owned and borrowed packed/planar/banded carriers share `.strips(rows)` and
+`.windows(config)`; native views also implement consuming and replay factories.
+
+`LazyConvertExt` adds `windowed`, `lazy_reconstruct`, `lazy_gain_map`, `lazy_convert`, and
+`lazy_convert_with_peak`; `LazyImageExt::lazy_hdr` reads the attached gain-map group.
+`pipe_into` converts directly into a `PixelSink`; `collect_buf` and `collect_banded`
+allocate only the requested final owner. Replay uses `OpenStripSource::open_strips`
+and consuming `IntoStripSource` cursors, without cloning pixel buffers.
+
+Packed identity conversion preserves the original row pointers. Bilinear planar
+reconstruction retains real-edge context across odd-origin strips. One-pass
+producers may supply arbitrary strip heights; scratch grows fallibly to the largest strip. Resident replay factories choose strips near 64 KiB.
+
 ## Streaming rows (`RowPlan`)
 
 ```rust
@@ -77,9 +134,9 @@ per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
 
 ## Key capabilities (see [docs/guide.md](../docs/guide.md) for recipes)
 
-- **Orientation & `DualLayerHdrBuf`:** `compose_orientation` updates metadata in
+- **Orientation & `ImageBuf`:** `compose_orientation` updates metadata in
   O(1); `apply_orientation*` physically applies an explicit transform;
-  `bake_orientation*` / `gainmap::bake_dual_layer_orientation*` bake pending
+  `bake_orientation*` / `gainmap::bake_image_orientation*` bake pending
   orientation (zero-copy when already `Identity`). Apply gain maps via
   `gainmap::apply_gain_map_with` or `gainmap::apply_gain_map_oriented` with
   explicit `gainmap::GainMapApplyConfig::from_headroom_stops` (log₂ stops) or

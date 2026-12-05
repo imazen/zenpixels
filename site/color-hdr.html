@@ -105,9 +105,9 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
   <a href="rustdoc/zenpixels/index.html">Rustdoc API</a>
 </nav>
 
-<p class="eyebrow">zenpixels 0.5 · primaries, hdr &amp; metadata signaling</p>
+<p class="eyebrow">zenpixels 0.6 · primaries, hdr &amp; metadata signaling</p>
 <h1>Primaries, HDR headroom, CLL &amp; CICP vs ICC</h1>
-<p class="lede">Bytes only become a real color once you know <strong>which primaries</strong> they mix, <strong>how bright 1.0 is</strong>, whether values use <strong>full or narrow range</strong>, and whether <strong>CICP or ICC</strong> is the active authority. Explore each layer visually and copy exact 0.5 Rust code below.</p>
+<p class="lede">Bytes only become a real color once you know <strong>which primaries</strong> they mix, <strong>how bright 1.0 is</strong>, whether values use <strong>full or narrow range</strong>, and whether <strong>CICP or ICC</strong> is the active authority. Explore each layer visually and copy exact 0.6 Rust code below.</p>
 
 <main class="story">
   <!-- 01: PRIMARIES & GAMUT -->
@@ -586,7 +586,7 @@ const CICP_INFO = {
 function updateCicp() { $('cicp-detail').textContent = CICP_INFO[$('cicp-preset').value]; }
 $('cicp-preset').addEventListener('change', updateCicp);
 
-// 04: Live Rust scenarios (zenpixels-convert 0.5)
+// 04: Live Rust scenarios (zenpixels-convert 0.6)
 const HDR_SCENARIOS = {
   p3_soft: `use zenpixels_convert::{
     Accelerators, ConvertPolicy, DepthPolicy, GamutPolicy, PixelBuf, PixelFormat,
@@ -632,7 +632,7 @@ let policy = ConvertPolicy::lossless()
 let dst = src.convert_to(&formats::RGB16_BT2100_PQ, &policy)?;
 assert_eq!(dst.format(), &formats::RGB16_BT2100_PQ);`,
 
-  pq_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.5.0", features = ["bt2446a"] }
+  pq_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.6.0", features = ["bt2446a"] }
 use std::sync::Arc;
 use zenpixels_convert::{
     Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, ImagePlan, Nits, PeakSource, PixelBuf,
@@ -652,7 +652,7 @@ let plan = ImagePlan::build(
 let dst = plan.execute(&src)?;
 assert_eq!(dst.format(), &formats::RGB8_SRGB);`,
 
-  hlg_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.5.0", features = ["bt2446a"] }
+  hlg_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.6.0", features = ["bt2446a"] }
 use std::sync::Arc;
 use zenpixels_convert::{
     Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, HlgRendering, ImagePlan, Nits, PeakSource,

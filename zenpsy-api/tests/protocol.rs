@@ -135,8 +135,8 @@ impl Drop for Recorder {
     }
 }
 
-fn image() -> PixelView<'static> {
-    PixelView::new(&[0; 12], 2, 2, 6, &formats::RGB8_SRGB).unwrap()
+fn image() -> FrameView<'static> {
+    FrameView::Packed(PixelView::new(&[0; 12], 2, 2, 6, &formats::RGB8_SRGB).unwrap())
 }
 #[derive(Debug)]
 struct NativeScore(f64);
@@ -163,8 +163,8 @@ impl Metric for Worker {
     }
     fn evaluate(
         &mut self,
-        _: &PixelView<'_>,
-        _: &PixelView<'_>,
+        _: &FrameView<'_>,
+        _: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> Result<NativeScore> {
         opts.pulse().set_total(Total::Exact(2)).unwrap();
@@ -414,7 +414,7 @@ impl NoReferenceMetric for Worker {
     fn id(&self) -> MetricId {
         Metric::id(self)
     }
-    fn evaluate_image(&mut self, image: &PixelView<'_>, opts: EvalOpts<'_>) -> Result<NativeScore> {
+    fn evaluate_image(&mut self, image: &FrameView<'_>, opts: EvalOpts<'_>) -> Result<NativeScore> {
         self.evaluate(image, image, opts)
     }
 }

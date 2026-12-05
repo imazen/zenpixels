@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use crate::buffer::PixelView;
+use crate::PixelView;
 use crate::color::{AlphaMode, ColorSpace, PixelFormat, SignalRange};
 use crate::layout::{ChannelOrder, SampleType};
 

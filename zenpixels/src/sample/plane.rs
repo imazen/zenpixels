@@ -3,8 +3,8 @@
 use core::fmt;
 
 use super::SampleEncoding;
-use crate::buffer::{PlaneView, PlaneViewMut};
 use crate::layout::SampleType;
+use crate::{PlaneView, PlaneViewMut};
 
 /// Chroma resolution relative to the complete luma plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

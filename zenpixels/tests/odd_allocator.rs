@@ -193,7 +193,7 @@ fn allocating_constructors_and_into_contiguous_preserve_alignment() {
     backing[11..17].copy_from_slice(row1);
 
     let buf = PixelBuf::from_storage_parts(
-        PixelStorage::U8(backing),
+        PixelStorage::W1(backing),
         1,
         1,
         2,
@@ -239,7 +239,7 @@ fn plane_buf_and_banded_buf_clone_preserve_alignment_under_odd_allocator() {
     band_raw[1..7].copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[10u16, 20, 30]));
     band_raw[9..15].copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[40u16, 50, 60]));
     let pbuf = PixelBuf::from_storage_parts(
-        PixelStorage::U8(band_raw),
+        PixelStorage::W1(band_raw),
         1,
         1,
         2,
@@ -273,7 +273,7 @@ fn plane_buf_and_banded_buf_clone_preserve_alignment_under_odd_allocator() {
     impl HelperExt for PlaneBuf {
         fn from_storage_parts_or_offset(raw: Vec<u8>) -> Self {
             PlaneBuf::from_storage_with_byte_offset(
-                PixelStorage::U8(raw),
+                PixelStorage::W1(raw),
                 1,
                 2,
                 2,
@@ -282,5 +282,21 @@ fn plane_buf_and_banded_buf_clone_preserve_alignment_under_odd_allocator() {
             )
             .unwrap()
         }
+    }
+}
+
+#[test]
+fn grid_clone_preserves_incidental_alignment_with_odd_native_byte_owner() {
+    let values = [17u16, 513, 1023, 65535];
+    let mut bytes = vec![0xCCu8; 9];
+    bytes[1..].copy_from_slice(bytemuck::cast_slice(&values));
+    assert_eq!(bytes.as_ptr() as usize % 2, 1);
+    let grid =
+        zenpixels::GridBuf::from_slab(PixelStorage::W1(bytes), 1, 2, 2, 4, SampleLayout::GRAY16)
+            .unwrap();
+    for copy in [grid.clone(), grid.try_clone().unwrap()] {
+        assert_eq!(copy.row_as::<u16>(0).unwrap(), &values[..2]);
+        assert_eq!(copy.row_as::<u16>(1).unwrap(), &values[2..]);
+        assert_eq!(copy.row(0).as_ptr() as usize % 2, 0);
     }
 }

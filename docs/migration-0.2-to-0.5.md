@@ -327,3 +327,31 @@ apply_orientation_banded_into(&src_bands, orient, &mut dst_bands)?;
 - **Content compaction (`compact`):** `CompactionReport::measure(&view)` → `CompactionReport { requires_alpha, requires_chroma, requires_u16_precision }` (`candidate_format`), `compact_to_buf(&view)`, and fallible `compact_in_place(&mut buf, AlphaCompaction::{RetagOpaque, DropUnusedLanes}) -> Result<CompactOutcome, At<ConvertError>>` (`CompactOutcome::{Compacted, Unchanged}` with `.is_compacted()`). `RetagOpaque` retags provably opaque alpha zero-move (while still compacting depth/chroma in-place); `DropUnusedLanes` also drops unused alpha/padding lanes in place.
 - **`Bt2446A` / `Bt2446APipelineManaged`:** Use `Bt2446A::pipeline_managed()` (returns `Bt2446APipelineManaged`) for planner-resolved peaks or `Bt2446A::with_peaks(Nits::new_positive(hdr).unwrap(), Nits::new_positive(sdr).unwrap())` for baked typed peaks (`map_rgb_bt2020_peak_normalized` / `map_strip_bt2020_peak_normalized`).
 - **`imgref` & `image` interop:** `imgref::ImgVec::new(pixels, width, height)` takes `(pixels, w, h)` and indexes via `img[(x_usize, y_usize)]`; `PixelView` exposes `height()` and `stride_bytes()`; explicit-color `image` adapters are named `from_dynamic_image_with_color` / `from_rgb8_image_with_color` / `from_rgba8_image_with_color` and typed `rgb` crate adapters `from_pixels_with_color`.
+
+
+## 0.5 → 0.6 migration
+
+Earlier sections describe the historical 0.5 bridge; use this table for current code.
+The filename remains stable so published teaching-page URLs keep working.
+
+| 0.5 | 0.6 |
+|---|---|
+| Separate packed/planar/banded carrier structs | `Grid<B,L>` physical memory plus `Raster<B,S,G>` interpretation; everyday aliases remain |
+| `DualLayerHdrBuf` / `DualLayerHdrView` | `ImageBuf` / `ImageView`, `GroupRole::GainMap`, `ImageBuf::with_gain_map` |
+| `new_with_alternate_color(base, map, metadata, color)` | `with_gain_map(base, map, metadata, Some(Arc::new(color)))` |
+| Dual-layer `base()` / `gain_map()` | `primary()` / `gain_map_raster()`, narrowed with `into_pixel_view` or `into_planar_view` when needed |
+| Infallible dual-layer `as_view()` | `ImageBuf::as_view()`; use `try_as_view()?` for fallible group descriptor reservation |
+| Auxiliary `PlaneRole::{GainMap,Depth,Matte,Extra}` | Independent `GroupRole::{GainMap,Depth,Matte,Data}` with explicit grid registration |
+| Typed sample variants in `PixelStorage` | `Slab::{W1,W2,W4,W8,Align64,External,ExternalMut}`; W8 is `Vec<Word8>` |
+| Runtime row casts in hot loops | `try_typed::<P>()` once, then infallible typed Grid rows |
+| Hand-written strip reconstruction/conversion | `LazyReconstruct`, `LazyGainMap`, `LazyConvert`, direct `pipe_into` |
+| Fresh source by cloning state | `OpenStripSource` borrows a replay pass; `IntoStripSource` consumes a cursor factory |
+| `bake_dual_layer_orientation*` | `bake_image_orientation*`, baking primary and every registered image group |
+
+Use `GridRegistration::CoSited` for identical grids, `Proportional` for full-extent
+pixel-center mapping, and `Unregistered` when no mapping is declared. Nontrivial
+crops currently require co-sited groups; an arbitrary auxiliary raster must never
+be cropped as though it were a primary component plane.
+
+See the [0.6 guide recipes](guide.md#06-memory-interpretation-and-registered-image-groups)
+and [current Type Atlas](types-and-relationships.md).

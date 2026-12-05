@@ -26,6 +26,7 @@ impl Evaluation for Native {
             .map(|p| MapView::new(&SPEC, p.as_view(), self.grid))
     }
 }
+#[derive(Clone)]
 struct ImageMetric {
     calls: Rc<Cell<usize>>,
     maps: bool,
@@ -36,12 +37,12 @@ impl NoReferenceMetric for ImageMetric {
     fn id(&self) -> MetricId {
         MetricId::new("image", Implementation::new("native-control", "1", 1))
     }
-    fn evaluate_image(&mut self, p: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Native> {
+    fn evaluate_image(&mut self, p: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<Native> {
         if opts.diagnostics() && !self.maps {
             return fail(MetricError::new(ErrorKind::UnsupportedRequest));
         }
         self.calls.set(self.calls.get() + 1);
-        let values = (0..p.height()).flat_map(|y| p.row(y).iter().copied());
+        let values = (0..packed(p).height()).flat_map(|y| packed(p).row(y).iter().copied());
         let sum = values.clone().map(u64::from).sum::<u64>();
         let max = values.max().unwrap();
         let map = opts.diagnostics().then(|| {
@@ -50,8 +51,11 @@ impl NoReferenceMetric for ImageMetric {
             let spec = PlaneFormat::new(PlaneRole::Y, SampleType::F32);
             PlaneBuf::from_external(samples, 2, 2, 12, spec).unwrap()
         });
-        let grid = MapGrid::new(p.width() + u32::from(self.malformed), p.height())?
-            .with_cells(-1, 1, 2, 2)?;
+        let grid = MapGrid::new(
+            packed(p).width() + u32::from(self.malformed),
+            packed(p).height(),
+        )?
+        .with_cells(-1, 1, 2, 2)?;
         Ok(Native {
             scores: [sum as f64, f64::from(max)],
             map,
@@ -67,8 +71,8 @@ fn metric(maps: bool) -> ImageMetric {
         malformed: false,
     }
 }
-fn image(bytes: &[u8]) -> PixelView<'_> {
-    PixelView::new(bytes, 2, 2, 9, &formats::RGB8_SRGB).unwrap()
+fn image(bytes: &[u8]) -> FrameView<'_> {
+    FrameView::Packed(PixelView::new(bytes, 2, 2, 9, &formats::RGB8_SRGB).unwrap())
 }
 fn bits(result: &impl Evaluation) -> Vec<(String, u64)> {
     result
@@ -133,8 +137,11 @@ fn pairing_preserves_both_native_results_and_reuses_reference_work() {
     );
     assert_eq!(cold.reference().scores, [12.0, 1.0]);
     assert_eq!(cold.candidate().scores, [24.0, 2.0]);
-    let mut erased = Erased::new(Erased::new(pair));
-    let mut warm = erased.prepare(&image(&r), EvalOpts::new()).unwrap();
+    let erased = Erased::new(Erased::new(pair));
+    let mut warm = erased
+        .warm_reference_erased(&image(&r), EvalOpts::new())
+        .unwrap();
+    drop(erased);
     assert_eq!(calls.get(), 3);
     let a = warm
         .evaluate(&image(&d), EvalOpts::new().with_native_map())
@@ -197,4 +204,11 @@ fn unsupported_maps_bad_grids_and_admission_fail_explicitly() {
     // Borrowed plane construction independently rejects short strides/storage.
     let spec = PlaneFormat::new(PlaneRole::Y, SampleType::F32);
     assert!(PlaneView::new(bytemuck::cast_slice(&[1.0f32; 4][..]), 2, 2, 4, spec).is_err());
+}
+
+fn packed<'a, 'b>(f: &'b FrameView<'a>) -> &'b PixelView<'a> {
+    let FrameView::Packed(p) = f else {
+        panic!("packed test fixture")
+    };
+    p
 }

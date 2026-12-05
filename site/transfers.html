@@ -967,7 +967,7 @@ $('probe-x').addEventListener('input', e => {
   drawCharts();
 });
 
-// Live Rust code generator (zenpixels-convert 0.5)
+// Live Rust code generator (zenpixels-convert 0.6)
 function formatExpr(fmt, tf, prim) {
   if (fmt === 'OKLABF32') return 'PixelFormat::OKLAB_F32';
   const baseMap = {
@@ -1034,7 +1034,7 @@ function updateCodegen() {
   if ((effStf === 'Pq' && effDtf === 'Hlg') || (effStf === 'Hlg' && effDtf === 'Pq')) {
     notes.push('PQ ↔ HLG renders HLG through its explicit BT.2100-3 display OOTF (using your Lw, Lb, γ above) and anchors via DiffuseWhite.');
   }
-  if (!notes.length) notes.push('Single-dependency zenpixels-convert 0.5 code — swap the Accelerators preset to trade SIMD speed against stripped binary size.');
+  if (!notes.length) notes.push('Single-dependency zenpixels-convert 0.6 code — swap the Accelerators preset to trade SIMD speed against stripped binary size.');
   $('codegen-note').textContent = notes.join(' ');
 
   const lines = [];

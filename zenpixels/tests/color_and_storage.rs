@@ -1,12 +1,12 @@
 //! Core 0.5 tests covering algebraic `ColorSpace`, `PixelFormat` validation,
 //! `Primaries::gamut_matrix_to`, `Cicp`, `BitPacking` (P010 / U10_LSB / RGB565 / RGB10A2),
 //! `PixelView<'a>` chained lifetimes, `SampleClaims` invalidation, `BandedBuf`,
-//! `PlanarBuf`, and `DualLayerHdrBuf`.
+//! `PlanarBuf`, and `ImageBuf`.
 
 use zenpixels::{
     AlphaMode, BandSizing, BandedBuf, BitPacking, ChannelOrder, Cicp, CicpError, ColorError,
-    ColorSpace, DiffuseWhite, DualLayerHdrBuf, FloatClaims, GainMapMetadata, HlgMode, HlgRendering,
-    HlgRenderingParams, InteropTarget, Nits, PixelBuf, PixelFormat, PixelRect, PixelSink,
+    ColorSpace, DiffuseWhite, FloatClaims, GainMapMetadata, HlgMode, HlgRendering,
+    HlgRenderingParams, ImageBuf, InteropTarget, Nits, PixelBuf, PixelFormat, PixelRect, PixelSink,
     PixelSource, PlanarBuf, PlaneFormat, PlaneRole, Primaries, SampleClaims, SampleLayout,
     SampleType, SignalRange, Transfer,
 };
@@ -253,7 +253,7 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
     planar.plane_view_mut(0).unwrap().row_mut(2)[6..8].copy_from_slice(&y_val.to_ne_bytes());
     assert_eq!(planar.planes()[0].code_u32(3, 2, 0), Some(940));
 
-    // DualLayerHdrBuf (ISO 21496-1 / UltraHDR)
+    // ImageBuf (ISO 21496-1 / UltraHDR)
     let base = PixelBuf::new(16, 16, PixelFormat::RGB8_SRGB).unwrap();
     let gain = PixelBuf::new(
         8,
@@ -269,10 +269,19 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
     )
     .unwrap();
     let meta = GainMapMetadata::sdr_to_hdr_stops(2.3).unwrap();
-    let dual = DualLayerHdrBuf::new(base, gain, meta).unwrap();
-    assert_eq!(dual.base().width(), 16);
-    assert_eq!(dual.gain_map().width(), 8);
-    assert!((dual.metadata().alternate_hdr_headroom().to_f64() - 2.3).abs() < 1e-4);
+    let dual = ImageBuf::with_gain_map(base, gain, meta, None).unwrap();
+    assert_eq!(dual.primary().width(), 16);
+    assert_eq!(dual.groups()[0].raster().width(), 8);
+    assert!(
+        (dual
+            .gain_map_metadata()
+            .unwrap()
+            .alternate_hdr_headroom()
+            .to_f64()
+            - 2.3)
+            .abs()
+            < 1e-4
+    );
 
     // InteropTarget checks
     assert!(PixelFormat::RGB8_SRGB.supports_interop(InteropTarget::DynamicImage));

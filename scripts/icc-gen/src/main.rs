@@ -1543,7 +1543,8 @@ fn ingest_profile(
     }
     let fname = fname.to_string();
     let cs = &data[16..20];
-    let norm_hash = normalized_hash(data);
+    let fingerprint = normalized_hash(data);
+    let norm_hash = (fingerprint.fnv1a64, fingerprint.murmur3_32);
 
     if cs == b"RGB " {
         let Some(cp_name) = identify_primaries(data) else {
@@ -1695,8 +1696,8 @@ fn main() {
             let bytes = std::fs::read(path).expect("read retained original");
             inventory.push_str(&format!(
                 "{:016x}\t{:08x}\t{}\n",
-                normalized_hash(&bytes).0,
-                normalized_hash(&bytes).1,
+                normalized_hash(&bytes).fnv1a64,
+                normalized_hash(&bytes).murmur3_32,
                 path.display()
             ));
         }
@@ -1707,8 +1708,8 @@ fn main() {
             std::fs::write(&path, &bytes).expect("retain exact bundle bytes");
             inventory.push_str(&format!(
                 "{:016x}\t{:08x}\t{}\n",
-                normalized_hash(&bytes).0,
-                normalized_hash(&bytes).1,
+                normalized_hash(&bytes).fnv1a64,
+                normalized_hash(&bytes).murmur3_32,
                 path.display()
             ));
         }

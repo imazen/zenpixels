@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the live 0.5 conversion kernel catalog from zenpixels-convert/src into site/dist/kernels-data.js."""
+"""Extract the live 0.6 conversion kernel catalog from zenpixels-convert/src into site/dist/kernels-data.js."""
 import json
 import re
 import subprocess
