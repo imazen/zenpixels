@@ -76,6 +76,21 @@ Over-aligned vectors retain their original external mutable owner. Strict
 `into_vec_zero_copy` can refuse indivisible slack capacity or a different
 allocation alignment; the copying extraction route is a separate choice.
 
+```mermaid
+flowchart LR
+    VecP["Vec of P"] -->|"adopt_vec checks align and size"| Dispatch{"align_of P"}
+    Dispatch -->|"align 1"| W1["Slab::W1 (Vec u8)"]
+    Dispatch -->|"align 2"| W2["Slab::W2 (WordVec u16)"]
+    Dispatch -->|"align 4"| W4["Slab::W4 (WordVec u32)"]
+    Dispatch -->|"align 8"| W8["Slab::W8 (WordVec Word8)"]
+    Dispatch -->|"over-aligned"| ExtM["Slab::ExternalMut"]
+    W1 -->|"into_vec_zero_copy"| OutP["Exact Vec of P"]
+    W2 -->|"into_vec_zero_copy"| OutP
+    W4 -->|"into_vec_zero_copy"| OutP
+    W8 -->|"into_vec_zero_copy"| OutP
+    ExtM -->|"downcast Box"| OutP
+```
+
 ## Grid: physical storage and a layout dial
 
 `Grid<B, L>` describes active width, height, row stride and the element proof.
@@ -179,6 +194,18 @@ Dynamic `RasterBuf` mutation uses `interleaved_row_bytes_mut(y)` or
 invalidate sample claims and promote immutable external storage fallibly.
 Whole-grid replacement is not exposed through mutable references.
 
+```mermaid
+flowchart TD
+    Primary["Primary Raster (Interleaved or Planar)"] --> Img["ImageBuf / ImageView"]
+    GM["GroupRole::GainMap (Proportional or CoSited)"] --> Img
+    Depth["GroupRole::Depth (RawSignal, no fake Gray)"] --> Img
+    Matte["GroupRole::Matte / SpotColor / Thermal"] --> Img
+    Data["GroupRole::Data (RawSignal application tensor)"] --> Img
+    Img -->|"primary()"| PrimView["RasterView"]
+    Img -->|"groups()"| GrpSlice["PlaneGroup slice"]
+    Img -->|"lazy_hdr()"| HdrStream["LazyGainMap StripSource"]
+```
+
 ## Streaming and conversion contracts
 
 | Type / trait | Job |
@@ -204,6 +231,15 @@ Lookahead and resampling add row/tap memory. A frame-sized producer chunk can
 require frame-sized retention: “no full-frame intermediate” assumes bounded
 producer strips. `collect_buf` and `collect_banded` deliberately allocate the
 requested final output owner; `pipe_into` uses caller-owned output.
+
+```mermaid
+flowchart LR
+    Src["StripSource / IntoStripSource"] -->|"lazy_reconstruct"| Recon["LazyReconstruct (zero-copy or 4:2:0 seam ring)"]
+    Recon -->|"lazy_gain_map / lazy_hdr"| Gain["LazyGainMap (row-wise HDR)"]
+    Gain -->|"lazy_convert / Measured 2-pass"| Conv["LazyConvert (RowPlan + dither phase)"]
+    Conv -->|"windowed"| Win["Windowed (clipped halo rows)"]
+    Conv -->|"pipe_into"| Sink["PixelSink (PixelBuf / BandedBuf / encoder)"]
+```
 
 ### Policy → plan → execute
 

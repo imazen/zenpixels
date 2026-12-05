@@ -468,8 +468,8 @@ fn raw_contig_grid<'a>(
         AnyRef::Banded(b) => b,
     };
     let gy = raw.rect.y;
-    let b = &raw.bands[(gy / raw.band_rows.get()) as usize];
-    let local = gy % raw.band_rows.get();
+    let b = &raw.bands[(gy / raw.band_rows) as usize];
+    let local = gy % raw.band_rows;
     if local + g.height() > b.height {
         return Err(err_at(BufferError::IncompatibleLayout));
     }

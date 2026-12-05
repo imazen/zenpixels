@@ -1191,9 +1191,9 @@ fn raw_row(raw: RawBackingRef<'_>, size: (u32, u32), bpe: usize, y: u32) -> &[u8
         RawBackingRef::Banded(b) => {
             debug_assert_eq!(b.bpe, bpe);
             let gy = b.rect.y + y;
-            let band = &b.bands[(gy / b.band_rows.get()) as usize];
+            let band = &b.bands[(gy / b.band_rows) as usize];
             let start = band.storage.byte_offset
-                + ((gy % b.band_rows.get()) as usize) * band.storage.stride_bytes
+                + ((gy % b.band_rows) as usize) * band.storage.stride_bytes
                 + (b.rect.x as usize) * bpe;
             &band.storage.slab.as_bytes()[start..start + (size.0 as usize) * bpe]
         }
@@ -1213,8 +1213,8 @@ fn raw_fragment(
         RawBackingRef::Banded(b) => {
             debug_assert_eq!(b.bpe, bpe);
             let gy = b.rect.y + y;
-            let band = &b.bands[(gy / b.band_rows.get()) as usize];
-            let ly = gy % b.band_rows.get();
+            let band = &b.bands[(gy / b.band_rows) as usize];
+            let ly = gy % b.band_rows;
             let start = band.storage.byte_offset
                 + (ly as usize) * band.storage.stride_bytes
                 + (b.rect.x as usize) * bpe;
@@ -1668,8 +1668,8 @@ fn raw_locate_band(rect: PixelRect, band_rows: NonZeroU32, y: u32) -> Option<Ban
     }
     let y = rect.y + y;
     Some(BandRowLocation {
-        band_index: (y / band_rows.get()) as usize,
-        local_y: y % band_rows.get(),
+        band_index: (y / band_rows) as usize,
+        local_y: y % band_rows,
     })
 }
 #[inline(never)]
