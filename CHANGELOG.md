@@ -2,9 +2,40 @@
 
 [![commits since latest release](https://img.shields.io/github/commits-since/imazen/zenpixels/latest?style=flat-square)](https://github.com/imazen/zenpixels/releases)
 
-All notable changes to `zenpixels` and `zenpixels-convert` are documented in this file.
+All notable changes to the workspace crates are documented in this file.
 Versions `0.2.17`, `0.3.x`, and `0.4.x` were internal development milestones that were never
 published to crates.io; their surviving changes are consolidated below under `0.5.0`.
+
+## [Unreleased]
+
+### zenpsy-testkit (unpublished)
+
+- Add a standalone, profile-driven conformance harness with poisoned strided RGB
+  and optional HDR fixtures, typed/erased preparation and parent-region checks.
+- Sweep every observed Pulse checkpoint with Cancelled and TimedOut, requiring
+  clean lifecycle/diagnostic evidence and opt-in genuine leaf progress. Include a
+  faithful non-Send factory plus negative controls for each requested failure.
+- Add standalone and Rust 1.88 CI gates; no publication is authorized.
+
+### zenpsy-api (unpublished)
+
+- Unify packed and planar still-image scoring around `FrameView`; reject pending
+  orientation and bind prepared geometry, formats, interpretation and planar phase
+  while permitting independent candidate strides.
+- Own reference caches independently of factories/inputs. Optional `PrepareRegion`
+  borrows parent cached state without caller crop pixels; checked region preparation
+  validates bounds, overflow, resource admission and derived plane geometry/phase.
+- Add explicit monotonic sync/region erasure, scalar/map loss access, advisory memory
+  and thread controls, allocation-free output-key validation and checked lending.
+- Add default-off `implementer-helpers` for strict RGB admission/fallible packing,
+  checked private assessments/maps, exact map requests and preserved error context.
+
+### QUEUED BREAKING CHANGES
+
+- **zenpsy-api (unpublished):** replaces the duplicate packed/planar trait hierarchy
+  and factory-borrowing preparation signatures. Callers migrate to `FrameView`,
+  owned `PrepareReference::Prepared`, and the unified checked/erased entry points.
+  No crate publication is authorized by these changes.
 
 ## [0.5.0] - 2026-12-02
 

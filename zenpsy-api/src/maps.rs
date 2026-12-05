@@ -1,6 +1,6 @@
 //! Borrowed native maps; placement does not imply local causal attribution.
 use crate::{ErrorKind, MetricError, MetricResult, ScoreSpec, fail};
-use zenpixels::PlaneView;
+use zenpixels::{F16Sample, PlaneView, SampleType};
 
 /// Placement of a regular native map grid in input-pixel coordinates.
 /// Cells may cover only a cropped interior or extend beyond the image.
@@ -74,6 +74,22 @@ impl MapGrid {
     pub const fn cell_height(self) -> u32 {
         self.cell_height
     }
+    /// Whether this grid is 1:1 aligned with input pixels starting at `(0, 0)`.
+    pub const fn is_pixel_aligned(self) -> bool {
+        self.origin_x == 0 && self.origin_y == 0 && self.cell_width == 1 && self.cell_height == 1
+    }
+    /// Half-open input-pixel rectangle `(x0, y0, x1, y1)` covered by map cell `(cell_x, cell_y)`.
+    pub const fn cell_bounds(self, cell_x: u32, cell_y: u32) -> (i64, i64, i64, i64) {
+        let cw = self.cell_width as i64;
+        let ch = self.cell_height as i64;
+        let x0 = self
+            .origin_x
+            .saturating_add((cell_x as i64).saturating_mul(cw));
+        let y0 = self
+            .origin_y
+            .saturating_add((cell_y as i64).saturating_mul(ch));
+        (x0, y0, x0.saturating_add(cw), y0.saturating_add(ch))
+    }
 }
 
 /// A borrowed native numeric map, including reduced grids and strided rows.
@@ -94,5 +110,72 @@ impl<'a> MapView<'a> {
     /// Borrow an existing map without copying its samples or metadata.
     pub const fn new(spec: &'a ScoreSpec, values: PlaneView<'a>, grid: MapGrid) -> Self {
         Self { spec, values, grid }
+    }
+    /// Map width in cells.
+    pub const fn width(&self) -> u32 {
+        self.values.width()
+    }
+    /// Map height in cells.
+    pub const fn height(&self) -> u32 {
+        self.values.height()
+    }
+    /// Zero-copy `&[f32]` view of map row `y` when this map is a single-channel
+    /// aligned `f32` plane. Returns `None` for other sample formats, multi-component
+    /// planes, unaligned backing storage, or out-of-bounds `y`.
+    pub fn f32_row(&self, y: u32) -> Option<&'a [f32]> {
+        if self.values.format().components() != 1 {
+            return None;
+        }
+        self.values.row_as::<f32>(y).ok()
+    }
+    /// Read scalar sample `(x, y)` as `f64` across single-channel unpacked numeric
+    /// plane formats (`f32`, `f64`, `f16`, `u8`, `i8`, `u16`, `i16`, `u32`, `i32`,
+    /// `u64`, `i64`). Returns `None` if out of bounds, multi-component, or bit-packed.
+    pub fn sample_f64(&self, x: u32, y: u32) -> Option<f64> {
+        let fmt = self.values.format();
+        if x >= self.values.width()
+            || y >= self.values.height()
+            || fmt.components() != 1
+            || !fmt.packing().is_full()
+        {
+            return None;
+        }
+        let row = self.values.row(y);
+        let sz = fmt.sample().byte_size();
+        let start = (x as usize).checked_mul(sz)?;
+        let bytes = row.get(start..start + sz)?;
+        Some(match fmt.sample() {
+            SampleType::U8 => f64::from(bytes[0]),
+            SampleType::I8 => f64::from(bytes[0] as i8),
+            SampleType::U16 => f64::from(u16::from_ne_bytes([bytes[0], bytes[1]])),
+            SampleType::I16 => f64::from(i16::from_ne_bytes([bytes[0], bytes[1]])),
+            SampleType::F16 => {
+                f64::from(F16Sample::from_bits(u16::from_ne_bytes([bytes[0], bytes[1]])).to_f32())
+            }
+            SampleType::U32 => {
+                f64::from(u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            }
+            SampleType::I32 => {
+                f64::from(i32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            }
+            SampleType::F32 => {
+                f64::from(f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            }
+            SampleType::U64 => u64::from_ne_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]) as f64,
+            SampleType::I64 => i64::from_ne_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]) as f64,
+            SampleType::F64 => f64::from_ne_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]),
+            _ => return None,
+        })
+    }
+    /// Read cell `(x, y)` and convert it into non-negative lower-is-better loss
+    /// using [`ScoreSpec::loss`].
+    pub fn loss_at(&self, x: u32, y: u32) -> Option<f64> {
+        self.spec.loss(self.sample_f64(x, y)?)
     }
 }

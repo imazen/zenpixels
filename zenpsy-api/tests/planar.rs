@@ -74,6 +74,7 @@ struct MetricFactory {
     preparations: Arc<AtomicUsize>,
     behavior: usize,
 }
+
 impl Metric for MetricFactory {
     type Output = Output;
     fn id(&self) -> MetricId {
@@ -81,35 +82,20 @@ impl Metric for MetricFactory {
     }
     fn evaluate(
         &mut self,
-        _: &PixelView<'_>,
-        _: &PixelView<'_>,
-        _: EvalOpts<'_>,
-    ) -> MetricResult<Output> {
-        fail(MetricError::new(ErrorKind::UnsupportedInput))
-    }
-}
-impl PlanarMetric for MetricFactory {
-    fn evaluate_planar(
-        &mut self,
-        r: &PlanarView<'_>,
-        d: &PlanarView<'_>,
+        r: &FrameView<'_>,
+        d: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Output> {
-        self.warm_planar_reference(r, opts)?
-            .evaluate_planar(d, opts)
+        self.warm_reference(r, opts)?.evaluate(d, opts)
     }
 }
 struct Prepared {
     reference: f64,
     behavior: usize,
 }
-impl PreparePlanarReference for MetricFactory {
-    type PlanarPrepared = Prepared;
-    fn warm_planar_reference(
-        &mut self,
-        r: &PlanarView<'_>,
-        _: EvalOpts<'_>,
-    ) -> MetricResult<Prepared> {
+impl PrepareReference for MetricFactory {
+    type Prepared = Prepared;
+    fn warm_reference(&self, r: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<Prepared> {
         self.preparations.fetch_add(1, Ordering::SeqCst);
         Ok(Prepared {
             reference: sum(r),
@@ -117,17 +103,17 @@ impl PreparePlanarReference for MetricFactory {
         })
     }
 }
-fn sum(p: &PlanarView<'_>) -> f64 {
-    let red = p.planes()[0];
+fn sum(p: &FrameView<'_>) -> f64 {
+    let red = planar(p).planes()[0];
     assert_eq!(red.format().sample(), SampleType::F32);
     (0..red.height())
         .flat_map(|y| bytemuck::cast_slice::<u8, f32>(red.row(y)).iter().copied())
         .map(f64::from)
         .sum()
 }
-impl PlanarWarmReference for Prepared {
+impl WarmReference for Prepared {
     type Output = Output;
-    fn evaluate_planar(&mut self, p: &PlanarView<'_>, opts: EvalOpts<'_>) -> MetricResult<Output> {
+    fn evaluate(&mut self, p: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<Output> {
         opts.checkpoint()?;
         let sum = sum(p) - self.reference;
         Ok(Output {
@@ -137,16 +123,16 @@ impl PlanarWarmReference for Prepared {
     }
     fn with_evaluation(
         &mut self,
-        p: &PlanarView<'_>,
+        p: &FrameView<'_>,
         opts: EvalOpts<'_>,
-        visitor: &mut dyn FnMut(EvaluationRef<'_>),
+        visitor: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
     ) -> MetricResult<()> {
-        let output = self.evaluate_planar(p, opts)?;
+        let output = self.evaluate(p, opts)?;
         if self.behavior != 1 {
-            visitor(EvaluationRef::new(&output));
+            let _ = visitor(&EvaluationRef::new(&output));
         }
         if self.behavior == 2 {
-            visitor(EvaluationRef::new(&output));
+            let _ = visitor(&EvaluationRef::new(&output));
         }
         Ok(())
     }
@@ -165,7 +151,7 @@ fn owned_preparation_survives_factory_drop_and_erasure_lends_views() {
     let cold = score_planar(&mut m, &r, &r, EvalOpts::new().with_map("error")).unwrap();
     let mut cold_scores = Vec::new();
     cold.visit_scores(&mut |s| cold_scores.push(s.value.to_bits()));
-    let mut prepared = prepare_planar_reference(&mut m, &r, EvalOpts::default()).unwrap();
+    let mut prepared = prepare_planar_reference(&m, &r, EvalOpts::default()).unwrap();
     drop(m);
     for _ in 0..2 {
         let result = prepared
@@ -233,11 +219,11 @@ fn lending_callback_count_and_original_consumer_errors_are_checked() {
     let planes = rgb_planes(&data, 3);
     let p = PlanarView::new(2, 2, &planes).unwrap().with_color(c);
     for behavior in [1, 2] {
-        let mut m = MetricFactory {
+        let m = MetricFactory {
             preparations: Arc::default(),
             behavior,
         };
-        let mut warm = prepare_planar_reference(&mut m, &p, EvalOpts::new()).unwrap();
+        let mut warm = prepare_planar_reference(&m, &p, EvalOpts::new()).unwrap();
         assert_eq!(
             warm.with_evaluation(&p, EvalOpts::new(), |_| Ok(()))
                 .unwrap_err()
@@ -246,11 +232,11 @@ fn lending_callback_count_and_original_consumer_errors_are_checked() {
             ErrorKind::Internal
         );
     }
-    let mut m = MetricFactory {
+    let m = MetricFactory {
         preparations: Arc::default(),
         behavior: 0,
     };
-    let mut warm = prepare_planar_reference(&mut m, &p, EvalOpts::new()).unwrap();
+    let mut warm = prepare_planar_reference(&m, &p, EvalOpts::new()).unwrap();
     let e = warm
         .with_evaluation(&p, EvalOpts::new(), |_| {
             fail::<()>(MetricError::new(ErrorKind::Degenerate).with_message("consumer"))
@@ -278,7 +264,7 @@ fn heterogeneous_planar_objects_retain_checked_lending() {
     let data = [0.0; 5];
     let planes = rgb_planes(&data, 3);
     let p = PlanarView::new(2, 2, &planes).unwrap().with_color(c);
-    let mut metrics: Vec<Box<dyn DynPreparePlanarReference>> = vec![
+    let mut metrics: Vec<Box<dyn DynPrepareReference>> = vec![
         Box::new(Erased::new(MetricFactory {
             preparations: Arc::default(),
             behavior: 0,
@@ -289,20 +275,25 @@ fn heterogeneous_planar_objects_retain_checked_lending() {
         }))),
     ];
     for metric in &mut metrics {
-        let mut prepared = metric.prepare_planar(&p, EvalOpts::new()).unwrap();
+        let mut prepared = PlanarFixture(
+            metric
+                .warm_reference_erased(&FrameView::Planar(p.clone()), EvalOpts::new())
+                .unwrap(),
+        );
         let mut n = 0;
         prepared
-            .with_evaluation(&p, EvalOpts::new().with_map("error"), &mut |view| {
+            .with_evaluation(&p, EvalOpts::new().with_map("error"), |view| {
                 view.visit_maps(|m| {
                     n += 1;
                     assert_eq!(m.spec.key(), "error");
-                })
+                });
+                Ok(())
             })
             .unwrap();
         assert_eq!(n, 1);
         assert!(
             prepared
-                .evaluate_planar(&p, EvalOpts::new())
+                .score(&p, EvalOpts::new())
                 .unwrap()
                 .native::<Output>()
                 .is_some()
@@ -326,11 +317,11 @@ fn prepared_interpretation_retains_authority_and_rejects_changes() {
         .with_color(c.clone())
         .with_matrix_coefficients(MatrixCoefficients::BT709)
         .with_range_override(SignalRange::Narrow);
-    let mut metric = Erased::new(Erased::new(MetricFactory {
+    let metric = Erased::new(Erased::new(MetricFactory {
         preparations: Arc::default(),
         behavior: 0,
     }));
-    let mut prepared = prepare_planar_reference(&mut metric, &image, EvalOpts::new()).unwrap();
+    let mut prepared = prepare_planar_reference(&metric, &image, EvalOpts::new()).unwrap();
     let independently_padded = [1.0, 2.0, f32::NAN, f32::NAN, 3.0, 4.0];
     let q = rgb_planes(&independently_padded, 4);
     let candidate = PlanarView::new(2, 2, &q)
@@ -414,11 +405,16 @@ fn packed_and_planar_operation_admission_share_request_classification() {
         (EvalOpts::new().with_max_pixels(3), ErrorKind::Resource),
     ] {
         assert_eq!(
-            score(&mut metric, &packed, &packed, opts)
-                .err()
-                .unwrap()
-                .error()
-                .kind(),
+            score(
+                &mut metric,
+                &FrameView::Packed(packed.clone()),
+                &FrameView::Packed(packed.clone()),
+                opts
+            )
+            .err()
+            .unwrap()
+            .error()
+            .kind(),
             expected
         );
         assert_eq!(
@@ -430,7 +426,7 @@ fn packed_and_planar_operation_admission_share_request_classification() {
             expected
         );
         assert_eq!(
-            prepare_planar_reference(&mut metric, &planar, opts)
+            prepare_planar_reference(&metric, &planar, opts)
                 .err()
                 .unwrap()
                 .error()
@@ -453,8 +449,9 @@ fn prepared_planar_binds_plane_extent_and_subsampling_phase_while_allowing_strid
     struct U8Prepared(f64);
     struct U8Metric;
 
-    fn sum_u8_planes(p: &PlanarView<'_>) -> f64 {
-        p.planes()
+    fn sum_u8_planes(p: &FrameView<'_>) -> f64 {
+        planar(p)
+            .planes()
             .iter()
             .flat_map(|pl| (0..pl.height()).flat_map(move |y| pl.row(y).iter().copied()))
             .map(f64::from)
@@ -468,41 +465,22 @@ fn prepared_planar_binds_plane_extent_and_subsampling_phase_while_allowing_strid
         }
         fn evaluate(
             &mut self,
-            _: &PixelView<'_>,
-            _: &PixelView<'_>,
-            _: EvalOpts<'_>,
-        ) -> MetricResult<U8Score> {
-            fail(MetricError::new(ErrorKind::UnsupportedInput))
-        }
-    }
-    impl PlanarMetric for U8Metric {
-        fn evaluate_planar(
-            &mut self,
-            r: &PlanarView<'_>,
-            c: &PlanarView<'_>,
+            r: &FrameView<'_>,
+            c: &FrameView<'_>,
             opts: EvalOpts<'_>,
         ) -> MetricResult<U8Score> {
-            self.warm_planar_reference(r, opts)?
-                .evaluate_planar(c, opts)
+            self.warm_reference(r, opts)?.evaluate(c, opts)
         }
     }
-    impl PreparePlanarReference for U8Metric {
-        type PlanarPrepared = U8Prepared;
-        fn warm_planar_reference(
-            &mut self,
-            r: &PlanarView<'_>,
-            _: EvalOpts<'_>,
-        ) -> MetricResult<U8Prepared> {
+    impl PrepareReference for U8Metric {
+        type Prepared = U8Prepared;
+        fn warm_reference(&self, r: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<U8Prepared> {
             Ok(U8Prepared(sum_u8_planes(r)))
         }
     }
-    impl PlanarWarmReference for U8Prepared {
+    impl WarmReference for U8Prepared {
         type Output = U8Score;
-        fn evaluate_planar(
-            &mut self,
-            c: &PlanarView<'_>,
-            opts: EvalOpts<'_>,
-        ) -> MetricResult<U8Score> {
+        fn evaluate(&mut self, c: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<U8Score> {
             opts.checkpoint()?;
             Ok(U8Score(sum_u8_planes(c) - self.0))
         }
@@ -546,8 +524,8 @@ fn prepared_planar_binds_plane_extent_and_subsampling_phase_while_allowing_strid
     assert_eq!(crop2_even.planes()[1].width(), 1);
     assert_eq!(crop2_odd.planes()[1].width(), 2);
 
-    let mut m = U8Metric;
-    let mut prep2 = prepare_planar_reference(&mut m, &crop2_even, EvalOpts::new()).unwrap();
+    let m = U8Metric;
+    let mut prep2 = prepare_planar_reference(&m, &crop2_even, EvalOpts::new()).unwrap();
     assert_eq!(
         prep2
             .score(&crop2_odd, EvalOpts::new())
@@ -593,7 +571,7 @@ fn prepared_planar_binds_plane_extent_and_subsampling_phase_while_allowing_strid
     assert_eq!(crop3_even.crop_origin(), (0, 0));
     assert_eq!(crop3_odd.crop_origin(), (1, 0));
 
-    let mut prep3 = prepare_planar_reference(&mut m, &crop3_even, EvalOpts::new()).unwrap();
+    let mut prep3 = prepare_planar_reference(&m, &crop3_even, EvalOpts::new()).unwrap();
     assert_eq!(
         prep3
             .score(&crop3_odd, EvalOpts::new())
@@ -647,7 +625,7 @@ fn prepared_planar_binds_plane_extent_and_subsampling_phase_while_allowing_strid
     ];
     let ref_aux = PlanarView::new(4, 4, &ref_aux_planes).unwrap();
     let cand_aux = PlanarView::new(4, 4, &cand_aux_planes).unwrap();
-    let mut prep_aux = prepare_planar_reference(&mut m, &ref_aux, EvalOpts::new()).unwrap();
+    let mut prep_aux = prepare_planar_reference(&m, &ref_aux, EvalOpts::new()).unwrap();
     assert_eq!(
         prep_aux
             .score(&cand_aux, EvalOpts::new())
@@ -667,4 +645,56 @@ fn prepared_planar_binds_plane_extent_and_subsampling_phase_while_allowing_strid
             .kind(),
         ErrorKind::DimensionMismatch
     );
+}
+
+// Test-only constructors keep plane-oriented fixture setup concise; every call
+// exercises the unified production FrameView and checked PreparedReference.
+fn planar<'a, 'b>(f: &'b FrameView<'a>) -> &'b PlanarView<'a> {
+    let FrameView::Planar(p) = f else {
+        panic!("planar test fixture")
+    };
+    p
+}
+fn score_planar<M: Metric>(
+    m: &mut M,
+    r: &PlanarView<'_>,
+    d: &PlanarView<'_>,
+    o: EvalOpts<'_>,
+) -> MetricResult<M::Output> {
+    score(
+        m,
+        &FrameView::Planar(r.clone()),
+        &FrameView::Planar(d.clone()),
+        o,
+    )
+}
+struct PlanarFixture<P>(P);
+impl<P: WarmReference> PlanarFixture<P> {
+    fn score(&mut self, p: &PlanarView<'_>, o: EvalOpts<'_>) -> MetricResult<P::Output> {
+        self.0.evaluate(&FrameView::Planar(p.clone()), o)
+    }
+    fn with_evaluation<T>(
+        &mut self,
+        p: &PlanarView<'_>,
+        o: EvalOpts<'_>,
+        consume: impl FnOnce(EvaluationRef<'_>) -> MetricResult<T>,
+    ) -> MetricResult<T> {
+        let mut consume = Some(consume);
+        let mut output = None;
+        self.0
+            .with_evaluation(&FrameView::Planar(p.clone()), o, &mut |view| {
+                output = Some(consume.take().expect("checked exactly-once callback")(
+                    *view,
+                )?);
+                Ok(())
+            })?;
+        output.ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Internal)))
+    }
+}
+fn prepare_planar_reference<M: PrepareReference>(
+    m: &M,
+    r: &PlanarView<'_>,
+    o: EvalOpts<'_>,
+) -> MetricResult<PlanarFixture<PreparedReference<M::Prepared>>> {
+    prepare_reference(m, &FrameView::Planar(r.clone()), o).map(PlanarFixture)
 }

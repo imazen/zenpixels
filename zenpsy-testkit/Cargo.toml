@@ -1,0 +1,20 @@
+[package]
+name = "zenpsy-testkit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/imazen/zenpixels"
+description = "Conformance test harness for zenpsy-api still-image quality metrics"
+publish = false
+
+[workspace]
+
+[dependencies]
+zenpsy-api = { path = "../zenpsy-api", version = "0.1.0", features = ["std"] }
+zenpixels = { path = "../zenpixels", version = "0.5.0", features = ["std"] }
+how-far = { version = "0.1.0", default-features = false }
+how-far-along = { version = "0.1.0", default-features = false, features = ["std"] }
+how-far-really = "0.1.0"
+whereat = { version = "0.1.5", default-features = false }
+bytemuck = "1.21"

@@ -200,8 +200,16 @@ jobs:
           cargo fmt --manifest-path zenpsy-api/Cargo.toml --check
           cargo test --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
           cargo test --locked --manifest-path zenpsy-api/Cargo.toml --features std
+          cargo test --locked --manifest-path zenpsy-api/Cargo.toml --all-features
           cargo clippy --locked --manifest-path zenpsy-api/Cargo.toml --all-targets --all-features -- -D warnings
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path zenpsy-api/Cargo.toml --all-features --no-deps
+
+      - name: Format, Test, Clippy, Docs (zenpsy-testkit)
+        run: |
+          cargo fmt --manifest-path zenpsy-testkit/Cargo.toml --check
+          cargo test --locked --manifest-path zenpsy-testkit/Cargo.toml
+          cargo clippy --locked --manifest-path zenpsy-testkit/Cargo.toml --all-targets -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path zenpsy-testkit/Cargo.toml --no-deps
 
   # ==========================================================================
   # WASM check & WASI test
@@ -300,7 +308,7 @@ jobs:
       - name: Install MSRV toolchains
         run: |
           rustup toolchain install 1.85.0 --no-self-update --profile minimal
-          rustup toolchain install 1.88.0 --no-self-update --profile minimal
+          rustup toolchain install 1.88.0 --no-self-update --profile minimal --component rustfmt --component clippy
           rustup toolchain install 1.89.0 --no-self-update --profile minimal
 
       - name: Cache cargo
@@ -314,6 +322,13 @@ jobs:
 
       - name: Check MSRV (zenpsy-api @ 1.88)
         run: cargo +1.88.0 check --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
+
+      - name: Format, Test, Clippy, Docs (zenpsy-testkit @ 1.88)
+        run: |
+          cargo +1.88.0 fmt --manifest-path zenpsy-testkit/Cargo.toml --check
+          cargo +1.88.0 test --locked --manifest-path zenpsy-testkit/Cargo.toml
+          cargo +1.88.0 clippy --locked --manifest-path zenpsy-testkit/Cargo.toml --all-targets -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo +1.88.0 doc --locked --manifest-path zenpsy-testkit/Cargo.toml --no-deps
 
       - name: Check MSRV (zenpixels-convert @ 1.89)
         run: cargo +1.89.0 check -p zenpixels-convert

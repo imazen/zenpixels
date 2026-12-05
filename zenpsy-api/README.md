@@ -1,113 +1,82 @@
 # zenpsy-api
 
-Unpublished, `no_std + alloc` still-image quality contracts over zenpixels.
+Unpublished still-image quality contracts over zenpixels 0.5. Rust 1.88,
+`no_std + alloc` by default, with unsafe code forbidden.
 
-Implement `Metric` with a concrete `Output: Evaluation`. The output keeps native
-fields and exposes all named scalars through an allocation-free iterator of
-`Score` views. Each score describes its ordering, native unit/scale and optional
-identical-pair value. No universal range or normalization is assumed.
+`FrameView::Packed(PixelView)` and `FrameView::Planar(PlanarView)` preserve native
+precision, interpretation and independent row strides. Checked calls reject all
+pending nonidentity orientations. Metrics explicitly refuse unsupported inputs;
+colour conversion, HDR rendering, codec-specific ingress and normalization stay
+with their owners. Packed `PixelFormat` and planar formats/extents/subsampling
+phase/color/matrix/range/alpha are bound at preparation. Other metadata required
+by a particular metric remains that implementation's admission responsibility.
 
-`score` checks input geometry, optional pixel admission, cancellation and returned
-score sets. Inputs are existing `PixelView` views: active strided rows, precision,
-colour space (`ColorSpace` / `ColorOrigin`) and HDR signalling pass through unchanged. Implementations must
-reject unsupported interpretations; the contract does not convert pixels.
-Packed traits remain unchanged. Optional `PlanarMetric` and
-`PreparePlanarReference` accept the shared `zenpixels::PlanarView`:
-borrowed standard planes/format, explicit color/luminance and alpha, without
-packing or copying samples. Checked prepared calls bind that interpretation;
-independent candidate strides are preserved.
+| Trait | Contract |
+|---|---|
+| `Evaluation` | Native named scalars and borrowed maps; allocation-free visitors and exact-key/headline access |
+| `Metric` | Configured full-reference scoring; checked entry point `score` |
+| `PrepareReference` | `&self` factory returning an owned `'static` cache; checked `prepare_reference` |
+| `WarmReference` | Mutable candidate evaluation, scratch release and checked lending |
+| `NoReferenceMetric` | One-image scoring through `score_image` |
+| `PrepareRegion` | Borrowed parent-cache region, without caller crop pixels |
+| `ResultMetricExt` | Typed native failures in the metric/whereat envelope |
+| `DynPrepareReference` | Owned checked erased factories and optional sync output |
+| `DynWarmReference` | Erased evaluation/lending and optional borrowed regions |
 
-Planar ingress uses the same `SampleEncoding`, `CodePlane` component readers,
-`PlaneFormat` and `ColorSpace` as the current pixel contracts. Storage facts
-are not conversion support: a signed/wide integer encoding is representable
-without promising a matching native plane reader or metric implementation.
-Code depth/placement, native matrix/range, chroma siting, unknown codes and ICC
-bytes remain intact. The wrapper does not normalize words or substitute CICP
-for an authoritative ICC. Native views describe current samples; original
-bitstream signaling belongs in codec provenance after a real conversion.
+`PreparedReference::score` checks the candidate binding and complete native
+output. `with_evaluation` checks exactly-once callback invocation, output/map
+validity and cancellation, preserving consumer errors. Its default borrows a
+local owned result; native overrides can lend actual reusable scratch. Commit
+consumer side effects after success. Input and preparation controls are never
+retained, and the factory can be dropped before using its cache.
 
-No white anchor, peak or HLG display rendering is inferred from a transfer tag.
-A metric needing those conditions configures them explicitly (using existing
-zenpixels types such as `hdr::HlgRendering`) and records its effective
-configuration in identity. The scoring core adds no conversion dependency,
-universal display preset or replacement native-code carrier.
+`prepared.prepare_region(rect, opts)` validates nonempty bounds, coordinate
+overflow, pixel admission and plane geometry/phase, then calls the native
+`PrepareRegion` hook. The region borrows parent cached reference state. This is
+an optional capability, not a whole-frame score-crop or finite-support promise.
+Prepare fresh crops through the ordinary factory. There is no mandatory halo
+or gradient interface, and no codec-specific variant in `FrameView`.
 
-`PrepareReference` is optional and returns actual reusable work through a native
-associated type. Checked prepared calls preserve geometry and use fresh controls.
-Scorers and results need not be Send/Sync; consumers add worker-specific bounds.
+`EvalOpts` carries `how_far::Pulse`, named/native map requests, a pixel ceiling
+and an advisory thread ceiling. Implementations honor or refuse requested
+limits and own their child observation phases without completing the caller's
+parent. `ReferenceMemory` reports known cache/scratch estimates; `None` is unknown.
+Diagnostics default off. `with_map(key)` requires that exact returned common map.
+`ScoreSpec` declares native direction, unit and optional perfect value; `loss`
+requires finite operands and an explicit finite perfect value. Map placement
+is independent of causal filter support, and undefined native map samples survive.
 
-For heterogeneous collections, stack `Erased::new(metric)` around any typed
-wrapper and store it as `Box<DynMetric<'_>>`. The wrapper also implements typed
-preparation when its inner metric does. Prepared collections use
-`Box<dyn DynPrepareReference>` and `prepare`, returning checked erased reference
-objects. Native errors, pixel contexts and Pulse ownership pass through.
-Repeated erasure keeps the original native downcast target.
+Typed caches/results need not be Send/Sync. Use `Erased::new(metric)` for
+heterogeneous collections and native result downcasts. Select `.enable_region()`
+and `.enable_sync()` explicitly, in either order; repeated selection never drops
+a capability. Sync factory output requires the actual prepared cache to be
+`Send + Sync`, even when the factory is thread-safe. Region objects retain their
+borrow from the parent. Owned erasure and explicit erased iterators allocate;
+visitors and lending avoid those iterator boxes. Output-key validation uses
+repeated stable borrowed visits (O(n²)) and allocates no key storage; operation
+observation and native work can allocate independently.
 
-`ErasedEvaluation` moves the native assessment into a box and forwards borrowed
-score iteration; it does not copy native diagnostic arrays or score descriptors.
-The erased path allocates a result box and short-lived explicit score iterators; typed
-calls keep their native result and iterator. Use `native::<ConcreteOutput>()`
-when a caller needs the retained native fields. Checked validation visits each
-output set directly, without constructing erased iterators. Output-key storage
-is a plain Vec with fallible growth. The validation set is local to each assessment and borrows descriptor keys, whether their native
-source is a static string or an owned runtime key. No global name registry or
-per-key string copy is introduced.
+`PairedNoReference::new(metric)` cold-scores both inputs for any one-image metric.
+Preparation additionally requires `Clone + 'static` and caches the reference
+assessment once in an owned cloned scorer. Candidate keys stay unchanged;
+reference keys append `_ref`, and only candidate diagnostics are requested.
+Both original assessments remain accessible without diagnostic-array copies.
 
-Public metadata is built with constructors/builders and read through accessors.
-`EvalOpts` alone supplies `Default`; empty score descriptors/maps have no semantic
-default. Runtime descriptor keys use `with_key`, and infinity permission is
-independent of identity. `MapGrid` constructors refuse empty/zero-step geometry.
-The unpublished field/privacy and checked-grid changes require caller updates.
+The default-off `implementer-helpers` feature adds borrowed RGB interpretation
+admission, explicit fallible owned extraction with caller-specified minima,
+private checked `Assessment`/`MapData`, exact allowed map-key admission and
+trace-preserving error context. Helpers accept a deliberately narrow linear-sRGB
+or encoded RGB8 subset; the core itself carries other native interpretations.
+They add no metric dependency, retained-result stash or shared RGB→RGBA policy.
 
-Diagnostics are off by default. `EvalOpts::with_native_map` explicitly requests
-native diagnostic data in the concrete result; `with_map(key)` additionally
-requires that exact common map or returns `NoMap`; callers must bound witnesses and
-storage. `Evaluation::maps()` exposes borrowed `MapView`s: existing zenpixels `PlaneView`
-views, native `ScoreSpec` semantics and a regular `MapGrid` in input coordinates.
-Typed and erased results keep the original sample allocations, precision and
-strides. Undefined map samples remain unchanged. Grid placement describes where
-to display cells, not which pixels causally influenced them. Native result fields
-retain richer component/support metadata. Resampling and display processing stay
-with consumers. Existing result implementations can keep native diagnostics and
-use the default empty common-map iterator; unsupported diagnostic requests must
-still be refused by the metric.
-
-`NoReferenceMetric` and checked `score_image` take one image and use the same
-structured results, maps, errors and Pulse controls. Heterogeneous one-image
-collections use `Box<DynNoReferenceMetric<'_>>` with `Erased::new(metric)`.
-`PairedNoReference::new(metric)` explicitly scores both inputs: candidate keys
-stay unchanged and reference keys append `_ref`. Only candidate diagnostics are
-requested. Actual preparation caches the reference assessment once, sharing its
-native storage across candidate results without cloning diagnostic arrays.
-Both originals remain available through `PairedEvaluation` accessors.
-
-For encoder loops, owned planar preparation can survive dropping the factory.
-`PreparedPlanarReference::with_evaluation` lends an `EvaluationRef` to a callback
-with borrowed scalar/map visitors. Its default borrows an owned native result;
-a native implementation may override it to consume scratch before recycling,
-without exporting a second map. Stacked erasure forwards lending directly. Heterogeneous planar factories use
-`Box<dyn DynPreparePlanarReference>` and `prepare_planar`; the resulting
-`Box<dyn PlanarWarmReference<Output = ErasedEvaluation>>` retains the checked
-lending path.
-The checked callback validates scores, requested maps, geometry, interpretation,
-cancellation and exactly-once invocation. A returned value cannot borrow the
-callback's temporary assessment. Commit consumer side effects after success.
-No encoder block reduction, normalization or target calibration is imposed.
-
-`MetricId` records the effective configuration and actual implementation.
-Persistence columns, fingerprint algorithms, registries, resource estimation,
-scheduling, backend fallback and video composition belong to consumers.
-Located errors preserve typed causes and traces. Operations own how-far child
-phases without completing the caller's parent.
-
-Run `just iqa-check`, `just iqa-portability-check` and `just iqa-cross-check`.
-Rust 1.88; unsafe code is forbidden. No crate publication is authorized.
-
-Identity and error bridging originate in
+Run the manifest-scoped fmt, no-default/std/all-feature tests, strict all-target
+Clippy and rustdoc gates. Cross-check installed no_std targets and Rust 1.88.
+Contract fixtures qualify the API, not native metric arithmetic or performance.
+Identity/error support originates in
 [zenmetrics-abstractions at b50fea22](https://github.com/imazen/zenmetrics/tree/b50fea22/crates/zenmetrics-abstractions).
-Existing zenmetrics persistence identities are unchanged in that original crate;
-this smaller contract does not derive or rename observation columns.
 
-The [native consumer validation](https://github.com/imazen/zenmetrics/pull/114)
-records source pins and the exact scope of native validation. Contract tests do
-not qualify algorithm/reference parity or every model, input and backend.
+
+[`zenpsy-testkit`](../zenpsy-testkit/README.md) is the opt-in dev-dependency
+conformance harness for adapter admission, score/map/prepared/region contracts
+and exhaustive Pulse checkpoint sweeps with retained diagnostics. It does not
+qualify native algorithm accuracy or performance.
