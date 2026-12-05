@@ -3,8 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/source"
 cargo build --manifest-path site/converter-wasm/Cargo.toml --locked --release --target wasm32-unknown-unknown
-wasm-bindgen --version | grep -Fx 'wasm-bindgen 0.2.130'
-wasm-bindgen "${CARGO_TARGET_DIR:-site/converter-wasm/target}/wasm32-unknown-unknown/release/pixel_explorer_converter.wasm" --target web --out-dir site/wasm --out-name converter
+BINDGEN="${WASM_BINDGEN:-wasm-bindgen}"
+if [ "$("$BINDGEN" --version)" != 'wasm-bindgen 0.2.130' ]; then
+  echo 'site/build.sh requires wasm-bindgen-cli 0.2.130; install that exact version or set WASM_BINDGEN to its executable.' >&2
+  exit 1
+fi
+"$BINDGEN" "${CARGO_TARGET_DIR:-site/converter-wasm/target}/wasm32-unknown-unknown/release/pixel_explorer_converter.wasm" --target web --out-dir site/wasm --out-name converter
 mkdir -p site/dist/color-explorer site/dist/public-api
 cp site/index.html site/explorer.html site/types.html site/review.html site/converter.js site/transfers.html site/color-hdr.html site/kernels.html site/dist/
 cp docs/public-api/*.txt site/dist/public-api/
@@ -41,11 +45,11 @@ Path('site/dist/build-info.json').write_text(json.dumps({
 }))
 
 pages = {
-    'guide.html': 'A practical 0.5 guide to owning images, borrowing cropped views, describing pixel formats, and converting pixels with zenpixels.',
-    'types-and-relationships.html': 'Complete 0.5 Type Atlas & visual drilldown for zenpixels and zenpixels-convert structs, enums, traits, and contracts.',
-    'migration-0.2-to-0.5.html': 'Step-by-step migration guide from zenpixels 0.2 and 0.4 to the 0.5 greenfield API.',
-    'speed-and-size.html': 'Balance SIMD speed and light compilation in zenpixels-convert 0.5 using the 64-pixel strip core, accelerators presets, const Accelerators helpers, and Cargo features.',
-    'eli5.html': 'Plain-English mental model for zenpixels 0.5, zenpixels-convert, linear-srgb, and garb, covering core types, opt-in SIMD, SampleClaims, Oklab, CMS, and HDR gotchas.',
+    'guide.html': 'A practical 0.6 guide to owning images, borrowing cropped views, describing pixel formats, and converting pixels with zenpixels.',
+    'types-and-relationships.html': 'Complete 0.6 Type Atlas & visual drilldown for zenpixels and zenpixels-convert structs, enums, traits, and contracts.',
+    'migration-0.2-to-0.5.html': 'Step-by-step migration guide from zenpixels 0.2 and 0.4 through the 0.5 bridge to the 0.6 Grid/Raster API.',
+    'speed-and-size.html': 'Balance SIMD speed and light compilation in zenpixels-convert 0.6 using the 64-pixel strip core, accelerators presets, const Accelerators helpers, and Cargo features.',
+    'eli5.html': 'Plain-English mental model for zenpixels 0.6, zenpixels-convert, linear-srgb, and garb, covering core types, opt-in SIMD, SampleClaims, Oklab, CMS, and HDR gotchas.',
 }
 md_link = re.compile(r'href="(guide|types-and-relationships|migration-0\.2-to-0\.5|speed-and-size|eli5)\.md(#[^"]*)?"')
 desc_meta = re.compile(r'<meta name="description" content="[^"]*">')
@@ -112,3 +116,16 @@ for name, desc in pages.items():
 p = Path('site/dist/color-explorer/index.html')
 p.write_text(p.read_text().replace('../finalization-release-contract.md', 'https://github.com/imazen/zenpixels/blob/main/docs/finalization-release-contract.md'))
 PY
+
+# Check embedded inspector destinations against the generated module paths.
+if [ "${SKIP_RUSTDOC:-0}" != "1" ]; then
+python3 - <<'PYLINKS'
+from pathlib import Path
+import re
+root = Path('site/dist')
+for page in root.glob('*.html'):
+    for link in re.findall(r'rustdoc/[A-Za-z0-9_/.-]+\.html', page.read_text()):
+        if not (root / link).is_file():
+            raise SystemExit(f'{page}: missing generated Rustdoc link {link}')
+PYLINKS
+fi

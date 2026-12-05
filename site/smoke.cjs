@@ -80,7 +80,7 @@ if (!url) throw new Error('Pass the served site URL');
     await select('format', 'RgbaI16'); await select('alphamode', 'Opaque');
     assert.match(await page.locator('#code').innerText(), /alpha: AlphaMode::Opaque/);
     rustExamples.push(await page.locator('#code').innerText());
-    // Exercise every source/destination route through the actual 0.5 WASM boundary.
+    // Exercise every source/destination route through the actual 0.6 WASM boundary.
     const matrix = await page.evaluate(() => {
       const counts = { converted: 0, refused: 0 };
       for (const from of FORMATS) for (const to of FORMATS) {
@@ -142,6 +142,9 @@ if (!url) throw new Error('Pass the served site URL');
     const rgb565 = await page.evaluate(() => window.lastStorageInspection);
     assert.deepEqual(rgb565.planeCodes[0], ['31','63','31']);
     assert.deepEqual(rgb565.canonicalBytes.slice(0, 3), [255,255,255]);
+    assert.equal(rgb565.typedGridWords, 4);
+    assert.equal(rgb565.typedGridBytes, 16); // wasm32: four machine words
+    assert.deepEqual(rgb565.typedGridFirst, [0.25, 0.5, 0.75, 1]);
     assert(await page.locator('#storage-padding').isDisabled());
     assert(await page.locator('#storage-canonical').isVisible());
     await select('to-transfer', 'Srgb');
@@ -323,7 +326,7 @@ if (!url) throw new Error('Pass the served site URL');
       }
       if (teachingPath === 'kernels.html') {
         const allCount = await teaching.locator('#klist details.kitem').count();
-        assert(allCount >= 140, `kernels.html expected >=140 extracted 0.5 kernels, got ${allCount}`);
+        assert(allCount >= 140, `kernels.html expected >=140 extracted 0.6 kernels, got ${allCount}`);
         const hasGamut = await teaching.evaluate(() => window.KERNEL_CATALOG.entries.some(e => e.name === 'simd_gamut_3x3_soa'));
         const hasPlanar = await teaching.evaluate(() => window.KERNEL_CATALOG.entries.some(e => e.name === 'planar_capture::PlanarCapturePlan::execute'));
         assert(hasGamut, 'kernels.html missing simd_gamut_3x3_soa');

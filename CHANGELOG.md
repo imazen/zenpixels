@@ -10,19 +10,28 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ### QUEUED BREAKING CHANGES
 
-#### zenpixels 0.6
+#### zenpixels 0.6.0
 
 - `74d3fcf3`: core `Slab`, `Grid`, `Raster`, registered `Image` groups and lending strips.
 - Eight-byte allocation words now have exact eight-byte alignment on every target;
   native i686 u64/f64 allocations use the four-byte word class.
 
-#### zenpixels-convert 0.6
+#### zenpixels-convert 0.6.0
 
 - Gain-map APIs consume `ImageView`/`ImageBuf` and reconstruct planar base/map rows on demand.
 - Lazy reconstruction, gain-map and conversion adapters support replayed peak measurement,
   exact bilinear seams and ordered-dither row phase, and direct destination fusion.
-- Buffered one-pass strips have an explicit bounded admission contract; oversized
-  strips are refused before copying. Replay factories request bounded input strips.
+- Producer strip heights are unrestricted; reusable scratch grows fallibly.
+  Resident replay factories use a roughly 64 KiB strip target.
+
+#### Workspace and documentation
+
+- Ported the verified zenpsy-api improvements to 0.6 views; synchronized standalone
+  consumer and docs-WASM lockfiles for locked CI builds.
+- Regenerated supported, feature, and internal API snapshots with the pinned
+  nightly; updated the interactive type atlas, guide, migration map, and examples.
+- Added `LazyConvertExt::windowed` and a color-free raw Raster borrowing method
+  so the documented physical/semantic boundary uses the same borrowing idiom.
 
 ## [0.5.0] - 2026-12-02
 

@@ -1,3 +1,4 @@
+//! Executable zenpixels 0.6 Raster aliases and conversion kernels for the docs site.
 #![forbid(unsafe_code)]
 
 mod storage;

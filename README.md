@@ -27,13 +27,19 @@ supporting `no_std + alloc` (disable default `std` feature).
 - **Upgrading from 0.2 / 0.4?** See [docs/migration-0.2-to-0.5.md](docs/migration-0.2-to-0.5.md).
 - **Need color conversion, HDR, orientation, or planar reconstruction?** See [zenpixels-convert/README.md](zenpixels-convert/README.md).
 
-## The 4 types you need on day one
+## The types you need on day one
 
 | Type | Role |
 |---|---|
 | `PixelFormat` | Pairs physical `SampleLayout` + algebraic `ColorSpace` (RGB, Gray, Oklab, XYZ, CMYK, ICC, Untagged). Use `PixelFormat::RGB8_SRGB` for owned specs and `&formats::RGB8_SRGB` for `'static` borrowed views. |
 | `PixelBuf` | Owned, stride-preserving, alignment-exact 2D buffer (can adopt `Vec<T>`, `Arc<[u8]>`, `Box<[T]>`, or custom FFI storage zero-copy). Exposes direct `row(y)` / `row_mut(y)` access and carries `Orientation`, `HdrMetadata`, `ColorOrigin`, and `SampleClaims`. |
 | `PixelView<'a>` / `PixelViewMut<'a>` | Zero-copy borrowed strided views and rectangular crops. Primary constructors take `&'a PixelFormat` for guaranteed zero heap allocation. |
+
+In 0.6 these names are aliases over `Grid<B, L>` (physical memory) and
+`Raster<B, S, G>` (current interpretation). Use `RasterView` when packed/planar
+shape is dynamic and `ImageBuf`/`ImageView` when gain maps, raw depth, or data
+must travel beside the primary. Narrow to a Copy `Typed<P>` Grid only in hot
+kernels. See the [0.6 recipes](docs/guide.md#06-memory-interpretation-and-registered-image-groups).
 
 ## Quick start
 

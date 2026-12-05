@@ -750,3 +750,30 @@ fn typed_raster_dials_static_color_and_native_code_plane() {
     grid.code_plane_mut(0).unwrap().set_code(0, 1, 9).unwrap();
     assert_eq!(grid.row_raw_words::<u16>(1).unwrap(), &[9 * 64, 256]);
 }
+
+#[test]
+fn raw_runtime_owner_borrows_without_color_or_pixel_copy() {
+    let layout = zenpixels::SampleLayout::new(
+        zenpixels::SampleType::F32,
+        zenpixels::ChannelOrder::Generic(1),
+    );
+    let grid = zenpixels::Grid::from_vec(
+        vec![f32::from_bits(0x7fc00042), -3.0, 2.0, 4.0],
+        2,
+        2,
+        layout,
+    )
+    .unwrap();
+    let raw = zenpixels::Raster::from_raw_grid(grid);
+    let borrowed: zenpixels::RasterView<'_> = raw.as_view().into();
+    assert!(borrowed.color().is_none());
+    assert!(borrowed.format().is_none());
+    assert!(core::ptr::eq(
+        borrowed.interleaved().unwrap().row_bytes_slice(0).as_ptr(),
+        raw.grid().row_bytes_slice(0).as_ptr()
+    ));
+    assert_eq!(
+        borrowed.interleaved().unwrap().row_bytes_slice(0),
+        raw.grid().row_bytes_slice(0)
+    );
+}

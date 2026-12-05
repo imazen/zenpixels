@@ -1,10 +1,8 @@
 //! Lending strip conversion with bounded row scratch and direct destination fusion.
 //!
-//! Replay factories request bounded strips. For one-pass inputs, reconstruction
-//! lookahead and buffered output accept at most `max(64 KiB, width * 32)` active
-//! bytes per input/output strip, refusing larger strips before copying with
-//! [`ConvertError::UnsupportedRoute`]. Direct `LazyConvert::pipe_into` bypasses
-//! the output bound and writes any packed input strip directly into sink rows.
+//! Resident replay factories choose strips near 64 KiB. One-pass producers may
+//! supply arbitrary strip heights; reusable scratch grows fallibly to the largest
+//! supplied strip. Memory follows strip size and lookahead, not frame height.
 use crate::error::err_at;
 use crate::pulse::{check_pulse, live_pulse, step_pulse};
 use crate::{ConvertError, ConvertPolicy, ImagePlan, PlanarReconstructionOptions, RowPlan};
@@ -89,7 +87,7 @@ impl Header {
             bytes,
             self.width,
             rows,
-            self.width as usize * format.layout().bytes_per_pixel(),
+            strip_bytes(self.width, rows, format.layout().bytes_per_pixel())?.0,
             format,
         )
         .map_err(IntoConvertError::into_convert_error)?
@@ -135,9 +133,12 @@ fn scratch(bytes: usize) -> Result<AlignedSamples, At<ConvertError>> {
     AlignedSamples::zeroed_bytes(bytes).map_err(|_| err_at(ConvertError::AllocationFailed))
 }
 fn strip_rows(width: u32, format: &PixelFormat) -> u32 {
-    (65536 / (width as usize * format.layout().bytes_per_pixel()).max(1))
-        .max(1)
-        .min(u32::MAX as usize) as u32
+    (65536
+        / (width as usize)
+            .saturating_mul(format.layout().bytes_per_pixel())
+            .max(1))
+    .max(1)
+    .min(u32::MAX as usize) as u32
 }
 
 /// Row reconstruction; packed sources retain their exact pixel pointers.
@@ -159,7 +160,7 @@ where
     S::Error: IntoConvertError,
 {
     Packed(S),
-    Planar(Windowed<BoundedInput<S>>),
+    Planar(Windowed<S>),
 }
 impl<S: StripSource> LazyReconstruct<S>
 where
@@ -178,10 +179,7 @@ where
         let source = if planar {
             ReconstructSource::Planar(
                 Windowed::new(
-                    BoundedInput {
-                        source,
-                        limit: scratch_limit(header.width),
-                    },
+                    source,
                     WindowedConfig::new(1, 2).map_err(IntoConvertError::into_convert_error)?,
                 )
                 .map_err(IntoConvertError::into_convert_error)?,
@@ -200,7 +198,7 @@ where
     fn into_source(self) -> S {
         match self.source {
             ReconstructSource::Packed(s) => s,
-            ReconstructSource::Planar(w) => w.into_source().source,
+            ReconstructSource::Planar(w) => w.into_source(),
         }
     }
 }
@@ -219,7 +217,7 @@ where
                 .map_err(IntoConvertError::into_convert_error),
             ReconstructSource::Planar(src) => {
                 let Some(window) = src.next_window().map_err(|e| match e {
-                    StreamError::Source(e) => e,
+                    StreamError::Source(e) => e.into_convert_error(),
                     StreamError::Buffer(e) => e.into_convert_error(),
                 })?
                 else {
@@ -229,13 +227,14 @@ where
                     .window
                     .into_planar_view()
                     .map_err(IntoConvertError::into_convert_error)?;
-                let len = self.header.width as usize
-                    * window.core.height as usize
-                    * self.format.layout().bytes_per_pixel();
+                let (stride, len) = strip_bytes(
+                    self.header.width,
+                    window.core.height,
+                    self.format.layout().bytes_per_pixel(),
+                )?;
                 if self.scratch.len() < len {
                     self.scratch = scratch(len)?;
                 }
-                let stride = self.header.width as usize * self.format.layout().bytes_per_pixel();
                 let mut dst = PixelViewMut::new(
                     &mut self.scratch.as_bytes_mut()[..len],
                     self.header.width,
@@ -457,9 +456,11 @@ where
             .strip
             .into_pixel_view()
             .map_err(IntoConvertError::into_convert_error)?;
-        let len =
-            src.width() as usize * src.height() as usize * self.format.layout().bytes_per_pixel();
-        check_scratch_bound(len, self.header.width)?;
+        let (_, len) = strip_bytes(
+            src.width(),
+            src.height(),
+            self.format.layout().bytes_per_pixel(),
+        )?;
         if self.scratch.len() < len {
             self.scratch = scratch(len)?;
         }
@@ -530,6 +531,13 @@ impl PixelSource for HeaderSource<'_> {
 
 /// Lazy strip operations. Factories open a fresh cursor for each measured-peak pass.
 pub trait LazyConvertExt: Sized {
+    /// Borrow clipped halo windows from a one-pass source.
+    fn windowed(self, config: WindowedConfig) -> Result<Windowed<Self>, At<BufferError>>
+    where
+        Self: StripSource,
+    {
+        Windowed::new(self, config)
+    }
     /// Reconstruct planar input; packed input remains borrowed.
     fn lazy_reconstruct(
         self,
@@ -624,7 +632,7 @@ where
     fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
         let source = match &self.source {
             ReconstructSource::Packed(s) => s,
-            ReconstructSource::Planar(w) => &w.source().source,
+            ReconstructSource::Planar(w) => w.source(),
         };
         LazyReconstruct::new(source.open_strips(max_rows)?, self.options).map_err(convert_to_buffer)
     }
@@ -783,11 +791,11 @@ where
             .strip
             .into_pixel_view()
             .map_err(IntoConvertError::into_convert_error)?;
-        let stride = self.header.width as usize * self.format.layout().bytes_per_pixel();
-        let len = stride
-            .checked_mul(src.height() as usize)
-            .ok_or_else(|| err_at(ConvertError::AllocationFailed))?;
-        check_scratch_bound(len, self.header.width)?;
+        let (stride, len) = strip_bytes(
+            self.header.width,
+            src.height(),
+            self.format.layout().bytes_per_pixel(),
+        )?;
         if self.scratch.len() < len {
             self.scratch = scratch(len)?;
         }
@@ -835,9 +843,13 @@ where
     <S::Source as StripSource>::Error: IntoConvertError,
 {
     type Source = LazyGainMap<'g, S::Source>;
-    fn into_strip_source(self, _max_rows: u32) -> Result<Self::Source, At<BufferError>> {
+    fn into_strip_source(self, max_rows: u32) -> Result<Self::Source, At<BufferError>> {
         LazyGainMap::from_raster(
-            self.base.into_source().into_strip_source(1)?,
+            self.base.into_source().into_strip_source(
+                max_rows
+                    .max(1)
+                    .min(strip_rows(self.header.width, &self.format)),
+            )?,
             self.map,
             self.metadata,
             self.alternate,
@@ -857,13 +869,17 @@ where
         = LazyGainMap<'a, S::Cursor<'a>>
     where
         Self: 'a;
-    fn open_strips(&self, _max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
+    fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
         let source = match &self.base.source {
             ReconstructSource::Packed(s) => s,
-            ReconstructSource::Planar(w) => &w.source().source,
+            ReconstructSource::Planar(w) => w.source(),
         };
         LazyGainMap::new(
-            source.open_strips(1)?,
+            source.open_strips(
+                max_rows
+                    .max(1)
+                    .min(strip_rows(self.header.width, &self.format)),
+            )?,
             &self.map,
             self.metadata,
             self.alternate,
@@ -889,9 +905,11 @@ impl<'image> LazyImageExt<'image> for ImageView<'image> {
         config: &crate::gainmap::GainMapApplyConfig,
     ) -> Result<LazyGainMap<'_, ResidentStrips<'image>>, At<ConvertError>> {
         let (map, metadata, alternate) = crate::gainmap::image_gain_map(self)?;
-        let source = self
-            .primary()
-            .into_strip_source(1)
+        let primary = self.primary();
+        let format = info_format(&primary.info())?;
+        let rows = strip_rows(primary.width(), &format);
+        let source = primary
+            .into_strip_source(rows)
             .map_err(IntoConvertError::into_convert_error)?;
         LazyGainMap::new(source, map, metadata, alternate, config)
     }
@@ -958,56 +976,36 @@ fn measure_pass(
     Ok(peak)
 }
 
-// A lending source owns its returned strip until the next source call. An
-// oversized one-pass strip cannot be retained for lookahead in bounded memory.
-// Refuse it before copying; replay factories below request bounded strips.
-struct BoundedInput<S> {
-    source: S,
-    limit: usize,
-}
-impl<S: StripSource> StripSource for BoundedInput<S>
-where
-    S::Error: IntoConvertError,
-{
-    type Error = At<ConvertError>;
-    fn info(&self) -> RasterInfo<'_> {
-        self.source.info()
-    }
-    fn next_strip(&mut self) -> Result<Option<StripEntry<'_>>, Self::Error> {
-        let entry = self
-            .source
-            .next_strip()
-            .map_err(IntoConvertError::into_convert_error)?;
-        if let Some(e) = &entry {
-            check_input_bound(&e.strip, self.limit)?;
-        }
-        Ok(entry)
-    }
-}
-fn scratch_limit(width: u32) -> usize {
-    65536usize.max((width as usize).saturating_mul(32))
-}
-fn check_scratch_bound(len: usize, width: u32) -> Result<(), At<ConvertError>> {
-    if len > scratch_limit(width) {
-        return Err(err_at(ConvertError::UnsupportedRoute));
-    }
-    Ok(())
-}
+// Check before allocation so wider output rows cannot wrap on 32-bit targets.
 #[inline(never)]
-fn check_input_bound(strip: &Strip<'_>, limit: usize) -> Result<(), At<ConvertError>> {
-    let view = strip.as_view();
-    let len = if let Some(grid) = view.interleaved() {
-        grid.row_bytes().checked_mul(grid.height() as usize)
-    } else if let Some(planes) = view.planes() {
-        planes.iter().try_fold(0usize, |sum, p| {
-            sum.checked_add(p.row_bytes().checked_mul(p.height() as usize)?)
-        })
-    } else {
-        None
+fn strip_bytes(
+    width: u32,
+    rows: u32,
+    bytes_per_pixel: usize,
+) -> Result<(usize, usize), At<ConvertError>> {
+    let stride = (width as usize)
+        .checked_mul(bytes_per_pixel)
+        .ok_or_else(|| err_at(ConvertError::AllocationFailed))?;
+    let bytes = stride
+        .checked_mul(rows as usize)
+        .filter(|n| *n <= isize::MAX as usize)
+        .ok_or_else(|| err_at(ConvertError::AllocationFailed))?;
+    Ok((stride, bytes))
+}
+#[cfg(test)]
+mod allocation_geometry {
+    use super::*;
+    #[test]
+    fn producer_sized_scratch_is_checked_without_allocating() {
+        assert_eq!(strip_bytes(1025, 64, 16).unwrap(), (16400, 1049600));
+        assert_eq!(
+            *strip_bytes(u32::MAX, u32::MAX, 16).unwrap_err().error(),
+            ConvertError::AllocationFailed
+        );
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(
+            *strip_bytes(u32::MAX, 1, 16).unwrap_err().error(),
+            ConvertError::AllocationFailed
+        );
     }
-    .ok_or_else(|| err_at(ConvertError::AllocationFailed))?;
-    if len > limit {
-        return Err(err_at(ConvertError::UnsupportedRoute));
-    }
-    Ok(())
 }

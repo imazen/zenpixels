@@ -25,13 +25,10 @@ per completed row without completing the parent's phase. `collect_buf` and
 The numerical row kernels, 1 KiB stack tile, and accelerator function tables are
 shared with eager conversion.
 
-For a one-pass lending source, lookahead must retain an input strip after its
-borrow expires. Buffered adapters therefore refuse input/output strips larger
-than `max(64 KiB, width * 32)` active bytes with `UnsupportedRoute` before copying.
-Replayable gain-map factories request one-row strips, keeping lookahead bounded.
-An oversized packed input can still go straight through identity conversion or
-`LazyConvert::pipe_into`, which allocates no intermediate output strip. Callers
-with larger planar producer chunks must request bounded producer strips first.
+One-pass producers may supply 8/16/64-row strips. Scratch grows fallibly to the
+largest supplied strip plus required lookahead; resident factories choose about
+64 KiB of strip pixels. A full-frame producer strip can require frame-sized
+scratch, so choose bounded producer strips when bounding total memory matters.
 
 Borrowed planar descriptors remain inline for 1–5 planes; owned descriptors remain
 heap-backed. `Word8` has exact size/alignment 8 on every architecture. On i686,

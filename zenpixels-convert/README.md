@@ -61,10 +61,8 @@ allocate only the requested final owner. Replay uses `OpenStripSource::open_stri
 and consuming `IntoStripSource` cursors, without cloning pixel buffers.
 
 Packed identity conversion preserves the original row pointers. Bilinear planar
-reconstruction retains real-edge context across odd-origin strips. Buffered
-one-pass strips admit at most `max(64 KiB, width * 32)` active bytes and refuse
-larger chunks before copying; replay factories request bounded chunks. Direct
-packed `LazyConvert::pipe_into` accepts larger input strips without output scratch.
+reconstruction retains real-edge context across odd-origin strips. One-pass producers may supply arbitrary strip heights; scratch grows fallibly to
+the largest strip. Resident replay factories choose strips near 64 KiB.
 
 ## Streaming rows (`RowPlan`)
 

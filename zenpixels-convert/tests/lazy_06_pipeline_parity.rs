@@ -216,17 +216,48 @@ fn ordered_dither_uses_global_rows_and_matches_eager_metadata() {
     }
 }
 #[test]
-fn oversized_one_pass_planar_chunk_refuses_before_frame_copy() {
-    let source = fixture(257, 1025);
-    let cursor = source.strips(1025).unwrap();
-    let mut lazy = cursor
-        .lazy_reconstruct(PlanarReconstructionOptions::bilinear())
-        .unwrap();
-    let measured = allocation_counter::measure(|| {
-        let err = lazy.next_strip().unwrap_err();
-        assert_eq!(*err.error(), ConvertError::UnsupportedRoute);
-    });
-    assert!(measured.bytes_max < 65536, "{measured:?}");
+fn multirow_one_pass_strips_grow_reusable_scratch_and_remain_exact() {
+    let (w, h) = (1025u32, 131u32);
+    let pixels: Vec<f32> = (0..w * h * 4).map(|v| (v % 1001) as f32 / 1000.0).collect();
+    let source = PixelBuf::from_typed(pixels, w, h, PixelFormat::RGBAF32_LINEAR).unwrap();
+    let policy = ConvertPolicy::permissive();
+    let eager = ImagePlan::convert(&source, &formats::RGBA8_SRGB, &policy).unwrap();
+    for rows in [8, 16, 64] {
+        assert!(w as usize * rows as usize * 16 > 65536);
+        let cursor = source.strips(rows).unwrap();
+        let mut lazy = cursor
+            .lazy_convert(&formats::RGBA8_SRGB, &policy, None)
+            .unwrap();
+        let mut count = 0;
+        while let Some(entry) = lazy.next_strip().unwrap() {
+            let view = entry.strip.into_pixel_view().unwrap();
+            for y in 0..view.height() {
+                assert_eq!(view.row(y), eager.row(count));
+                count += 1;
+            }
+        }
+        assert_eq!(count, h);
+    }
+    let planar = fixture(257, 1025);
+    let view = planar.as_view();
+    let eager = reconstruct_planar_to_buf(
+        &view,
+        SampleLayout::RGBF32,
+        &PlanarReconstructionOptions::bilinear(),
+    )
+    .unwrap();
+    for rows in [8, 16, 64, 1025] {
+        let result = planar
+            .strips(rows)
+            .unwrap()
+            .lazy_reconstruct(PlanarReconstructionOptions::bilinear())
+            .unwrap()
+            .collect_buf(None)
+            .unwrap();
+        for y in 0..1025 {
+            assert_eq!(eager.row(y), result.row(y));
+        }
+    }
 }
 
 #[cfg(all(feature = "gainmap", not(feature = "bt2446a")))]

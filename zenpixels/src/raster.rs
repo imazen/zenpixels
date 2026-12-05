@@ -679,3 +679,18 @@ fn raw_validate_grid_color(
         .map(|_| ())
         .map_err(|e| crate::pixel_ops::err_at(crate::BufferError::InvalidFormat(*e.error())))
 }
+
+impl Raster<Owned, Interleaved<SampleLayout, RawSignal>> {
+    /// Borrow runtime-layout raw samples without adding color interpretation.
+    #[inline]
+    pub fn as_view(&self) -> Raster<Slice<'_>, Interleaved<SampleLayout, RawSignal>> {
+        Raster {
+            signal: InterleavedData {
+                grid: self.signal.grid.as_view(),
+                color: RawSignal,
+            },
+            metadata: crate::planar::borrowed_metadata(&self.metadata),
+            groups: NoGroups,
+        }
+    }
+}

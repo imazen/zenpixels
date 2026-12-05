@@ -9,39 +9,125 @@
 
 ## summary
 #
-#   inherent methods                           74
-#   trait roster entries (type × trait)        82
+#   pub types (struct/enum/trait/alias)        66
+#   inherent methods                          161
+#   struct fields                               8
+#   enum variants                              36
+#   trait roster entries (type × trait)       118
+#   conditional trait impls (verbatim)          4
 #
 # per-module pub lines:
-#   (root)                            6
-#   buffer                            7
+#   (root)                          159
 #   cicp                              5
 #   claims                            2
 #   color                            24
+#   grid                              9
 #   hashing                           1
 #   hdr                               7
 #   icc                               4
-#   layout                           12
+#   layout                           15
 #   orientation                       1
 #   pixel_types                       2
+#   raster                           36
 #   sample                            2
-#   storage                           1
+#   storage                           2
+#   stream                            2
 
-## items (74 lines)
+## items (260 lines)
 
+pub enum AnyColor<'a> [also: raster]
+pub enum AnyColorOwned [also: raster]
+pub enum AnySignalData<B: RasterBacking, C, PC> [also: raster]
+pub enum HdrCow<'a> [also: raster]
+pub enum InlinePlanes<T> [also: raster]
+pub enum RawBackingRef<'a> [also: grid]
+pub fn AnyColor<'a>::clone(&self) -> AnyColor<'a>
+pub fn AnyColor<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn AnyColorOwned::clone(&self) -> AnyColorOwned
+pub fn AnyColorOwned::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn AnyOwned::height(&self, Self::Height, u32, usize) -> u32
+pub fn AnyOwned::raw(&self) -> RawBackingRef<'_>
+pub fn AnyRef<'_>::height(&self, Self::Height, u32, usize) -> u32
+pub fn AnyRef<'_>::raw(&self) -> RawBackingRef<'_>
+pub fn AnySignalData<B, C, PC>::clone(&self) -> Self
+pub fn AnySignalData<B, C, PC>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn Backing::height(&self, Self::Height, u32, usize) -> u32
+pub fn Backing::raw(&self) -> RawBackingRef<'_>
+pub fn BandRowLocation::assert_fields_are_eq(&self)
+pub fn BandSizing::assert_fields_are_eq(&self)
+pub fn Banded<'_>::height(&self, Self::Height, u32, usize) -> u32
+pub fn Banded<'_>::raw(&self) -> RawBackingRef<'_>
+pub fn BandedOwned::height(&self, Self::Height, u32, usize) -> u32
+pub fn BandedOwned::raw(&self) -> RawBackingRef<'_>
+pub fn Bgrx::assert_fields_are_eq(&self)
+pub fn BitPackingAccess::assert_fields_are_eq(&self)
+pub fn BorrowedMetadata<'_>::claims(&self) -> claims::SampleClaims
+pub fn BorrowedMetadata<'_>::hdr_ref(&self) -> core::option::Option<&color::HdrMetadata>
+pub fn BorrowedMetadata<'_>::orientation(&self) -> orientation::Orientation
+pub fn BorrowedMetadata<'_>::origin(&self) -> core::option::Option<&color::ColorOrigin>
+pub fn BorrowedMetadata<'_>::set_claims(&mut self, claims::SampleClaims)
+pub fn BorrowedMetadata<'_>::set_orientation(&mut self, orientation::Orientation)
+pub fn BorrowedMetadata<'a>::clone(&self) -> BorrowedMetadata<'a>
+pub fn BorrowedMetadata<'a>::default() -> BorrowedMetadata<'a>
+pub fn BorrowedMetadata<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn BufFill::assert_fields_are_eq(&self)
+pub fn BufferError::assert_fields_are_eq(&self)
 pub fn ChromaSiting::assert_fields_are_eq(&self)
 pub fn ChromaSubsampling::assert_fields_are_eq(&self)
 pub fn CodePlaneError::assert_fields_are_eq(&self)
+pub fn DepthKind::assert_fields_are_eq(&self)
 pub fn ExactDepth::assert_fields_are_eq(&self)
 pub fn ExactDepthError::assert_fields_are_eq(&self)
+pub fn GridRegistration::assert_fields_are_eq(&self)
+pub fn HdrCow<'_>::as_ref(&self) -> core::option::Option<&color::HdrMetadata>
+pub fn HdrCow<'a>::clone(&self) -> HdrCow<'a>
+pub fn HdrCow<'a>::default() -> HdrCow<'a>
+pub fn HdrCow<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn InlinePlanes<T>::as_slice(&self) -> &[T]
+pub fn InlinePlanes<T>::clone(&self) -> InlinePlanes<T>
+pub fn InlinePlanes<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn InlinePlanes<T>::into_iter(self) -> Self::IntoIter
 pub fn InterleavedCodeLayout::assert_fields_are_eq(&self)
-pub fn buffer::BandRowLocation::assert_fields_are_eq(&self)
-pub fn buffer::BandSizing::assert_fields_are_eq(&self)
-pub fn buffer::Bgrx::assert_fields_are_eq(&self)
-pub fn buffer::BitPackingAccess::assert_fields_are_eq(&self)
-pub fn buffer::BufFill::assert_fields_are_eq(&self)
-pub fn buffer::BufferError::assert_fields_are_eq(&self)
-pub fn buffer::Rgbx::assert_fields_are_eq(&self)
+pub fn InterleavedData<B, L, C>::clone(&self) -> InterleavedData<B, L, C>
+pub fn InterleavedData<B, L, C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn LayoutSpec::plane_words(self) -> bool
+pub fn MatteKind::assert_fields_are_eq(&self)
+pub fn MetadataAccess::claims(&self) -> claims::SampleClaims
+pub fn MetadataAccess::hdr_ref(&self) -> core::option::Option<&color::HdrMetadata>
+pub fn MetadataAccess::orientation(&self) -> orientation::Orientation
+pub fn MetadataAccess::origin(&self) -> core::option::Option<&color::ColorOrigin>
+pub fn MetadataAccess::set_claims(&mut self, claims::SampleClaims)
+pub fn MetadataAccess::set_orientation(&mut self, orientation::Orientation)
+pub fn NoGroups::assert_fields_are_eq(&self)
+pub fn Owned::height(&self, Self::Height, u32, usize) -> u32
+pub fn Owned::raw(&self) -> RawBackingRef<'_>
+pub fn OwnedMetadata::claims(&self) -> claims::SampleClaims
+pub fn OwnedMetadata::clone(&self) -> OwnedMetadata
+pub fn OwnedMetadata::default() -> OwnedMetadata
+pub fn OwnedMetadata::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn OwnedMetadata::hdr_ref(&self) -> core::option::Option<&color::HdrMetadata>
+pub fn OwnedMetadata::orientation(&self) -> orientation::Orientation
+pub fn OwnedMetadata::origin(&self) -> core::option::Option<&color::ColorOrigin>
+pub fn OwnedMetadata::set_claims(&mut self, claims::SampleClaims)
+pub fn OwnedMetadata::set_orientation(&mut self, orientation::Orientation)
+pub fn PlanarData<B, C>::clone(&self) -> Self
+pub fn PlanarData<B, C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn RawBackingRef<'a>::clone(&self) -> RawBackingRef<'a>
+pub fn RawBackingRef<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn RawSignal::assert_fields_are_eq(&self)
+pub fn RawWords<S>::assert_fields_are_eq(&self)
+pub fn RawWords<S>::plane_words(self) -> bool
+pub fn Rgbx::assert_fields_are_eq(&self)
+pub fn Samples<S>::assert_fields_are_eq(&self)
+pub fn Samples<S>::plane_words(self) -> bool
+pub fn Slice<'_>::height(&self, Self::Height, u32, usize) -> u32
+pub fn Slice<'_>::raw(&self) -> RawBackingRef<'_>
+pub fn SliceMut<'_>::height(&self, Self::Height, u32, usize) -> u32
+pub fn SliceMut<'_>::raw(&self) -> RawBackingRef<'_>
+pub fn StaticColor<Tag>::assert_fields_are_eq(&self)
+pub fn Typed<P>::assert_fields_are_eq(&self)
+pub fn Typed<P>::plane_words(self) -> bool
+pub fn WindowedConfig::assert_fields_are_eq(&self)
 pub fn cicp::Cicp::assert_fields_are_eq(&self)
 pub fn cicp::CicpError::assert_fields_are_eq(&self)
 pub fn cicp::CicpProjectionError::assert_fields_are_eq(&self)
@@ -73,6 +159,9 @@ pub fn color::SignedFraction::assert_fields_are_eq(&self)
 pub fn color::Transfer::assert_fields_are_eq(&self)
 pub fn color::UnsignedFraction::assert_fields_are_eq(&self)
 pub fn color::WhitePoint::assert_fields_are_eq(&self)
+pub fn grid::Backing::height(&self, Self::Height, u32, usize) -> u32
+pub fn grid::Backing::raw(&self) -> RawBackingRef<'_>
+pub fn grid::LayoutSpec::plane_words(self) -> bool
 pub fn hashing::HashInclusions::assert_fields_are_eq(&self)
 pub fn hdr::ClliCodes::assert_fields_are_eq(&self)
 pub fn hdr::ContentLightLevel::assert_fields_are_eq(&self)
@@ -90,38 +179,160 @@ pub fn layout::ChannelOrder::assert_fields_are_eq(&self)
 pub fn layout::InteropTarget::assert_fields_are_eq(&self)
 pub fn layout::LayoutError::assert_fields_are_eq(&self)
 pub fn layout::PixelRect::assert_fields_are_eq(&self)
+pub fn layout::PlanarLayout::assert_fields_are_eq(&self)
 pub fn layout::PlaneComponents::assert_fields_are_eq(&self)
 pub fn layout::PlaneFormat::assert_fields_are_eq(&self)
+pub fn layout::PlaneFormat::plane_words(self) -> bool
 pub fn layout::PlaneRole::assert_fields_are_eq(&self)
 pub fn layout::RowAlign::assert_fields_are_eq(&self)
 pub fn layout::SampleLayout::assert_fields_are_eq(&self)
+pub fn layout::SampleLayout::plane_words(self) -> bool
 pub fn layout::SampleStride::assert_fields_are_eq(&self)
 pub fn layout::SampleType::assert_fields_are_eq(&self)
 pub fn orientation::Orientation::assert_fields_are_eq(&self)
 pub fn pixel_types::GrayAlpha16::assert_fields_are_eq(&self)
 pub fn pixel_types::GrayAlpha8::assert_fields_are_eq(&self)
+pub fn raster::MetadataAccess::claims(&self) -> claims::SampleClaims
+pub fn raster::MetadataAccess::hdr_ref(&self) -> core::option::Option<&color::HdrMetadata>
+pub fn raster::MetadataAccess::orientation(&self) -> orientation::Orientation
+pub fn raster::MetadataAccess::origin(&self) -> core::option::Option<&color::ColorOrigin>
+pub fn raster::MetadataAccess::set_claims(&mut self, claims::SampleClaims)
+pub fn raster::MetadataAccess::set_orientation(&mut self, orientation::Orientation)
 pub fn sample::SampleEncoding::assert_fields_are_eq(&self)
 pub fn sample::SampleEncodingError::assert_fields_are_eq(&self)
 pub fn storage::StorageError::assert_fields_are_eq(&self)
+pub fn storage::Word8::assert_fields_are_eq(&self)
+pub struct BorrowedMetadata<'a> [also: raster]
+pub struct InterleavedData<B: RasterBacking, L: LayoutSpec, C> [also: raster]
+pub struct OwnedMetadata [also: raster]
+pub struct PlanarData<B: RasterBacking, C> [also: raster]
+pub trait MetadataAccess [also: raster]
+pub type AnyOwned::AnySignal = AnySignalOwned
+pub type AnyOwned::Height = u32
+pub type AnyOwned::Metadata = OwnedMetadata
+pub type AnyOwned::Planes = alloc::vec::Vec<Grid<AnyOwned, layout::PlaneFormat>>
+pub type AnyRef<'_>::Height = ()
+pub type AnyRef<'a>::AnySignal = AnySignal<'a>
+pub type AnyRef<'a>::Metadata = BorrowedMetadata<'a>
+pub type AnyRef<'a>::Planes = InlinePlanes<Grid<AnyRef<'a>, layout::PlaneFormat>>
+pub type AnySignal<'a>::Data = AnySignalData<B, AnyColor<'a>, core::option::Option<ColorCow<'a>>>
+pub type AnySignalOwned::Data = AnySignalData<B, AnyColorOwned, core::option::Option<alloc::sync::Arc<color::ColorSpace>>>
+pub type Backing::Height: core::marker::Copy + core::fmt::Debug
+pub type Banded<'_>::Height = ()
+pub type Banded<'a>::AnySignal = AnySignal<'a>
+pub type Banded<'a>::Metadata = BorrowedMetadata<'a>
+pub type Banded<'a>::Planes = InlinePlanes<Grid<Banded<'a>, layout::PlaneFormat>>
+pub type BandedOwned::AnySignal = AnySignalOwned
+pub type BandedOwned::Height = u32
+pub type BandedOwned::Metadata = OwnedMetadata
+pub type BandedOwned::Planes = alloc::vec::Vec<Grid<BandedOwned, layout::PlaneFormat>>
+pub type InlinePlanes<T>::IntoIter = core::iter::adapters::flatten::Flatten<core::array::iter::IntoIter<core::option::Option<T>, 5>>
+pub type InlinePlanes<T>::Item = T
+pub type Interleaved<L, C>::Data = InterleavedData<B, L, C>
+pub type Owned::AnySignal = AnySignalOwned
+pub type Owned::Height = u32
+pub type Owned::Metadata = OwnedMetadata
+pub type Owned::Planes = alloc::vec::Vec<Grid<Owned, layout::PlaneFormat>>
+pub type Planar<C>::Data = PlanarData<B, C>
+pub type RasterBacking::AnySignal: Signal<Self>
+pub type RasterBacking::Metadata: MetadataAccess
+pub type RasterBacking::Planes: planar::PlaneStore<Self>
+pub type Signal::Data
+pub type Slice<'_>::Height = ()
+pub type Slice<'a>::AnySignal = AnySignal<'a>
+pub type Slice<'a>::Metadata = BorrowedMetadata<'a>
+pub type Slice<'a>::Planes = InlinePlanes<Grid<Slice<'a>, layout::PlaneFormat>>
+pub type SliceMut<'_>::Height = ()
+pub type SliceMut<'a>::AnySignal = AnySignal<'a>
+pub type SliceMut<'a>::Metadata = BorrowedMetadata<'a>
+pub type SliceMut<'a>::Planes = InlinePlanes<Grid<SliceMut<'a>, layout::PlaneFormat>>
+pub type grid::Backing::Height: core::marker::Copy + core::fmt::Debug
+pub type raster::RasterBacking::AnySignal: Signal<Self>
+pub type raster::RasterBacking::Metadata: MetadataAccess
+pub type raster::RasterBacking::Planes: planar::PlaneStore<Self>
+pub type raster::Signal::Data
+pub AnyColor::Color(ColorCow<'a>)
+pub AnyColor::Format(color::FormatCow<'a>)
+pub AnyColor::Raw
+pub AnyColorOwned::Color(color::ColorSpace)
+pub AnyColorOwned::Format(color::PixelFormat)
+pub AnyColorOwned::Raw
+pub AnySignalData::Interleaved(InterleavedData<B, layout::SampleLayout, C>)
+pub AnySignalData::Planar(PlanarData<B, PC>)
+pub HdrCow::Borrowed(&'a color::HdrMetadata)
+pub HdrCow::Empty
+pub HdrCow::Owned(alloc::sync::Arc<color::HdrMetadata>)
+pub InlinePlanes::Five([T; 5])
+pub InlinePlanes::Four([T; 4])
+pub InlinePlanes::One([T; 1])
+pub InlinePlanes::Three([T; 3])
+pub InlinePlanes::Two([T; 2])
+pub PlanarInfo::planes: InlinePlanes<layout::PlaneFormat>
+pub RasterInfo::hdr: HdrCow<'a>
+pub RawBackingRef::Banded(Banded<'a>)
+pub RawBackingRef::Slice
+pub RawBackingRef::Slice::data: &'a [u8]
+pub RawBackingRef::Slice::stride: usize
+pub grid::RawBackingRef::Banded(Banded<'a>)
+pub grid::RawBackingRef::Slice
+pub grid::RawBackingRef::Slice::data: &'a [u8]
+pub grid::RawBackingRef::Slice::stride: usize
+pub raster::AnyColor::Color(ColorCow<'a>)
+pub raster::AnyColor::Format(color::FormatCow<'a>)
+pub raster::AnyColor::Raw
+pub raster::AnyColorOwned::Color(color::ColorSpace)
+pub raster::AnyColorOwned::Format(color::PixelFormat)
+pub raster::AnyColorOwned::Raw
+pub raster::AnySignalData::Interleaved(InterleavedData<B, layout::SampleLayout, C>)
+pub raster::AnySignalData::Planar(PlanarData<B, PC>)
+pub raster::HdrCow::Borrowed(&'a color::HdrMetadata)
+pub raster::HdrCow::Empty
+pub raster::HdrCow::Owned(alloc::sync::Arc<color::HdrMetadata>)
+pub raster::InlinePlanes::Five([T; 5])
+pub raster::InlinePlanes::Four([T; 4])
+pub raster::InlinePlanes::One([T; 1])
+pub raster::InlinePlanes::Three([T; 3])
+pub raster::InlinePlanes::Two([T; 2])
+pub stream::PlanarInfo::planes: InlinePlanes<layout::PlaneFormat>
+pub stream::RasterInfo::hdr: HdrCow<'a>
 
-## trait impls (82 types)
+## trait impls (103 types)
 
+AnyColor<'a>: Clone, Debug
+AnyColorOwned: Clone, Debug
+AnyRef<'a>: TrivialClone
+AnySignal<'a>: TrivialClone
+AnySignalOwned: TrivialClone
+BandRowLocation: TrivialClone
+BandSizing: TrivialClone
+Banded<'a>: TrivialClone
+Bgrx: TrivialClone
+BitPackingAccess: TrivialClone
+BorrowedMetadata<'_>: MetadataAccess
+BorrowedMetadata<'a>: Clone, Debug, Default
+BufFill: TrivialClone
+BufferError: TrivialClone
 ChromaSiting: TrivialClone
 ChromaSubsampling: TrivialClone
 CodePlane<'a>: TrivialClone
 CodePlaneError: TrivialClone
+DepthKind: TrivialClone
 ExactDepth: TrivialClone
 ExactDepthError: TrivialClone
+GridRegistration: TrivialClone
+HdrCow<'a>: Clone, Debug, Default
+InPlaceTransformInput<'a>: TrivialClone
+InlinePlanes<T>: Clone, Debug, IntoIterator
 InterleavedCodeLayout: TrivialClone
-buffer::BandRowLocation: TrivialClone
-buffer::BandSizing: TrivialClone
-buffer::Bgrx: TrivialClone
-buffer::BitPackingAccess: TrivialClone
-buffer::BufFill: TrivialClone
-buffer::BufferError: TrivialClone
-buffer::InPlaceTransformInput<'a>: TrivialClone
-buffer::PlaneView<'a>: TrivialClone
-buffer::Rgbx: TrivialClone
+InterleavedData<B, L, C>: Clone, Debug
+MatteKind: TrivialClone
+NoGroups: TrivialClone
+OwnedMetadata: Clone, Debug, Default, MetadataAccess
+RawBackingRef<'a>: Clone, Copy, Debug, TrivialClone
+RawSignal: TrivialClone
+Rgbx: TrivialClone
+Slice<'a>: TrivialClone
+WindowedConfig: TrivialClone
 cicp::Cicp: TrivialClone
 cicp::CicpError: TrivialClone
 cicp::CicpProjectionError: TrivialClone
@@ -172,6 +383,7 @@ layout::ChannelOrder: TrivialClone
 layout::InteropTarget: TrivialClone
 layout::LayoutError: TrivialClone
 layout::PixelRect: TrivialClone
+layout::PlanarLayout: TrivialClone
 layout::PlaneComponents: TrivialClone
 layout::PlaneFormat: TrivialClone
 layout::PlaneRole: TrivialClone
@@ -188,3 +400,8 @@ pixel_types::GrayAlphaF32: TrivialClone
 sample::SampleEncoding: TrivialClone
 sample::SampleEncodingError: TrivialClone
 storage::StorageError: TrivialClone
+storage::Word8: TrivialClone
+impl<B, C: core::fmt::Debug, PC: core::fmt::Debug> core::fmt::Debug for AnySignalData<B, C, PC> where <B as RasterBacking>::Planes: core::fmt::Debug, B: core::fmt::Debug + RasterBacking
+impl<B: RasterBacking + core::clone::Clone, C: core::clone::Clone, PC: core::clone::Clone> core::clone::Clone for AnySignalData<B, C, PC> where <B as RasterBacking>::Planes: core::clone::Clone
+impl<B: RasterBacking, C: core::clone::Clone> core::clone::Clone for PlanarData<B, C> where <B as RasterBacking>::Planes: core::clone::Clone
+impl<B: RasterBacking, C: core::fmt::Debug> core::fmt::Debug for PlanarData<B, C> where <B as RasterBacking>::Planes: core::fmt::Debug
