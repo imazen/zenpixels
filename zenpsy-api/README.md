@@ -74,3 +74,9 @@ Clippy and rustdoc gates. Cross-check installed no_std targets and Rust 1.88.
 Contract fixtures qualify the API, not native metric arithmetic or performance.
 Identity/error support originates in
 [zenmetrics-abstractions at b50fea22](https://github.com/imazen/zenmetrics/tree/b50fea22/crates/zenmetrics-abstractions).
+
+
+[`zenpsy-testkit`](../zenpsy-testkit/README.md) is the opt-in dev-dependency
+conformance harness for adapter admission, score/map/prepared/region contracts
+and exhaustive Pulse checkpoint sweeps with retained diagnostics. It does not
+qualify native algorithm accuracy or performance.

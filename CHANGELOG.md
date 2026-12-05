@@ -8,6 +8,15 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+### zenpsy-testkit (unpublished)
+
+- Add a standalone, profile-driven conformance harness with poisoned strided RGB
+  and optional HDR fixtures, typed/erased preparation and parent-region checks.
+- Sweep every observed Pulse checkpoint with Cancelled and TimedOut, requiring
+  clean lifecycle/diagnostic evidence and opt-in genuine leaf progress. Include a
+  faithful non-Send factory plus negative controls for each requested failure.
+- Add standalone and Rust 1.88 CI gates; no publication is authorized.
+
 ### zenpsy-api (unpublished)
 
 - Unify packed and planar still-image scoring around `FrameView`; reject pending
