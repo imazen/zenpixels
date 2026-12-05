@@ -105,7 +105,7 @@ impl MetricProfile {
         self.expected_scalar_keys = keys;
         self
     }
-    /// Some(true): one worker must succeed; Some(false): UnsupportedInput;
+    /// Some(true): one worker must succeed; Some(false): UnsupportedRequest;
     /// None: caller explicitly leaves this optional check disabled.
     pub fn with_max_threads(mut self, support: Option<bool>) -> Self {
         self.supports_max_threads = support;

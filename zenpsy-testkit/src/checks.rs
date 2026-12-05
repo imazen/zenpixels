@@ -269,7 +269,7 @@ pub fn check_input_admission<M: Metric>(metric: &mut M, p: &MetricProfile) -> Co
                 let out = native(out, C)?;
                 same(&baseline, &snapshot(&out, p, p.sample_size, C)?, p, C)?;
             } else {
-                expect_error(out, ErrorKind::UnsupportedInput, C, "max_threads=1")?;
+                expect_error(out, ErrorKind::UnsupportedRequest, C, "max_threads=1")?;
             }
         }
         let rp = domain.make(p.sample_size, true, false)?;

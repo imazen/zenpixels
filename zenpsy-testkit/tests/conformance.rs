@@ -498,7 +498,7 @@ fn zero_progress_and_checkpoint_over_budget_are_caught() {
 fn diagnostic_foil(
     kind: how_far_really::diagnostics::Kind,
     mut run: impl FnMut(&dyn Pulse) -> MetricResult<()>,
-) {
+) -> Failure {
     let mut observed = Vec::new();
     let result = pulse::check_checkpoints(
         Limits::default(),
@@ -515,11 +515,12 @@ fn diagnostic_foil(
             Ok(())
         },
     );
-    assert!(result.is_err());
+    let failure = result.unwrap_err();
     assert!(
         observed.contains(&kind),
         "expected {kind:?}, got {observed:?}"
     );
+    failure
 }
 #[test]
 fn exact_total_count_mismatch_is_caught() {
@@ -532,13 +533,49 @@ fn exact_total_count_mismatch_is_caught() {
         stages.complete_classified(result, is_stopped)
     });
 }
+fn sibling_leaves(p: &dyn Pulse, abandon_second: bool) -> MetricResult<()> {
+    let mut stages = Stages::new(
+        p,
+        &[
+            PhaseSpec::new("completed sibling", 1, Total::Exact(1)),
+            PhaseSpec::new("second sibling", 1, Total::Exact(1)),
+        ],
+    );
+    let first = stages.run_classified(is_stopped, |child| {
+        child.advance(1);
+        child.check().map_err(stop)
+    });
+    if abandon_second {
+        first?;
+        // Positive completed leaf work rules out the zero-progress prerequisite.
+        // Drop the plan with its second sibling pending, without completing it.
+        return Ok(());
+    }
+    let result = match first {
+        Ok(()) => stages.run_classified(is_stopped, |child| {
+            child.advance(1);
+            child.check().map_err(stop)
+        }),
+        Err(error) => Err(error),
+    };
+    stages.complete_classified(result, is_stopped)
+}
 #[test]
 fn abandoned_phase_is_caught() {
-    diagnostic_foil(how_far_really::diagnostics::Kind::AbandonedPhase, |p| {
-        p.check().map_err(stop)?;
-        let _unfinished = Stages::new(p, &[PhaseSpec::new("abandoned", 1, Total::Exact(1))]);
-        Ok(())
+    let failure = diagnostic_foil(how_far_really::diagnostics::Kind::AbandonedPhase, |p| {
+        sibling_leaves(p, true)
     });
+    assert!(failure.detail.contains("abandoned"), "{failure}");
+    assert!(!failure.detail.contains("zero completed"), "{failure}");
+}
+#[test]
+fn completed_sibling_phases_pass() {
+    assert_conformance(pulse::check_checkpoints(
+        Limits::default(),
+        |p| sibling_leaves(p, false),
+        stop_reason,
+        |_, _| Ok(()),
+    ));
 }
 #[test]
 fn invalid_branch_report_is_caught() {
@@ -619,7 +656,7 @@ impl Metric for Limited {
         o: EvalOpts<'_>,
     ) -> MetricResult<Output> {
         if o.max_threads().is_some() {
-            return fail(MetricError::new(ErrorKind::UnsupportedInput));
+            return fail(MetricError::new(ErrorKind::UnsupportedRequest));
         }
         if !matches!(r,FrameView::Packed(p) if p.format()==&formats::RGB8_SRGB)
             || !matches!(d,FrameView::Packed(p) if p.format()==&formats::RGB8_SRGB)
