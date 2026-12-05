@@ -475,6 +475,20 @@ fn do_transpose(
                 _ => {}
             }
         }
+        #[cfg(all(feature = "fast-transpose", target_arch = "wasm32"))]
+        if let Some(token) = Wasm128Token::summon() {
+            match bpp {
+                2 if w >= 8 && h >= 8 => {
+                    pxn_wasm::transpose2_wasm(token, src, dst, orientation, w, h);
+                    return;
+                }
+                4 => {
+                    pxn_wasm::transpose4_wasm(token, src, dst, orientation, w, h);
+                    return;
+                }
+                _ => {}
+            }
+        }
         #[cfg(feature = "fast-transpose")]
         if bpp == 4 {
             transpose4_simd(src, dst, orientation, w, h);
@@ -590,30 +604,50 @@ fn transpose_blocked(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[cfg(feature = "fast-transpose")]
-fn transpose_edges(
+#[inline(never)]
+fn transpose_edges<const BPP: usize>(
     src: &PixelView<'_>,
     dst: &mut PixelViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
-    bpp: usize,
     full_w: u32,
     full_h: u32,
 ) {
-    for sy in 0..full_h {
-        let s = src.row(sy);
-        for sx in full_w..w {
-            scatter_pixel(s, dst, orientation, sx, sy, w, h, bpp);
+    let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
+    let source = src.as_strided_bytes();
+    let stride = src.stride_bytes();
+    // Each source column becomes one contiguous destination row segment.
+    let mut place_rect = |xs: core::ops::Range<u32>, ys: core::ops::Range<u32>| {
+        if xs.is_empty() || ys.is_empty() {
+            return;
         }
-    }
-    for sy in full_h..h {
-        let s = src.row(sy);
-        for sx in 0..w {
-            scatter_pixel(s, dst, orientation, sx, sy, w, h, bpp);
+        let dx = if flip_sy { h - ys.end } else { ys.start } as usize;
+        let rows = source[ys.start as usize * stride..]
+            .chunks(stride)
+            .take(ys.len());
+        for sx in xs {
+            let dy = if flip_sx { w - 1 - sx } else { sx };
+            let out = &mut dst.row_mut(dy)[dx * BPP..(dx + ys.len()) * BPP];
+            let (pixels, _) = out.as_chunks_mut::<BPP>();
+            let offset = sx as usize * BPP;
+            let samples = rows
+                .clone()
+                .map(|r| *r[offset..].first_chunk::<BPP>().unwrap());
+            if flip_sy {
+                for (dst, sample) in pixels.iter_mut().rev().zip(samples) {
+                    *dst = sample;
+                }
+            } else {
+                for (dst, sample) in pixels.iter_mut().zip(samples) {
+                    *dst = sample;
+                }
+            }
         }
-    }
+    };
+    place_rect(full_w..w, 0..full_h);
+    place_rect(0..w, full_h..h);
 }
 
 #[cfg(feature = "fast-transpose")]
@@ -685,7 +719,7 @@ fn transpose4_simd(
         by += 4;
     }
 
-    transpose_edges(src, dst, orientation, w, h, 4, full_w, full_h);
+    transpose_edges::<4>(src, dst, orientation, w, h, full_w, full_h);
 }
 
 fn transpose16_deep(
@@ -759,3 +793,6 @@ mod pxn_x86;
 
 #[cfg(all(feature = "fast-transpose", target_arch = "aarch64"))]
 mod pxn_neon;
+
+#[cfg(all(feature = "fast-transpose", target_arch = "wasm32"))]
+mod pxn_wasm;

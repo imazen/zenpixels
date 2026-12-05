@@ -233,6 +233,15 @@ jobs:
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
 
+      - name: Test SIMD128 orientation on WASI
+        run: >-
+          cargo test -p zenpixels-convert --target wasm32-wasip1
+          --test ulp_monotonicity_and_orient_stress
+          orientation_dense_dimensions_misaligned_strides_and_group_closure -- --exact
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+          RUSTFLAGS: -C target-feature=+simd128
+
       - name: Check & Test zenpsy-api on WASI (no_std)
         run: |
           cargo check --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features --target wasm32-wasip1

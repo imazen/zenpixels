@@ -1,4 +1,4 @@
-use super::{Orientation, PixelSlice, PixelSliceMut, inverse_flips};
+use super::{Orientation, PixelSlice, PixelSliceMut, inverse_flips, transpose_edges};
 use archmage::prelude::*;
 
 #[allow(clippy::too_many_arguments)]
@@ -526,18 +526,7 @@ pub(super) fn transpose4_neon(
             }
         }
     }
-    scalar_edges(
-        sbytes,
-        sstride,
-        dbytes,
-        dstride,
-        orientation,
-        w,
-        h,
-        4,
-        full_w,
-        full_h,
-    );
+    transpose_edges::<4>(src, dst, orientation, w, h, full_w, full_h);
 }
 
 /// 2×2 8-byte tiles: vtrn1q/vtrn2q_u64.
