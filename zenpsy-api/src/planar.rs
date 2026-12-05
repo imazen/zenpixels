@@ -1,11 +1,16 @@
 //! Optional planar ingress and owned preparation with lending comparisons.
-use crate::metric::{admit_geometry, operation, validate_map_views, validate_scores};
+use crate::metric::{
+    admit_crop_region, admit_geometry, operation, validate_map_views, validate_scores,
+};
 use crate::{
-    ErrorKind, EvalOpts, Evaluation, EvaluationRef, Metric, MetricError, MetricResult, fail,
+    ErrorKind, EvalOpts, Evaluation, EvaluationRef, Metric, MetricError, MetricResult,
+    ReferenceMemory, fail,
 };
 use alloc::vec::Vec;
 use whereat::ResultAtExt as _;
-use zenpixels::{AlphaMode, ChromaSiting, ColorSpace, PlanarView, PlaneFormat, SignalRange};
+use zenpixels::{
+    AlphaMode, ChromaSiting, ColorSpace, PixelRect, PlanarView, PlaneFormat, SignalRange,
+};
 
 /// Optional native planar input. The packed [`Metric`] contract stays usable
 /// independently; no implicit conversion or packed replay is supplied.
@@ -24,6 +29,11 @@ pub trait PlanarMetric: Metric {
 pub trait PreparePlanarReference: PlanarMetric {
     /// Actual owned reference work, suitable for storage in an encoder callback.
     type PlanarPrepared: PlanarWarmReference<Output = Self::Output>;
+    /// Optional pre-allocation memory estimate for preparing a `width × height`
+    /// planar reference, for caller memory budgets.
+    fn warm_planar_reference_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
+        None
+    }
     /// Build native reference work. Subsequent calls use fresh controls.
     fn warm_planar_reference(
         &mut self,
@@ -35,9 +45,35 @@ pub trait PreparePlanarReference: PlanarMetric {
 /// consumers inspect native scratch before it is recycled, avoiding map export.
 /// Workers must join before return. After failure, reuse must succeed correctly
 /// or refuse explicitly; stale assessments must never be returned.
+///
+/// Implementations should honor [`EvalOpts::map_request`] **per evaluation
+/// call** rather than baking diagnostic map generation into reference
+/// preparation, so iterative encoder loops can run score-only evaluations
+/// (`MapRequest::None`, without allocating maps) and request maps only on
+/// steering iterations. Cheap secondary scalar aggregations (such as alternate
+/// p-norms alongside a headline scalar) should still be populated under
+/// `MapRequest::None` so callers can read them via [`Evaluation::score`] or
+/// [`EvaluationRef::score`] without requesting a map.
 pub trait PlanarWarmReference {
     /// Complete owned native assessment.
     type Output: Evaluation;
+    /// Whether repeated evaluations of bit-identical candidate planes return
+    /// bit-identical outputs with no call-dependent side effects.
+    ///
+    /// Defaults to `false` so stateful or non-deterministic backends never opt
+    /// into fixed-point early stops implicitly.
+    fn is_planar_deterministic(&self) -> bool {
+        false
+    }
+    /// Optional spatial receptive-field radius (in full-resolution input
+    /// pixels) around a modified region needed for a cropped evaluation to
+    /// match local full-frame deltas.
+    ///
+    /// Returns `None` when unknown or when the metric has global data-dependent
+    /// coupling across the whole frame.
+    fn planar_halo_radius_px(&self) -> Option<u32> {
+        None
+    }
     /// Evaluate a candidate using actual prepared reference work.
     fn evaluate_planar(
         &mut self,
@@ -57,6 +93,42 @@ pub trait PlanarWarmReference {
         consumer(EvaluationRef::new(&output));
         Ok(())
     }
+}
+/// Optional crop/region preparation derived from an already-prepared planar
+/// full-frame reference.
+///
+/// Taking `&self` allows outer-parallel callers (such as Rayon AC-group loops)
+/// to prepare independent per-thread crop evaluators concurrently when
+/// `Self: Sync`, while inheriting full-frame scale or viewing context (such as
+/// an auto-selected downscale factor) or borrowing sliced precomputed pyramids.
+pub trait PreparePlanarCrop: PlanarWarmReference {
+    /// Prepared planar crop evaluator. Implementations that own independent
+    /// crop state ignore `'a`; implementations that slice parent precomputed
+    /// pyramids may borrow `&'a self`.
+    type PlanarCropPrepared<'a>: PlanarWarmReference<Output = Self::Output>
+    where
+        Self: 'a;
+    /// Optional pre-allocation memory estimate for preparing one
+    /// `crop_width × crop_height` planar crop (for bounding concurrent crop
+    /// workers).
+    fn warm_planar_crop_memory(
+        &self,
+        _crop_width: u32,
+        _crop_height: u32,
+    ) -> Option<ReferenceMemory> {
+        None
+    }
+    /// Prepare a warm planar evaluator for `crop` located at `region` within
+    /// the bound full-frame reference.
+    ///
+    /// Callers inside an outer parallel loop should pass
+    /// `EvalOpts::with_max_threads(NonZeroUsize::MIN)`.
+    fn warm_planar_crop(
+        &self,
+        region: PixelRect,
+        crop: &PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::PlanarCropPrepared<'_>>;
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct BoundPlane {
@@ -87,11 +159,58 @@ pub struct PreparedPlanarReference<P> {
     alpha: Option<AlphaMode>,
 }
 impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
-    fn admit(&self, candidate: &PlanarView<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
-        admit(candidate, opts)?;
-        if (candidate.width(), candidate.height()) != self.size {
-            return fail(MetricError::new(ErrorKind::DimensionMismatch));
-        }
+    /// Dimensions `(width, height)` bound at reference preparation.
+    pub const fn size(&self) -> (u32, u32) {
+        self.size
+    }
+    /// Number of planes bound at reference preparation.
+    pub fn plane_count(&self) -> usize {
+        self.planes.len()
+    }
+    /// Plane format bound at `index`, if within [`Self::plane_count`].
+    pub fn plane_format(&self, index: usize) -> Option<PlaneFormat> {
+        self.planes.get(index).map(|p| p.format)
+    }
+    /// Plane dimensions `(width, height)` bound at `index`, if within [`Self::plane_count`].
+    pub fn plane_size(&self, index: usize) -> Option<(u32, u32)> {
+        self.planes.get(index).map(|p| p.size)
+    }
+    /// Chroma sample siting bound at reference preparation.
+    pub const fn chroma_siting(&self) -> ChromaSiting {
+        self.chroma_siting
+    }
+    /// Optional colour interpretation bound at reference preparation.
+    pub fn color(&self) -> Option<&ColorSpace> {
+        self.color.as_ref()
+    }
+    /// Optional ITU-T H.273 matrix coefficients bound at reference preparation.
+    pub const fn matrix_coefficients(&self) -> Option<zenpixels::MatrixCoefficients> {
+        self.matrix_coefficients
+    }
+    /// Effective signal range bound at reference preparation.
+    pub const fn range(&self) -> Option<SignalRange> {
+        self.range
+    }
+    /// Effective alpha interpretation bound at reference preparation.
+    pub const fn alpha_mode(&self) -> Option<AlphaMode> {
+        self.alpha
+    }
+    /// Whether repeated evaluations of bit-identical candidate planes return
+    /// bit-identical outputs with no call-dependent side effects.
+    pub fn is_deterministic(&self) -> bool {
+        self.inner.is_planar_deterministic()
+    }
+    /// Optional spatial receptive-field radius (in full-resolution input
+    /// pixels) around a modified region.
+    pub fn halo_radius_px(&self) -> Option<u32> {
+        self.inner.planar_halo_radius_px()
+    }
+    #[track_caller]
+    fn admit_interpretation(
+        &self,
+        candidate: &PlanarView<'_>,
+        message: &'static str,
+    ) -> MetricResult<()> {
         let formats_match = candidate.planes().len() == self.planes.len()
             && candidate
                 .planes()
@@ -105,11 +224,16 @@ impl<P: PlanarWarmReference> PreparedPlanarReference<P> {
             || candidate.effective_range() != self.range
             || candidate.effective_alpha() != self.alpha
         {
-            return fail(
-                MetricError::new(ErrorKind::UnsupportedInput)
-                    .with_message("prepared planar interpretation changed"),
-            );
+            return fail(MetricError::new(ErrorKind::UnsupportedInput).with_message(message));
         }
+        Ok(())
+    }
+    fn admit(&self, candidate: &PlanarView<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
+        admit(candidate, opts)?;
+        if (candidate.width(), candidate.height()) != self.size {
+            return fail(MetricError::new(ErrorKind::DimensionMismatch));
+        }
+        self.admit_interpretation(candidate, "prepared planar interpretation changed")?;
         let extents_match = candidate
             .planes()
             .iter()
@@ -219,6 +343,76 @@ pub fn score_planar<M: PlanarMetric + ?Sized>(
         Ok(output)
     })
 }
+fn bind_planar<P>(inner: P, reference: &PlanarView<'_>) -> PreparedPlanarReference<P> {
+    let origin = reference.crop_origin();
+    let planes = reference
+        .planes()
+        .iter()
+        .map(|p| BoundPlane {
+            format: p.format(),
+            size: (p.width(), p.height()),
+            phase: plane_phase(p.format(), origin),
+        })
+        .collect();
+    PreparedPlanarReference {
+        inner,
+        size: (reference.width(), reference.height()),
+        planes,
+        chroma_siting: reference.chroma_siting(),
+        color: reference.color().cloned(),
+        matrix_coefficients: reference.matrix_coefficients(),
+        range: reference.effective_range(),
+        alpha: reference.effective_alpha(),
+    }
+}
+impl<P: PreparePlanarCrop> PreparedPlanarReference<P> {
+    /// Optional pre-allocation memory estimate for preparing one
+    /// `crop_width × crop_height` planar crop.
+    pub fn crop_memory(&self, crop_width: u32, crop_height: u32) -> Option<ReferenceMemory> {
+        self.inner.warm_planar_crop_memory(crop_width, crop_height)
+    }
+    /// Prepare a checked planar crop evaluator for `crop` located at `region`
+    /// within this prepared reference.
+    ///
+    /// Validates `region` fits inside [`Self::size`], matches
+    /// `(crop.width(), crop.height())`, matches this reference's bound plane
+    /// formats, chroma siting, colour, matrix, range, and alpha, and matches
+    /// the expected subsampling phase `(parent_phase + region_origin) mod (hx, vy)`.
+    #[track_caller]
+    pub fn prepare_crop(
+        &self,
+        region: PixelRect,
+        crop: &PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<PreparedPlanarReference<P::PlanarCropPrepared<'_>>> {
+        operation(opts, "prepare planar image crop reference", |opts| {
+            admit_crop_region(self.size, region, crop.width(), crop.height(), opts)?;
+            self.admit_interpretation(crop, "prepared planar crop interpretation changed")?;
+            let crop_origin = crop.crop_origin();
+            let phases_match = crop
+                .planes()
+                .iter()
+                .zip(self.planes.iter())
+                .all(|(p, expected)| {
+                    let (hx, vy) = p.format().subsampling_divisors();
+                    let expected_phase = (
+                        ((u64::from(expected.phase.0) + u64::from(region.x)) % u64::from(hx)) as u8,
+                        ((u64::from(expected.phase.1) + u64::from(region.y)) % u64::from(vy)) as u8,
+                    );
+                    plane_phase(p.format(), crop_origin) == expected_phase
+                });
+            if !phases_match {
+                return fail(
+                    MetricError::new(ErrorKind::UnsupportedInput)
+                        .with_message("prepared planar crop subsampling phase mismatch"),
+                );
+            }
+            let inner = self.inner.warm_planar_crop(region, crop, opts).at()?;
+            opts.checkpoint()?;
+            Ok(bind_planar(inner, crop))
+        })
+    }
+}
 /// Prepare owned planar work, binding candidate interpretation and geometry.
 pub fn prepare_planar_reference<M: PreparePlanarReference + ?Sized>(
     metric: &mut M,
@@ -229,31 +423,18 @@ pub fn prepare_planar_reference<M: PreparePlanarReference + ?Sized>(
         admit(reference, opts)?;
         let inner = metric.warm_planar_reference(reference, opts).at()?;
         opts.checkpoint()?;
-        let origin = reference.crop_origin();
-        let planes = reference
-            .planes()
-            .iter()
-            .map(|p| BoundPlane {
-                format: p.format(),
-                size: (p.width(), p.height()),
-                phase: plane_phase(p.format(), origin),
-            })
-            .collect();
-        Ok(PreparedPlanarReference {
-            inner,
-            size: (reference.width(), reference.height()),
-            planes,
-            chroma_siting: reference.chroma_siting(),
-            color: reference.color().cloned(),
-            matrix_coefficients: reference.matrix_coefficients(),
-            range: reference.effective_range(),
-            alpha: reference.effective_alpha(),
-        })
+        Ok(bind_planar(inner, reference))
     })
 }
 
 impl<P: PlanarWarmReference> PlanarWarmReference for PreparedPlanarReference<P> {
     type Output = P::Output;
+    fn is_planar_deterministic(&self) -> bool {
+        self.inner.is_planar_deterministic()
+    }
+    fn planar_halo_radius_px(&self) -> Option<u32> {
+        self.inner.planar_halo_radius_px()
+    }
     fn evaluate_planar(
         &mut self,
         candidate: &PlanarView<'_>,
@@ -271,5 +452,26 @@ impl<P: PlanarWarmReference> PlanarWarmReference for PreparedPlanarReference<P> 
             consume(view);
             Ok(())
         })
+    }
+}
+impl<P: PreparePlanarCrop> PreparePlanarCrop for PreparedPlanarReference<P> {
+    type PlanarCropPrepared<'a>
+        = PreparedPlanarReference<P::PlanarCropPrepared<'a>>
+    where
+        Self: 'a;
+    fn warm_planar_crop_memory(
+        &self,
+        crop_width: u32,
+        crop_height: u32,
+    ) -> Option<ReferenceMemory> {
+        self.crop_memory(crop_width, crop_height)
+    }
+    fn warm_planar_crop(
+        &self,
+        region: PixelRect,
+        crop: &PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::PlanarCropPrepared<'_>> {
+        PreparedPlanarReference::prepare_crop(self, region, crop, opts)
     }
 }
