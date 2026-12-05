@@ -98,11 +98,12 @@ callback's temporary assessment. Commit consumer side effects after success.
 No encoder block reduction, normalization or target calibration is imposed.
 
 Metrics may additionally expose optional loop-integration metadata without
-changing scoring semantics: `headline_score_key`, `primary_map_key`, and
-`preferred_input_domain` (`InputDomain`) on `Metric` and `NoReferenceMetric`
-(forwarded by `PairedNoReference` and `Erased`) name the primary scalar, common
-map, and preferred native pixel domain without implying a specific encoder
-steering policy; `PrepareReference::warm_reference_memory`,
+changing scoring semantics: `headline_score_key`, `primary_map_key`,
+`preferred_input_domain`, and `accepted_input_domains` (`InputDomain`) on
+`Metric` and `NoReferenceMetric` (forwarded by `PairedNoReference` and
+`Erased`) name the primary scalar, common map, and ordered accepted native
+pixel domains without implying a specific encoder steering policy;
+`PrepareReference::warm_reference_memory`,
 `PreparePlanarReference::warm_planar_reference_memory`,
 `DynPrepareReference::prepare_memory` and
 `DynPreparePlanarReference::prepare_planar_memory` report optional
@@ -114,19 +115,24 @@ steering policy; `PrepareReference::warm_reference_memory`,
 prepared scorers into fixed-point early stops and report optional spatial
 receptive-field radii. Prepared references may also implement `PrepareCrop` / `PreparePlanarCrop`
 (and object-safe `DynWarmCrop` / `DynPlanarWarmCrop`, `DynPrepareCrop` /
-`DynPreparePlanarCrop`, plus opt-in `DynPrepareCropSync` /
-`DynPreparePlanarCropSync` for `Send + Sync` factory collections), taking
-`&self` so outer-parallel tile/group loops can derive independent or
-parent-borrowing crop evaluators concurrently while inheriting full-frame scale
-context and verifying crop bounds, format/interpretation, and subsampling phase.
+`DynPreparePlanarCrop`, `DynPrepareCropSync` / `DynPreparePlanarCropSync`,
+plus `'static` factory-independent `DynPreparePlanarOwned` and
+`DynPreparePlanarCropOwnedSync`), taking `&self` so outer-parallel tile/group
+loops can derive independent or parent-borrowing crop evaluators concurrently
+while inheriting full-frame scale context and verifying crop bounds,
+format/interpretation, and subsampling phase. Differentiable planar metrics
+may additionally implement `PlanarGradientReference` (and object-safe
+`DynPlanarGradient` / `DynPreparePlanarGradientOwned`) to write checked
+first-order spatial gradients (`∂score / ∂candidate_sample`) directly into a
+caller-supplied `zenpixels::PlanarViewMut` for adjoint encoder-RDO passes.
 Prepared implementations should honor `EvalOpts::map_request()` per evaluation
 call (running score-only passes without allocating maps while still populating
 cheap secondary scalars) rather than baking map export into preparation.
 `ScoreSpec::loss` / `Score::loss`, zero-allocation keyed accessors on
 `Evaluation` and `EvaluationRef`, `MapGrid::is_unit_grid` / `is_pixel_aligned` /
 `cell_bounds` / `clipped_cell_bounds`, and `MapView::row_f32` / `rows_f32` /
-`row_as` / `rows_as` / `sample_f64` let encoder loops consume native maps and
-both quality polarities directly on `zenpixels 0.5` views.
+`row_as` / `rows_as` / `sample_f64` / `sample_loss_f64` let encoder loops
+consume native maps and both quality polarities directly on `zenpixels 0.5` views.
 
 `MetricId` records the effective configuration and actual implementation.
 Persistence columns, fingerprint algorithms, registries, scheduling,

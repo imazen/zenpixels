@@ -334,4 +334,11 @@ impl<'a> MapView<'a> {
             _ => None,
         }
     }
+    /// Read a single cell `(col, row)` as a nonnegative lower-is-better
+    /// distortion in native units via [`Self::sample_f64`] and
+    /// [`ScoreSpec::loss`].
+    pub fn sample_loss_f64(&self, col: u32, row: u32) -> Option<f64> {
+        self.sample_f64(col, row)
+            .and_then(|value| self.spec.loss(value))
+    }
 }

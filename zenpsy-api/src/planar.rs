@@ -3,13 +3,14 @@ use crate::metric::{
     admit_crop_region, admit_geometry, operation, validate_map_views, validate_scores,
 };
 use crate::{
-    ErrorKind, EvalOpts, Evaluation, EvaluationRef, Metric, MetricError, MetricResult,
+    Direction, ErrorKind, EvalOpts, Evaluation, EvaluationRef, Metric, MetricError, MetricResult,
     ReferenceMemory, fail,
 };
 use alloc::vec::Vec;
 use whereat::ResultAtExt as _;
 use zenpixels::{
-    AlphaMode, ChromaSiting, ColorSpace, PixelRect, PlanarView, PlaneFormat, SignalRange,
+    AlphaMode, BitPacking, ChromaSiting, ColorSpace, PixelRect, PlanarView, PlanarViewMut,
+    PlaneFormat, SampleType, SignalRange,
 };
 
 /// Optional native planar input. The packed [`Metric`] contract stays usable
@@ -129,6 +130,35 @@ pub trait PreparePlanarCrop: PlanarWarmReference {
         crop: &PlanarView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::PlanarCropPrepared<'_>>;
+}
+/// Optional first-order spatial gradient (`∂score / ∂candidate_sample`) in the
+/// bound planar candidate domain for adjoint encoder-RDO loops.
+///
+/// Gradients are written in the differentiated scalar's native sign convention
+/// (callers negate for [`Direction::Higher`] metrics to obtain
+/// `∂loss / ∂sample`). Each output plane matches the bound candidate's
+/// per-plane dimensions and uses single-component [`SampleType::F32`],
+/// [`BitPacking::Full`] storage.
+pub trait PlanarGradientReference: PlanarWarmReference {
+    /// Optional stable scalar keys that support analytical gradients.
+    /// An empty slice means callers may differentiate the primary score (`None`)
+    /// or probe a named key at call time.
+    fn gradient_score_keys(&self) -> &[&str] {
+        &[]
+    }
+    /// Evaluate `candidate` and write `∂score / ∂candidate_sample` into
+    /// `grad_out`.
+    ///
+    /// When `score_key` is `None`, differentiates the metric's primary score;
+    /// when `Some(key)`, differentiates that exact named scalar and explicitly
+    /// refuses unsupported keys rather than substituting another scalar.
+    fn evaluate_planar_gradient(
+        &mut self,
+        candidate: &PlanarView<'_>,
+        score_key: Option<&str>,
+        grad_out: &mut PlanarViewMut<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output>;
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct BoundPlane {
@@ -413,6 +443,97 @@ impl<P: PreparePlanarCrop> PreparedPlanarReference<P> {
         })
     }
 }
+impl<P: PlanarGradientReference> PreparedPlanarReference<P> {
+    /// Stable scalar keys that support analytical gradients on this prepared
+    /// reference.
+    pub fn gradient_score_keys(&self) -> &[&str] {
+        self.inner.gradient_score_keys()
+    }
+    #[track_caller]
+    fn admit_gradient_buffer(&self, grad_out: &PlanarViewMut<'_>) -> MetricResult<()> {
+        if (grad_out.width(), grad_out.height()) != self.size {
+            return fail(
+                MetricError::new(ErrorKind::DimensionMismatch)
+                    .with_message("gradient frame dimensions mismatch"),
+            );
+        }
+        if grad_out.planes().len() != self.planes.len() {
+            return fail(
+                MetricError::new(ErrorKind::UnsupportedInput)
+                    .with_message("gradient plane count mismatch"),
+            );
+        }
+        for (gp, expected) in grad_out.planes().iter().zip(self.planes.iter()) {
+            if (gp.width(), gp.height()) != expected.size {
+                return fail(
+                    MetricError::new(ErrorKind::DimensionMismatch)
+                        .with_message("gradient plane dimensions mismatch"),
+                );
+            }
+            let fmt = gp.format();
+            if fmt.components() != 1
+                || fmt.packing() != BitPacking::Full
+                || fmt.sample() != SampleType::F32
+            {
+                return fail(
+                    MetricError::new(ErrorKind::UnsupportedInput)
+                        .with_message("gradient planes must be single-component f32"),
+                );
+            }
+        }
+        Ok(())
+    }
+    /// Evaluate `candidate`, write `∂score / ∂candidate_sample` into
+    /// `grad_out`, and return the validated native assessment.
+    #[track_caller]
+    pub fn score_with_gradient(
+        &mut self,
+        candidate: &PlanarView<'_>,
+        score_key: Option<&str>,
+        grad_out: &mut PlanarViewMut<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<P::Output> {
+        operation(opts, "score prepared planar image with gradient", |opts| {
+            if matches!(score_key, Some("")) {
+                return fail(
+                    MetricError::new(ErrorKind::InvalidConfig)
+                        .with_message("empty gradient score key"),
+                );
+            }
+            self.admit(candidate, opts)?;
+            self.admit_gradient_buffer(grad_out)?;
+            let output = self
+                .inner
+                .evaluate_planar_gradient(candidate, score_key, grad_out, opts)
+                .at()?;
+            let view = EvaluationRef::new(&output);
+            validate_scores(view)?;
+            validate_map_views(view, candidate.width(), candidate.height(), opts)?;
+            let target = match score_key {
+                Some(key) => view.score(key).ok_or_else(|| {
+                    whereat::at(
+                        MetricError::new(ErrorKind::Internal)
+                            .with_message("differentiated score key was not returned"),
+                    )
+                })?,
+                None => view.primary_score().ok_or_else(|| {
+                    whereat::at(
+                        MetricError::new(ErrorKind::Internal)
+                            .with_message("primary score was not returned"),
+                    )
+                })?,
+            };
+            if matches!(target.spec.direction(), Direction::Unordered) {
+                return fail(
+                    MetricError::new(ErrorKind::Internal)
+                        .with_message("differentiated score is unordered"),
+                );
+            }
+            opts.checkpoint()?;
+            Ok(output)
+        })
+    }
+}
 /// Prepare owned planar work, binding candidate interpretation and geometry.
 pub fn prepare_planar_reference<M: PreparePlanarReference + ?Sized>(
     metric: &mut M,
@@ -473,5 +594,19 @@ impl<P: PreparePlanarCrop> PreparePlanarCrop for PreparedPlanarReference<P> {
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::PlanarCropPrepared<'_>> {
         PreparedPlanarReference::prepare_crop(self, region, crop, opts)
+    }
+}
+impl<P: PlanarGradientReference> PlanarGradientReference for PreparedPlanarReference<P> {
+    fn gradient_score_keys(&self) -> &[&str] {
+        PreparedPlanarReference::gradient_score_keys(self)
+    }
+    fn evaluate_planar_gradient(
+        &mut self,
+        candidate: &PlanarView<'_>,
+        score_key: Option<&str>,
+        grad_out: &mut PlanarViewMut<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        self.score_with_gradient(candidate, score_key, grad_out, opts)
     }
 }

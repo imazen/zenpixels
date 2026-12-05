@@ -108,6 +108,9 @@ where
     fn preferred_input_domain(&self) -> Option<InputDomain> {
         self.0.preferred_input_domain()
     }
+    fn accepted_input_domains(&self) -> &[InputDomain] {
+        self.0.accepted_input_domains()
+    }
     fn evaluate(
         &mut self,
         r: &PixelView<'_>,
@@ -319,6 +322,9 @@ impl<M: Metric + ?Sized> Metric for Box<M> {
     fn preferred_input_domain(&self) -> Option<InputDomain> {
         (**self).preferred_input_domain()
     }
+    fn accepted_input_domains(&self) -> &[InputDomain] {
+        (**self).accepted_input_domains()
+    }
     fn evaluate(
         &mut self,
         r: &PixelView<'_>,
@@ -394,6 +400,9 @@ where
     fn preferred_input_domain(&self) -> Option<InputDomain> {
         self.0.preferred_input_domain()
     }
+    fn accepted_input_domains(&self) -> &[InputDomain] {
+        self.0.accepted_input_domains()
+    }
     fn evaluate_image(
         &mut self,
         image: &PixelView<'_>,
@@ -417,6 +426,9 @@ impl<M: NoReferenceMetric + ?Sized> NoReferenceMetric for Box<M> {
     }
     fn preferred_input_domain(&self) -> Option<InputDomain> {
         (**self).preferred_input_domain()
+    }
+    fn accepted_input_domains(&self) -> &[InputDomain] {
+        (**self).accepted_input_domains()
     }
     fn evaluate_image(
         &mut self,
@@ -493,6 +505,25 @@ where
         self.0.warm_planar_crop(region, crop, opts).map(Erased::new)
     }
 }
+impl<P: crate::PlanarGradientReference> crate::PlanarGradientReference for Erased<P>
+where
+    P::Output: 'static,
+{
+    fn gradient_score_keys(&self) -> &[&str] {
+        self.0.gradient_score_keys()
+    }
+    fn evaluate_planar_gradient(
+        &mut self,
+        candidate: &zenpixels::PlanarView<'_>,
+        score_key: Option<&str>,
+        grad_out: &mut zenpixels::PlanarViewMut<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        self.0
+            .evaluate_planar_gradient(candidate, score_key, grad_out, opts)
+            .map(ErasedEvaluation::new)
+    }
+}
 impl<M: crate::PreparePlanarReference> crate::PreparePlanarReference for Erased<M>
 where
     M::Output: 'static,
@@ -562,6 +593,20 @@ impl<P: crate::PreparePlanarCrop + ?Sized> crate::PreparePlanarCrop for Box<P> {
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::PlanarCropPrepared<'_>> {
         (**self).warm_planar_crop(region, crop, opts)
+    }
+}
+impl<P: crate::PlanarGradientReference + ?Sized> crate::PlanarGradientReference for Box<P> {
+    fn gradient_score_keys(&self) -> &[&str] {
+        (**self).gradient_score_keys()
+    }
+    fn evaluate_planar_gradient(
+        &mut self,
+        candidate: &zenpixels::PlanarView<'_>,
+        score_key: Option<&str>,
+        grad_out: &mut zenpixels::PlanarViewMut<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        (**self).evaluate_planar_gradient(candidate, score_key, grad_out, opts)
     }
 }
 impl<M: crate::PreparePlanarReference + ?Sized> crate::PreparePlanarReference for Box<M> {
@@ -710,5 +755,96 @@ where
     ) -> MetricResult<Box<dyn DynPlanarWarmCrop + Send + Sync + '_>> {
         crate::prepare_planar_reference(self, reference, opts)
             .map(|p| Box::new(p) as Box<dyn DynPlanarWarmCrop + Send + Sync + '_>)
+    }
+}
+
+/// Object-safe owned (`'static`) planar preparation for heterogeneous metric
+/// factories whose prepared references do not borrow from the factory.
+///
+/// Unlike [`DynPreparePlanarReference::prepare_planar`], the returned box does
+/// not borrow `&mut self`, so callers may drop the factory, store prepared
+/// evaluators across sessions, or prepare multiple frames from one factory.
+pub trait DynPreparePlanarOwned: DynPreparePlanarReference {
+    /// Prepare `'static` owned native planar work with fresh per-candidate controls.
+    fn prepare_planar_owned(
+        &mut self,
+        reference: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + 'static>>;
+}
+impl<M: crate::PreparePlanarReference> DynPreparePlanarOwned for Erased<M>
+where
+    M::Output: 'static,
+    M::PlanarPrepared: 'static,
+{
+    fn prepare_planar_owned(
+        &mut self,
+        reference: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + 'static>>
+    {
+        crate::prepare_planar_reference(self, reference, opts).map(|p| {
+            Box::new(p) as Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + 'static>
+        })
+    }
+}
+
+/// Object-safe owned (`'static`), thread-safe planar preparation yielding a
+/// crop-capable prepared reference that outlives its factory.
+///
+/// The returned `Box<dyn DynPlanarWarmCrop + Send + Sync + 'static>` converts
+/// directly into `Arc<dyn DynPlanarWarmCrop + Send + Sync>` via `Arc::from`
+/// without keeping the factory borrowed.
+pub trait DynPreparePlanarCropOwnedSync: DynPreparePlanarCropSync {
+    /// Prepare `'static`, `Send + Sync` native work supporting concurrent
+    /// `&self` crop preparation across threads after dropping the factory.
+    fn prepare_planar_croppable_owned_sync(
+        &mut self,
+        reference: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn DynPlanarWarmCrop + Send + Sync + 'static>>;
+}
+impl<M: crate::PreparePlanarReference> DynPreparePlanarCropOwnedSync for Erased<M>
+where
+    M::Output: 'static,
+    M::PlanarPrepared: crate::PreparePlanarCrop + Send + Sync + 'static,
+{
+    fn prepare_planar_croppable_owned_sync(
+        &mut self,
+        reference: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn DynPlanarWarmCrop + Send + Sync + 'static>> {
+        crate::prepare_planar_reference(self, reference, opts)
+            .map(|p| Box::new(p) as Box<dyn DynPlanarWarmCrop + Send + Sync + 'static>)
+    }
+}
+
+/// A heterogeneous prepared planar evaluator that also exposes first-order
+/// spatial gradients (`∂score / ∂candidate_sample`).
+pub type DynPlanarGradient<'a> = dyn crate::PlanarGradientReference<Output = ErasedEvaluation> + 'a;
+
+/// Object-safe owned (`'static`) planar preparation for heterogeneous metric
+/// factories whose prepared references support analytical spatial gradients.
+pub trait DynPreparePlanarGradientOwned: DynPreparePlanarOwned {
+    /// Prepare `'static` owned native planar work supporting both ordinary
+    /// scoring/lending and [`crate::PlanarGradientReference::evaluate_planar_gradient`].
+    fn prepare_planar_gradient_owned(
+        &mut self,
+        reference: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<DynPlanarGradient<'static>>>;
+}
+impl<M: crate::PreparePlanarReference> DynPreparePlanarGradientOwned for Erased<M>
+where
+    M::Output: 'static,
+    M::PlanarPrepared: crate::PlanarGradientReference + 'static,
+{
+    fn prepare_planar_gradient_owned(
+        &mut self,
+        reference: &zenpixels::PlanarView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<DynPlanarGradient<'static>>> {
+        crate::prepare_planar_reference(self, reference, opts)
+            .map(|p| Box::new(p) as Box<DynPlanarGradient<'static>>)
     }
 }
