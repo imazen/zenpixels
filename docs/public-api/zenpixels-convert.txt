@@ -17,7 +17,7 @@
 #   enum variants                             232
 #   re-exports                                  8
 #   trait roster entries (type × trait)       308
-#   conditional trait impls (verbatim)         14
+#   conditional trait impls (verbatim)         18
 #   auto-trait-complete types                  48
 #   auto-trait exceptions                      16
 #
@@ -1195,6 +1195,8 @@ zenpixels::groups::ImageView<'image>: lazy::LazyImageExt<'image>
 zenpixels::raster::PixelBuf: scan::PixelScanExt
 zenpixels::raster::PixelView<'_>: scan::PixelScanExt
 zenpixels::raster::PlanarView<'_>: planar::PlanarConvertExt
+impl<S: zenpixels::stream::StripSource + zenpixels::stream::IntoStripSource> zenpixels::stream::IntoStripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <<S as zenpixels::stream::IntoStripSource>::Source as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource + zenpixels::stream::OpenStripSource> zenpixels::stream::OpenStripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <S as zenpixels::stream::OpenStripSource>::ReplayError: lazy::IntoConvertError
 impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
 impl<'g, S: zenpixels::stream::StripSource + zenpixels::stream::IntoStripSource> zenpixels::stream::IntoStripSource for lazy::LazyGainMap<'g, S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <<S as zenpixels::stream::IntoStripSource>::Source as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
 impl<'g, S: zenpixels::stream::StripSource + zenpixels::stream::OpenStripSource> zenpixels::stream::OpenStripSource for lazy::LazyGainMap<'g, S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <S as zenpixels::stream::OpenStripSource>::ReplayError: lazy::IntoConvertError
@@ -1202,6 +1204,8 @@ impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy:
 impl<S: zenpixels::stream::StripSource + zenpixels::stream::IntoStripSource> zenpixels::stream::IntoStripSource for lazy::LazyReconstruct<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <<S as zenpixels::stream::IntoStripSource>::Source as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
 impl<S: zenpixels::stream::StripSource + zenpixels::stream::OpenStripSource> zenpixels::stream::OpenStripSource for lazy::LazyReconstruct<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <S as zenpixels::stream::OpenStripSource>::ReplayError: lazy::IntoConvertError
 impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyReconstruct<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource + zenpixels::stream::IntoStripSource> zenpixels::stream::IntoStripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <<S as zenpixels::stream::IntoStripSource>::Source as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource + zenpixels::stream::OpenStripSource> zenpixels::stream::OpenStripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <S as zenpixels::stream::OpenStripSource>::ReplayError: lazy::IntoConvertError
 impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
 impl<'g, S: zenpixels::stream::StripSource + zenpixels::stream::IntoStripSource> zenpixels::stream::IntoStripSource for lazy::LazyGainMap<'g, S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <<S as zenpixels::stream::IntoStripSource>::Source as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
 impl<'g, S: zenpixels::stream::StripSource + zenpixels::stream::OpenStripSource> zenpixels::stream::OpenStripSource for lazy::LazyGainMap<'g, S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError, <S as zenpixels::stream::OpenStripSource>::ReplayError: lazy::IntoConvertError

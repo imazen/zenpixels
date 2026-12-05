@@ -717,18 +717,19 @@ fn dual_layer_hdr_borrowed_owned_and_concurrent() {
     drop(view);
     let (mut base, mut groups) = dual.into_parts();
     std::thread::scope(|scope| {
-        let base = base.interleaved_mut().unwrap();
+        let base = base.interleaved_row_bytes_mut(0).unwrap().unwrap();
         let gain = groups.as_mut_slice()[0]
             .raster_mut()
-            .interleaved_mut()
+            .interleaved_row_bytes_mut(0)
+            .unwrap()
             .unwrap();
         scope.spawn(move || {
-            let value = base.row_bytes_slice(0)[0].saturating_add(1);
-            base.try_row_mut(0).unwrap()[0] = value;
+            let value = base[0].saturating_add(1);
+            base[0] = value;
         });
         scope.spawn(move || {
-            let value = gain.row_bytes_slice(0)[0].saturating_add(1);
-            gain.try_row_mut(0).unwrap()[0] = value;
+            let value = gain[0].saturating_add(1);
+            gain[0] = value;
         });
     });
     let reassembled = ImageBuf::from_parts(base, groups).unwrap();

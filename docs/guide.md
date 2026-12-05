@@ -1035,3 +1035,25 @@ extraction into a different element type can refuse when its alignment or capaci
 divisibility differs; `.into_vec()` is the explicit fallible copying alternative.
 `Grid::from_imgref_mut` / `as_imgref_mut` preserve exclusive borrows;
 `Grid::from_imgvec` adopts owned storage while retaining padded row strides.
+
+
+### Mutate an erased raster without replacing its descriptors
+
+```rust
+use zenpixels::*;
+let mut image: RasterBuf = PixelBuf::new(3, 2, PixelFormat::RGB8_SRGB)?.into();
+image.interleaved_row_bytes_mut(1)?.unwrap()[0] = 42;
+assert_eq!(image.format(), Some(&PixelFormat::RGB8_SRGB));
+assert_eq!(image.size(), (3, 2));
+assert_eq!(image.attached_claims(), SampleClaims::NONE);
+let mut planes: RasterBuf = PlanarBuf::new(3, 2,
+    &[PlaneFormat::new(PlaneRole::Y, SampleType::U8)])?.into();
+planes.plane_row_bytes_mut(0, 1)?.unwrap()[2] = 99;
+assert_eq!(planes.planes().unwrap()[0].row(1), &[0, 0, 99]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+These row methods preserve shape, roles, subsampling and interpretation. They
+return `None` for the other signal shape, and `OutOfBounds` for invalid row/plane
+indices. External immutable owners promote through fallible CoW. Replace a whole
+raster through its checked constructors, rather than swapping an interior Grid.

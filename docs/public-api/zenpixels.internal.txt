@@ -10,14 +10,14 @@
 ## summary
 #
 #   pub types (struct/enum/trait/alias)        66
-#   inherent methods                          168
+#   inherent methods                          169
 #   struct fields                               8
 #   enum variants                              36
 #   trait roster entries (type × trait)       118
 #   conditional trait impls (verbatim)          4
 #
 # per-module pub lines:
-#   (root)                          163
+#   (root)                          164
 #   cicp                              5
 #   claims                            2
 #   color                            24
@@ -33,7 +33,7 @@
 #   storage                           2
 #   stream                            2
 
-## items (267 lines)
+## items (268 lines)
 
 pub enum AnyColor<'a> [also: raster]
 pub enum AnyColorOwned [also: raster]
@@ -83,6 +83,7 @@ pub fn HdrCow<'_>::as_ref(&self) -> core::option::Option<&color::HdrMetadata>
 pub fn HdrCow<'a>::clone(&self) -> HdrCow<'a>
 pub fn HdrCow<'a>::default() -> HdrCow<'a>
 pub fn HdrCow<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn HdrCow<'a>::from_borrowed(&'a color::HdrMetadata) -> Self
 pub fn InlinePlanes<T>::as_slice(&self) -> &[T]
 pub fn InlinePlanes<T>::clone(&self) -> InlinePlanes<T>
 pub fn InlinePlanes<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

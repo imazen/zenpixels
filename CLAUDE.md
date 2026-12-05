@@ -159,6 +159,15 @@ See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated b
 
 ## Known Bugs
 
+- Fixed (0.6 Stage 5, independent audit): lazy identity metadata diverged from
+  eager completion, direct gain maps ignored map orientation, and LazyConvert
+  lost replay capability. Regressions cover exact row pointers/pitch, optional
+  HDR, all orientation policies and conversion-to-measured-conversion replay.
+- Fixed (0.6 Stage 5): dynamic RasterBuf mutable grids allowed invalid descriptor
+  replacement; row-only mutation now preserves descriptors and clears claims.
+  Large streamed frames no longer need hypothetical whole-frame allocation size
+  to fit isize, and Slab word storage retains exact logical byte prefixes.
+
 - Fixed (0.6 Stage 4): InlinePlanes mapping expanded each closure across all
   1–5-plane branches. Single-loop construction and out-of-line packing/unpacking
   reduce default-feature x86_64 release core `.text*` from 440,544 to 363,952 bytes

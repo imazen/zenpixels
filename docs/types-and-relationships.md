@@ -52,9 +52,9 @@ is possible. Pass strips or regions when a raster crosses physical bands.
 | Variant | Owner | Allocation alignment |
 |---|---|---:|
 | W1 | Vec&lt;u8&gt; | 1 |
-| W2 | Vec&lt;u16&gt; | 2 |
-| W4 | Vec&lt;u32&gt; | 4 |
-| W8 | Vec&lt;Word8&gt; | 8 |
+| W2 | WordVec&lt;u16&gt; | 2 |
+| W4 | WordVec&lt;u32&gt; | 4 |
+| W8 | WordVec&lt;Word8&gt; | 8 |
 | Align64 | AlignedSamples | 64 |
 | External | ByteStorage owner | Preserved original drop glue |
 | ExternalMut | ByteStorageMut owner | Preserved original drop glue |
@@ -62,6 +62,13 @@ is possible. Pass strips or regions when a raster crosses physical bands.
 `Word8([u8; 8])` has size/alignment 8 on every target. Native i686 u64/f64
 allocations use W4 because their native alignment is 4. There is no F64 Slab
 variant. `PixelStorage` remains an alias of Slab.
+`WordVec<T>` keeps a Vec and exact logical byte length; construct a whole-word
+payload with `vec.into()`. Byte allocation/truncation exposes precisely the
+requested prefix, even for partial words. Strict zero-copy Vec extraction refuses
+partial words until explicitly truncated to a whole-word boundary. Original Vec
+capacity and deallocation alignment stay intact. Slab occupies 40 B on 64-bit and
+20 B on 32-bit targets.
+
 
 A Vec conversion must preserve **both** original byte capacity and deallocation
 alignment. An incidentally aligned u8 pointer cannot become a Vec of u16.
@@ -166,6 +173,11 @@ claims. `ImageBuf::with_gain_map` supports packed or planar base/map rasters.
 `gainmap::apply_gain_map_with` reconstructs rows on demand; extraction returns an
 ImageBuf with an attached GainMap group. Depth and Data use RawSignal rather
 than an invented grayscale ColorSpace; see the [guide](guide.md).
+
+Dynamic `RasterBuf` mutation uses `interleaved_row_bytes_mut(y)` or
+`plane_row_bytes_mut(plane, y)`: these return sample bytes, preserve descriptors,
+invalidate sample claims and promote immutable external storage fallibly.
+Whole-grid replacement is not exposed through mutable references.
 
 ## Streaming and conversion contracts
 

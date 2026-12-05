@@ -519,9 +519,7 @@ fn lazy_rejects_contradictory_shared_420_boundary_row() {
         .to_owned()
         .unwrap();
     let mut source = Chunks::new(odd, 1);
-    source.chunks[2].planes_mut().unwrap()[1]
-        .try_row_mut(0)
-        .unwrap()[0] ^= 1;
+    source.chunks[2].plane_row_bytes_mut(1, 0).unwrap().unwrap()[0] ^= 1;
     let mut w = Windowed::new(source, WindowedConfig::new(4, 3).unwrap()).unwrap();
     let e = w.next_window().unwrap_err();
     assert!(matches!(e,StreamError::Buffer(e) if *e.error()==BufferError::IncompatibleLayout));
@@ -719,7 +717,13 @@ fn centered_420_bilinear_upsampling_has_no_lazy_chunk_seams() {
 
 #[test]
 fn compact_owned_carriers() {
-    assert!(core::mem::size_of::<RasterBuf>() <= 160);
+    assert!(
+        core::mem::size_of::<RasterBuf>() <= 160,
+        "RasterBuf={}, ImageBuf={}, Slab={}",
+        core::mem::size_of::<RasterBuf>(),
+        core::mem::size_of::<ImageBuf>(),
+        core::mem::size_of::<Slab>()
+    );
     assert!(core::mem::size_of::<ImageBuf>() <= 184);
     assert_eq!(core::mem::size_of::<zenpixels::NoGroups>(), 0);
 }
@@ -1039,4 +1043,148 @@ fn cold_resident_carriers_have_uniform_strip_and_replay_factories() {
     consume(&banded);
     consume(&banded_planar);
     consume(&raster);
+}
+
+#[test]
+fn audit_dynamic_row_mutation_preserves_descriptors_and_invalidates_claims() {
+    use zenpixels::*;
+    let original: std::sync::Arc<[u8]> = std::sync::Arc::from([3u8; 18]);
+    let mut packed =
+        PixelBuf::from_external(original.clone(), 3, 2, 9, PixelFormat::RGB8_SRGB).unwrap();
+    packed.assume_claims(
+        SampleClaims::NONE
+            .with_all_grayscale(true)
+            .with_all_opaque(true),
+    );
+    let mut contiguous: RasterBuf = packed.clone().into();
+    let mut banded: RasterBuf = BandedBuf::from_view(&packed.as_view(), BandSizing::RowsPerBand(1))
+        .unwrap()
+        .into();
+    for raster in [&mut contiguous, &mut banded] {
+        assert_ne!(raster.attached_claims(), SampleClaims::NONE);
+        raster.interleaved_row_bytes_mut(1).unwrap().unwrap()[0] = 99;
+        assert_eq!(raster.attached_claims(), SampleClaims::NONE);
+        assert_eq!(raster.size(), (3, 2));
+        assert_eq!(raster.format(), Some(&PixelFormat::RGB8_SRGB));
+        assert!(raster.plane_row_bytes_mut(0, 0).unwrap().is_none());
+        assert_eq!(
+            *raster.interleaved_row_bytes_mut(2).unwrap_err().error(),
+            BufferError::OutOfBounds
+        );
+        let view = raster.sub_rows(1, 1).unwrap().into_pixel_view().unwrap();
+        assert_eq!(view.row(0), &[99, 3, 3, 3, 3, 3, 3, 3, 3]);
+        assert_eq!(view.row_bytes(), 9);
+    }
+    assert_eq!(original.as_ref(), &[3u8; 18]); // external immutable owner stayed untouched
+    let planar = PlanarBuf::new(3, 2, &[PlaneFormat::new(PlaneRole::Y, SampleType::U8)]).unwrap();
+    for mut raster in [
+        RasterBuf::from(planar.clone()),
+        RasterBuf::from(
+            BandedPlanarBuf::from_view(&planar.as_view(), BandSizing::RowsPerBand(1)).unwrap(),
+        ),
+    ] {
+        let format = raster.planes().unwrap()[0].layout();
+        raster.plane_row_bytes_mut(0, 1).unwrap().unwrap()[2] = 23;
+        assert_eq!(raster.attached_claims(), SampleClaims::NONE);
+        assert_eq!(raster.size(), (3, 2));
+        assert_eq!(raster.planes().unwrap()[0].layout(), format);
+        assert_eq!(raster.planes().unwrap()[0].size(), (3, 2));
+        assert_eq!(raster.planes().unwrap()[0].row(1), &[0, 0, 23]);
+        assert!(raster.interleaved_row_bytes_mut(0).unwrap().is_none());
+        assert_eq!(
+            *raster.plane_row_bytes_mut(1, 0).unwrap_err().error(),
+            BufferError::OutOfBounds
+        );
+        assert_eq!(
+            *raster.plane_row_bytes_mut(0, 2).unwrap_err().error(),
+            BufferError::OutOfBounds
+        );
+        assert_eq!(
+            raster
+                .sub_rows(1, 1)
+                .unwrap()
+                .into_planar_view()
+                .unwrap()
+                .planes()[0]
+                .row(0),
+            &[0, 0, 23]
+        );
+    }
+}
+
+#[test]
+fn audit_windowed_accepts_frame_larger_than_32_bit_allocation_space() {
+    use zenpixels::*;
+    const WIDTH: u32 = 1024;
+    const HEIGHT: u32 = 1_048_576;
+    assert!(u64::from(WIDTH) * u64::from(HEIGHT) * 3 > i32::MAX as u64);
+    struct HugeSource {
+        row: [u8; 3072],
+        next: u32,
+        format: PixelFormat,
+    }
+    impl StripSource for HugeSource {
+        type Error = At<BufferError>;
+        fn info(&self) -> RasterInfo<'_> {
+            RasterInfo {
+                width: WIDTH,
+                height: HEIGHT,
+                orientation: Orientation::Identity,
+                claims: SampleClaims::NONE,
+                hdr: HdrCow::Empty,
+                origin: None,
+                signal: SignalInfo::Interleaved {
+                    layout: SampleLayout::RGB8,
+                    domain: SignalDomain::Color(ColorCow::Borrowed(self.format.color())),
+                    format: Some(FormatCow::Borrowed(&self.format)),
+                },
+            }
+        }
+        fn next_strip(&mut self) -> Result<Option<StripEntry<'_>>, Self::Error> {
+            if self.next == HEIGHT {
+                return Ok(None);
+            }
+            let start_y = self.next;
+            self.row.fill(start_y as u8);
+            self.next += 1;
+            let view = PixelView::from_bytes(&self.row, WIDTH, 1, &self.format)?;
+            Ok(Some(StripEntry {
+                start_y,
+                strip: RasterView::from(view).into_strip()?,
+            }))
+        }
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        let source = HugeSource {
+            row: [0; 3072],
+            next: 0,
+            format: PixelFormat::RGB8_SRGB,
+        };
+        let mut too_large = Windowed::new(source, WindowedConfig::new(HEIGHT, 0).unwrap()).unwrap();
+        assert!(
+            matches!(too_large.next_window(), Err(StreamError::Buffer(e)) if *e.error() == BufferError::InvalidDimensions)
+        );
+        assert_eq!(too_large.source().next, 0); // Reject actual oversize before retaining chunks.
+    }
+    let source = HugeSource {
+        row: [0; 3072],
+        next: 0,
+        format: PixelFormat::RGB8_SRGB,
+    };
+    let mut windows = Windowed::new(source, WindowedConfig::new(1, 1).unwrap()).unwrap();
+    {
+        let first = windows.next_window().unwrap().unwrap();
+        assert_eq!(first.core.height, 1);
+        let view = first.window.into_pixel_view().unwrap();
+        assert_eq!(view.size(), (WIDTH, 2));
+        assert_eq!(view.row(0), &[0; 3072]);
+        assert_eq!(view.row(1), &[1; 3072]);
+    }
+    let second = windows.next_window().unwrap().unwrap();
+    assert_eq!(second.core_start_y, 1);
+    let view = second.window.into_pixel_view().unwrap();
+    assert_eq!(view.size(), (WIDTH, 3));
+    assert_eq!(view.as_strided_bytes().len(), 9216);
+    assert_eq!(view.row(2), &[2; 3072]);
 }

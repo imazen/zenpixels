@@ -16,6 +16,11 @@ published to crates.io; their surviving changes are consolidated below under `0.
 - Eight-byte allocation words now have exact eight-byte alignment on every target;
   native i686 u64/f64 allocations use the four-byte word class.
 
+- Exact logical byte lengths are tracked for W2/W4/W8 via `WordVec`; partial-word
+  extraction refuses without changing original Vec capacity/alignment.
+- Dynamic raster mutation lends checked row bytes, preserving grid/plane descriptors.
+- Lazy window admission validates large frame geometry independently of actual window allocations.
+
 #### zenpixels-convert 0.6.0
 
 - Gain-map APIs consume `ImageView`/`ImageBuf` and reconstruct planar base/map rows on demand.
@@ -31,6 +36,9 @@ published to crates.io; their surviving changes are consolidated below under `0.
 - Typed Grid aliases, direct narrowing, raw-group readback, sample-strided plane ingress and Grid/imgref interop
   simplify codec and kernel boundaries. Typed multi-row grids require whole-pixel strides; byte-layout grids
   keep arbitrary sample-aligned byte strides.
+
+- Audit fixes preserve identity-strip metadata and byte pitch, require shared gain-map
+  orientation, retain conversion replay with resolved peaks, and canonicalize empty HDR declarations.
 
 #### Workspace and documentation
 

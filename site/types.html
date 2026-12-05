@@ -793,12 +793,12 @@ let u16_buf = PixelBuf::new_signal_white(2, 1, PixelFormat::RGB16_SRGB)?;
 assert_eq!(u16_buf.as_view().row_as::<u16>(0)?, &[65535; 6]);`,
   },
   {
-    id: 'Slab', name: 'Slab / Word8 / ByteStorage', kind: 'enum', crate: 'zenpixels', layer: 2,
+    id: 'Slab', name: 'Slab / WordVec / Word8 / ByteStorage', kind: 'enum', crate: 'zenpixels', layer: 2,
     node: { x: 24, y: 158, w: 154, h: 52, sub: 'W1/W2/W4/W8 | FFI' },
     badges: ['Alignment-exact', 'Zero-copy FFI', '#![forbid(unsafe_code)]'],
     summary: 'Alignment-exact owned backing memory behind PixelBuf and PlaneBuf. Preserves exact Rust GlobalAlloc deallocation alignment across typed Vec<S>, 64-byte AlignedSamples, and external ByteStorage / ByteStorageMut owners.',
     anatomy: [
-      ['W1 / W2 / W4 / W8(Vec<Word8>)', 'Exact 1/2/4/8-byte allocation words; native i686 u64/f64 use W4'],
+      ['W1 / W2 / W4 / W8(WordVec<Word8>)', 'Exact logical byte prefix over allocation words; native i686 u64/f64 use W4'],
       ['Align64(AlignedSamples)', '64-byte cache-line aligned storage for RowAlign::Cache64 / PixelCache64'],
       ['External / ExternalMut', 'Zero-copy Arc<[u8]>, Box<[T]>, mmap, or C#/FFI owners via ByteStorage / ByteStorageMut'],
     ],
@@ -1764,7 +1764,7 @@ const ALIASES = {
   Transfer: 'Transfer', HlgMode: 'Transfer', Gamma: 'Transfer',
   AlphaMode: 'AlphaMode', SignalRange: 'AlphaMode', RenderingIntent: 'ColorSpace', PerceptualSpace: 'ColorSpace',
   PixelBuf: 'PixelBuf', PixelView: 'PixelView', PixelViewMut: 'PixelView', PixelRect: 'PixelRect',
-  Slab: 'Slab', ByteStorage: 'Slab', ByteStorageMut: 'Slab', AlignedSamples: 'Slab',
+  WordVec: 'Slab', Slab: 'Slab', ByteStorage: 'Slab', ByteStorageMut: 'Slab', AlignedSamples: 'Slab',
   BandedBuf: 'BandedBuf', BandSizing: 'RowAlign', BandRowLocation: 'BandedBuf', BandViews: 'BandedBuf', BandMut: 'BandedBuf', RowAlign: 'RowAlign', PixelBufParts: 'RowAlign',
   PixelCow: 'PixelCow', PixelSource: 'PixelSource', PixelSink: 'PixelSource',
   PlanarBuf: 'PlanarBuf', PlanarView: 'PlanarBuf', PlanarViewMut: 'PlanarBuf', PlaneBuf: 'PlaneFormat', PlaneView: 'PlaneFormat', PlaneViewMut: 'PlaneFormat',

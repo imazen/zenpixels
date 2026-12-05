@@ -313,7 +313,7 @@ measurement report for exact values rather than extrapolating historical tables.
 
 ### Measured 0.5 → 0.6 archive comparison
 
-Baseline: `06a44260` (0.5.0). The 0.6 row includes Stage 4 codegen and usability polish.
+Baseline: `06a44260` (0.5.0). The 0.6 row is the measured Stage 4 commit `d163242d`; subsequent audit fixes have not been remeasured.
 Both use rustc 1.99.1, x86_64 Linux, default features, `cargo build --release`,
 opt-level 3, debug info off, and empty RUSTFLAGS. Values are bytes, not KiB.
 

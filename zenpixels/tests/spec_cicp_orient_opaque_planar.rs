@@ -1035,7 +1035,8 @@ fn view_and_buffer_sizeof_layout_budgets_and_ergonomics() {
         size_of::<PixelViewMut<'static>>()
     );
     assert!(
-        size_of::<PixelBuf>() <= 152,
+        // Fixed carrier overhead plus Slab's exact logical-byte prefix.
+        size_of::<PixelBuf>() <= 120 + size_of::<zenpixels::Slab>(),
         "PixelBuf grew to {}",
         size_of::<PixelBuf>()
     );
@@ -1060,7 +1061,7 @@ fn view_and_buffer_sizeof_layout_budgets_and_ergonomics() {
         size_of::<PlaneViewMut<'static>>()
     );
     assert!(
-        size_of::<PlaneBuf>() <= 80,
+        size_of::<PlaneBuf>() <= 48 + size_of::<zenpixels::Slab>(),
         "PlaneBuf grew to {}",
         size_of::<PlaneBuf>()
     );
@@ -1563,7 +1564,7 @@ fn option3_tier1_tier2_contracts_and_invariants() {
     );
     assert_eq!(
         *PlaneBuf::from_storage(
-            PixelStorage::W2(vec![0u16; 8]),
+            PixelStorage::W2(vec![0u16; 8].into()),
             1,
             1,
             3,

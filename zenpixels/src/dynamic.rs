@@ -254,13 +254,25 @@ impl RasterBuf {
             _ => None,
         }
     }
-    /// Exclusive interleaved grid, invalidating sample evidence.
+    /// Mutate one interleaved row without replacing layout or dimensions.
+    /// Returns None for planar signals. Clears sample claims and promotes CoW fallibly.
+    /// Grid descriptors cannot be replaced through mutable RasterBuf access:
+    /// ```compile_fail
+    /// use zenpixels::{GridBuf, PixelBuf, PixelFormat, RasterBuf, SampleLayout};
+    /// let mut raster: RasterBuf = PixelBuf::new(3, 1, PixelFormat::RGB8_SRGB).unwrap().into();
+    /// *raster.interleaved_mut().unwrap() = GridBuf::new_zeroed(3, 1, SampleLayout::GRAY8).unwrap().into();
+    /// ```
     #[inline]
-    pub fn interleaved_mut(&mut self) -> Option<&mut Grid<AnyOwned, SampleLayout>> {
-        self.metadata.claims = SampleClaims::NONE;
+    pub fn interleaved_row_bytes_mut(
+        &mut self,
+        y: u32,
+    ) -> Result<Option<&mut [u8]>, At<BufferError>> {
         match &mut self.signal {
-            AnySignalData::Interleaved(s) => Some(&mut s.grid),
-            _ => None,
+            AnySignalData::Interleaved(s) => {
+                self.metadata.claims = SampleClaims::NONE;
+                s.grid.try_row_mut(y).map(Some)
+            }
+            _ => Ok(None),
         }
     }
     /// Fallibly clone physical data.
@@ -639,13 +651,32 @@ impl RasterBuf {
             _ => None,
         }
     }
-    /// Exclusive primary plane owners, invalidating sample evidence.
+    /// Mutate a primary plane row without replacing geometry, role or subsampling.
+    /// Returns None for interleaved signals; invalid plane/row indices return OutOfBounds.
+    /// Clears sample claims and promotes immutable external storage fallibly.
+    /// Primary plane descriptors likewise cannot be replaced:
+    /// ```compile_fail
+    /// use zenpixels::{PlaneBuf, PlaneFormat, PlaneRole, PlanarBuf, RasterBuf, SampleType};
+    /// let format = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+    /// let mut raster: RasterBuf = PlanarBuf::new(3, 2, &[format]).unwrap().into();
+    /// raster.planes_mut().unwrap()[0] = PlaneBuf::new(1, 1, format).unwrap().into();
+    /// ```
     #[inline]
-    pub fn planes_mut(&mut self) -> Option<&mut [Grid<AnyOwned, PlaneFormat>]> {
-        self.metadata.claims = SampleClaims::NONE;
+    pub fn plane_row_bytes_mut(
+        &mut self,
+        plane: usize,
+        y: u32,
+    ) -> Result<Option<&mut [u8]>, At<BufferError>> {
         match &mut self.signal {
-            AnySignalData::Planar(s) => Some(&mut s.planes),
-            _ => None,
+            AnySignalData::Planar(s) => {
+                let grid = s
+                    .planes
+                    .get_mut(plane)
+                    .ok_or_else(|| err_at(BufferError::OutOfBounds))?;
+                self.metadata.claims = SampleClaims::NONE;
+                grid.try_row_mut(y).map(Some)
+            }
+            _ => Ok(None),
         }
     }
 }
@@ -719,5 +750,30 @@ impl<'a> RasterView<'a> {
         self.interleaved()
             .ok_or_else(|| err_at(BufferError::IncompatibleLayout))?
             .try_typed_grid()
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    use crate::{BandSizing, BandedPlanarBuf, PlanarBuf, PlaneRole, SampleType};
+
+    #[test]
+    fn planar_row_mutation_clears_existing_claims_for_both_owners() {
+        let planar =
+            PlanarBuf::new(3, 2, &[PlaneFormat::new(PlaneRole::Y, SampleType::U8)]).unwrap();
+        for mut raster in [
+            RasterBuf::from(planar.clone()),
+            RasterBuf::from(
+                BandedPlanarBuf::from_view(&planar.as_view(), BandSizing::RowsPerBand(1)).unwrap(),
+            ),
+        ] {
+            // Planar owners have no public claim setter; seed existing evidence internally.
+            raster.metadata.claims = SampleClaims::NONE.with_all_grayscale(true);
+            assert_ne!(raster.attached_claims(), SampleClaims::NONE);
+            raster.plane_row_bytes_mut(0, 1).unwrap().unwrap()[2] = 23;
+            assert_eq!(raster.attached_claims(), SampleClaims::NONE);
+            assert_eq!(raster.planes().unwrap()[0].row(1), &[0, 0, 23]);
+        }
     }
 }

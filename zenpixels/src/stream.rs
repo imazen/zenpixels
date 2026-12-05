@@ -925,7 +925,7 @@ fn raw_lazy_init(
         return Err(err_at(BufferError::InvalidDimensions));
     }
     let info = raw_own_info(info);
-    raw_window_planes(&info, PixelRect::new(0, 0, info.width, info.height))?;
+    raw_window_plane_geometry(&info, PixelRect::new(0, 0, info.width, info.height))?;
     Ok(RawWindowState {
         info,
         cfg,
@@ -946,19 +946,15 @@ struct WindowPlane {
     first_row: u32,
 }
 #[inline(never)]
-fn raw_window_planes(
+fn raw_window_plane_geometry(
     info: &RasterInfo<'_>,
     r: PixelRect,
-) -> Result<([WindowPlane; 5], usize, usize), At<BufferError>> {
+) -> Result<([WindowPlane; 5], usize), At<BufferError>> {
     crate::grid::raw_check_crop((info.width, info.height), r)?;
     let mut planes = [WindowPlane::default(); 5];
-    let mut total = 0;
     let n = match &info.signal {
         SignalInfo::Interleaved { layout, .. } => {
             let rb = crate::grid::raw_row_bytes(r.width, layout.bytes_per_pixel())?;
-            total = rb
-                .checked_mul(r.height as usize)
-                .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             planes[0] = WindowPlane {
                 offset: 0,
                 row_bytes: rb,
@@ -985,33 +981,46 @@ fn raw_window_planes(
                     .cropped_plane_dimensions(PixelRect::new(ox, oy, r.width, r.height))
                     .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
                 let rb = crate::grid::raw_row_bytes(w, f.bytes_per_element())?;
-                total = total
-                    .checked_add(63usize)
-                    .ok_or_else(|| err_at(BufferError::InvalidDimensions))?
-                    / 64
-                    * 64;
                 planes[i] = WindowPlane {
-                    offset: total,
+                    offset: 0,
                     row_bytes: rb,
                     width: w,
                     height: h,
                     first_row: oy / u32::from(f.subsampling_divisors().1),
                 };
-                total = total
-                    .checked_add(
-                        rb.checked_mul(h as usize)
-                            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?,
-                    )
-                    .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
             }
             p.planes.as_slice().len()
         }
     };
-    if total > isize::MAX as usize {
-        return Err(err_at(BufferError::InvalidDimensions));
+    Ok((planes, n))
+}
+#[inline(never)]
+fn raw_window_planes(
+    info: &RasterInfo<'_>,
+    r: PixelRect,
+) -> Result<([WindowPlane; 5], usize, usize), At<BufferError>> {
+    let (mut planes, n) = raw_window_plane_geometry(info, r)?;
+    let mut total = 0usize;
+    for plane in &mut planes[..n] {
+        total = total
+            .checked_add(63)
+            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?
+            / 64
+            * 64;
+        plane.offset = total;
+        total = total
+            .checked_add(
+                plane
+                    .row_bytes
+                    .checked_mul(plane.height as usize)
+                    .ok_or_else(|| err_at(BufferError::InvalidDimensions))?,
+            )
+            .filter(|n| *n <= isize::MAX as usize)
+            .ok_or_else(|| err_at(BufferError::InvalidDimensions))?;
     }
     Ok((planes, n, total))
 }
+
 #[inline(never)]
 fn raw_lazy_next<'s>(
     state: &'s mut RawWindowState,
@@ -1020,6 +1029,19 @@ fn raw_lazy_next<'s>(
     if state.failed {
         return Err(err_at(BufferError::IncompatibleLayout));
     }
+    // Refuse an unaddressable actual window before pulling or retaining input.
+    let mut next = state.next_core;
+    let pending = raw_window_rect((state.info.width, state.info.height), &mut next, state.cfg);
+    let layout = match pending
+        .map(|(rect, _, _)| raw_window_planes(&state.info, rect))
+        .transpose()
+    {
+        Ok(layout) => layout,
+        Err(error) => {
+            state.failed = true;
+            return Err(error);
+        }
+    };
     let result = raw_lazy_advance(state, source);
     if result.is_err() {
         state.failed = true;
@@ -1028,11 +1050,8 @@ fn raw_lazy_next<'s>(
     if state.next_core >= state.info.height {
         return Ok(None);
     }
-    let mut next = state.next_core;
-    let (rect, core, y) =
-        raw_window_rect((state.info.width, state.info.height), &mut next, state.cfg)
-            .expect("remaining core");
-    let (planes, n, total) = raw_window_planes(&state.info, rect)?;
+    let (rect, core, y) = pending.expect("remaining core");
+    let (planes, n, total) = layout.expect("remaining window geometry");
     raw_ensure_scratch(&mut state.scratch, total)?;
     raw_copy_chunks(&state.chunks, &planes[..n], state.scratch.as_bytes_mut())?;
     state.next_core = next;
@@ -1088,6 +1107,10 @@ fn raw_admit_chunk(
         return Err(err_at(BufferError::OutOfBounds));
     }
     raw_validate_chunk_info(&state.info, &strip, entry.start_y)?;
+    raw_window_planes(
+        &state.info,
+        PixelRect::new(0, entry.start_y, strip.width(), strip.height()),
+    )?;
     if let Some(previous) = state.chunks.back() {
         raw_check_shared_chroma(previous, &strip)?;
     }

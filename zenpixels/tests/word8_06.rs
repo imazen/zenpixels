@@ -30,3 +30,63 @@ fn word8_layout_and_native_slack_capacity_roundtrips() {
     }
     assert!(matches!(Slab::zeroed_aligned(8, 9).unwrap(), Slab::W8(_)));
 }
+
+#[test]
+fn word_slabs_keep_exact_logical_lengths_and_refuse_partial_vec_casts() {
+    assert_eq!(
+        core::mem::size_of::<Slab>(),
+        5 * core::mem::size_of::<usize>()
+    );
+    for (align, bytes) in [(2, 3), (4, 6), (8, 9), (64, 9)] {
+        let mut slab = Slab::zeroed_aligned(align, bytes).unwrap();
+        assert_eq!(slab.byte_len(), bytes);
+        assert_eq!(slab.as_bytes(), vec![0; bytes]);
+        assert_eq!(slab.try_cow_bytes_mut().unwrap().len(), bytes);
+        slab.try_cow_bytes_mut().unwrap()[bytes - 1] = 17;
+        assert_eq!(slab.try_clone().unwrap().as_bytes(), slab.as_bytes());
+        let capacity = slab.byte_capacity();
+        slab.truncate_bytes(5);
+        assert_eq!(slab.byte_len(), bytes.min(5));
+        assert_eq!(slab.as_bytes().len(), bytes.min(5));
+        slab.truncate_bytes(usize::MAX); // truncation cannot grow a logical prefix
+        assert_eq!(slab.byte_len(), bytes.min(5));
+        slab.truncate_bytes(1);
+        assert_eq!(slab.byte_len(), 1);
+        assert_eq!(slab.try_cow_bytes_mut().unwrap().len(), 1);
+        if align != 64 {
+            assert_eq!(slab.byte_capacity(), capacity);
+        }
+    }
+    let a = Slab::zeroed_aligned(2, 3).unwrap();
+    assert!(!a.can_cast_into_vec::<u16>(2));
+    let a = a.into_vec_zero_copy::<u16>().unwrap_err();
+    assert_eq!(a.byte_len(), 3);
+    let b = Slab::zeroed_aligned(4, 6)
+        .unwrap()
+        .into_vec_zero_copy::<u32>()
+        .unwrap_err();
+    assert_eq!(b.byte_len(), 6);
+    let c = Slab::zeroed_aligned(8, 9)
+        .unwrap()
+        .into_vec_zero_copy::<Word8>()
+        .unwrap_err();
+    assert_eq!(c.byte_len(), 9);
+    let mut full = Slab::zeroed_aligned(8, 17).unwrap();
+    full.truncate_bytes(16);
+    assert!(full.can_cast_into_vec::<Word8>(16));
+    assert_eq!(full.into_vec_zero_copy::<Word8>().unwrap().len(), 2);
+    assert_eq!(
+        Slab::zeroed_aligned(2, 4)
+            .unwrap()
+            .into_vec_zero_copy::<u16>()
+            .unwrap(),
+        [0; 2]
+    );
+    assert_eq!(
+        Slab::zeroed_aligned(4, 8)
+            .unwrap()
+            .into_vec_zero_copy::<u32>()
+            .unwrap(),
+        [0; 2]
+    );
+}

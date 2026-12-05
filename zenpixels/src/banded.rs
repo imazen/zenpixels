@@ -453,7 +453,8 @@ fn raw_band_from_buf(p: PixelBuf, s: BandSizing) -> Result<BandedBuf, At<BufferE
                     bands,
                     band_rows: NonZeroU32::new(h).expect("positive height"),
                     rect: PixelRect::new(0, 0, w, h),
-                    bpe: layout.bytes_per_pixel(),
+                    bpe: u32::try_from(layout.bytes_per_pixel())
+                        .map_err(|_| err_at(BufferError::InvalidDimensions))?,
                 },
                 width: w as usize,
                 height: h,

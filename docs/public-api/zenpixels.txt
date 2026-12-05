@@ -9,20 +9,20 @@
 ## summary
 #
 #   pub modules                                18
-#   pub types (struct/enum/trait/alias)       384
+#   pub types (struct/enum/trait/alias)       386
 #   pub consts/statics                       1065
 #   free functions                             37
 #   inherent methods                         1535
 #   struct fields                             275
 #   enum variants                             559
 #   re-exports                                  1
-#   trait roster entries (type × trait)       866
+#   trait roster entries (type × trait)       868
 #   conditional trait impls (verbatim)         14
 #   auto-trait-complete types                 113
-#   auto-trait exceptions                      27
+#   auto-trait exceptions                      28
 #
 # per-module pub lines:
-#   (root)                         2672
+#   (root)                         2673
 #   cicp                            102
 #   claims                           36
 #   color                           424
@@ -36,10 +36,10 @@
 #   pixel_types                      49
 #   raster                           43
 #   sample                           41
-#   storage                          97
+#   storage                          98
 #   stream                           50
 
-## items (3317 lines)
+## items (3318 lines)
 
 pub mod zenpixels
 pub use At
@@ -1131,7 +1131,7 @@ pub fn Raster<AnyOwned, AnySignalOwned>::as_view(&self) -> RasterView<'_>
 pub fn Raster<AnyOwned, AnySignalOwned>::color(&self) -> core::option::Option<&color::ColorSpace>
 pub fn Raster<AnyOwned, AnySignalOwned>::crop(&self, layout::PixelRect) -> core::result::Result<RasterView<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::format(&self) -> core::option::Option<&color::PixelFormat>
-pub fn Raster<AnyOwned, AnySignalOwned>::interleaved_mut(&mut self) -> core::option::Option<&mut Grid<AnyOwned, layout::SampleLayout>>
+pub fn Raster<AnyOwned, AnySignalOwned>::interleaved_row_bytes_mut(&mut self, u32) -> core::result::Result<core::option::Option<&mut [u8]>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::sub_rows(&self, u32, u32) -> core::result::Result<RasterView<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::try_clone(&self) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::attached_claims(&self) -> claims::SampleClaims
@@ -1148,8 +1148,8 @@ pub fn Raster<AnyOwned, AnySignalOwned>::with_orientation(self, orientation::Ori
 pub fn Raster<AnyOwned, AnySignalOwned>::info(&self) -> RasterInfo<'_>
 pub fn Raster<AnyOwned, AnySignalOwned>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
+pub fn Raster<AnyOwned, AnySignalOwned>::plane_row_bytes_mut(&mut self, usize, u32) -> core::result::Result<core::option::Option<&mut [u8]>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::planes(&self) -> core::option::Option<&[Grid<AnyOwned, layout::PlaneFormat>]>
-pub fn Raster<AnyOwned, AnySignalOwned>::planes_mut(&mut self) -> core::option::Option<&mut [Grid<AnyOwned, layout::PlaneFormat>]>
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::compose_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::display_dimensions(&self) -> (u32, u32)
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::with_orientation(self, orientation::Orientation) -> Self
@@ -1647,9 +1647,9 @@ pub storage::Slab::Align64(storage::AlignedSamples)
 pub storage::Slab::External(storage::ExternalStorage)
 pub storage::Slab::ExternalMut(storage::ExternalMutStorage)
 pub storage::Slab::W1(alloc::vec::Vec<u8>)
-pub storage::Slab::W2(alloc::vec::Vec<u16>)
-pub storage::Slab::W4(alloc::vec::Vec<u32>)
-pub storage::Slab::W8(alloc::vec::Vec<storage::Word8>)
+pub storage::Slab::W2(storage::WordVec<u16>)
+pub storage::Slab::W4(storage::WordVec<u32>)
+pub storage::Slab::W8(storage::WordVec<storage::Word8>)
 pub fn storage::Slab::adopt_vec<P: bytemuck::pod::Pod + core::marker::Send + core::marker::Sync + 'static>(alloc::vec::Vec<P>, usize) -> core::result::Result<Self, alloc::vec::Vec<P>>
 pub const fn storage::Slab::allocation_alignment(&self) -> usize [also: (root)]
 pub fn storage::Slab::as_bytes(&self) -> &[u8]
@@ -2195,9 +2195,9 @@ pub Slab::Align64(storage::AlignedSamples)
 pub Slab::External(storage::ExternalStorage)
 pub Slab::ExternalMut(storage::ExternalMutStorage)
 pub Slab::W1(alloc::vec::Vec<u8>)
-pub Slab::W2(alloc::vec::Vec<u16>)
-pub Slab::W4(alloc::vec::Vec<u32>)
-pub Slab::W8(alloc::vec::Vec<storage::Word8>)
+pub Slab::W2(storage::WordVec<u16>)
+pub Slab::W4(storage::WordVec<u32>)
+pub Slab::W8(storage::WordVec<storage::Word8>)
 pub fn storage::Slab::adopt_vec<P: bytemuck::pod::Pod + core::marker::Send + core::marker::Sync + 'static>(alloc::vec::Vec<P>, usize) -> core::result::Result<Self, alloc::vec::Vec<P>>
 pub fn storage::Slab::as_bytes(&self) -> &[u8]
 pub fn storage::Slab::byte_capacity(&self) -> usize
@@ -2722,7 +2722,7 @@ pub fn Raster<AnyOwned, AnySignalOwned>::as_view(&self) -> RasterView<'_>
 pub fn Raster<AnyOwned, AnySignalOwned>::color(&self) -> core::option::Option<&color::ColorSpace>
 pub fn Raster<AnyOwned, AnySignalOwned>::crop(&self, layout::PixelRect) -> core::result::Result<RasterView<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::format(&self) -> core::option::Option<&color::PixelFormat>
-pub fn Raster<AnyOwned, AnySignalOwned>::interleaved_mut(&mut self) -> core::option::Option<&mut Grid<AnyOwned, layout::SampleLayout>>
+pub fn Raster<AnyOwned, AnySignalOwned>::interleaved_row_bytes_mut(&mut self, u32) -> core::result::Result<core::option::Option<&mut [u8]>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::sub_rows(&self, u32, u32) -> core::result::Result<RasterView<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::try_clone(&self) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::attached_claims(&self) -> claims::SampleClaims
@@ -2739,8 +2739,8 @@ pub fn Raster<AnyOwned, AnySignalOwned>::with_orientation(self, orientation::Ori
 pub fn Raster<AnyOwned, AnySignalOwned>::info(&self) -> RasterInfo<'_>
 pub fn Raster<AnyOwned, AnySignalOwned>::strips(&self, u32) -> core::result::Result<ResidentStrips<'_>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::windows(&self, WindowedConfig) -> core::result::Result<Windows<'_>, whereat::at::At<BufferError>>
+pub fn Raster<AnyOwned, AnySignalOwned>::plane_row_bytes_mut(&mut self, usize, u32) -> core::result::Result<core::option::Option<&mut [u8]>, whereat::at::At<BufferError>>
 pub fn Raster<AnyOwned, AnySignalOwned>::planes(&self) -> core::option::Option<&[Grid<AnyOwned, layout::PlaneFormat>]>
-pub fn Raster<AnyOwned, AnySignalOwned>::planes_mut(&mut self) -> core::option::Option<&mut [Grid<AnyOwned, layout::PlaneFormat>]>
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::compose_orientation(self, orientation::Orientation) -> Self
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::display_dimensions(&self) -> (u32, u32)
 pub fn Raster<AnyRef<'_>, AnySignal<'_>, Groups<AnyRef<'_>>>::with_orientation(self, orientation::Orientation) -> Self
@@ -3260,6 +3260,7 @@ pub WindowedStrip::window_start_y: u32
 pub struct Windows<'a> [also: stream]
 pub fn Windows<'_>::next_window(&mut self) -> core::result::Result<core::option::Option<WindowedStrip<'_>>, whereat::at::At<BufferError>>
 #[repr(C, align(8))] pub struct Word8(pub [u8; 8]) [also: storage]
+pub struct WordVec<T> [also: storage]
 pub const DEFAULT_MAX_BAND_BYTES: usize [also: grid]
 pub trait Backing: grid::sealed::Backing [also: grid]
 pub trait ByteStorage [also: storage]
@@ -3359,7 +3360,7 @@ pub type TypedGridBuf<P> = Grid<Owned, Typed<P>> [also: grid]
 pub type TypedGridView<'a, P> = Grid<Slice<'a>, Typed<P>> [also: grid]
 pub type TypedGridViewMut<'a, P> = Grid<SliceMut<'a>, Typed<P>> [also: grid]
 
-## trait impls (192 types)
+## trait impls (193 types)
 
 &'a BandedBuf: IntoStripSource
 &'a BandedPlanarBuf: IntoStripSource
@@ -3549,6 +3550,7 @@ storage::ExternalStorage: Debug, storage::ByteStorage
 storage::Slab: Clone, Debug, From<alloc::vec::Vec<f32>>, From<alloc::vec::Vec<f64>>, From<alloc::vec::Vec<i16>>, From<alloc::vec::Vec<i32>>, From<alloc::vec::Vec<i64>>, From<alloc::vec::Vec<i8>>, From<alloc::vec::Vec<pixel_types::F16Sample>>, From<alloc::vec::Vec<u16>>, From<alloc::vec::Vec<u32>>, From<alloc::vec::Vec<u64>>, From<alloc::vec::Vec<u8>>, storage::ByteStorage, storage::ByteStorageMut
 storage::StorageError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 storage::Word8: Clone, Copy, Debug, Default, Eq, PartialEq, bytemuck::pod::Pod, bytemuck::zeroable::Zeroable
+storage::WordVec<T>: Debug, From<alloc::vec::Vec<T>>
 u16: PixelElement, TypedElement, storage::StorageSample
 u32: PixelElement, TypedElement, storage::StorageSample
 u64: PixelElement, TypedElement, storage::StorageSample
@@ -3597,3 +3599,4 @@ Windows<'a>: !RefUnwindSafe !UnwindSafe
 storage::ExternalMutStorage: !RefUnwindSafe !UnwindSafe
 storage::ExternalStorage: !RefUnwindSafe !UnwindSafe
 storage::Slab: !RefUnwindSafe !UnwindSafe
+storage::WordVec<T>: !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

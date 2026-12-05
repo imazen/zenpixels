@@ -132,7 +132,7 @@ pub use sample::{
 };
 pub use storage::{
     AlignedSamples, ByteStorage, ByteStorageMut, ExternalMutStorage, ExternalStorage, PixelStorage,
-    Slab, StorageError, StorageSample, Word8,
+    Slab, StorageError, StorageSample, Word8, WordVec,
 };
 pub use stream::*;
 pub use whereat::At;

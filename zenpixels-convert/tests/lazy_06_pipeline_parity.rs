@@ -331,3 +331,239 @@ fn cold_cropped_planar_view_streams_without_erasure_ceremony() {
         assert_eq!(actual.row(y), replay.row(y));
     }
 }
+
+#[test]
+fn audit_identity_strip_and_window_metadata_match_eager_without_pixel_copies() {
+    let data = [73u8; 11 * 7]; // RGB width 3, pitch 11, visible bytes per row 9
+    for hdr in [
+        HdrMetadata::default(),
+        HdrMetadata::new(Some(ContentLightLevel::new(1000, 400)), None),
+    ] {
+        for claims in [
+            SampleClaims::NONE,
+            SampleClaims::NONE
+                .with_all_opaque(true)
+                .with_all_grayscale(true),
+        ] {
+            let src = PixelView::new(&data, 3, 7, 11, &formats::RGB8_SRGB)
+                .unwrap()
+                .with_hdr(hdr)
+                .with_assumed_claims(claims)
+                .with_orientation(Orientation::FlipH);
+            assert!(src.origin().is_none());
+            let policy = ConvertPolicy::lossless();
+            let eager = ImagePlan::convert(&src, &formats::RGB8_SRGB, &policy).unwrap();
+            let mut lazy = src
+                .strips(3)
+                .unwrap()
+                .lazy_convert(&formats::RGB8_SRGB, &policy, None)
+                .unwrap();
+            assert_eq!(lazy.info().hdr.as_ref(), eager.hdr_ref());
+            assert_eq!(lazy.info().origin.as_deref(), Some(eager.origin()));
+            let mut count = 0;
+            while let Some(entry) = lazy.next_strip().unwrap() {
+                let view = entry.strip.into_pixel_view().unwrap();
+                assert_eq!(view.stride_bytes(), 11);
+                assert_eq!(view.hdr_ref(), eager.hdr_ref());
+                assert_eq!(view.origin(), Some(eager.origin()));
+                assert_eq!(view.attached_claims(), eager.attached_claims());
+                assert_eq!(view.orientation(), eager.orientation());
+                for y in 0..view.height() {
+                    assert!(core::ptr::eq(
+                        view.row(y).as_ptr(),
+                        src.row(count + y).as_ptr()
+                    ));
+                    assert_eq!(view.row(y), eager.row(count + y));
+                }
+                count += view.height();
+            }
+            assert_eq!(count, 7);
+            let mut windowed = src
+                .strips(3)
+                .unwrap()
+                .lazy_convert(&formats::RGB8_SRGB, &policy, None)
+                .unwrap()
+                .windowed(WindowedConfig::new(2, 1).unwrap())
+                .unwrap();
+            let mut rows = 0;
+            while let Some(window) = windowed.next_window().unwrap() {
+                let view = window.window.into_pixel_view().unwrap();
+                assert_eq!(view.origin(), Some(eager.origin()));
+                assert_eq!(view.hdr_ref(), eager.hdr_ref());
+                assert_eq!(view.attached_claims(), eager.attached_claims());
+                assert_eq!(view.orientation(), eager.orientation());
+                for y in 0..view.height() {
+                    assert_eq!(view.row(y), eager.row(window.window_start_y + y));
+                }
+                rows += window.core.height;
+            }
+            assert_eq!(rows, 7);
+        }
+    }
+}
+
+#[test]
+fn audit_optional_hdr_declaration_matches_nonidentity_strip_metadata() {
+    for hdr in [
+        HdrMetadata::default(),
+        HdrMetadata::new(Some(ContentLightLevel::new(900, 350)), None),
+    ] {
+        let src = PixelBuf::from_typed(
+            vec![[0.25f32, 0.5, 0.75]; 8],
+            4,
+            2,
+            PixelFormat::RGBF32_LINEAR,
+        )
+        .unwrap()
+        .with_hdr(hdr);
+        let mut lazy = src
+            .strips(1)
+            .unwrap()
+            .lazy_convert(&formats::RGBAF32_LINEAR, &ConvertPolicy::permissive(), None)
+            .unwrap();
+        let declared = lazy.info().hdr.as_ref().copied();
+        let entry = lazy.next_strip().unwrap().unwrap();
+        let strip = entry.strip.into_pixel_view().unwrap();
+        assert_eq!(declared.as_ref(), strip.hdr_ref());
+        assert_eq!(declared, if hdr.is_empty() { None } else { Some(hdr) });
+    }
+}
+
+#[cfg(feature = "gainmap")]
+#[test]
+fn audit_direct_gain_map_rejects_contradictory_orientation_under_every_policy() {
+    use gainmap::{GainMapApplyConfig, GainMapOrientation};
+    let base = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
+    let map_fmt = PixelFormat::new(
+        SampleLayout::GRAY8,
+        ColorSpace::Untagged {
+            total_channels: 1,
+            alpha: AlphaMode::None,
+        },
+    )
+    .unwrap();
+    let map = PixelBuf::from_typed(vec![0u8, 70, 160, 255], 2, 2, map_fmt).unwrap();
+    let meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
+    for orientation in [
+        GainMapOrientation::RequireIdentity,
+        GainMapOrientation::Bake,
+        GainMapOrientation::Passthrough,
+    ] {
+        let cfg = GainMapApplyConfig::alternate_rendition().with_orientation(orientation);
+        for (base_o, map_o) in [
+            (Orientation::Identity, Orientation::Rotate90),
+            (Orientation::Rotate90, Orientation::Identity),
+        ] {
+            let base_view = base.as_view().with_orientation(base_o);
+            let map_view: RasterView<'_> = map.as_view().with_orientation(map_o).into();
+            let result = base_view
+                .strips(1)
+                .unwrap()
+                .lazy_gain_map(&map_view, meta, None, &cfg);
+            match result {
+                Err(e) => assert!(matches!(
+                    *e.error(),
+                    ConvertError::Buffer(BufferError::IncompatibleLayout)
+                )),
+                Ok(_) => panic!("contradictory orientations admitted"),
+            }
+            let result =
+                LazyGainMap::new(base_view.strips(1).unwrap(), &map_view, meta, None, &cfg);
+            assert!(
+                matches!(result, Err(e) if matches!(*e.error(), ConvertError::Buffer(BufferError::IncompatibleLayout)))
+            );
+        }
+        let both = base.as_view().with_orientation(Orientation::Rotate90);
+        let map_view: RasterView<'_> = map.as_view().with_orientation(Orientation::Rotate90).into();
+        let result = both
+            .strips(1)
+            .unwrap()
+            .lazy_gain_map(&map_view, meta, None, &cfg);
+        if orientation == GainMapOrientation::Passthrough {
+            let mut accepted = result.unwrap();
+            assert_eq!(accepted.info().orientation, Orientation::Rotate90);
+            assert_eq!(
+                accepted
+                    .next_strip()
+                    .unwrap()
+                    .unwrap()
+                    .strip
+                    .as_view()
+                    .orientation(),
+                Orientation::Rotate90
+            );
+        } else {
+            assert!(matches!(result, Err(e) if *e.error() == ConvertError::UnsupportedRoute));
+        }
+    }
+}
+
+#[cfg(all(feature = "hdr-transfers", feature = "bt2446a"))]
+#[test]
+fn audit_lazy_convert_retains_resolved_plan_and_replay_for_measured_hdr_chain() {
+    let src = PixelBuf::from_typed(
+        vec![[0.25f32, 1.5, 4.0]; 24],
+        4,
+        6,
+        PixelFormat::RGBF32_LINEAR,
+    )
+    .unwrap();
+    let hdr_fmt = PixelFormat::new(
+        SampleLayout::RGBF32,
+        ColorSpace::LINEAR_SRGB.with_primaries(Primaries::Bt2020),
+    )
+    .unwrap();
+    let permissive = ConvertPolicy::permissive();
+    let eager_hdr = ImagePlan::convert(&src, &hdr_fmt, &permissive).unwrap();
+    let mut first = src
+        .strips(2)
+        .unwrap()
+        .lazy_convert(
+            &hdr_fmt,
+            &permissive,
+            Some(Nits::new_positive(1000.0).unwrap()),
+        )
+        .unwrap();
+    assert_eq!(first.next_strip().unwrap().unwrap().start_y, 0);
+    // Factories reopen the beginning even after the lending cursor advanced.
+    for rows in [1, 3, 2] {
+        let mut pass = first.open_strips(rows).unwrap();
+        let mut y = 0;
+        while let Some(entry) = pass.next_strip().unwrap() {
+            let p = entry.strip.into_pixel_view().unwrap();
+            for row in 0..p.height() {
+                assert_eq!(p.row(row), eager_hdr.row(y));
+                y += 1;
+            }
+        }
+        assert_eq!(y, 6);
+    }
+    let sdr = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap());
+    let eager = ImagePlan::convert(&eager_hdr, &formats::RGB8_SRGB, &sdr).unwrap();
+    let measured = first
+        .lazy_convert_with_peak(&formats::RGB8_SRGB, &sdr, PeakSource::Measured)
+        .unwrap();
+    for _ in 0..2 {
+        let mut pass = measured.open_strips(2).unwrap();
+        let mut y = 0;
+        while let Some(entry) = pass.next_strip().unwrap() {
+            let p = entry.strip.into_pixel_view().unwrap();
+            for row in 0..p.height() {
+                assert_eq!(p.row(row), eager.row(y));
+                y += 1;
+            }
+        }
+        assert_eq!(y, 6);
+    }
+    let actual = measured
+        .into_strip_source(3)
+        .unwrap()
+        .collect_buf(None)
+        .unwrap();
+    for y in 0..6 {
+        assert_eq!(actual.row(y), eager.row(y));
+    }
+    assert_eq!(actual.attached_claims(), eager.attached_claims());
+    assert_eq!(actual.hdr(), eager.hdr());
+    assert_eq!(actual.origin(), eager.origin());
+}

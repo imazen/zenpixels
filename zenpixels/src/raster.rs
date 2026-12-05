@@ -389,7 +389,8 @@ impl<'a> HdrCow<'a> {
             Self::Owned(Arc::new(h))
         }
     }
-    pub(crate) fn from_borrowed(h: &'a HdrMetadata) -> Self {
+    /// Borrow descriptive HDR metadata, canonicalizing an empty value to absence.
+    pub fn from_borrowed(h: &'a HdrMetadata) -> Self {
         if h.is_empty() {
             Self::Empty
         } else {

@@ -68,7 +68,7 @@ impl Header {
             height: self.height,
             orientation: self.orientation,
             claims: self.claims,
-            hdr: HdrCow::Borrowed(&self.hdr),
+            hdr: HdrCow::from_borrowed(&self.hdr),
             origin: self.origin.as_ref().map(Cow::Borrowed),
             signal: SignalInfo::Interleaved {
                 layout: format.layout(),
@@ -83,17 +83,25 @@ impl Header {
         rows: u32,
         format: &'a PixelFormat,
     ) -> Result<Strip<'a>, At<ConvertError>> {
-        let mut v = PixelView::new(
+        self.view_strided(
             bytes,
-            self.width,
             rows,
             strip_bytes(self.width, rows, format.layout().bytes_per_pixel())?.0,
             format,
         )
-        .map_err(IntoConvertError::into_convert_error)?
-        .with_assumed_claims(self.claims)
-        .with_hdr_ref(&self.hdr)
-        .with_orientation(self.orientation);
+    }
+    fn view_strided<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        rows: u32,
+        stride: usize,
+        format: &'a PixelFormat,
+    ) -> Result<Strip<'a>, At<ConvertError>> {
+        let mut v = PixelView::new(bytes, self.width, rows, stride, format)
+            .map_err(IntoConvertError::into_convert_error)?
+            .with_assumed_claims(self.claims)
+            .with_hdr_ref(&self.hdr)
+            .with_orientation(self.orientation);
         if let Some(origin) = &self.origin {
             v = v.with_origin(origin);
         }
@@ -449,13 +457,21 @@ where
             return Err(err_at(ConvertError::DimensionMismatch));
         }
         self.next_y += entry.strip.height();
-        if self.plan.is_identity() && self.plan.source_format() == &self.format {
-            return Ok(Some(entry));
-        }
         let src = entry
             .strip
             .into_pixel_view()
             .map_err(IntoConvertError::into_convert_error)?;
+        if self.plan.is_identity() && self.plan.source_format() == &self.format {
+            return Ok(Some(StripEntry {
+                start_y: entry.start_y,
+                strip: self.output_header.view_strided(
+                    src.as_strided_bytes(),
+                    src.height(),
+                    src.stride_bytes(),
+                    &self.format,
+                )?,
+            }));
+        }
         let (_, len) = strip_bytes(
             src.width(),
             src.height(),
@@ -711,6 +727,11 @@ where
         use crate::gainmap::{GainMapApplier, GainMapLayer, GainMapOrientation};
         let base = LazyReconstruct::new(source, PlanarReconstructionOptions::nearest())?;
         let info = base.info();
+        if map.orientation() != info.orientation {
+            return Err(err_at(ConvertError::Buffer(
+                BufferError::IncompatibleLayout,
+            )));
+        }
         if info.orientation != Orientation::Identity
             && config.orientation != GainMapOrientation::Passthrough
         {
@@ -992,6 +1013,50 @@ fn strip_bytes(
         .ok_or_else(|| err_at(ConvertError::AllocationFailed))?;
     Ok((stride, bytes))
 }
+// Reuse the already resolved row plan (including tone-map peak) on fresh input.
+impl<S: StripSource + IntoStripSource> IntoStripSource for LazyConvert<S>
+where
+    S::Error: IntoConvertError,
+    <S::Source as StripSource>::Error: IntoConvertError,
+{
+    type Source = LazyConvert<S::Source>;
+    fn into_strip_source(self, max_rows: u32) -> Result<Self::Source, At<BufferError>> {
+        Ok(LazyConvert {
+            source: self.source.into_strip_source(max_rows)?,
+            plan: self.plan,
+            policy: self.policy,
+            header: self.header,
+            format: self.format,
+            scratch: scratch(0).map_err(convert_to_buffer)?,
+            output_header: self.output_header,
+            next_y: 0,
+        })
+    }
+}
+impl<S: StripSource + OpenStripSource> OpenStripSource for LazyConvert<S>
+where
+    S::Error: IntoConvertError,
+    S::ReplayError: IntoConvertError,
+{
+    type ReplayError = At<ConvertError>;
+    type Cursor<'a>
+        = LazyConvert<S::Cursor<'a>>
+    where
+        Self: 'a;
+    fn open_strips(&self, max_rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
+        Ok(LazyConvert {
+            source: self.source.open_strips(max_rows)?,
+            plan: self.plan.clone(),
+            policy: self.policy.clone(),
+            header: self.header.clone(),
+            format: self.format.clone(),
+            scratch: scratch(0).map_err(convert_to_buffer)?,
+            output_header: self.output_header.clone(),
+            next_y: 0,
+        })
+    }
+}
+
 #[cfg(test)]
 mod allocation_geometry {
     use super::*;

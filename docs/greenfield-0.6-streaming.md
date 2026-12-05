@@ -34,3 +34,13 @@ Borrowed planar descriptors remain inline for 1–5 planes; owned descriptors re
 heap-backed. `Word8` has exact size/alignment 8 on every architecture. On i686,
 native u64/f64 vectors have alignment 4 and use `Slab::W4`, preserving the exact
 allocation pointer and slack capacity in both directions.
+
+Lazy conversion finalizes metadata identically for identity and nonidentity
+strips; identity retains exact source pixels and byte pitch. Converted streams
+retain consuming/replay factories whenever their upstream supports them, including
+resolved tone-map peaks. Direct lazy gain-map admission requires matching base/map
+orientations before applying the shared orientation policy.
+
+Frame declarations may exceed a single allocation's addressable byte extent.
+Only row geometry is validated at admission; actual retained chunks and windows
+still enforce checked allocation-size limits.

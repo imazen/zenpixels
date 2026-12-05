@@ -487,6 +487,44 @@ samples! { u8=>U8,i8=>I8,u16=>U16,i16=>I16,F16Sample=>F16,u32=>U32,i32=>I32,f32=
 #[repr(C, align(8))]
 pub struct Word8(pub [u8; 8]);
 
+/// Word allocation with an exact logical byte prefix. The Vec retains its
+/// original capacity and deallocation alignment even when the prefix is partial.
+#[derive(Debug)]
+pub struct WordVec<T> {
+    words: Vec<T>,
+    byte_len: usize,
+}
+impl<T: bytemuck::Pod> From<Vec<T>> for WordVec<T> {
+    fn from(words: Vec<T>) -> Self {
+        let byte_len = core::mem::size_of_val(words.as_slice());
+        Self { words, byte_len }
+    }
+}
+impl<T: bytemuck::Pod> WordVec<T> {
+    fn as_bytes(&self) -> &[u8] {
+        &bytemuck::cast_slice(&self.words)[..self.byte_len]
+    }
+    fn as_bytes_mut(&mut self) -> &mut [u8] {
+        &mut bytemuck::cast_slice_mut(&mut self.words)[..self.byte_len]
+    }
+    fn truncate(&mut self, bytes: usize) {
+        self.byte_len = self.byte_len.min(bytes);
+        self.words
+            .truncate(self.byte_len.div_ceil(core::mem::size_of::<T>()));
+    }
+    fn is_whole(&self) -> bool {
+        self.byte_len == core::mem::size_of_val(self.words.as_slice())
+    }
+    fn cast<P: bytemuck::Pod>(self) -> Result<Vec<P>, Self> {
+        if !self.is_whole() {
+            return Err(self);
+        }
+        let byte_len = self.byte_len;
+        bytemuck::allocation::try_cast_vec(self.words)
+            .map_err(|(_, words)| Self { words, byte_len })
+    }
+}
+
 /// Owned bytes classified by their exact allocation word size and alignment.
 /// Vec casts preserve both byte capacity and deallocation alignment. External
 /// owners retain their original drop glue; immutable owners promote on mutation.
@@ -495,11 +533,11 @@ pub enum Slab {
     /// One-byte allocation words.
     W1(Vec<u8>),
     /// Two-byte allocation words.
-    W2(Vec<u16>),
+    W2(WordVec<u16>),
     /// Four-byte allocation words.
-    W4(Vec<u32>),
+    W4(WordVec<u32>),
     /// Exactly eight-byte allocation words.
-    W8(Vec<Word8>),
+    W8(WordVec<Word8>),
     /// Explicitly 64-byte aligned allocation.
     Align64(AlignedSamples),
     /// Immutable external owner.
@@ -537,7 +575,7 @@ impl Slab {
         macro_rules! cast {
             ($t:ty, $variant:ident) => {
                 bytemuck::allocation::try_cast_vec::<P, $t>(v)
-                    .map(Self::$variant)
+                    .map(|words| Self::$variant(words.into()))
                     .or_else(|(_, v)| Ok(Self::from_external_mut(v)))
             };
         }
@@ -559,9 +597,9 @@ impl Slab {
         }
         match self {
             Self::W1(v) => cast!(v, W1),
-            Self::W2(v) => cast!(v, W2),
-            Self::W4(v) => cast!(v, W4),
-            Self::W8(v) => cast!(v, W8),
+            Self::W2(v) => v.cast().map_err(Self::W2),
+            Self::W4(v) => v.cast().map_err(Self::W4),
+            Self::W8(v) => v.cast().map_err(Self::W8),
             Self::ExternalMut(e) => e.into_inner::<Vec<P>>().map_err(Self::ExternalMut),
             other => Err(other),
         }
@@ -570,9 +608,18 @@ impl Slab {
     pub fn zeroed_aligned(min_align: usize, byte_len: usize) -> Result<Self, StorageError> {
         Ok(match min_align {
             1 => Self::W1(zeroed(byte_len)?),
-            2 => Self::W2(zeroed(byte_len)?),
-            4 => Self::W4(zeroed(byte_len)?),
-            8 => Self::W8(zeroed(byte_len)?),
+            2 => Self::W2(WordVec {
+                words: zeroed(byte_len)?,
+                byte_len,
+            }),
+            4 => Self::W4(WordVec {
+                words: zeroed(byte_len)?,
+                byte_len,
+            }),
+            8 => Self::W8(WordVec {
+                words: zeroed(byte_len)?,
+                byte_len,
+            }),
             16 | 32 | 64 => Self::Align64(AlignedSamples::zeroed_bytes(byte_len)?),
             _ => return Err(allocation_failed()),
         })
@@ -610,9 +657,9 @@ impl Slab {
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             Self::W1(v) => v,
-            Self::W2(v) => bytemuck::cast_slice(v),
-            Self::W4(v) => bytemuck::cast_slice(v),
-            Self::W8(v) => bytemuck::cast_slice(v),
+            Self::W2(v) => v.as_bytes(),
+            Self::W4(v) => v.as_bytes(),
+            Self::W8(v) => v.as_bytes(),
             Self::Align64(v) => v.as_bytes(),
             Self::External(v) => v.as_bytes(),
             Self::ExternalMut(v) => v.as_bytes(),
@@ -627,9 +674,9 @@ impl Slab {
         }
         Ok(match self {
             Self::W1(v) => v,
-            Self::W2(v) => bytemuck::cast_slice_mut(v),
-            Self::W4(v) => bytemuck::cast_slice_mut(v),
-            Self::W8(v) => bytemuck::cast_slice_mut(v),
+            Self::W2(v) => v.as_bytes_mut(),
+            Self::W4(v) => v.as_bytes_mut(),
+            Self::W8(v) => v.as_bytes_mut(),
             Self::Align64(v) => v.as_bytes_mut(),
             Self::ExternalMut(v) => v.as_bytes_mut(),
             Self::External(_) => unreachable!("promoted above"),
@@ -700,9 +747,9 @@ impl Slab {
     pub fn byte_capacity(&self) -> usize {
         match self {
             Self::W1(v) => v.capacity(),
-            Self::W2(v) => v.capacity() * 2,
-            Self::W4(v) => v.capacity() * 4,
-            Self::W8(v) => v.capacity() * 8,
+            Self::W2(v) => v.words.capacity() * 2,
+            Self::W4(v) => v.words.capacity() * 4,
+            Self::W8(v) => v.words.capacity() * 8,
             Self::Align64(v) => v.len(),
             Self::External(v) => v.len(),
             Self::ExternalMut(v) => v.len(),
@@ -723,6 +770,12 @@ impl Slab {
             && !self.is_external()
             && !matches!(self, Self::Align64(_))
             && self.allocation_alignment() == align
+            && match self {
+                Self::W2(v) => v.is_whole(),
+                Self::W4(v) => v.is_whole(),
+                Self::W8(v) => v.is_whole(),
+                _ => true,
+            }
             && bytes <= self.byte_len()
             && bytes % n == 0
             && self.byte_capacity() % n == 0
@@ -737,13 +790,13 @@ impl Slab {
             _ => 1,
         }
     }
-    /// Truncate active words, retaining the original allocation capacity.
+    /// Truncate the exact active byte prefix, retaining original word allocation capacity.
     pub fn truncate_bytes(&mut self, bytes: usize) {
         match self {
             Self::W1(v) => v.truncate(bytes),
-            Self::W2(v) => v.truncate(bytes.div_ceil(2)),
-            Self::W4(v) => v.truncate(bytes.div_ceil(4)),
-            Self::W8(v) => v.truncate(bytes.div_ceil(8)),
+            Self::W2(v) => v.truncate(bytes),
+            Self::W4(v) => v.truncate(bytes),
+            Self::W8(v) => v.truncate(bytes),
             Self::Align64(v) => v.truncate(bytes),
             Self::External(v) => v.truncate(bytes),
             Self::ExternalMut(v) => v.truncate(bytes),

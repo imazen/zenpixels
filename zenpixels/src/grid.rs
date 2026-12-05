@@ -253,7 +253,8 @@ pub struct BandedOwned {
     pub(crate) bands: Vec<BandChunk>,
     pub(crate) band_rows: NonZeroU32,
     pub(crate) rect: PixelRect,
-    pub(crate) bpe: usize,
+    // Checked physical layouts fit a u32 element size; keep owner descriptors compact.
+    pub(crate) bpe: u32,
 }
 impl Clone for BandedOwned {
     #[inline(never)]
@@ -377,7 +378,7 @@ backing!(
         bands: &s.bands,
         rect: s.rect,
         band_rows: s.band_rows,
-        bpe: s.bpe
+        bpe: s.bpe as usize
     }),
     stored,
     _w,
@@ -1735,7 +1736,7 @@ fn raw_new_banded(
         bands,
         band_rows: NonZeroU32::new(rows).expect("positive band rows"),
         rect: PixelRect::new(0, 0, w, h),
-        bpe,
+        bpe: u32::try_from(bpe).map_err(|_| err_at(BufferError::InvalidDimensions))?,
     })
 }
 #[inline(never)]
