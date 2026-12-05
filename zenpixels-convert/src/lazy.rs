@@ -116,11 +116,32 @@ fn info_format(info: &RasterInfo<'_>) -> Result<PixelFormat, At<ConvertError>> {
             format: Some(f), ..
         } => Ok(f.as_format().clone()),
         SignalInfo::Planar(p) => {
-            // Only descriptors and a single sample per plane are needed to resolve color.
-            let mut dummy = PlanarBuf::new(1, 1, p.planes.as_slice())
+            // Derive the same checked 1x1 descriptor without allocating plane pixels.
+            #[repr(align(64))]
+            struct Sample([u8; 64]);
+            let sample = Sample([0; 64]);
+            let formats = p.planes.as_slice();
+            let first = *formats
+                .first()
+                .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+            let plane = |format: PlaneFormat| {
+                let row_bytes = format.bytes_per_element();
+                let bytes = sample
+                    .0
+                    .get(..row_bytes)
+                    .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+                PlaneView::new(bytes, 1, 1, row_bytes, format)
+                    .map_err(IntoConvertError::into_convert_error)
+            };
+            let template = plane(first)?;
+            let mut planes = [template; 5];
+            for (dst, &format) in planes.iter_mut().zip(formats) {
+                *dst = plane(format)?;
+            }
+            let mut dummy = PlanarView::new(1, 1, &planes[..formats.len()])
                 .map_err(IntoConvertError::into_convert_error)?;
             if let Some(c) = &p.color {
-                dummy = dummy.with_color(c.as_color().clone());
+                dummy = dummy.with_color_ref(c.as_color());
             }
             dummy = dummy.with_chroma_siting(p.chroma_siting);
             if let Some(m) = p.matrix_coefficients {
@@ -132,7 +153,7 @@ fn info_format(info: &RasterInfo<'_>) -> Result<PixelFormat, At<ConvertError>> {
             if let Some(a) = p.alpha_override {
                 dummy = dummy.with_alpha_override(a);
             }
-            crate::planar::reconstruction_format(&dummy.as_view())
+            crate::planar::reconstruction_format(&dummy)
         }
         _ => Err(err_at(ConvertError::UnsupportedRoute)),
     }
@@ -179,6 +200,17 @@ where
         let info = source.info();
         let header = Header::new(&info);
         let format = info_format(&info)?;
+        let vertical_halo = match &info.signal {
+            SignalInfo::Planar(p) if options.upsample == crate::ChromaUpsample::Bilinear => p
+                .planes
+                .as_slice()
+                .iter()
+                .map(|p| u32::from(p.subsampling_divisors().1))
+                .max()
+                .filter(|&sub| sub > 1)
+                .unwrap_or(0),
+            _ => 0,
+        };
         let planar = matches!(info.signal, SignalInfo::Planar(_));
         let mut header = header;
         if planar {
@@ -188,7 +220,8 @@ where
             ReconstructSource::Planar(
                 Windowed::new(
                     source,
-                    WindowedConfig::new(1, 2).map_err(IntoConvertError::into_convert_error)?,
+                    WindowedConfig::new(16, vertical_halo)
+                        .map_err(IntoConvertError::into_convert_error)?,
                 )
                 .map_err(IntoConvertError::into_convert_error)?,
             )
@@ -606,7 +639,7 @@ pub trait LazyConvertExt: Sized {
         Self::ReplayError: IntoConvertError,
     {
         let mut pass = self
-            .open_strips(1)
+            .open_strips(32)
             .map_err(IntoConvertError::into_convert_error)?;
         let info = pass.info();
         let src = info_format(&info)?;
@@ -1060,6 +1093,35 @@ where
 #[cfg(test)]
 mod allocation_geometry {
     use super::*;
+    #[test]
+    fn planar_info_format_matches_eager_without_plane_allocations() {
+        for formats in [
+            alloc::vec![PlaneFormat::new(PlaneRole::Y, SampleType::U8)],
+            alloc::vec![
+                PlaneFormat::new(PlaneRole::Y, SampleType::U16),
+                PlaneFormat::new(PlaneRole::CbCr, SampleType::U16).with_subsampling(2, 2)
+            ],
+            alloc::vec![
+                PlaneFormat::new(PlaneRole::R, SampleType::F32),
+                PlaneFormat::new(PlaneRole::G, SampleType::F32),
+                PlaneFormat::new(PlaneRole::B, SampleType::F32),
+                PlaneFormat::new(PlaneRole::Alpha, SampleType::F32)
+            ],
+        ] {
+            let p = PlanarBuf::new(7, 5, &formats)
+                .unwrap()
+                .with_color(ColorSpace::SRGB)
+                .with_matrix_coefficients(MatrixCoefficients::BT709)
+                .with_chroma_siting(ChromaSiting::Center);
+            let view = p.as_view();
+            let expected = crate::planar::reconstruction_format(&view).unwrap();
+            let cursor = view.strips(1).unwrap();
+            let measured = allocation_counter::measure(|| {
+                assert_eq!(info_format(&cursor.info()).unwrap(), expected);
+            });
+            assert_eq!(measured.count_total, 0);
+        }
+    }
     #[test]
     fn producer_sized_scratch_is_checked_without_allocating() {
         assert_eq!(strip_bytes(1025, 64, 16).unwrap(), (16400, 1049600));

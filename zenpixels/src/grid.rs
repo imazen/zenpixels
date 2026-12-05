@@ -480,6 +480,9 @@ impl<B: Backing, L: LayoutSpec> Grid<B, L> {
         self.layout
     }
     /// Check a typed element once and retain that proof in the returned grid.
+    /// Multi-row pitches must be whole pixels; fractional pixel pitches can narrow
+    /// one row at a time. This retains backing topology: a contiguous TypedGridView
+    /// additionally needs a single physical fragment when narrowing a banded Raster.
     #[inline]
     pub fn try_typed<P: PixelElement>(self) -> Result<Grid<B, Typed<P>>, At<BufferError>> {
         raw_typed(
@@ -577,7 +580,17 @@ impl<B: Backing, L: LayoutSpec> Grid<B, L> {
     /// Active bytes of a checked row.
     #[inline]
     pub fn row_bytes_slice(&self, y: u32) -> &[u8] {
-        raw_row(self.backing.raw(), self.size(), self.bytes_per_element(), y)
+        // Slice backings encode height in their exact active byte extent. Owned
+        // backings carry height separately and may retain trailing allocation bytes.
+        if core::mem::size_of::<B::Height>() != 0 && y >= self.height() {
+            grid_row_oob();
+        }
+        match self.backing.raw() {
+            RawBackingRef::Slice { data, stride } => {
+                contiguous_row(data, stride, self.row_bytes(), y)
+            }
+            banded => raw_row(banded, self.size(), self.bytes_per_element(), y),
+        }
     }
     /// One-shot checked element borrowing.
     #[inline]
@@ -665,12 +678,12 @@ macro_rules! immutable_rows {
             /// Row borrowing tied to the backing lifetime; prior layout checks make the cast infallible.
             #[inline]
             pub fn row(&self, y: u32) -> &'a [L::Elem] {
-                bytemuck::cast_slice(raw_row(
-                    $raw(self.backing),
-                    self.size(),
-                    self.bytes_per_element(),
-                    y,
-                ))
+                bytemuck::cast_slice(match $raw(self.backing) {
+                    RawBackingRef::Slice { data, stride } => {
+                        contiguous_row(data, stride, self.row_bytes(), y)
+                    }
+                    banded => raw_row(banded, self.size(), self.bytes_per_element(), y),
+                })
             }
         }
     };
@@ -764,13 +777,11 @@ impl<'a, L: LayoutSpec> Grid<SliceMut<'a>, L> {
     /// Exclusive row borrowing without allocation.
     #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [L::Elem] {
-        let size = self.size();
-        let bpe = self.bytes_per_element();
-        bytemuck::cast_slice_mut(raw_slice_row_mut(
+        let row_bytes = self.row_bytes();
+        bytemuck::cast_slice_mut(contiguous_row_mut(
             self.backing.data,
             self.backing.stride_bytes,
-            size,
-            bpe,
+            row_bytes,
             y,
         ))
     }
@@ -1292,19 +1303,32 @@ fn raw_from_slab(
         stride_bytes: stride,
     })
 }
+#[cold]
 #[inline(never)]
-fn raw_slice_row_mut(
-    data: &mut [u8],
-    stride: usize,
-    size: (u32, u32),
-    bpe: usize,
-    y: u32,
-) -> &mut [u8] {
-    assert!(y < size.1, "grid row out of bounds");
-    let start = (y as usize) * stride;
-    &mut data[start..start + (size.0 as usize) * bpe]
+pub(crate) fn grid_row_oob() -> ! {
+    panic!("grid row out of bounds")
 }
-#[inline(never)]
+#[inline]
+fn contiguous_row_range(stride: usize, row_bytes: usize, y: u32) -> core::ops::Range<usize> {
+    let Some(start) = (y as usize).checked_mul(stride) else {
+        grid_row_oob();
+    };
+    let Some(end) = start.checked_add(row_bytes) else {
+        grid_row_oob();
+    };
+    start..end
+}
+#[inline]
+fn contiguous_row(data: &[u8], stride: usize, row_bytes: usize, y: u32) -> &[u8] {
+    data.get(contiguous_row_range(stride, row_bytes, y))
+        .unwrap_or_else(|| grid_row_oob())
+}
+#[inline]
+fn contiguous_row_mut(data: &mut [u8], stride: usize, row_bytes: usize, y: u32) -> &mut [u8] {
+    data.get_mut(contiguous_row_range(stride, row_bytes, y))
+        .unwrap_or_else(|| grid_row_oob())
+}
+#[inline]
 fn raw_owned_row_mut(
     b: &mut Owned,
     size: (u32, u32),
@@ -1315,9 +1339,13 @@ fn raw_owned_row_mut(
         return Err(err_at(BufferError::OutOfBounds));
     }
     raw_make_owned_mut(b, size, bpe)?;
-    let start = b.byte_offset + (y as usize) * b.stride_bytes;
     let bytes = crate::ByteStorageMut::as_bytes_mut(&mut b.slab);
-    Ok(&mut bytes[start..start + (size.0 as usize) * bpe])
+    Ok(contiguous_row_mut(
+        &mut bytes[b.byte_offset..],
+        b.stride_bytes,
+        (size.0 as usize) * bpe,
+        y,
+    ))
 }
 #[inline(never)]
 fn raw_crop_owned(

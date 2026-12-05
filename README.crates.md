@@ -20,6 +20,21 @@ supporting `no_std + alloc` (disable default `std` feature).
 - **Upgrading from 0.2 / 0.4?** See [docs/migration-0.2-to-0.5.md](docs/migration-0.2-to-0.5.md).
 - **Need color conversion, HDR, orientation, or planar reconstruction?** See [zenpixels-convert/README.md](zenpixels-convert/README.md).
 
+## Which Type & Entry Point Should I Use?
+
+| Caller task | Carrier and entry point |
+|---|---|
+| Ordinary packed color pixels | `PixelBuf` / `PixelView` → `ImagePlan` / `PixelConvertExt` in zenpixels-convert |
+| Typed numerical kernel, without color metadata | `TypedGridView<P>`; `try_typed_grid` once at the boundary, then `as_imgref` / `row(y)` |
+| Mixed packed-or-planar primary carrier | `RasterBuf` / `RasterView`; narrow with `into_pixel_view`, or `lazy_reconstruct` before packed conversion |
+| Subsampled YCbCr or planar RGB | `PlanarView` → `reconstruct_planar_*` / `PlanarConvertExt`, or `.strips(n).lazy_reconstruct(...)` |
+| GainMap, Depth, Matte or Data groups | `ImageBuf` / `ImageView`; `view.lazy_hdr(...)` / `apply_gain_map_with` for gain maps, `view.groups()` + `try_typed_grid` for raw Depth/Data |
+
+`ImagePlan` accepts packed `PixelSource`, not a multi-group `ImageBuf` or an
+arbitrary planar `RasterBuf`. Selecting `primary()` does not apply a gain map.
+Borrow `ImageBuf` once outside loops: `as_view()` may allocate group descriptors;
+`try_as_view()` reports descriptor allocation failure. Both borrow the pixels.
+
 ## The types you need on day one
 
 | Type | Role |

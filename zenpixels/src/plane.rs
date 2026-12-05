@@ -227,14 +227,13 @@ impl Grid<Owned, PlaneFormat> {
         self.try_cow_view_mut()
             .expect("copy-on-write promotion of external PlaneBuf failed")
     }
+    #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        let h = self.height;
-        assert!(y < h, "plane row {y} out of bounds ({h})");
-        self.make_mut()
-            .expect("copy-on-write promotion of external PlaneBuf failed");
-        let rb = self.row_bytes();
-        let start = self.backing.byte_offset + (y as usize) * self.backing.stride_bytes;
-        &mut self.backing.slab.as_bytes_mut()[start..start + rb]
+        if y >= self.height {
+            crate::grid::grid_row_oob();
+        }
+        self.try_row_mut(y)
+            .expect("copy-on-write promotion of external PlaneBuf failed")
     }
     #[inline]
     pub fn from_samples<S: StorageSample>(

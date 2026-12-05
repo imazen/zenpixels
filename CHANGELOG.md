@@ -21,7 +21,14 @@ published to crates.io; their surviving changes are consolidated below under `0.
 - Dynamic raster mutation lends checked row bytes, preserving grid/plane descriptors.
 - Lazy window admission validates large frame geometry independently of actual window allocations.
 
+- Contiguous row access checks byte extents inline, preserving compact typed grids
+  without recovering height by division on each row.
+
 #### zenpixels-convert 0.6.0
+
+- Lazy planar reconstruction amortizes setup across 16-row cores, with vertical
+  halo only for vertically subsampled bilinear input; peak scans use bounded
+  multi-row cursors. Root docs map caller tasks to carriers and eager/lazy contracts.
 
 - Gain-map APIs consume `ImageView`/`ImageBuf` and reconstruct planar base/map rows on demand.
 - Lazy reconstruction, gain-map and conversion adapters support replayed peak measurement,

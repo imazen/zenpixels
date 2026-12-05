@@ -260,10 +260,10 @@ fn multirow_one_pass_strips_grow_reusable_scratch_and_remain_exact() {
     }
 }
 
-#[cfg(all(feature = "gainmap", not(feature = "bt2446a")))]
+#[cfg(not(feature = "bt2446a"))]
 #[derive(Debug)]
 struct PeakMapper;
-#[cfg(all(feature = "gainmap", not(feature = "bt2446a")))]
+#[cfg(not(feature = "bt2446a"))]
 impl zenpixels_convert::tonemap::StripMapper for PeakMapper {
     fn map_strip(&self, src: &[f32], dst: &mut [f32]) {
         for (src, dst) in src.iter().zip(dst) {
@@ -271,7 +271,7 @@ impl zenpixels_convert::tonemap::StripMapper for PeakMapper {
         }
     }
 }
-#[cfg(all(feature = "gainmap", not(feature = "bt2446a")))]
+#[cfg(not(feature = "bt2446a"))]
 impl zenpixels_convert::tonemap::ToneMapper for PeakMapper {
     fn requirements(&self) -> zenpixels_convert::tonemap::Requirements {
         zenpixels_convert::tonemap::Requirements::SOURCE_PEAK_ONLY
@@ -566,4 +566,175 @@ fn audit_lazy_convert_retains_resolved_plan_and_replay_for_measured_hdr_chain() 
     assert_eq!(actual.attached_claims(), eager.attached_claims());
     assert_eq!(actual.hdr(), eager.hdr());
     assert_eq!(actual.origin(), eager.origin());
+}
+
+struct Counted<S> {
+    source: S,
+    rows_read: std::rc::Rc<std::cell::Cell<u32>>,
+}
+impl<S: StripSource> StripSource for Counted<S> {
+    type Error = S::Error;
+    fn info(&self) -> RasterInfo<'_> {
+        self.source.info()
+    }
+    fn next_strip(&mut self) -> Result<Option<StripEntry<'_>>, Self::Error> {
+        let entry = self.source.next_strip()?;
+        if let Some(e) = &entry {
+            self.rows_read.set(e.start_y + e.strip.height());
+        }
+        Ok(entry)
+    }
+}
+
+#[test]
+fn reconstruction_uses_multirow_cores_and_only_required_vertical_halo() {
+    for (roles, sx, sy) in [
+        (vec![PlaneRole::Y, PlaneRole::Cb, PlaneRole::Cr], 2, 2),
+        (vec![PlaneRole::Y, PlaneRole::Cb, PlaneRole::Cr], 2, 1),
+        (vec![PlaneRole::Y, PlaneRole::Cb, PlaneRole::Cr], 1, 1),
+        (vec![PlaneRole::Y, PlaneRole::Cb, PlaneRole::Cr], 4, 4),
+        (vec![PlaneRole::R, PlaneRole::G, PlaneRole::B], 1, 1),
+        (vec![PlaneRole::Y], 1, 1),
+    ] {
+        let specs: Vec<_> = roles
+            .iter()
+            .map(|&role| {
+                let f = PlaneFormat::new(role, SampleType::U8);
+                if matches!(role, PlaneRole::Cb | PlaneRole::Cr) {
+                    f.with_subsampling(sx, sy)
+                } else {
+                    f
+                }
+            })
+            .collect();
+        let mut parent = PlanarBuf::new(41, 65, &specs)
+            .unwrap()
+            .with_color(ColorSpace::SRGB)
+            .with_chroma_siting(ChromaSiting::Center)
+            .with_matrix_coefficients(MatrixCoefficients::BT709);
+        for (i, plane) in parent.as_view_mut().planes_mut().iter_mut().enumerate() {
+            for y in 0..plane.height() {
+                for (x, b) in plane.row_mut(y).iter_mut().enumerate() {
+                    *b = ((x * 37 + y as usize * 71 + i * 53) % 256) as u8;
+                }
+            }
+        }
+        let view = parent.crop_view(PixelRect::new(1, 3, 37, 57)).unwrap();
+        let layout = if roles.len() == 1 {
+            SampleLayout::GRAYF32
+        } else {
+            SampleLayout::RGBF32
+        };
+        for options in [
+            PlanarReconstructionOptions::nearest(),
+            PlanarReconstructionOptions::bilinear(),
+        ] {
+            let eager = reconstruct_planar_to_buf(&view, layout, &options).unwrap();
+            let read = std::rc::Rc::new(std::cell::Cell::new(0));
+            let source = Counted {
+                source: view.strips(1).unwrap(),
+                rows_read: read.clone(),
+            };
+            let mut lazy = source.lazy_reconstruct(options).unwrap();
+            let mut y = 0;
+            while let Some(entry) = lazy.next_strip().unwrap() {
+                let pixels = entry.strip.into_pixel_view().unwrap();
+                assert_eq!(entry.start_y, y);
+                assert_eq!(pixels.height(), 16.min(57 - y));
+                if y == 0 {
+                    let halo = if options.upsample == ChromaUpsample::Bilinear && sy > 1 {
+                        u32::from(sy)
+                    } else {
+                        0
+                    };
+                    assert_eq!(read.get(), 16 + halo);
+                }
+                for row in 0..pixels.height() {
+                    assert_eq!(
+                        pixels.row(row),
+                        eager.row(y + row),
+                        "{roles:?} {sx}x{sy} {options:?} row {}",
+                        y + row
+                    );
+                }
+                y += pixels.height();
+            }
+            assert_eq!(y, 57);
+        }
+    }
+}
+
+struct PeakProbe<'a> {
+    view: PixelView<'a>,
+    requested: std::rc::Rc<std::cell::Cell<u32>>,
+    read: std::rc::Rc<std::cell::Cell<u32>>,
+}
+impl OpenStripSource for PeakProbe<'_> {
+    type ReplayError = At<BufferError>;
+    type Cursor<'a>
+        = Counted<ResidentStrips<'a>>
+    where
+        Self: 'a;
+    fn open_strips(&self, rows: u32) -> Result<Self::Cursor<'_>, At<BufferError>> {
+        self.requested.set(rows);
+        Ok(Counted {
+            source: self.view.strips(rows)?,
+            rows_read: self.read.clone(),
+        })
+    }
+}
+impl<'a> IntoStripSource for PeakProbe<'a> {
+    type Source = ResidentStrips<'a>;
+    fn into_strip_source(self, rows: u32) -> Result<Self::Source, At<BufferError>> {
+        self.view.into_strip_source(rows)
+    }
+}
+
+#[test]
+fn peak_planning_reads_bounded_multirow_pass_only_for_required_measurement() {
+    let hdr = PixelBuf::from_typed(
+        vec![[0.25f32, 1.5, 4.0]; 4 * 67],
+        4,
+        67,
+        PixelFormat::RGBF32_LINEAR,
+    )
+    .unwrap()
+    .with_hdr(HdrMetadata::new(
+        Some(ContentLightLevel::new(1000, 400)),
+        None,
+    ));
+    let sdr = PixelBuf::new(4, 67, PixelFormat::RGB8_SRGB).unwrap();
+    let policy =
+        ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap());
+    #[cfg(not(feature = "bt2446a"))]
+    let policy = policy.with_tone_mapper(std::sync::Arc::new(PeakMapper));
+    for (view, peak, must_measure) in [
+        (hdr.as_view(), PeakSource::Measured, true),
+        (
+            hdr.as_view(),
+            PeakSource::Fixed(Nits::new_positive(1000.0).unwrap()),
+            false,
+        ),
+        (hdr.as_view(), PeakSource::Declared, false),
+        (sdr.as_view(), PeakSource::Measured, false),
+    ] {
+        let requested = std::rc::Rc::new(std::cell::Cell::new(0));
+        let read = std::rc::Rc::new(std::cell::Cell::new(0));
+        let probe = PeakProbe {
+            view: view.clone(),
+            requested: requested.clone(),
+            read: read.clone(),
+        };
+        let lazy = probe
+            .lazy_convert_with_peak(&formats::RGB8_SRGB, &policy, peak)
+            .unwrap();
+        assert_eq!(requested.get(), 32);
+        assert_eq!(read.get(), if must_measure { 67 } else { 0 });
+        let eager =
+            ImagePlan::convert_with_peak(&view, &formats::RGB8_SRGB, &policy, peak).unwrap();
+        let output = lazy.collect_buf(None).unwrap();
+        for y in 0..67 {
+            assert_eq!(output.row(y), eager.row(y));
+        }
+    }
 }

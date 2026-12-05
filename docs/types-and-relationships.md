@@ -206,6 +206,20 @@ flowchart TD
     Img -->|"lazy_hdr()"| HdrStream["LazyGainMap StripSource"]
 ```
 
+### Choose the row proof at the boundary
+
+| Need | Proof and limitation |
+|---|---|
+| Whole typed pixels | `try_typed_grid::<P>()` / Grid `try_typed::<P>()`: exact layout, alignment and whole-pixel multi-row pitch |
+| Full-width scalar channels | `try_samples::<S>()`: sample type and unpacked full-width storage |
+| Native packed words (P010, RGB565) | `try_raw_words::<S>()`: preserves packing; codes still need explicit extraction |
+
+A byte-strided PixelView may have a pitch not divisible by the pixel size. It is
+valid, but cannot prove a multi-row typed pixel grid. Narrow one-row strips for
+that kernel, or use runtime byte rows. A view crossing physical bands also cannot
+become one contiguous typed grid; process strips inside each fragment. These are
+physical layout refusals, independent of color conversion.
+
 ## Streaming and conversion contracts
 
 | Type / trait | Job |
@@ -221,9 +235,11 @@ flowchart TD
 
 `LazyConvertExt` supplies fluent methods, including `.windowed(config)`.
 `LazyImageExt::lazy_hdr` finds an attached gain-map group. Measured peak selection
-opens a read pass only when tone mapping requires it, then reopens for output.
-Forward orientation requires Identity or explicit gain-map Passthrough; use eager
-orientation baking for transforms requiring reordered rows.
+opens a bounded cursor for metadata; it reads pixels only when tone mapping
+requires measurement, then opens a fresh cursor for output. Ordinary packed
+conversion and Windowed preserve pending Orientation; bake it separately when
+reordered pixels are wanted. Forward LazyGainMap application requires Identity
+or explicit GainMapOrientation::Passthrough, with matching base/map orientations.
 
 Resident factories target roughly 64 KiB of strip pixels. External producers can
 supply 8/16/64-row strips; reusable scratch grows fallibly to their largest strip.

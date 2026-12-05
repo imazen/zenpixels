@@ -449,10 +449,7 @@ impl<'a> PixelView<'a> {
     #[inline]
     #[must_use]
     pub fn row(&self, y: u32) -> &'a [u8] {
-        let h = self.signal.grid.height();
-        assert!(y < h, "row {y} out of bounds (height: {h})");
-        let start = (y as usize) * self.signal.grid.backing.stride_bytes;
-        &self.signal.grid.backing.data[start..start + self.row_bytes()]
+        self.signal.grid.row(y)
     }
 
     /// Zero-copy layout-checked typed slice view of row `y`
@@ -873,11 +870,7 @@ impl<'a> PixelViewMut<'a> {
     /// Mutable active bytes of row `y`.
     #[inline]
     pub fn row_mut(&mut self, y: u32) -> &mut [u8] {
-        let h = self.signal.grid.height();
-        assert!(y < h, "row {y} out of bounds (height: {h})");
-        let start = (y as usize) * self.signal.grid.backing.stride_bytes;
-        let rb = self.row_bytes();
-        &mut self.signal.grid.backing.data[start..start + rb]
+        self.signal.grid.row_mut(y)
     }
 
     /// Zero-copy layout-checked mutable typed slice of row `y`
@@ -1978,11 +1971,7 @@ impl PixelBuf {
     #[inline]
     #[must_use]
     pub fn row(&self, y: u32) -> &[u8] {
-        let h = self.signal.grid.height;
-        assert!(y < h, "row index {y} out of bounds ({h})");
-        let start = self.signal.grid.backing.byte_offset
-            + (y as usize) * self.signal.grid.backing.stride_bytes;
-        &self.signal.grid.backing.slab.as_bytes()[start..start + self.row_bytes()]
+        self.signal.grid.row_bytes_slice(y)
     }
 
     /// Whether rows are tightly packed (`stride_bytes() == row_bytes()` or `height() <= 1`).
@@ -2800,9 +2789,11 @@ impl PixelSink for PixelBuf {
         self.set_orientation(o);
     }
 }
-#[inline(never)]
+#[inline]
 fn raw_pixel_sink_row(this: &mut PixelBuf, y: u32) -> Result<&mut [u8], At<BufferError>> {
-    assert!(y < this.height(), "sink row out of bounds");
+    if y >= this.height() {
+        crate::grid::grid_row_oob();
+    }
     this.make_mut()?;
     this.metadata.claims = SampleClaims::NONE;
     this.signal.grid.try_row_mut(y)

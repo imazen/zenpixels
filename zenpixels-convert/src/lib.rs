@@ -8,14 +8,57 @@
 //! Re-exports the entire [`zenpixels`] core surface (`pub use zenpixels::*;`) at
 //! the crate root without shadowing a single module name.
 //!
+//! ## Which Type & Entry Point Should I Use?
+//!
+//! | Caller task | Carrier and entry point |
+//! |---|---|
+//! | Ordinary packed color pixels | `PixelBuf` / `PixelView` → `ImagePlan` / `PixelConvertExt` in zenpixels-convert |
+//! | Typed numerical kernel, without color metadata | `TypedGridView<P>`; `try_typed_grid` once at the boundary, then `as_imgref` / `row(y)` |
+//! | Mixed packed-or-planar primary carrier | `RasterBuf` / `RasterView`; narrow with `into_pixel_view`, or `lazy_reconstruct` before packed conversion |
+//! | Subsampled YCbCr or planar RGB | `PlanarView` → `reconstruct_planar_*` / `PlanarConvertExt`, or `.strips(n).lazy_reconstruct(...)` |
+//! | GainMap, Depth, Matte or Data groups | `ImageBuf` / `ImageView`; `view.lazy_hdr(...)` / `apply_gain_map_with` for gain maps, `view.groups()` + `try_typed_grid` for raw Depth/Data |
+//!
+//! `ImagePlan` accepts packed `PixelSource`, not a multi-group `ImageBuf` or an
+//! arbitrary planar `RasterBuf`. Selecting `primary()` does not apply a gain map.
+//! Borrow `ImageBuf` once outside loops: `as_view()` may allocate group descriptors;
+//! `try_as_view()` reports descriptor allocation failure. Both borrow the pixels.
+//!
+//! ## Eager vs Lazy Contract
+//!
+//! `ImagePlan::convert` measures HDR peak automatically when the route needs it.
+//! `lazy_convert(..., None)` means no resolved peak was supplied; it does not request
+//! measurement. A one-pass source must supply the required resolved `Option<Nits>`.
+//! `lazy_convert_with_peak` requires both `IntoStripSource` and `OpenStripSource`.
+//! It opens a bounded 32-row cursor to inspect metadata, reads a measured pass only
+//! when needed, then opens a fresh consuming cursor for output. Reopening starts at
+//! the beginning, even after a resident cursor was partially consumed.
+//!
+//! `LazyConvert::pipe_into` fuses the final conversion into destination rows using
+//! its conversion policy. `LazyReconstruct::pipe_into` and `LazyGainMap::pipe_into`
+//! use `ConvertPolicy::lossless()`: the destination must match the emitted
+//! `PixelFormat` and `HdrMetadata`. Chain `.lazy_convert(...)` to change channels or
+//! metadata, or use `.collect_buf(None)` to allocate a matching output.
+//!
+//! | Stage | Pixel storage / copying |
+//! |---|---|
+//! | Packed identity `LazyConvert::next_strip` | Borrows original rows and pitch with finalized metadata |
+//! | Nonidentity `LazyConvert::next_strip` | Reuses an output scratch strip |
+//! | `LazyConvert::pipe_into` | Avoids that final output scratch; upstream scratch remains |
+//! | One-pass `Windowed` / planar reconstruction / gain-map application | Owns retained input chunks / reuses bounded window or output scratch; no full-frame intermediate required |
+//!
+//! Planar reconstruction emits up to 16 core rows at once. Nearest-neighbor and
+//! vertically full-resolution planes use no vertical halo; vertically subsampled
+//! bilinear input retains clipped chroma context at real edges.
+//!
+//!
 //! ## Which Entry Point Should I Use?
 //!
-//! - **Unified one-shot conversion (recommended):** [`ImagePlan::convert`],
+//! - **Packed one-shot conversion (recommended):** [`ImagePlan::convert`],
 //!   [`ImagePlan::convert_into`], [`ImagePlan::to_rgba8`], [`ImagePlan::to_rgb8_if_opaque`],
 //!   [`ImagePlan::to_gray8_if_opaque`], [`ImagePlan::to_bgra8`] — or the matching method syntax
 //!   via [`PixelConvertExt`] (`src.convert_to(...)`, `src.convert_into(&mut dst, ...)`,
 //!   `src.to_rgba8()`, etc.). Works uniformly on [`PixelBuf`], [`PixelView`], and [`BandedBuf`]
-//!   without `.as_view()` and with zero monomorphization bloat across carrier combinations.
+//!   without `.as_view()`; numerical row execution is shared across carrier combinations.
 //!   Defaults to [`PeakSource::Measured`] only when HDR tone mapping needs a peak; use
 //!   `*_with_peak` for explicit [`PeakSource`].
 //! - **Sample claims & checks:** [`PixelScanExt::measure_claims`] scans a buffer or view. The

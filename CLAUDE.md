@@ -159,6 +159,12 @@ See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated b
 
 ## Known Bugs
 
+- Fixed (0.6 targeted polish): contiguous row reads recovered borrowed height by
+  division on each row; inline extent checks retain the four-word typed layout.
+  Lazy planar reconstruction now uses 16-row cores with conditional vertical halo,
+  and measured peak cursors use 32 rows. Regression tests cover bounds, odd crop
+  phase, nearest/bilinear lookahead and conditional measured-pass reads.
+
 - Fixed (0.6 Stage 5, independent audit): lazy identity metadata diverged from
   eager completion, direct gain maps ignored map orientation, and LazyConvert
   lost replay capability. Regressions cover exact row pointers/pitch, optional
