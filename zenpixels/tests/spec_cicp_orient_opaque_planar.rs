@@ -4,13 +4,14 @@
 
 use std::sync::Arc;
 use zenpixels::{
-    AlphaMode, BandedBuf, BitPacking, BufFill, BufferError, Chromaticity, Cicp, ClliCodes,
-    ColorError, ColorOrigin, ColorSpace, ContentLightLevel, DiffuseWhite, DualLayerHdrBuf,
-    DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata, Gamma,
-    HdrMetadata, IccValidationError, Nits, Orientation, PixelBuf, PixelCow, PixelFormat, PixelRect,
-    PixelSink, PixelSource, PixelView, PlanarBuf, PlanarView, PlaneBuf, PlaneFormat, PlaneRole,
-    PlaneView, PlaneViewMut, Primaries, RenderingIntent, RowAlign, SampleLayout, SampleType,
-    SignalRange, SignedFraction, Transfer, UnsignedFraction, WhitePoint, validate_icc_structure,
+    AlphaMode, BandedBuf, BitPacking, BufFill, BufferError, ChannelOrder, Chromaticity, Cicp,
+    ClliCodes, ColorError, ColorOrigin, ColorSpace, ContentLightLevel, DiffuseWhite,
+    GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata, Gamma, HdrMetadata,
+    IccValidationError, ImageBuf, ImageView, Nits, Orientation, PixelBuf, PixelCow, PixelFormat,
+    PixelRect, PixelSink, PixelSource, PixelView, PlanarBuf, PlanarView, PlaneBuf, PlaneFormat,
+    PlaneRole, PlaneView, PlaneViewMut, Primaries, RenderingIntent, RowAlign, SampleLayout,
+    SampleType, SignalRange, SignedFraction, Transfer, UnsignedFraction, WhitePoint,
+    validate_icc_structure,
 };
 
 fn minimal_valid_icc(class: &[u8; 4]) -> Vec<u8> {
@@ -491,7 +492,7 @@ fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
         Orientation::Rotate270
     );
 
-    // DualLayerHdrBuf orientation validation, inheritance, sync, and InvalidGainMapMetadata.
+    // ImageBuf orientation validation, inheritance, sync, and InvalidGainMapMetadata.
     let gm_spec = PixelFormat::new(
         SampleLayout::GRAY8,
         ColorSpace::Untagged {
@@ -508,35 +509,40 @@ fn orientation_carriage_across_buffers_views_bands_planar_and_dual_layer() {
 
     // Misregistered layer orientations must fail!
     assert_eq!(
-        *DualLayerHdrBuf::new(base_r90.clone(), gm_id.clone(), meta)
+        *ImageBuf::with_gain_map(base_r90.clone(), gm_id.clone(), meta, None)
             .unwrap_err()
             .error(),
         BufferError::IncompatibleLayout
     );
 
-    // Matching layer orientations inherited by `DualLayerHdrBuf::new` and synced on `rotate_metadata`.
+    // Matching layer orientations inherited by `ImageBuf::new` and synced on `rotate_metadata`.
     let gm_r90 = gm_id.clone().with_orientation(Orientation::Rotate90);
-    let dual = DualLayerHdrBuf::new(base_r90.clone(), gm_r90.clone(), meta)
+    let dual = ImageBuf::with_gain_map(base_r90.clone(), gm_r90.clone(), meta, None)
         .unwrap()
         .compose_orientation(Orientation::Rotate90);
     assert_eq!(dual.orientation(), Orientation::Rotate180);
-    assert_eq!(dual.base().orientation(), Orientation::Rotate180);
-    assert_eq!(dual.gain_map().orientation(), Orientation::Rotate180);
+    assert_eq!(dual.primary().orientation(), Orientation::Rotate180);
+    assert_eq!(
+        dual.groups()[0].raster().orientation(),
+        Orientation::Rotate180
+    );
     let dual_parts = dual.into_parts();
-    let dual_rt = DualLayerHdrBuf::from_parts(dual_parts).unwrap();
+    let dual_rt = ImageBuf::from_parts(dual_parts.0, dual_parts.1).unwrap();
     assert_eq!(dual_rt.orientation(), Orientation::Rotate180);
 
     // Contradictory explicit orientation must fail via `from_parts`!
-    let mut bad_parts = DualLayerHdrBuf::new(base_r90.clone(), gm_r90.clone(), meta)
+    let mut bad_parts = ImageBuf::with_gain_map(base_r90.clone(), gm_r90.clone(), meta, None)
         .unwrap()
         .into_parts();
-    bad_parts.orientation = Orientation::Rotate270;
+    bad_parts.0 = bad_parts.0.with_orientation(Orientation::Rotate270);
     assert_eq!(
-        *DualLayerHdrBuf::from_parts(bad_parts).unwrap_err().error(),
+        *ImageBuf::from_parts(bad_parts.0, bad_parts.1)
+            .unwrap_err()
+            .error(),
         BufferError::IncompatibleLayout
     );
     assert_eq!(
-        *DualLayerHdrView::new(
+        *ImageView::with_gain_map(
             base_r90.as_view(),
             gm_id.as_view(),
             meta,
@@ -589,9 +595,6 @@ fn planar_zero_copy_codec_apis_and_strict_role_validation() {
         PlaneFormat::new(PlaneRole::Y, SampleType::U8),
         PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
         PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
-        PlaneFormat::new(PlaneRole::Depth, SampleType::U16),
-        PlaneFormat::new(PlaneRole::Matte, SampleType::U8),
-        PlaneFormat::new(PlaneRole::Thermal, SampleType::F32),
     ];
     let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1000, 400)), None);
     let origin = ColorOrigin::from_cicp(Cicp::SRGB);
@@ -604,10 +607,59 @@ fn planar_zero_copy_codec_apis_and_strict_role_validation() {
         pbuf.plane_by_role(PlaneRole::Y).unwrap().stride_bytes() % 64,
         0
     );
-    assert!(pbuf.plane_by_role(PlaneRole::Depth).is_some());
-    assert!(pbuf.plane_by_role(PlaneRole::Matte).is_some());
-    assert!(pbuf.plane_by_role(PlaneRole::Thermal).is_some());
-
+    let mut image = ImageBuf::from_primary(pbuf.clone().into());
+    for (role, sample) in [
+        (
+            zenpixels::GroupRole::Depth {
+                kind: zenpixels::DepthKind::Linear,
+            },
+            SampleType::U16,
+        ),
+        (
+            zenpixels::GroupRole::Matte {
+                kind: zenpixels::MatteKind::Foreground,
+            },
+            SampleType::U8,
+        ),
+        (zenpixels::GroupRole::Thermal, SampleType::F32),
+    ] {
+        let format = PixelFormat::new(
+            SampleLayout::new(sample, ChannelOrder::Gray),
+            ColorSpace::Untagged {
+                total_channels: 1,
+                alpha: AlphaMode::None,
+            },
+        )
+        .unwrap();
+        image
+            .add_group(
+                role,
+                zenpixels::GridRegistration::CoSited,
+                PixelBuf::new(8, 6, format)
+                    .unwrap()
+                    .with_orientation(Orientation::Rotate270)
+                    .into(),
+            )
+            .unwrap();
+    }
+    assert!(
+        image
+            .groups()
+            .iter()
+            .any(|g| matches!(g.role(), zenpixels::GroupRole::Depth { .. }))
+    );
+    assert!(
+        image
+            .groups()
+            .iter()
+            .any(|g| matches!(g.role(), zenpixels::GroupRole::Matte { .. }))
+    );
+    assert!(
+        image
+            .groups()
+            .iter()
+            .any(|g| matches!(g.role(), zenpixels::GroupRole::Thermal))
+    );
     let pview = pbuf.as_view();
     assert_eq!(pview.hdr(), hdr);
     assert_eq!(pview.origin(), Some(&origin));
@@ -662,18 +714,14 @@ fn planar_zero_copy_codec_apis_and_strict_role_validation() {
             PlaneFormat::new(PlaneRole::Magenta, SampleType::U8),
             PlaneFormat::new(PlaneRole::Yellow, SampleType::U8),
         ],
-        // Mix Packed with Y
+        // Duplicate primary luma and alpha components.
         &[
-            PlaneFormat::new(
-                PlaneRole::Packed(zenpixels::PlaneComponents::Two),
-                SampleType::U8,
-            ),
+            PlaneFormat::new(PlaneRole::Y, SampleType::U8),
             PlaneFormat::new(PlaneRole::Y, SampleType::U8),
         ],
-        // Duplicate Extra(0)
         &[
-            PlaneFormat::new(PlaneRole::extra(0), SampleType::U8),
-            PlaneFormat::new(PlaneRole::extra(0), SampleType::U8),
+            PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
+            PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
         ],
     ];
     for (idx, set) in bad_sets.iter().enumerate() {
@@ -975,22 +1023,22 @@ fn view_and_buffer_sizeof_layout_budgets_and_ergonomics() {
         size_of::<FormatCow<'static>>()
     );
     assert!(
-        size_of::<PixelView<'static>>() <= 80,
+        size_of::<PixelView<'static>>() <= 104,
         "PixelView grew to {}",
         size_of::<PixelView<'static>>()
     );
     assert!(
-        size_of::<PixelViewMut<'static>>() <= 64,
+        size_of::<PixelViewMut<'static>>() <= 104,
         "PixelViewMut grew to {}",
         size_of::<PixelViewMut<'static>>()
     );
     assert!(
-        size_of::<PixelBuf>() <= 136,
+        size_of::<PixelBuf>() <= 152,
         "PixelBuf grew to {}",
         size_of::<PixelBuf>()
     );
     assert!(
-        size_of::<BandedBuf>() <= 112,
+        size_of::<BandedBuf>() <= 160,
         "BandedBuf grew to {}",
         size_of::<BandedBuf>()
     );
@@ -1010,34 +1058,34 @@ fn view_and_buffer_sizeof_layout_budgets_and_ergonomics() {
         size_of::<PlaneViewMut<'static>>()
     );
     assert!(
-        size_of::<PlaneBuf>() <= 72,
+        size_of::<PlaneBuf>() <= 80,
         "PlaneBuf grew to {}",
         size_of::<PlaneBuf>()
     );
     assert!(
-        size_of::<PlanarBuf>() <= 64,
+        size_of::<PlanarBuf>() <= 88,
         "PlanarBuf grew to {}",
         size_of::<PlanarBuf>()
     );
     assert!(
-        size_of::<PlanarView<'static>>() <= 240,
+        size_of::<PlanarView<'static>>() <= 320,
         "PlanarView grew to {}",
         size_of::<PlanarView<'static>>()
     );
     assert!(
-        size_of::<PlanarViewMut<'static>>() <= 232,
+        size_of::<PlanarViewMut<'static>>() <= 320,
         "PlanarViewMut grew to {}",
         size_of::<PlanarViewMut<'static>>()
     );
     assert!(
-        size_of::<DualLayerHdrView<'static>>() <= 312,
-        "DualLayerHdrView grew to {}",
-        size_of::<DualLayerHdrView<'static>>()
+        size_of::<ImageView<'static>>() <= 464,
+        "ImageView grew to {}",
+        size_of::<ImageView<'static>>()
     );
     assert!(
-        size_of::<DualLayerHdrBuf>() <= 424,
-        "DualLayerHdrBuf grew to {}",
-        size_of::<DualLayerHdrBuf>()
+        size_of::<ImageBuf>() <= 184,
+        "ImageBuf grew to {}",
+        size_of::<ImageBuf>()
     );
     // NonZeroU32 niches make Option<view/buf> zero-overhead!
     assert_eq!(
@@ -1387,8 +1435,8 @@ fn option3_tier1_tier2_contracts_and_invariants() {
     extern crate alloc;
     use alloc::sync::Arc;
     use zenpixels::{
-        BitPacking, CicpTag, CustomPrimaries, LayoutError, PixelStorage, PlanarViewMut, PlaneBuf,
-        PlaneComponents, PlaneViewMut, SignalRange, Transfer,
+        BitPacking, CicpTag, CustomPrimaries, LayoutError, PixelStorage, PlaneBuf, PlaneComponents,
+        SignalRange, Transfer,
     };
 
     // 1. Option 3: ColorSpace::RgbCustom round-trips, matrices, and const constructor rejection.
@@ -1448,7 +1496,12 @@ fn option3_tier1_tier2_contracts_and_invariants() {
     assert!(y_fmt.try_with_subsampling(2, 0).is_none());
     assert_eq!(y_fmt.with_subsampling_420().subsampling_divisors(), (2, 2));
     assert_eq!(
-        PlaneFormat::new(PlaneRole::Packed(PlaneComponents::Three), SampleType::U8).components(),
+        SampleLayout::new(
+            SampleType::U8,
+            ChannelOrder::Generic(PlaneComponents::Three.get())
+        )
+        .order()
+        .channels(),
         3
     );
 
@@ -1501,7 +1554,7 @@ fn option3_tier1_tier2_contracts_and_invariants() {
     );
     assert_eq!(
         *PlaneBuf::from_storage(
-            PixelStorage::U16(vec![0u16; 8]),
+            PixelStorage::W2(vec![0u16; 8]),
             1,
             1,
             3,
@@ -1512,7 +1565,7 @@ fn option3_tier1_tier2_contracts_and_invariants() {
         BufferError::AlignmentViolation
     );
 
-    // 6. Tier 2: Auxiliary planes support independent arbitrary positive dimensions & safe crop guard.
+    // 6. Tier 2: Independent auxiliary rasters retain dimensions and refuse spatial crops.
     let y_main = PlaneBuf::from_samples(
         vec![100u8; 16 * 12],
         16,
@@ -1520,88 +1573,95 @@ fn option3_tier1_tier2_contracts_and_invariants() {
         PlaneFormat::new(PlaneRole::Y, SampleType::U8),
     )
     .unwrap();
-    let gm_arb = PlaneBuf::from_samples(
-        vec![200u8; 7 * 5],
-        7,
-        5,
-        PlaneFormat::new(PlaneRole::GainMap, SampleType::U8),
-    )
-    .unwrap();
-    let extra_arb = PlaneBuf::from_samples(
-        vec![50u16; 3 * 4],
-        3,
-        4,
-        PlaneFormat::new(PlaneRole::extra(9), SampleType::U16),
-    )
-    .unwrap();
-    let mut aux_planar = PlanarBuf::from_planes(16, 12, vec![y_main, gm_arb, extra_arb]).unwrap();
+    let primary = PlanarBuf::from_planes(16, 12, vec![y_main]).unwrap();
+    let numeric = |sample| {
+        PixelFormat::new(
+            SampleLayout::new(sample, ChannelOrder::Gray),
+            ColorSpace::Untagged {
+                total_channels: 1,
+                alpha: AlphaMode::None,
+            },
+        )
+        .unwrap()
+    };
+    let gm_arb = PixelBuf::from_typed(vec![200u8; 7 * 5], 7, 5, numeric(SampleType::U8)).unwrap();
+    let mut aux_planar = ImageBuf::with_gain_map(primary, gm_arb, sample_gm_meta(), None).unwrap();
+    aux_planar
+        .add_group(
+            zenpixels::GroupRole::Data { id: 9, name: None },
+            zenpixels::GridRegistration::Unregistered,
+            PixelBuf::from_typed(vec![50u16; 3 * 4], 3, 4, numeric(SampleType::U16))
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    assert_eq!(aux_planar.groups()[0].raster().width(), 7);
+    assert_eq!(aux_planar.groups()[0].raster().height(), 5);
+    assert_eq!(aux_planar.groups()[1].raster().width(), 3);
     assert_eq!(
-        aux_planar
-            .plane_by_role(PlaneRole::GainMap)
+        aux_planar.groups()[0]
+            .raster()
+            .as_view()
+            .interleaved()
             .unwrap()
-            .width(),
-        7
+            .row_as::<u8>(0)
+            .unwrap(),
+        &[200u8; 7]
     );
     assert_eq!(
-        aux_planar
-            .plane_by_role(PlaneRole::GainMap)
+        aux_planar.groups()[1]
+            .raster()
+            .as_view()
+            .interleaved()
             .unwrap()
-            .height(),
-        5
+            .row_as::<u16>(0)
+            .unwrap(),
+        &[50u16; 3]
     );
+    let view = aux_planar.as_view().unwrap();
+    let id_crop = view.crop(PixelRect::new(0, 0, 16, 12)).unwrap();
+    assert_eq!(id_crop.groups()[0].raster().width(), 7);
     assert_eq!(
-        aux_planar
-            .plane_by_role(PlaneRole::extra(9))
-            .unwrap()
-            .width(),
-        3
+        *view.crop(PixelRect::new(0, 0, 8, 6)).unwrap_err().error(),
+        BufferError::IncompatibleLayout
     );
-    // Identity full-frame crop succeeds preserving arbitrary auxiliary plane dimensions.
-    let id_crop = aux_planar.crop_view(PixelRect::new(0, 0, 16, 12)).unwrap();
+    let pvm = aux_planar.as_view().unwrap();
+    assert_eq!(pvm.groups()[0].raster().width(), 7);
     assert_eq!(
-        id_crop.plane_by_role(PlaneRole::GainMap).unwrap().width(),
-        7
+        *pvm.crop(PixelRect::new(0, 0, 8, 6)).unwrap_err().error(),
+        BufferError::IncompatibleLayout
     );
-    // Non-trivial sub-rect crop refuses silent misregistration of mismatched-size auxiliary plane!
+    let mut independent =
+        ImageBuf::from_primary(PixelBuf::new(4, 4, numeric(SampleType::U8)).unwrap().into());
+    independent
+        .add_group(
+            zenpixels::GroupRole::Depth {
+                kind: zenpixels::DepthKind::Linear,
+            },
+            zenpixels::GridRegistration::Unregistered,
+            PixelBuf::from_typed(vec![0u8; 6], 3, 2, numeric(SampleType::U8))
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    assert_eq!(independent.groups()[0].raster().size(), (3, 2));
+    drop(id_crop);
+    drop(pvm);
+    drop(view);
+    // Duplicate application identifiers are rejected just as duplicate extra planes were.
     assert_eq!(
         *aux_planar
-            .crop_view(PixelRect::new(0, 0, 8, 6))
+            .add_group(
+                zenpixels::GroupRole::Data { id: 9, name: None },
+                zenpixels::GridRegistration::Unregistered,
+                PixelBuf::new(3, 4, numeric(SampleType::U16))
+                    .unwrap()
+                    .into()
+            )
             .unwrap_err()
             .error(),
         BufferError::IncompatibleLayout
     );
-    // Mutable view also accepts independent auxiliary plane dimensions and guards sub-rect crop.
-    let mut pvm = aux_planar.as_view_mut();
-    assert_eq!(pvm.plane_by_role(PlaneRole::GainMap).unwrap().width(), 7);
-    assert_eq!(
-        *pvm.crop_mut(PixelRect::new(0, 0, 8, 6))
-            .unwrap_err()
-            .error(),
-        BufferError::IncompatibleLayout
-    );
-    let _ = PlanarViewMut::new(
-        4,
-        4,
-        vec![
-            PlaneViewMut::new(
-                &mut [0u8; 16],
-                4,
-                4,
-                4,
-                PlaneFormat::new(PlaneRole::Y, SampleType::U8),
-            )
-            .unwrap(),
-            PlaneViewMut::new(
-                &mut [0u8; 6],
-                3,
-                2,
-                3,
-                PlaneFormat::new(PlaneRole::Depth, SampleType::U8),
-            )
-            .unwrap(),
-        ],
-    )
-    .unwrap();
 
     // 7. Tier 2: Plane-aware effective_alpha() & normalized PlanarView content hash!
     let yuv_no_alpha = [

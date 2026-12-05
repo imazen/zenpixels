@@ -1,6 +1,6 @@
 //! Comprehensive regression tests for zenpixels 0.5 core invariants
 //! (allocation alignment, zero-copy error recovery, strided gather, BandedBuf,
-//! BitPacking, PixelFormat validation, ICC intent matching, DualLayerHdrBuf,
+//! BitPacking, PixelFormat validation, ICC intent matching, ImageBuf,
 //! sealed planes, and image-crate CICP interop).
 
 extern crate alloc;
@@ -9,8 +9,8 @@ use alloc::sync::Arc;
 
 use zenpixels::{
     AlignedSamples, AlphaMode, BandSizing, BandedBuf, BitPacking, BufferError, ChannelOrder,
-    ColorSpace, DualLayerHdrBuf, ExactDepth, F16Sample, FloatClaims, GainMapMetadata, HdrMetadata,
-    HlgMode, PixelBuf, PixelFormat, PixelSink, PixelSource, PixelStorage, PlanarBuf, PlanarView,
+    ColorSpace, ExactDepth, F16Sample, FloatClaims, GainMapMetadata, HdrMetadata, HlgMode,
+    ImageBuf, PixelBuf, PixelFormat, PixelSink, PixelSource, PixelStorage, PlanarBuf, PlanarView,
     PlaneBuf, PlaneFormat, PlaneRole, PlaneView, SampleClaims, SampleLayout, SampleType,
     SignalRange, Transfer,
 };
@@ -28,7 +28,7 @@ fn pixel_buf_clone_preserves_alignment_and_with_spec_checks_bpp() {
     // Aligned64 backing for wide RGBAF32 layout: Clone must also satisfy f32 alignment.
     let aligned_bytes = AlignedSamples::zeroed_bytes(4 * 2 * 16).unwrap();
     let from_aligned = PixelBuf::from_storage_parts(
-        PixelStorage::Aligned64(aligned_bytes),
+        PixelStorage::Align64(aligned_bytes),
         0,
         4,
         2,
@@ -46,7 +46,7 @@ fn pixel_buf_clone_preserves_alignment_and_with_spec_checks_bpp() {
     let ptr_addr = raw_u8.as_ptr() as usize;
     let off = (16 - (ptr_addr % 16)) % 16;
     let from_u8 = PixelBuf::from_storage_parts(
-        PixelStorage::U8(raw_u8),
+        PixelStorage::W1(raw_u8),
         off,
         4,
         2,
@@ -83,7 +83,7 @@ fn try_into_vec_zero_copy_preserves_self_on_error_and_strided_gather_preserves_a
         70, 80, 90, 100, 110, 120, 0xEE, 0xFF, // row 1
     ];
     let buf =
-        PixelBuf::from_storage_parts(PixelStorage::U8(raw), 0, 2, 2, 8, PixelFormat::RGB8_SRGB)
+        PixelBuf::from_storage_parts(PixelStorage::W1(raw), 0, 2, 2, 8, PixelFormat::RGB8_SRGB)
             .unwrap();
     let recovered = match buf.into_vec_zero_copy::<[u8; 3]>() {
         Ok(_) => panic!("strided buffer must not zero-copy cast to tight Vec<[u8; 3]>"),
@@ -123,7 +123,7 @@ fn try_into_vec_zero_copy_preserves_self_on_error_and_strided_gather_preserves_a
     }
     raw2.extend_from_slice(&[0xCC, 0xDD]);
     let strided =
-        PixelBuf::from_storage_parts(PixelStorage::U8(raw2), 0, 2, 2, 8, PixelFormat::RGB8_SRGB)
+        PixelBuf::from_storage_parts(PixelStorage::W1(raw2), 0, 2, 2, 8, PixelFormat::RGB8_SRGB)
             .unwrap();
     let gathered: Vec<[u16; 2]> = strided.into_vec::<[u16; 2]>().unwrap();
     assert_eq!(gathered, vec![[1, 2], [3, 4], [5, 6]]);
@@ -134,7 +134,7 @@ fn try_into_vec_zero_copy_preserves_self_on_error_and_strided_gather_preserves_a
 #[should_panic]
 fn pixel_buf_source_row_panics_out_of_bounds_even_with_trailing_capacity() {
     let buf = PixelBuf::from_storage_parts(
-        PixelStorage::U8(vec![0u8; 2 * 4 * 3]),
+        PixelStorage::W1(vec![0u8; 2 * 4 * 3]),
         0,
         2,
         1,
@@ -150,7 +150,7 @@ fn pixel_buf_source_row_panics_out_of_bounds_even_with_trailing_capacity() {
 #[should_panic]
 fn pixel_buf_sink_row_mut_panics_out_of_bounds_even_with_trailing_capacity() {
     let mut buf = PixelBuf::from_storage_parts(
-        PixelStorage::U8(vec![0u8; 2 * 4 * 3]),
+        PixelStorage::W1(vec![0u8; 2 * 4 * 3]),
         0,
         2,
         1,
@@ -438,30 +438,38 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     let valid_base = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
     let valid_gm = PixelBuf::new(2, 2, untagged_gm_spec.clone()).unwrap();
     let valid_meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
-    let hdr = DualLayerHdrBuf::new(valid_base, valid_gm, valid_meta)
+    let hdr = ImageBuf::with_gain_map(valid_base, valid_gm, valid_meta, None)
         .unwrap()
         .with_orientation(Orientation::Rotate90);
-    assert_eq!(hdr.base().width(), 4);
-    assert_eq!(hdr.gain_map().width(), 2);
+    assert_eq!(hdr.primary().width(), 4);
+    assert_eq!(hdr.groups()[0].raster().width(), 2);
     assert_eq!(hdr.orientation(), Orientation::Rotate90);
-    let view = hdr.as_view();
-    assert_eq!(view.base().width(), 4);
-    assert_eq!(view.gain_map().width(), 2);
+    let view = hdr.as_view().unwrap();
+    assert_eq!(view.primary().width(), 4);
+    assert_eq!(view.groups()[0].raster().width(), 2);
     assert_eq!(view.orientation(), Orientation::Rotate90);
+    drop(view);
     let parts = hdr.into_parts();
-    assert_eq!(parts.base.height(), 4);
-    assert_eq!(parts.gain_map.height(), 2);
-    assert_eq!(parts.orientation, Orientation::Rotate90);
-    assert!(parts.alternate_color_space.is_none());
+    assert_eq!(parts.0.height(), 4);
+    assert_eq!(parts.1.as_slice()[0].raster().height(), 2);
+    assert_eq!(parts.0.orientation(), Orientation::Rotate90);
+    assert!(matches!(
+        parts.1.as_slice()[0].role(),
+        zenpixels::GroupRole::GainMap {
+            alternate_color: None,
+            ..
+        }
+    ));
 
     // Non-RGB/Gray/ICC base (CMYK) rejected; transfer-tagged gain map rejected; bitfields gain map rejected.
     let cmyk_base = PixelBuf::new(4, 4, PixelFormat::cmyk8(None).unwrap()).unwrap();
     let ok_gm = PixelBuf::new(2, 2, untagged_gm_spec.clone()).unwrap();
     assert!(
-        DualLayerHdrBuf::new(
+        ImageBuf::with_gain_map(
             cmyk_base,
             ok_gm,
-            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap()
+            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+            None
         )
         .is_err()
     );
@@ -469,10 +477,11 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     let ok_base = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
     let srgb_gm = PixelBuf::new(2, 2, PixelFormat::GRAY8_SRGB).unwrap();
     assert!(
-        DualLayerHdrBuf::new(
+        ImageBuf::with_gain_map(
             ok_base,
             srgb_gm,
-            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap()
+            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+            None
         )
         .is_err(),
         "ISO 21496-1 gain map must be ColorSpace::Untagged (numeric, no transfer curve)"
@@ -493,10 +502,11 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     )
     .unwrap();
     assert!(
-        DualLayerHdrBuf::new(
+        ImageBuf::with_gain_map(
             ok_base2,
             rgb565_gm,
-            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap()
+            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+            None
         )
         .is_err()
     );
@@ -627,7 +637,7 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     let planar = PlanarView::new(4, 2, &[pv]).unwrap();
     assert_eq!(planar.planes().len(), 1);
 
-    let op = PlaneBuf::from_storage(PixelStorage::U8(vec![0u8; 8]), 4, 2, 4, y_spec).unwrap();
+    let op = PlaneBuf::from_storage(PixelStorage::W1(vec![0u8; 8]), 4, 2, 4, y_spec).unwrap();
     let pbuf = PlanarBuf::from_planes(4, 2, vec![op]).unwrap();
     assert_eq!(pbuf.planes().len(), 1);
 
@@ -637,13 +647,43 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
         PlaneFormat::new(PlaneRole::Yellow, SampleType::U8),
         PlaneFormat::new(PlaneRole::Key, SampleType::U8),
         PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
-        PlaneFormat::new(PlaneRole::extra(0), SampleType::U16),
     ];
-    let six_buf = PlanarBuf::new(4, 2, &six_specs).unwrap();
-    assert_eq!(six_buf.planes().len(), 6);
-    let six_view = six_buf.as_view();
-    assert_eq!(six_view.planes().len(), 6);
-    assert_eq!(six_view.planes()[5].format().role(), PlaneRole::extra(0));
+    let primary = PlanarBuf::new(4, 2, &six_specs).unwrap();
+    let mut six_buf = ImageBuf::from_primary(primary.into());
+    six_buf
+        .add_group(
+            zenpixels::GroupRole::Data { id: 0, name: None },
+            zenpixels::GridRegistration::CoSited,
+            PixelBuf::from_typed(
+                vec![0u16; 8],
+                4,
+                2,
+                PixelFormat::new(
+                    SampleLayout::GRAY16,
+                    ColorSpace::Untagged {
+                        total_channels: 1,
+                        alpha: AlphaMode::None,
+                    },
+                )
+                .unwrap(),
+            )
+            .unwrap()
+            .into(),
+        )
+        .unwrap();
+    assert_eq!(
+        six_buf.primary().planes().unwrap().len() + six_buf.groups().len(),
+        6
+    );
+    let six_view = six_buf.as_view().unwrap();
+    assert_eq!(
+        six_view.primary().planes().unwrap().len() + six_view.groups().len(),
+        6
+    );
+    assert!(matches!(
+        six_view.groups()[0].role(),
+        zenpixels::GroupRole::Data { id: 0, .. }
+    ));
 }
 
 #[cfg(feature = "image")]
@@ -1635,9 +1675,7 @@ fn banded_buf_bandwise_sample_claims_localized_mutation_parallel_send_and_cow() 
 
 #[test]
 fn pixel_buf_parts_drops_claims_and_recovers_untouched_on_error() {
-    use zenpixels::{
-        ByteStorage, ByteStorageMut, Cicp, ColorOrigin, ContentLightLevel, Orientation,
-    };
+    use zenpixels::{ByteStorageMut, Cicp, ColorOrigin, ContentLightLevel, Orientation};
 
     let hdr = HdrMetadata::new(Some(ContentLightLevel::new(800, 200)), None);
     let origin = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);

@@ -7,7 +7,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use zenpixels::{
     BandSizing, BandedBuf, BufferError, PixelBuf, PixelFormat, PixelRect, PixelSink, PlanarBuf,
-    PlaneBuf, PlaneFormat, PlaneRole, RowAlign, SampleClaims, SampleType,
+    PlaneBuf, PlaneFormat, PlaneRole, RowAlign, SampleClaims, SampleType, StripSource,
 };
 
 struct FailingAlloc;
@@ -197,4 +197,80 @@ fn constructors_and_copies_return_allocation_failed_on_oom() {
     assert_eq!(*err.error(), BufferError::AllocationFailed);
     assert!(ext_banded.attached_claims().all_opaque);
     assert_eq!(ext_banded.row(0)[0], 0x77);
+}
+
+#[test]
+fn five_primary_plane_borrows_crops_strips_and_windows_allocate_nothing() {
+    let formats = [
+        PlaneRole::Cyan,
+        PlaneRole::Magenta,
+        PlaneRole::Yellow,
+        PlaneRole::Key,
+        PlaneRole::Alpha,
+    ]
+    .map(|r| PlaneFormat::new(r, SampleType::U16));
+    let mut owned = PlanarBuf::new(9, 11, &formats).unwrap();
+    let borrowed = with_oom_above(1, || {
+        let view = owned.as_view();
+        let crop = view.crop(PixelRect::new(1, 1, 7, 9)).unwrap();
+        let rows = crop.sub_rows(1, 5).unwrap();
+        let mut windows = rows
+            .windows(zenpixels::WindowedConfig::new(2, 3).unwrap())
+            .unwrap();
+        let window = windows.next_window().unwrap().unwrap();
+        (
+            rows.planes().len(),
+            window.window.as_view().planes().unwrap().len(),
+            core::ptr::eq(
+                rows.planes()[0].row(0).as_ptr(),
+                owned.planes()[0].row(2)[2..].as_ptr(),
+            ),
+        )
+    });
+    assert_eq!(borrowed, (5, 5, true));
+    let mut view = owned.as_view_mut();
+    let widths = with_oom_above(1, || {
+        let mut crop = view.crop_mut(PixelRect::new(1, 1, 7, 9)).unwrap();
+        let rows = crop.sub_rows_mut(1, 5).unwrap();
+        (rows.width(), rows.planes().len())
+    });
+    assert_eq!(widths, (7, 5));
+}
+
+#[test]
+fn resident_seam_stitching_returns_allocation_failure() {
+    let bands = BandedBuf::new(11, 19, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(5)).unwrap();
+    let mut windows = bands
+        .windows(zenpixels::WindowedConfig::new(4, 3).unwrap())
+        .unwrap();
+    let error = with_oom_above(128, || windows.next_window()).unwrap_err();
+    assert_eq!(*error.error(), BufferError::AllocationFailed);
+    assert_eq!(windows.next_window().unwrap().unwrap().core_start_y, 0);
+}
+
+#[test]
+fn complete_raster_info_and_resident_strip_borrow_allocate_nothing() {
+    let packed = PixelBuf::new(7, 9, PixelFormat::RGB8_SRGB).unwrap();
+    let values = with_oom_above(1, || {
+        let raster: zenpixels::RasterView<'_> = packed.as_view().into();
+        let info = raster.info();
+        let mut strips = raster.strips(3).unwrap();
+        let entry = strips.next_strip().unwrap().unwrap();
+        (info.width, info.height, entry.strip.height())
+    });
+    assert_eq!(values, (7, 9, 3));
+}
+
+#[test]
+fn strict_vector_refusal_never_allocates_even_for_zero_sized_output() {
+    let mut bytes = Vec::with_capacity(10);
+    bytes.extend_from_slice(&[1u8, 2, 3, 4, 5, 6]);
+    let b = PixelBuf::from_bytes(bytes, 2, 1, PixelFormat::RGB8_SRGB).unwrap();
+    let ptr = b.row(0).as_ptr();
+    let b = with_oom_above(1, || b.into_vec_zero_copy::<[u8; 3]>().unwrap_err());
+    assert_eq!(b.row(0).as_ptr(), ptr);
+    assert_eq!(b.storage().byte_capacity(), 10);
+    let b = with_oom_above(1, || b.into_vec_zero_copy::<[u8; 0]>().unwrap_err());
+    assert_eq!(b.row(0), &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(b.row(0).as_ptr(), ptr);
 }

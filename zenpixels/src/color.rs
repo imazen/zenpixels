@@ -4095,7 +4095,7 @@ mod gain_map_invariant_tests {
         let map = crate::PixelBuf::new(4, 2, map_format).unwrap();
 
         assert_eq!(
-            *crate::DualLayerHdrBuf::new(base, map, metadata)
+            *crate::ImageBuf::with_gain_map(base, map, metadata, None)
                 .unwrap_err()
                 .error(),
             crate::BufferError::InvalidGainMapMetadata,
