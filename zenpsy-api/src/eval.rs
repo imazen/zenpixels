@@ -86,6 +86,29 @@ impl ScoreSpec {
         self.positive_infinity = value == f64::INFINITY;
         self
     }
+    /// Convert a native scalar or map sample into non-negative lower-is-better
+    /// distortion loss (`0.0` = identical to reference).
+    ///
+    /// Returns `None` for [`Direction::Unordered`], metrics without a finite
+    /// [`Self::perfect`] value, or non-finite inputs.
+    pub fn loss(&self, value: f64) -> Option<f64> {
+        if !value.is_finite() {
+            return None;
+        }
+        let perfect = self.perfect?;
+        if !perfect.is_finite() {
+            return None;
+        }
+        let raw = match self.direction {
+            Direction::Lower => value - perfect,
+            Direction::Higher => perfect - value,
+            Direction::Unordered => return None,
+        };
+        if !raw.is_finite() {
+            return None;
+        }
+        Some(raw.max(0.0))
+    }
 }
 /// Unmodified scalar with borrowed semantics.
 #[derive(Clone, Copy, Debug)]
@@ -100,6 +123,10 @@ impl<'a> Score<'a> {
     /// Borrow a descriptor for a native value.
     pub const fn new(spec: &'a ScoreSpec, value: f64) -> Self {
         Self { spec, value }
+    }
+    /// Convert this scalar into non-negative lower-is-better distortion loss.
+    pub fn loss(&self) -> Option<f64> {
+        self.spec.loss(self.value)
     }
 }
 /// Common access to a concrete assessment. Additional native fields remain
@@ -124,6 +151,22 @@ pub trait Evaluation {
     fn maps(&self) -> impl Iterator<Item = crate::MapView<'_>> {
         core::iter::empty()
     }
+    /// Look up a named scalar in native output order.
+    fn score(&self, key: &str) -> Option<Score<'_>> {
+        self.scores().find(|s| s.spec.key() == key)
+    }
+    /// Return the first (headline) scalar in native output order.
+    fn primary_score(&self) -> Option<Score<'_>> {
+        self.scores().next()
+    }
+    /// Look up a named native map in output order.
+    fn map(&self, key: &str) -> Option<crate::MapView<'_>> {
+        self.maps().find(|m| m.spec.key() == key)
+    }
+    /// Return the first native map in output order, if any.
+    fn primary_map(&self) -> Option<crate::MapView<'_>> {
+        self.maps().next()
+    }
 }
 
 /// A temporary assessment borrowed during a lending comparison. The view
@@ -145,6 +188,46 @@ impl<'a> EvaluationRef<'a> {
     /// Visit every native map in output order.
     pub fn visit_maps(self, mut visitor: impl FnMut(crate::MapView<'a>)) {
         self.inner.visit_maps(&mut visitor);
+    }
+    /// Look up a named scalar without allocating.
+    pub fn score(self, key: &str) -> Option<Score<'a>> {
+        let mut found = None;
+        self.visit_scores(|s| {
+            if found.is_none() && s.spec.key() == key {
+                found = Some(s);
+            }
+        });
+        found
+    }
+    /// Return the first (headline) scalar without allocating.
+    pub fn primary_score(self) -> Option<Score<'a>> {
+        let mut found = None;
+        self.visit_scores(|s| {
+            if found.is_none() {
+                found = Some(s);
+            }
+        });
+        found
+    }
+    /// Look up a named native map without allocating.
+    pub fn map(self, key: &str) -> Option<crate::MapView<'a>> {
+        let mut found = None;
+        self.visit_maps(|m| {
+            if found.is_none() && m.spec.key() == key {
+                found = Some(m);
+            }
+        });
+        found
+    }
+    /// Return the first native map without allocating, if any.
+    pub fn primary_map(self) -> Option<crate::MapView<'a>> {
+        let mut found = None;
+        self.visit_maps(|m| {
+            if found.is_none() {
+                found = Some(m);
+            }
+        });
+        found
     }
 }
 pub(crate) trait EvaluationAccess {
