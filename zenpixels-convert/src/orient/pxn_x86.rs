@@ -1,4 +1,4 @@
-use super::{Orientation, PixelSlice, PixelSliceMut, inverse_flips};
+use super::{Orientation, PixelSlice, PixelSliceMut, inverse_flips, transpose_edges};
 use archmage::prelude::*;
 
 /// Scalar `forward_map` scatter for an arbitrary pixel rectangle, against
@@ -364,22 +364,36 @@ pub(super) fn transpose2_v3(
 /// 8×8 4-byte tiles, AVX2 (guaranteed at x86-64-v3): 32-byte rows,
 /// dword/qword unpacks + cross-lane permute — the kernel class
 /// fast_transpose/Simd lead with at 4 bpp.
-#[arcane(import_intrinsics)]
 pub(super) fn transpose4_v3(
-    _token: X64V3Token,
+    token: X64V3Token,
     src: &PixelSlice<'_>,
     dst: &mut PixelSliceMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
 ) {
-    let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
+    match orientation {
+        Orientation::Transpose => transpose4_blocks::<false, false>(token, src, dst, w, h),
+        Orientation::Rotate90 => transpose4_blocks::<false, true>(token, src, dst, w, h),
+        Orientation::Rotate270 => transpose4_blocks::<true, false>(token, src, dst, w, h),
+        Orientation::Transverse => transpose4_blocks::<true, true>(token, src, dst, w, h),
+        _ => unreachable!("only axis-swapping orientations reach the SIMD transpose"),
+    }
+    transpose_edges::<4>(src, dst, orientation, w, h, w & !7, h & !7);
+}
+
+#[arcane(import_intrinsics)]
+fn transpose4_blocks<const FLIP_X: bool, const FLIP_Y: bool>(
+    _token: X64V3Token,
+    src: &PixelSlice<'_>,
+    dst: &mut PixelSliceMut<'_>,
+    w: u32,
+    h: u32,
+) {
     let sbytes = src.as_strided_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
     let dbytes = dst.as_strided_bytes_mut();
-
-    let rev = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
 
     let full_w = w & !7;
     let full_h = h & !7;
@@ -387,15 +401,14 @@ pub(super) fn transpose4_v3(
     const MACRO: u32 = 64;
     let nblocks = full_w.div_ceil(MACRO);
     for bi in 0..nblocks {
-        let bx = if flip_sx { nblocks - 1 - bi } else { bi } * MACRO;
-        let bx_end = (bx + MACRO).min(full_w);
-        let ntiles = (bx_end - bx) / 8;
+        let bx = if FLIP_X { nblocks - 1 - bi } else { bi } * MACRO;
+        let ntiles = (full_w - bx).min(MACRO) / 8;
         let nbands = full_h / 8;
         for bandi in 0..nbands {
-            let sy = bandi * 8;
-            let dx = (if flip_sy { h - 8 - sy } else { sy }) as usize;
+            let sy = (if FLIP_Y { nbands - 1 - bandi } else { bandi }) * 8;
+            let dx = (if FLIP_Y { h - 8 - sy } else { sy }) as usize;
             for ti in 0..ntiles {
-                let sx = if flip_sx {
+                let sx = if FLIP_X {
                     bx + (ntiles - 1 - ti) * 8
                 } else {
                     bx + ti * 8
@@ -403,9 +416,9 @@ pub(super) fn transpose4_v3(
                 let base = sy as usize * sstride + sx as usize * 4;
                 macro_rules! ld {
                     ($i:literal) => {{
-                        let a: &[u8; 32] = sbytes[base + $i * sstride..base + $i * sstride + 32]
-                            .try_into()
-                            .unwrap();
+                        // Load in destination order so the transposed column needs no lane reversal.
+                        let row = if FLIP_Y { 7 - $i } else { $i };
+                        let a = sbytes[base + row * sstride..].first_chunk::<32>().unwrap();
                         _mm256_loadu_si256(a)
                     }};
                 }
@@ -438,12 +451,7 @@ pub(super) fn transpose4_v3(
                     _mm256_permute2x128_si256::<0x31>(u3, u7),
                 ];
                 for (c, &col) in cols.iter().enumerate() {
-                    let col = if flip_sy {
-                        _mm256_permutevar8x32_epi32(col, rev)
-                    } else {
-                        col
-                    };
-                    let dy = if flip_sx {
+                    let dy = if FLIP_X {
                         w - 1 - (sx + c as u32)
                     } else {
                         sx + c as u32
@@ -455,18 +463,6 @@ pub(super) fn transpose4_v3(
             }
         }
     }
-    scalar_edges(
-        sbytes,
-        sstride,
-        dbytes,
-        dstride,
-        orientation,
-        w,
-        h,
-        4,
-        full_w,
-        full_h,
-    );
 }
 /// 4×4 8-byte pixels (RGBA16 / GRAYAF32), AVX2: rows are 32 B, qword
 /// unpacks + cross-lane permute; exact 32-byte loads/stores.
