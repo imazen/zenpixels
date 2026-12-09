@@ -19,8 +19,6 @@ include = [
 [package.metadata.docs.rs]
 all-features = true
 
-[workspace]
-
 [features]
 default = []
 implementer-helpers = []
