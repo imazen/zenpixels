@@ -14,7 +14,7 @@
 #   free functions                            117
 #   inherent methods                          404
 #   struct fields                             136
-#   enum variants                             232
+#   enum variants                             233
 #   re-exports                                186
 #   trait roster entries (type × trait)       317
 #   auto-trait-complete types                  49
@@ -28,7 +28,7 @@
 #   compact                          17
 #   convert_plan                     29
 #   error                            23
-#   gainmap                         104
+#   gainmap                         105
 #   gamut                            11
 #   icc_profiles                     10
 #   measure                          34
@@ -44,7 +44,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1276 lines)
+## items (1277 lines)
 
 pub mod zenpixels_convert
 pub use AlignedSamples
@@ -433,6 +433,7 @@ pub gainmap::GainMapResample::Bicubic
 pub gainmap::GainMapResample::Bilinear
 pub gainmap::GainMapResample::Mitchell
 pub gainmap::GainMapResample::Nearest
+pub gainmap::GainMapResample::Shepard
 #[non_exhaustive] pub enum gainmap::GainMapTarget
 pub gainmap::GainMapTarget::AlternateRendition
 pub gainmap::GainMapTarget::BaseRendition

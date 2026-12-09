@@ -21,6 +21,8 @@
 //!   [`GainMapResample::Bicubic`], [`GainMapResample::Mitchell`], and [`GainMapResample::Nearest`],
 //!   with cached horizontally-upsampled gain rows and 8-element padded scratch rows so SIMD
 //!   kernels execute **pure SIMD-only loops** with zero scalar tails.
+//!   The Shepard option provides the corner-registered sampling used by
+//!   the libultrahdr CPU renderer. Bilinear remains the default.
 //! - **Streaming row workers & extraction:** [`GainMapApplier`] for pull/streaming decode
 //!   with fallible row providers, [`GainMapRowExtractor`] for fused row-level encode, and
 //!   [`extract_gain_map_only`] supporting `Box` / `Bilinear` / `Point` downsampling,
@@ -48,6 +50,9 @@ use crate::orient;
 use crate::plan::RowPlan;
 use crate::policy::{AlphaPolicy, ConvertPolicy};
 use crate::pulse::{check_pulse, is_stop_at, live_pulse, step_pulse};
+
+mod shepard;
+use shepard::Shepard;
 
 /// Minimum log₂ span (`1/16` stop) enforced by content-fitted extraction grids so uniform
 /// images never degenerate to a zero-width quantization range.
@@ -293,7 +298,7 @@ fn is_valid_gain_map_order(order: ChannelOrder) -> bool {
 /// Resampling filter used when the gain map resolution differs from the base image.
 ///
 /// Resampling is performed on **encoded gain-map samples `[0, 1]`** before applying
-/// `gamma` and `exp2`, matching ISO 21496-1 / Android Ultra HDR / `libavif`.
+/// `gamma` and `exp2`. Bilinear remains the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum GainMapResample {
@@ -309,6 +314,10 @@ pub enum GainMapResample {
     /// Separable Mitchell-Netravali cubic (`B=1/3, C=1/3`, 4-tap upsample, clamped to `[0, 1]`).
     /// Balanced sharpness with minimal ringing (~1.3% negative lobe vs ~6.5% for Catmull-Rom).
     Mitchell,
+    /// Four-neighbour inverse-distance filtering with corner registration, as used
+    /// by the libultrahdr CPU decoder for matching-aspect maps. Each axis is scaled
+    /// independently. Samples are blended before gain decoding.
+    Shepard,
 }
 
 #[inline]
@@ -333,6 +342,7 @@ fn eval_cubic(x: f64, b: f64, c: f64) -> f64 {
 #[inline]
 fn eval_resample_kernel(mode: GainMapResample, x: f64) -> f64 {
     match mode {
+        GainMapResample::Shepard => unreachable!("Shepard uses a two-dimensional kernel"),
         GainMapResample::Nearest => {
             let ax = if x < 0.0 { -x } else { x };
             if ax <= 0.5 { 1.0 } else { 0.0 }
@@ -388,6 +398,7 @@ fn compute_axis_taps_stack(
         GainMapResample::Bilinear => 1.0,
         GainMapResample::Bicubic | GainMapResample::Mitchell => 2.0,
         GainMapResample::Nearest => 0.5,
+        GainMapResample::Shepard => return Err(ConvertError::UnsupportedRoute),
     };
     let eff_window = base_win / downscale;
     // Fast conservative reject only when even the strict interior support exceeds budget.
@@ -732,6 +743,7 @@ pub struct GainMapApplier {
     zero_weight_direct: Option<RowPlan>,
 
     h_weights: Option<AxisWeights>,
+    shepard: Option<Shepard>,
     /// Cached gain-map row index per slot (`u32::MAX` = empty/invalid).
     cache_gm_y: Vec<u32>,
     /// Flat cache storage: `[slot * gm_ch * w_pad + c * w_pad .. +w_pad]`, lanes `w..w_pad` zeroed.
@@ -848,6 +860,7 @@ fn alloc_applier_scratch(
     gm_ch: usize,
     gains_ch: usize,
     cache_slots: usize,
+    cache_width: usize,
     need_base_lin: bool,
     need_out_lin: bool,
     need_gm_decode: bool,
@@ -882,7 +895,7 @@ fn alloc_applier_scratch(
     if cache_slots > 0 {
         let total = cache_slots
             .checked_mul(gm_ch)
-            .and_then(|v| v.checked_mul(w_pad))
+            .and_then(|v| v.checked_mul(cache_width))
             .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
         cache_gm_y
             .try_reserve_exact(cache_slots)
@@ -1132,10 +1145,17 @@ impl GainMapApplier {
             && gm_layout.packing().is_full()
             && (same_size || config.resample == GainMapResample::Nearest);
 
+        let shepard =
+            (!is_zero_weight && !same_size && config.resample == GainMapResample::Shepard)
+                .then(|| Shepard::new(base_w, base_h, gm_w, gm_h))
+                .transpose()?;
+
         // Phase 2: Build horizontal resampling weights (O(width)) and probe vertical max taps
         // in O(1) stack memory (zero O(height * taps) heap allocation — B30!).
         let (h_weights, cache_slots) = if is_zero_weight || same_size {
             (None, 0usize)
+        } else if shepard.is_some() {
+            (None, 2)
         } else {
             let mode = if use_u8_lut {
                 GainMapResample::Nearest
@@ -1199,6 +1219,11 @@ impl GainMapApplier {
             gm_ch,
             gains_ch,
             cache_slots,
+            if shepard.is_some() {
+                gm_w as usize
+            } else {
+                w_pad
+            },
             !(is_zero_weight && zero_weight_direct.is_some()),
             !is_zero_weight && (app_to_dst.is_some() || w_pad != w_usize),
             !is_zero_weight && !use_u8_lut,
@@ -1253,6 +1278,7 @@ impl GainMapApplier {
             app_to_dst,
             zero_weight_direct,
             h_weights,
+            shepard,
             cache_gm_y: scratch.cache_gm_y,
             cache_planes: scratch.cache_planes,
             cache_cursor: 0,
@@ -1322,7 +1348,7 @@ impl GainMapApplier {
     /// Reconstruct row `row_index` while lazily pulling gain-map rows `gy` on demand via a fallible
     /// `fetch_gm_row` provider.
     ///
-    /// On resampled paths (`Bilinear`, `Bicubic`, `Mitchell`), horizontally-upsampled gain rows
+    /// On filtered resampled paths, gain rows
     /// are cached across consecutive `row_index` so `fetch_gm_row` is invoked at most once per unique
     /// gain-map row during sequential top-to-bottom decode. Short provider rows return
     /// `Err(ConvertError::DimensionMismatch)` rather than panicking.
@@ -1386,8 +1412,8 @@ impl GainMapApplier {
         }
 
         // 2. Obtain linear gain multipliers into `self.gains` (padded to `w_pad`).
-        if let Some(lut) = self.u8_gain_lut {
-            self.fill_gains_u8_lut(y, &lut, fetch_gm_row)?;
+        if self.u8_gain_lut.is_some() {
+            self.fill_gains_u8_lut(y, fetch_gm_row)?;
         } else {
             self.fill_samples_for_row(y, fetch_gm_row)?;
             self.decode_samples_to_gains();
@@ -1530,9 +1556,9 @@ impl GainMapApplier {
     fn fill_gains_u8_lut<'a>(
         &mut self,
         y: u32,
-        lut: &[[f32; 256]; 3],
         fetch_gm_row: &mut dyn FnMut(u32) -> Result<&'a [u8], At<ConvertError>>,
     ) -> Result<(), At<ConvertError>> {
+        let lut = self.u8_gain_lut.as_ref().unwrap();
         let gy = if self.same_size {
             y
         } else {
@@ -1621,6 +1647,13 @@ impl GainMapApplier {
         let w_pad = self.w_pad;
         let gm_w = self.gm_w as usize;
         let slot_stride = self.gm_ch * w_pad;
+        if self.shepard.is_some() {
+            let source_stride = self.gm_ch * gm_w;
+            self.cache_planes[slot_idx * source_stride..(slot_idx + 1) * source_stride]
+                .copy_from_slice(&self.gm_decode_scratch);
+            self.cache_gm_y[slot_idx] = gm_y;
+            return Ok(slot_idx);
+        }
         let hw = self.h_weights.as_ref().unwrap();
         let dst_slot = &mut self.cache_planes[slot_idx * slot_stride..(slot_idx + 1) * slot_stride];
 
@@ -1684,6 +1717,25 @@ impl GainMapApplier {
             for c in 0..self.gm_ch {
                 self.v_blend[c * w_pad..c * w_pad + w]
                     .copy_from_slice(&self.gm_decode_scratch[c * w..(c + 1) * w]);
+            }
+            return Ok(());
+        }
+
+        if let Some(shepard) = &self.shepard {
+            let (top, bottom) = shepard.rows(y);
+            let top_slot = self.ensure_horiz_row(top, top, bottom + 1, fetch_gm_row)?;
+            let bottom_slot = self.ensure_horiz_row(bottom, top, bottom + 1, fetch_gm_row)?;
+            let shepard = self.shepard.as_ref().unwrap();
+            let map_width = self.gm_w as usize;
+            for channel in 0..self.gm_ch {
+                let top_off = (top_slot * self.gm_ch + channel) * map_width;
+                let bottom_off = (bottom_slot * self.gm_ch + channel) * map_width;
+                shepard.blend(
+                    y,
+                    &self.cache_planes[top_off..top_off + map_width],
+                    &self.cache_planes[bottom_off..bottom_off + map_width],
+                    &mut self.v_blend[channel * w_pad..channel * w_pad + w],
+                );
             }
             return Ok(());
         }
@@ -2802,6 +2854,7 @@ pub fn extract_gain_map_only(
                         &config.policy,
                         Some(st),
                         true,
+                        None,
                     )
                 })?;
                 let fitted = content_fit_config(config, observed);
@@ -2818,11 +2871,17 @@ pub fn extract_gain_map_only(
                         &fitted.policy,
                         Some(st),
                         false,
+                        None,
                     )
                 })?;
                 Ok((buf, fitted_meta))
             });
         }
+        let mut measured = if config.downsample == GainMapDownsample::Box && scale >= 4 {
+            MeasuredBoxRows::try_new(base_src, scale)
+        } else {
+            None
+        };
         let (_, observed) = extract_gain_map_internal(
             base_src,
             alternate_src,
@@ -2833,9 +2892,18 @@ pub fn extract_gain_map_only(
             &config.policy,
             None,
             true,
+            measured.as_mut(),
         )?;
         let fitted = content_fit_config(config, observed);
         let fitted_meta = fitted.to_metadata()?;
+        if let Some(measured) = measured {
+            let buf = measured.encode(
+                &fitted_meta,
+                fitted.gain_map_spec()?,
+                base_src.orientation(),
+            )?;
+            return Ok((buf, fitted_meta));
+        }
         let (buf, _) = extract_gain_map_internal(
             base_src,
             alternate_src,
@@ -2846,6 +2914,7 @@ pub fn extract_gain_map_only(
             &fitted.policy,
             None,
             false,
+            None,
         )?;
         return Ok((buf, fitted_meta));
     }
@@ -2861,6 +2930,7 @@ pub fn extract_gain_map_only(
         &config.policy,
         pulse,
         false,
+        None,
     )?;
     Ok((buf, meta))
 }
@@ -2941,6 +3011,7 @@ pub fn extract_gain_map_with_pulse(
         &ConvertPolicy::working_linear(),
         pulse,
         false,
+        None,
     )?;
 
     let base_owned = base_src
@@ -2958,7 +3029,126 @@ pub fn extract_gain_map_with_pulse(
         .map_err(|e| err_at((*e.error()).into()))
 }
 
+// Reuse box-filtered renditions between the two passes when the reduced grid
+// fits in a bounded cache. Large maps and cancellable streaming keep the
+// original two-pass row pipeline and its O(width) working memory.
+struct MeasuredBoxRows {
+    rows: Vec<f32>,
+    width: u32,
+    height: u32,
+    luma: [f32; 3],
+}
+
+impl MeasuredBoxRows {
+    fn try_new(base: &PixelView<'_>, scale: u8) -> Option<Self> {
+        const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
+        let width = base.width().div_ceil(u32::from(scale));
+        let height = base.height().div_ceil(u32::from(scale));
+        let samples = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(6)?;
+        if samples > MAX_CACHE_BYTES / size_of::<f32>() {
+            return None;
+        }
+        Some(Self {
+            rows: alloc_f32(samples).ok()?,
+            width,
+            height,
+            luma: [0.0; 3],
+        })
+    }
+
+    #[inline(never)]
+    fn encode(
+        self,
+        metadata: &GainMapMetadata,
+        format: PixelFormat,
+        orientation: Orientation,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        let layout = format.layout();
+        let mut output = PixelBuf::new(self.width, self.height, format)
+            .map_err(|e| err_at((*e.error()).into()))?
+            .with_orientation(orientation);
+        let mut extractor = GainMapRowExtractor::new_with_luma(metadata.clone(), self.luma)?;
+        for (y, pair) in self.rows.chunks_exact(self.width as usize * 6).enumerate() {
+            let (base, alternate) = pair.split_at(self.width as usize * 3);
+            extractor.encode_row_linear_f32(
+                base,
+                alternate,
+                LinearInputChannels::Rgb,
+                layout,
+                output.row_mut(y as u32),
+            )?;
+        }
+        Ok(output)
+    }
+}
+
 type ObservedGainRange = Option<(f32, f32)>;
+
+#[inline(never)]
+fn extraction_row_plan(
+    source: &PixelFormat,
+    linear_rgb: &PixelFormat,
+    app_primaries: crate::plan::RgbPrimaries,
+    base_white: DiffuseWhite,
+    policy: &ConvertPolicy,
+    pulse: Option<&dyn Pulse>,
+) -> Result<(RowPlan, bool), At<ConvertError>> {
+    // Keep straight alpha through the conversion to use the existing packed
+    // sRGB and F16 row kernels. Discard it when collecting RGB for gain math.
+    let keep_alpha = source.layout().order() == ChannelOrder::Rgba
+        && color_alpha_mode(source.color()) == AlphaMode::Straight
+        && matches!(source.layout().sample(), SampleType::U8 | SampleType::F16);
+    let linear_rgba;
+    let destination = if keep_alpha {
+        linear_rgba = PixelFormat::new(
+            SampleLayout::RGBAF32,
+            app_primaries.to_color_space(
+                Transfer::Linear,
+                SignalRange::Full,
+                AlphaMode::Straight,
+                Some(base_white),
+            ),
+        )
+        .map_err(|e| err_at((*e.error()).into()))?;
+        &linear_rgba
+    } else {
+        linear_rgb
+    };
+    Ok((
+        RowPlan::build_with_pulse(source, destination, policy, None, pulse)?,
+        keep_alpha,
+    ))
+}
+
+#[inline(never)]
+fn convert_extraction_row(
+    (plan, keep_alpha): &(RowPlan, bool),
+    y: u32,
+    src: &PixelView<'_>,
+    rgb: &mut [f32],
+    rgba: &mut [f32],
+) -> Result<(), At<ConvertError>> {
+    let destination = if *keep_alpha { &mut *rgba } else { &mut *rgb };
+    plan.convert_row_at(
+        y,
+        src.row(y),
+        bytemuck::cast_slice_mut(destination),
+        src.width(),
+    )?;
+    if *keep_alpha {
+        for (out, input) in rgb
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(rgba.as_chunks::<4>().0)
+        {
+            *out = [input[0], input[1], input[2]];
+        }
+    }
+    Ok(())
+}
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -2972,6 +3162,7 @@ fn extract_gain_map_internal(
     base_policy: &ConvertPolicy,
     pulse: Option<&dyn Pulse>,
     measure_only: bool,
+    mut measured_box_rows: Option<&mut MeasuredBoxRows>,
 ) -> Result<(PixelBuf, ObservedGainRange), At<ConvertError>> {
     let pulse = live_pulse(pulse);
     check_pulse(pulse)?;
@@ -3020,10 +3211,31 @@ fn extract_gain_map_internal(
         .clone()
         .with_diffuse_white(base_white)
         .with_alpha(AlphaPolicy::DiscardUnchecked);
-    let base_plan =
-        RowPlan::build_with_pulse(base_src.format(), &linear_rgb, &policy, None, pulse)?;
-    let alt_plan =
-        RowPlan::build_with_pulse(alternate_src.format(), &linear_rgb, &policy, None, pulse)?;
+    let base_plan = extraction_row_plan(
+        base_src.format(),
+        &linear_rgb,
+        app_primaries,
+        base_white,
+        &policy,
+        pulse,
+    )?;
+    let alt_plan = extraction_row_plan(
+        alternate_src.format(),
+        &linear_rgb,
+        app_primaries,
+        base_white,
+        &policy,
+        pulse,
+    )?;
+    let mut rgba = if base_plan.1 || alt_plan.1 {
+        alloc_f32(
+            (w as usize)
+                .checked_mul(4)
+                .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?,
+        )?
+    } else {
+        Vec::new()
+    };
 
     let scale = u32::from(scale_factor.max(1));
     let gm_w = w.div_ceil(scale);
@@ -3062,18 +3274,8 @@ fn extract_gain_map_internal(
     if scale == 1 {
         let mut gm_v = gain_buf.as_view_mut();
         for y in 0..h {
-            base_plan.convert_row_at(
-                y,
-                base_src.row(y),
-                bytemuck::cast_slice_mut(&mut base_row),
-                w,
-            )?;
-            alt_plan.convert_row_at(
-                y,
-                alternate_src.row(y),
-                bytemuck::cast_slice_mut(&mut alt_row),
-                w,
-            )?;
+            convert_extraction_row(&base_plan, y, base_src, &mut base_row, &mut rgba)?;
+            convert_extraction_row(&alt_plan, y, alternate_src, &mut alt_row, &mut rgba)?;
             let dst_slice = if measure_only {
                 &mut dummy_row[..]
             } else {
@@ -3100,18 +3302,8 @@ fn extract_gain_map_internal(
         GainMapDownsample::Point => {
             for gy in 0..gm_h {
                 let y = (gy * scale + scale / 2).min(h - 1);
-                base_plan.convert_row_at(
-                    y,
-                    base_src.row(y),
-                    bytemuck::cast_slice_mut(&mut base_row),
-                    w,
-                )?;
-                alt_plan.convert_row_at(
-                    y,
-                    alternate_src.row(y),
-                    bytemuck::cast_slice_mut(&mut alt_row),
-                    w,
-                )?;
+                convert_extraction_row(&base_plan, y, base_src, &mut base_row, &mut rgba)?;
+                convert_extraction_row(&alt_plan, y, alternate_src, &mut alt_row, &mut rgba)?;
                 for gx in 0..gm_w as usize {
                     let sx = ((gx as u32 * scale + scale / 2).min(w - 1)) as usize * 3;
                     let dx = gx * 3;
@@ -3141,45 +3333,10 @@ fn extract_gain_map_internal(
                 gm_base_row.fill(0.0);
                 gm_alt_row.fill(0.0);
                 for y in y0..y1 {
-                    base_plan.convert_row_at(
-                        y,
-                        base_src.row(y),
-                        bytemuck::cast_slice_mut(&mut base_row),
-                        w,
-                    )?;
-                    alt_plan.convert_row_at(
-                        y,
-                        alternate_src.row(y),
-                        bytemuck::cast_slice_mut(&mut alt_row),
-                        w,
-                    )?;
-                    for gx in 0..gm_w {
-                        let x0 = gx * scale;
-                        let x1 = (x0 + scale).min(w);
-                        let inv_x = 1.0 / ((x1 - x0).max(1) as f32);
-                        let mut br = 0.0f32;
-                        let mut bg = 0.0f32;
-                        let mut bb = 0.0f32;
-                        let mut ar = 0.0f32;
-                        let mut ag = 0.0f32;
-                        let mut ab = 0.0f32;
-                        for x in x0..x1 {
-                            let o = (x as usize) * 3;
-                            br += base_row[o];
-                            bg += base_row[o + 1];
-                            bb += base_row[o + 2];
-                            ar += alt_row[o];
-                            ag += alt_row[o + 1];
-                            ab += alt_row[o + 2];
-                        }
-                        let d = (gx as usize) * 3;
-                        gm_base_row[d] += br * inv_x;
-                        gm_base_row[d + 1] += bg * inv_x;
-                        gm_base_row[d + 2] += bb * inv_x;
-                        gm_alt_row[d] += ar * inv_x;
-                        gm_alt_row[d + 1] += ag * inv_x;
-                        gm_alt_row[d + 2] += ab * inv_x;
-                    }
+                    convert_extraction_row(&base_plan, y, base_src, &mut base_row, &mut rgba)?;
+                    convert_extraction_row(&alt_plan, y, alternate_src, &mut alt_row, &mut rgba)?;
+                    accumulate_box_row(&base_row, scale as usize, &mut gm_base_row);
+                    accumulate_box_row(&alt_row, scale as usize, &mut gm_alt_row);
                 }
                 let inv_y = 1.0 / rows_in_box;
                 for v in &mut gm_base_row {
@@ -3187,6 +3344,13 @@ fn extract_gain_map_internal(
                 }
                 for v in &mut gm_alt_row {
                     *v *= inv_y;
+                }
+                if let Some(measured) = measured_box_rows.as_deref_mut() {
+                    let offset = gy as usize * gm_floats * 2;
+                    measured.rows[offset..offset + gm_floats].copy_from_slice(&gm_base_row);
+                    measured.rows[offset + gm_floats..offset + gm_floats * 2]
+                        .copy_from_slice(&gm_alt_row);
+                    measured.luma = extractor.luma;
                 }
                 let dst_slice = if measure_only {
                     &mut dummy_row[..]
@@ -3224,18 +3388,8 @@ fn extract_gain_map_internal(
                 gm_alt_row.fill(0.0);
                 for (yt, &wy) in y_ws.iter().enumerate() {
                     let y = y_left + yt as u32;
-                    base_plan.convert_row_at(
-                        y,
-                        base_src.row(y),
-                        bytemuck::cast_slice_mut(&mut base_row),
-                        w,
-                    )?;
-                    alt_plan.convert_row_at(
-                        y,
-                        alternate_src.row(y),
-                        bytemuck::cast_slice_mut(&mut alt_row),
-                        w,
-                    )?;
+                    convert_extraction_row(&base_plan, y, base_src, &mut base_row, &mut rgba)?;
+                    convert_extraction_row(&alt_plan, y, alternate_src, &mut alt_row, &mut rgba)?;
                     for gx in 0..gm_w as usize {
                         let (x_left, x_ws) = hw.taps(gx);
                         let xl = x_left as usize;
@@ -3281,6 +3435,29 @@ fn extract_gain_map_internal(
     }
 
     Ok((gain_buf, extractor.observed_gain_stops()))
+}
+
+// Average each horizontal tile before accumulating it vertically. Keeping
+// this order preserves byte parity with the row extractor at grid boundaries.
+#[inline(never)]
+fn accumulate_box_row(src: &[f32], scale: usize, dst: &mut [f32]) {
+    for (out, tile) in dst
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<3>().0.chunks(scale))
+    {
+        let mut sum = [0.0f32; 3];
+        for &[r, g, b] in tile {
+            sum[0] += r;
+            sum[1] += g;
+            sum[2] += b;
+        }
+        let inv_len = 1.0 / tile.len() as f32;
+        for c in 0..3 {
+            out[c] += sum[c] * inv_len;
+        }
+    }
 }
 
 fn resolve_linear_rgb_primaries(
@@ -3386,6 +3563,11 @@ impl<'s> RasterGainRows<'s> {
     ) -> Result<(), At<ConvertError>> {
         let (first, count) = if applier.same_size {
             (y, 1)
+        } else if let Some(shepard) = &applier.shepard {
+            let (first, last) = shepard.rows(y);
+            (first, (last - first + 1) as usize)
+        } else if applier.is_zero_weight {
+            (0, 0)
         } else {
             let mut weights = [0.0; MAX_APPLY_RESAMPLE_TAPS];
             compute_axis_taps_stack(

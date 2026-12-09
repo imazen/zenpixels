@@ -1012,6 +1012,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             GainMapResample::Bilinear,
             GainMapResample::Bicubic,
             GainMapResample::Mitchell,
+            GainMapResample::Shepard,
         ] {
             let mut cfg_scalar = GainMapApplyConfig::from_headroom_stops(headroom)
                 .with_resample(resample)
