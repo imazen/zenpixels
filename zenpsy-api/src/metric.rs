@@ -1,10 +1,12 @@
 //! Typed comparisons and optional reusable reference work.
-use crate::{ErrorKind, Evaluation, MetricError, MetricId, MetricResult, fail};
-use alloc::vec::Vec;
+use crate::{ErrorKind, Evaluation, MetricError, MetricId, MetricResult, ScoreSpec, fail};
 use core::fmt;
 use how_far::{Complete, NoPulse, Pulse, Stop};
 use whereat::ResultAtExt as _;
-use zenpixels::PixelView;
+
+use crate::frame::FrameBinding;
+use crate::{EvaluationRef, FrameView};
+use zenpixels::PixelRect;
 /// Explicit native diagnostic request. A named request requires a common map
 /// with this exact key; absence is an error, never successful empty output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,12 +29,14 @@ pub struct EvalOpts<'a> {
     /// Active-pixel ceiling per input, excluding native scratch.
     max_pixels: Option<u64>,
     maps: MapRequest<'a>,
+    max_threads: Option<core::num::NonZeroUsize>,
 }
 impl fmt::Debug for EvalOpts<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EvalOpts")
             .field("maps", &self.maps)
             .field("max_pixels", &self.max_pixels)
+            .field("max_threads", &self.max_threads)
             .finish_non_exhaustive()
     }
 }
@@ -48,6 +52,7 @@ impl<'a> EvalOpts<'a> {
             pulse: &NoPulse,
             max_pixels: None,
             maps: MapRequest::None,
+            max_threads: None,
         }
     }
     /// Opt into native diagnostic arrays. The caller bounds the witness set
@@ -70,6 +75,7 @@ impl<'a> EvalOpts<'a> {
             pulse: self.pulse,
             max_pixels: self.max_pixels,
             maps: MapRequest::Named(key),
+            max_threads: self.max_threads,
         }
     }
     /// Requested diagnostic selection.
@@ -89,6 +95,7 @@ impl<'a> EvalOpts<'a> {
             pulse,
             max_pixels: self.max_pixels,
             maps: self.maps,
+            max_threads: self.max_threads,
         }
     }
     /// Limit active pixels per input.
@@ -104,6 +111,15 @@ impl<'a> EvalOpts<'a> {
     pub const fn max_pixels(&self) -> Option<u64> {
         self.max_pixels
     }
+    /// Advisory worker ceiling; implementations must honor or refuse this limit.
+    pub const fn with_max_threads(mut self, n: core::num::NonZeroUsize) -> Self {
+        self.max_threads = Some(n);
+        self
+    }
+    /// Configured advisory worker ceiling.
+    pub const fn max_threads(&self) -> Option<core::num::NonZeroUsize> {
+        self.max_threads
+    }
     /// Borrow cancellation for native kernels accepting only Stop.
     pub fn stop(&self) -> &'a dyn Stop {
         self.pulse
@@ -116,137 +132,251 @@ impl<'a> EvalOpts<'a> {
             .map_err(|r| whereat::at(MetricError::stopped(r)))
     }
 }
-/// Configured full-reference metric over actual strided, colour-described
-/// inputs. Reject unsupported precision, alpha and HDR interpretation explicitly.
+/// Reference-cache and candidate-scratch estimates, when a native metric knows them.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct ReferenceMemory {
+    /// Persistent cache storage in bytes, including wrapper-owned input.
+    pub persistent_bytes: u64,
+    /// Peak candidate scratch bytes; `None` means unknown, not zero.
+    pub eval_scratch_bytes: Option<u64>,
+}
+impl ReferenceMemory {
+    /// Describe known persistent bytes and optional candidate scratch.
+    pub const fn new(persistent_bytes: u64, eval_scratch_bytes: Option<u64>) -> Self {
+        Self {
+            persistent_bytes,
+            eval_scratch_bytes,
+        }
+    }
+    /// Saturating combined estimate; unknown when scratch is unknown.
+    pub fn peak_bytes(self) -> Option<u64> {
+        self.eval_scratch_bytes
+            .map(|s| self.persistent_bytes.saturating_add(s))
+    }
+}
+/// A configured full-reference metric over native packed or planar samples.
+/// Implementations explicitly refuse unsupported colour, alpha, HDR or precision.
 pub trait Metric {
-    /// Native structured assessment; no mandatory erasure or boxing.
+    /// Original native assessment; erasure is optional.
     type Output: Evaluation;
-    /// Effective scoring configuration and actual implementation provenance.
+    /// Effective configuration and actual implementation provenance.
     fn id(&self) -> MetricId;
-    /// Native comparison. Poll controls and join owned workers before return.
-    /// Use [`score`] for admission and returned-score checks.
+    /// Fixed scalar output descriptors emitted by this configuration, in
+    /// emission order, when known ahead of evaluation. Empty means dynamic or
+    /// undeclared (inspect an actual [`Evaluation`]).
+    fn score_specs(&self) -> &[ScoreSpec] {
+        &[]
+    }
+    /// Common native diagnostic map descriptors available on request, when
+    /// known ahead of evaluation. The first entry is the default
+    /// [`Self::primary_map_key`]. Empty means no common maps or dynamic maps.
+    fn map_specs(&self) -> &[ScoreSpec] {
+        &[]
+    }
+    /// Headline diagnostic key, when a common native map is available.
+    /// Defaults to the first key in [`Self::map_specs`], if any.
+    fn primary_map_key(&self) -> Option<&str> {
+        self.map_specs().first().map(ScoreSpec::key)
+    }
+    /// Minimum supported `(width, height)` in pixels, when fixed by this
+    /// configuration. `None` means unknown, dynamic, or `(1, 1)`.
+    fn min_size(&self) -> Option<(u32, u32)> {
+        None
+    }
+    /// Native implementation hook. Use [`score`] for checked admission/output.
     fn evaluate(
         &mut self,
-        reference: &PixelView<'_>,
-        candidate: &PixelView<'_>,
+        reference: &FrameView<'_>,
+        candidate: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output>;
 }
-/// Optional actual reference precomputation, never implicit cold replay.
+/// Optional owned, reusable reference preparation. Input and controls are never retained.
 pub trait PrepareReference: Metric {
-    /// Retained work may borrow the scorer, but not the input or preparation
-    /// pulse. Each subsequent evaluation receives fresh controls.
-    type Prepared<'a>: WarmReference<Output = Self::Output>
+    /// Owned cache, independent of the factory and preparation input lifetimes.
+    type Prepared: WarmReference<Output = Self::Output> + 'static;
+    /// Full wrapper/cache memory estimate; `None` means unknown.
+    fn reference_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
+        None
+    }
+    /// Native preparation hook; use [`prepare_reference`] for checked calls.
+    fn warm_reference(
+        &self,
+        reference: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Prepared>;
+}
+/// Mutable candidate evaluator with fresh controls on every call. Errors leave
+/// reusable state or cause later explicit refusal, never a stale assessment.
+pub trait WarmReference {
+    /// Same native assessment as the corresponding cold metric.
+    type Output: Evaluation;
+    /// Whether repeated evaluations with identical inputs/configuration agree.
+    fn is_deterministic(&self) -> bool {
+        false
+    }
+    /// Release reusable scratch without discarding persistent reference work.
+    fn release_scratch(&mut self) {}
+    /// Native candidate hook; checked wrappers also bind input interpretation.
+    fn evaluate(
+        &mut self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output>;
+    /// Invoke the consumer exactly once on success. The default borrows a local
+    /// owned result; only native overrides can promise retained scratch reuse.
+    /// Join workers before return. Consumer errors must propagate unchanged.
+    fn with_evaluation(
+        &mut self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        let output = self.evaluate(candidate, opts)?;
+        consumer(&EvaluationRef::new(&output))
+    }
+    /// Thread-safe candidate scoring sharing this immutable reference cache without
+    /// reusing `&mut self` scratch (enabling parallel candidate scoring across worker
+    /// threads from one `Sync` prepared reference). Default refuses with
+    /// [`ErrorKind::UnsupportedRequest`].
+    fn evaluate_shared(
+        &self,
+        _candidate: &FrameView<'_>,
+        _opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        fail(MetricError::new(ErrorKind::UnsupportedRequest))
+    }
+    /// Lending form of [`Self::evaluate_shared`]. The default delegates to
+    /// `evaluate_shared`.
+    fn with_evaluation_shared(
+        &self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        let output = self.evaluate_shared(candidate, opts)?;
+        consumer(&EvaluationRef::new(&output))
+    }
+}
+/// Optional region preparation borrowing actual parent reference-cache state.
+///
+/// Promises:
+/// - Borrows immutable parent reference state (`&'a self`) with strictly smaller
+///   persistent memory than a fresh full-frame preparation, allowing concurrent
+///   worker threads to score regions against one `Sync` parent.
+/// - Binds candidate dimensions `(rect.width, rect.height)` and composed planar
+///   subsampling phase, producing valid native scores and maps over
+///   `(rect.width, rect.height)`.
+/// - Deterministic repeat agreement when [`WarmReference::is_deterministic`] is
+///   true, and identical-pair perfection on `reference.crop(rect)` (metric-defined).
+///
+/// There are no caller crop pixels: fresh preparation belongs to the factory.
+/// Does **not** promise bit-equality with cropping both frames and cold-scoring
+/// them (implementations may leverage parent-cached reference context/halos
+/// across `rect` borders). For exact full-frame incremental delta scoring across
+/// patch boundaries, use [`crate::PreparePatchSession`] / [`crate::PatchSession`].
+pub trait PrepareRegion: WarmReference {
+    /// Evaluator borrowing parent cached reference data for the requested rectangle.
+    type Region<'a>: WarmReference<Output = Self::Output>
     where
         Self: 'a;
-    /// Prepare work preserving cold-result scalar bits.
-    fn warm_reference(
-        &mut self,
-        reference: &PixelView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Prepared<'_>>;
-}
-/// Native prepared work. Errors leave it reusable or make later calls refuse;
-/// never return stale results after failure.
-pub trait WarmReference {
-    /// Same structured result as the corresponding cold scorer.
-    type Output: Evaluation;
-    /// Score with fresh operation-local controls.
-    fn evaluate(
-        &mut self,
-        candidate: &PixelView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output>;
-}
-/// Checked prepared work with retained geometry and no per-call identity copies.
-pub struct PreparedReference<P> {
-    size: (u32, u32),
-    inner: P,
-}
-impl<P: WarmReference> PreparedReference<P> {
-    /// Check candidate dimensions and return a validated native assessment.
-    #[track_caller]
-    pub fn score(&mut self, image: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<P::Output> {
-        operation(opts, "score prepared image", |opts| {
-            admit(image, opts)?;
-            if (image.width(), image.height()) != self.size {
-                return fail(MetricError::new(ErrorKind::DimensionMismatch));
-            }
-            let result = self.inner.evaluate(image, opts).at()?;
-            validate(&result)?;
-            validate_maps(&result, image.width(), image.height(), opts)?;
-            opts.checkpoint()?;
-            Ok(result)
-        })
+    /// Region-specific memory estimate, or unknown.
+    fn region_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
+        None
     }
+    /// Native parent-slicing hook; checked callers use
+    /// [`PreparedReference::prepare_region`] for bounds and phase validation.
+    fn warm_region<'a>(
+        &'a self,
+        region: PixelRect,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Region<'a>>;
 }
 #[track_caller]
-fn admit(image: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
-    admit_geometry(image.width(), image.height(), opts)
-}
-/// Shared operation admission for packed and native planar views. Storage and
-/// interpretation have already been bound by the respective zenpixels view.
-#[track_caller]
-pub(crate) fn admit_geometry(width: u32, height: u32, opts: EvalOpts<'_>) -> MetricResult<()> {
+pub(crate) fn admit_geometry(w: u32, h: u32, opts: EvalOpts<'_>) -> MetricResult<()> {
     opts.checkpoint()?;
-    if matches!(opts.maps, MapRequest::Named("")) {
-        return fail(MetricError::new(ErrorKind::InvalidConfig).with_message("empty map request"));
-    }
-    if width == 0 || height == 0 {
+    if w == 0 || h == 0 {
         return fail(MetricError::new(ErrorKind::InvalidInput));
     }
     if opts
-        .max_pixels
-        .is_some_and(|limit| u64::from(width) * u64::from(height) > limit)
+        .max_pixels()
+        .is_some_and(|n| u64::from(w) * u64::from(h) > n)
     {
         return fail(MetricError::new(ErrorKind::Resource));
+    }
+    if matches!(opts.map_request(), MapRequest::Named("")) {
+        return fail(MetricError::new(ErrorKind::InvalidConfig));
     }
     Ok(())
 }
 #[track_caller]
-fn validate(result: &impl Evaluation) -> MetricResult<()> {
-    validate_scores(crate::EvaluationRef::new(result))
+pub(crate) fn admit(v: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<()> {
+    let (w, h) = v.size();
+    admit_geometry(w, h, opts)?;
+    crate::frame::admit_orientation(v)
 }
-
-// Borrow descriptor keys for this assessment; reserve before pushing so
-// allocation failures retain their Resource classification.
+// O(n²) comparisons deliberately trade repeated borrowed visits for zero heap
+// allocation, including erased visitors. Implementations expose stable output sets.
 #[track_caller]
-fn insert_name<'a>(names: &mut Vec<&'a str>, key: &'a str) -> MetricResult<()> {
-    if key.is_empty() || names.contains(&key) {
+pub(crate) fn validate(
+    view: &EvaluationRef<'_>,
+    opts: EvalOpts<'_>,
+    size: (u32, u32),
+) -> MetricResult<()> {
+    let mut n = 0usize;
+    let mut bad_keys = false;
+    let mut bad_values = false;
+    view.visit_scores(|s| {
+        n += 1;
+        bad_keys |= s.spec.key().is_empty();
+        bad_values |=
+            !s.value.is_finite() && !(s.value == f64::INFINITY && s.spec.positive_infinity());
+    });
+    if n > 1 && !bad_keys {
+        view.visit_scores(|s| {
+            let mut occurrences = 0;
+            view.visit_scores(|t| {
+                occurrences += usize::from(s.spec.key() == t.spec.key());
+            });
+            bad_keys |= occurrences != 1;
+        });
+    }
+    if bad_keys {
         return fail(
             MetricError::new(ErrorKind::Internal).with_message("empty or duplicate output key"),
         );
     }
-    names
-        .try_reserve(1)
-        .map_err(|e| whereat::at(MetricError::from_detail(ErrorKind::Resource, e)))?;
-    names.push(key);
-    Ok(())
-}
-#[track_caller]
-pub(crate) fn validate_scores(result: crate::EvaluationRef<'_>) -> MetricResult<()> {
-    let mut names = Vec::new();
-    let mut status = Ok(());
-    let mut count = 0;
-    result.visit_scores(|score| {
-        if status.is_err() {
-            return;
-        }
-        count += 1;
-        if !score.value.is_finite()
-            && !(score.spec.positive_infinity() && score.value == f64::INFINITY)
-        {
-            status =
-                fail(MetricError::new(ErrorKind::Internal).with_message("invalid native score"));
-        } else {
-            status = insert_name(&mut names, score.spec.key());
+    if n == 0 || bad_values {
+        return fail(
+            MetricError::new(ErrorKind::Internal).with_message("empty or invalid native score set"),
+        );
+    }
+    let mut found = false;
+    let mut bad_geometry = false;
+    view.visit_maps(|m| {
+        let mut occurrences = 0;
+        view.visit_maps(|t| {
+            occurrences += usize::from(m.spec.key() == t.spec.key());
+        });
+        bad_keys |= m.spec.key().is_empty() || occurrences != 1;
+        bad_geometry |= (m.grid.input_width(), m.grid.input_height()) != size;
+        if let MapRequest::Named(key) = opts.map_request() {
+            found |= key == m.spec.key();
         }
     });
-    status?;
-    if count == 0 {
-        return fail(MetricError::new(ErrorKind::Internal).with_message("empty native score set"));
+    if bad_keys {
+        return fail(
+            MetricError::new(ErrorKind::Internal).with_message("empty or duplicate output key"),
+        );
     }
-    Ok(())
+    if bad_geometry {
+        return fail(MetricError::new(ErrorKind::Internal).with_message("invalid native map view"));
+    }
+    if matches!(opts.map_request(), MapRequest::Named(_)) && !found {
+        return fail(MetricError::new(ErrorKind::NoMap));
+    }
+    opts.checkpoint()
 }
 #[track_caller]
 pub(crate) fn operation<T>(
@@ -254,113 +384,323 @@ pub(crate) fn operation<T>(
     label: &'static str,
     work: impl FnOnce(EvalOpts<'_>) -> MetricResult<T>,
 ) -> MetricResult<T> {
+    // Non-reporting pulses (`NoPulse`, `StopOnly`) bypass `how_far::Stages` so
+    // checked scoring and reference/region preparation incur zero wrapper heap
+    // allocations while keeping all `opts.checkpoint()` cancellation checks.
+    if !opts.pulse().may_report() {
+        return work(opts).at();
+    }
     let mut stages = how_far::Stages::new(
-        opts.pulse,
+        opts.pulse(),
         &[how_far::PhaseSpec::new(label, 1, how_far::Total::Unknown)],
     );
     let result = stages.run_classified(crate::is_stopped, |pulse| work(opts.with_pulse(pulse)));
     stages.complete_classified(result, crate::is_stopped).at()
 }
-/// Admit image geometry and validate scores, preserving typed native results
-/// and located failures. Native errors take precedence over a later stop.
+/// Checked native cache binding domain, dimensions and interpretation while
+/// permitting independent candidate strides. Construct with [`prepare_reference`].
+pub struct PreparedReference<P> {
+    binding: FrameBinding,
+    inner: P,
+}
+impl<P> PreparedReference<P> {
+    pub(crate) fn binding(&self) -> &FrameBinding {
+        &self.binding
+    }
+    pub(crate) fn inner(&self) -> &P {
+        &self.inner
+    }
+}
+impl<P: WarmReference> PreparedReference<P> {
+    /// Prepared reference dimensions in storage pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.binding.size()
+    }
+    /// Admit candidate interpretation and validate the native assessment.
+    #[track_caller]
+    pub fn score(
+        &mut self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<P::Output> {
+        operation(opts, "score prepared image", |opts| {
+            admit(candidate, opts)?;
+            self.binding.admit(candidate)?;
+            let out = self.inner.evaluate(candidate, opts).at()?;
+            validate(&EvaluationRef::new(&out), opts, candidate.size())?;
+            Ok(out)
+        })
+    }
+    /// Validate borrowed native output and exactly-once invocation. A callback
+    /// failure keeps its original error/trace even if native code catches it.
+    /// Commit consumer side effects only after this method succeeds.
+    #[track_caller]
+    pub fn with_evaluation(
+        &mut self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        operation(opts, "inspect prepared image", |opts| {
+            admit(candidate, opts)?;
+            self.binding.admit(candidate)?;
+            let mut calls = 0;
+            let mut callback_error = None;
+            let result = self.inner.with_evaluation(candidate, opts, &mut |view| {
+                calls += 1;
+                if calls != 1 {
+                    return fail(MetricError::new(ErrorKind::Internal));
+                }
+                let result = validate(view, opts, candidate.size()).and_then(|()| consumer(view));
+                if let Err(e) = result {
+                    callback_error = Some(e);
+                    return fail(MetricError::new(ErrorKind::Internal));
+                }
+                Ok(())
+            });
+            if let Some(e) = callback_error {
+                return Err(e);
+            }
+            result.at()?;
+            if calls != 1 {
+                return fail(MetricError::new(ErrorKind::Internal));
+            }
+            opts.checkpoint()
+        })
+    }
+    /// Thread-safe candidate scoring sharing this immutable reference cache (`&self`),
+    /// admitting candidate interpretation and validating the native assessment.
+    #[track_caller]
+    pub fn score_shared(
+        &self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<P::Output> {
+        operation(opts, "score prepared image", |opts| {
+            admit(candidate, opts)?;
+            self.binding.admit(candidate)?;
+            let out = self.inner.evaluate_shared(candidate, opts).at()?;
+            validate(&EvaluationRef::new(&out), opts, candidate.size())?;
+            Ok(out)
+        })
+    }
+    /// Lending form of [`Self::score_shared`], validating borrowed native output and
+    /// exactly-once invocation.
+    #[track_caller]
+    pub fn with_evaluation_shared(
+        &self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        operation(opts, "inspect prepared image", |opts| {
+            admit(candidate, opts)?;
+            self.binding.admit(candidate)?;
+            let mut calls = 0;
+            let mut callback_error = None;
+            let result = self
+                .inner
+                .with_evaluation_shared(candidate, opts, &mut |view| {
+                    calls += 1;
+                    if calls != 1 {
+                        return fail(MetricError::new(ErrorKind::Internal));
+                    }
+                    let result =
+                        validate(view, opts, candidate.size()).and_then(|()| consumer(view));
+                    if let Err(e) = result {
+                        callback_error = Some(e);
+                        return fail(MetricError::new(ErrorKind::Internal));
+                    }
+                    Ok(())
+                });
+            if let Some(e) = callback_error {
+                return Err(e);
+            }
+            result.at()?;
+            if calls != 1 {
+                return fail(MetricError::new(ErrorKind::Internal));
+            }
+            opts.checkpoint()
+        })
+    }
+}
+impl<P: PrepareRegion> PreparedReference<P> {
+    /// Borrow a region from parent cached state after nonzero bounds, resource,
+    /// coordinate-overflow and planar subsampling/extent checks. Candidate phase
+    /// is subsequently checked against the derived reference-region binding.
+    #[track_caller]
+    pub fn prepare_region(
+        &self,
+        region: PixelRect,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<PreparedReference<P::Region<'_>>> {
+        operation(opts, "prepare reference region", |opts| {
+            let binding = self.binding.region(region, opts)?;
+            let inner = self.inner.warm_region(region, opts).at()?;
+            opts.checkpoint()?;
+            Ok(PreparedReference { binding, inner })
+        })
+    }
+}
+impl<P: WarmReference> WarmReference for PreparedReference<P> {
+    type Output = P::Output;
+    fn is_deterministic(&self) -> bool {
+        self.inner.is_deterministic()
+    }
+    fn release_scratch(&mut self) {
+        self.inner.release_scratch()
+    }
+    fn evaluate(
+        &mut self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        self.score(candidate, opts)
+    }
+    fn with_evaluation(
+        &mut self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        Self::with_evaluation(self, candidate, opts, consumer)
+    }
+    fn evaluate_shared(
+        &self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        self.score_shared(candidate, opts)
+    }
+    fn with_evaluation_shared(
+        &self,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        Self::with_evaluation_shared(self, candidate, opts, consumer)
+    }
+}
+impl<P: PrepareRegion> PrepareRegion for PreparedReference<P> {
+    type Region<'a>
+        = PreparedReference<P::Region<'a>>
+    where
+        P: 'a;
+    fn region_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
+        self.inner.region_memory(w, h)
+    }
+    fn warm_region<'a>(
+        &'a self,
+        region: PixelRect,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Region<'a>> {
+        self.prepare_region(region, opts)
+    }
+}
+/// Prepare owned native reference work with checked input interpretation and a
+/// child observation phase. Dropping the factory/input never invalidates the cache.
+#[track_caller]
+pub fn prepare_reference<M: PrepareReference + ?Sized>(
+    metric: &M,
+    reference: &FrameView<'_>,
+    opts: EvalOpts<'_>,
+) -> MetricResult<PreparedReference<M::Prepared>> {
+    operation(opts, "prepare image reference", |opts| {
+        admit(reference, opts)?;
+        let binding = FrameBinding::new(reference)?;
+        let inner = metric.warm_reference(reference, opts).at()?;
+        opts.checkpoint()?;
+        Ok(PreparedReference { binding, inner })
+    })
+}
+/// Check pair geometry, cancellation and output keys/values without heap
+/// allocation in validation. Native failures precede later cancellation.
 #[track_caller]
 pub fn score<M: Metric + ?Sized>(
     metric: &mut M,
-    reference: &PixelView<'_>,
-    candidate: &PixelView<'_>,
+    reference: &FrameView<'_>,
+    candidate: &FrameView<'_>,
     opts: EvalOpts<'_>,
 ) -> MetricResult<M::Output> {
     operation(opts, "score image pair", |opts| {
         admit(reference, opts)?;
         admit(candidate, opts)?;
-        if (reference.width(), reference.height()) != (candidate.width(), candidate.height()) {
+        if reference.size() != candidate.size() {
             return fail(MetricError::new(ErrorKind::DimensionMismatch));
         }
-        let result = metric.evaluate(reference, candidate, opts).at()?;
-        validate(&result)?;
-        validate_maps(&result, candidate.width(), candidate.height(), opts)?;
-        opts.checkpoint()?;
-        Ok(result)
+        let out = metric.evaluate(reference, candidate, opts).at()?;
+        validate(&EvaluationRef::new(&out), opts, candidate.size())?;
+        Ok(out)
     })
 }
-/// Prepare native reference work with admission and an owned child phase.
-#[track_caller]
-pub fn prepare_reference<'a, M: PrepareReference + ?Sized>(
-    metric: &'a mut M,
-    reference: &PixelView<'_>,
-    opts: EvalOpts<'_>,
-) -> MetricResult<PreparedReference<M::Prepared<'a>>> {
-    operation(opts, "prepare image reference", |opts| {
-        admit(reference, opts)?;
-        let inner = metric.warm_reference(reference, opts).at()?;
-        opts.checkpoint()?;
-        Ok(PreparedReference {
-            size: (reference.width(), reference.height()),
-            inner,
-        })
-    })
-}
-
-/// Admit one image and validate its complete native no-reference assessment.
+/// Admit one native image and validate all returned score/map keys and geometry.
 #[track_caller]
 pub fn score_image<M: crate::NoReferenceMetric + ?Sized>(
     metric: &mut M,
-    image: &PixelView<'_>,
+    image: &FrameView<'_>,
     opts: EvalOpts<'_>,
 ) -> MetricResult<M::Output> {
     operation(opts, "score one image", |opts| {
         admit(image, opts)?;
-        let result = metric.evaluate_image(image, opts).at()?;
-        validate(&result)?;
-        validate_maps(&result, image.width(), image.height(), opts)?;
-        opts.checkpoint()?;
-        Ok(result)
+        let out = metric.evaluate_image(image, opts).at()?;
+        validate(&EvaluationRef::new(&out), opts, image.size())?;
+        Ok(out)
     })
 }
-#[track_caller]
-fn validate_maps(
-    result: &impl Evaluation,
-    width: u32,
-    height: u32,
-    opts: EvalOpts<'_>,
-) -> MetricResult<()> {
-    validate_map_views(crate::EvaluationRef::new(result), width, height, opts)
-}
-#[track_caller]
-pub(crate) fn validate_map_views(
-    result: crate::EvaluationRef<'_>,
-    width: u32,
-    height: u32,
-    opts: EvalOpts<'_>,
-) -> MetricResult<()> {
-    if !opts.diagnostics() {
-        return Ok(());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Direction, ErasedEvaluation, MapGrid, MapView, Score, ScoreSpec};
+    use alloc::{format, vec::Vec};
+    use zenpixels::{PlaneFormat, PlaneRole, PlaneView, SampleType};
+    struct Outputs(Vec<ScoreSpec>);
+    impl Evaluation for Outputs {
+        fn scores(&self) -> impl Iterator<Item = Score<'_>> {
+            self.0.iter().map(|s| Score::new(s, 0.0))
+        }
+        fn maps(&self) -> impl Iterator<Item = MapView<'_>> {
+            static CELL: [f32; 1] = [0.0];
+            self.0.iter().map(|s| {
+                MapView::new(
+                    s,
+                    PlaneView::from_samples(
+                        &CELL,
+                        1,
+                        1,
+                        PlaneFormat::new(PlaneRole::Y, SampleType::F32),
+                    )
+                    .unwrap(),
+                    MapGrid::new(1, 1).unwrap(),
+                )
+            })
+        }
     }
-    let mut names = Vec::new();
-    let mut found = false;
-    let mut status = Ok(());
-    result.visit_maps(|map| {
-        if status.is_err() {
-            return;
-        }
-        if map.values.width() == 0
-            || map.values.height() == 0
-            || map.grid.input_width() != width
-            || map.grid.input_height() != height
-        {
-            status =
-                fail(MetricError::new(ErrorKind::Internal).with_message("invalid native map view"));
-            return;
-        }
-        found |= matches!(opts.maps, MapRequest::Named(key) if key == map.spec.key());
-        status = insert_name(&mut names, map.spec.key());
-    });
-    status?;
-    if matches!(opts.maps, MapRequest::Named(_)) && !found {
-        return fail(
-            MetricError::new(ErrorKind::NoMap)
-                .with_message("requested common map was not returned"),
+    #[test]
+    fn output_key_validation_allocates_zero_for_large_typed_and_erased_sets() {
+        let outputs = Outputs(
+            (0..130)
+                .map(|i| ScoreSpec::new("native", Direction::Lower).with_key(format!("native-{i}")))
+                .collect(),
         );
+        let info = allocation_counter::measure(|| {
+            validate(
+                &EvaluationRef::new(&outputs),
+                EvalOpts::new().with_map("native-129"),
+                (1, 1),
+            )
+            .unwrap()
+        });
+        assert_eq!(info.count_total, 0);
+        let erased = ErasedEvaluation::new(outputs);
+        let info = allocation_counter::measure(|| {
+            validate(
+                &EvaluationRef::new(&erased),
+                EvalOpts::new().with_map("native-129"),
+                (1, 1),
+            )
+            .unwrap()
+        });
+        assert_eq!(info.count_total, 0);
     }
-    Ok(())
 }

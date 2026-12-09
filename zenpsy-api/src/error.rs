@@ -105,14 +105,17 @@ impl fmt::Display for ErrorKind {
 
 /// The error every generic-surface call returns, inside `At<…>`.
 ///
-/// One word wide (the fields live behind a `Box`), so
-/// `At<MetricError>` is two words and `MetricResult<T>` stays cheap on
-/// the `?` path.
+/// The coarse [`ErrorKind`] is stored inline so constructing bare errors (such
+/// as [`ErrorKind::Resource`] under OOM or [`ErrorKind::Stopped`]) performs
+/// **zero heap allocations**; optional metric family, message, and boxed source
+/// detail live behind a lazily allocated `Option<Box<Extra>>`.
 #[non_exhaustive]
-pub struct MetricError(Box<Repr>);
-
-struct Repr {
+pub struct MetricError {
     kind: ErrorKind,
+    extra: Option<Box<Extra>>,
+}
+
+struct Extra {
     metric: Option<&'static str>,
     message: Option<Cow<'static, str>>,
     detail: Option<Box<dyn core::error::Error + Send + Sync>>,
@@ -128,14 +131,9 @@ impl MetricError {
         detail.map_error(|e| Self::from_detail(kind, e)).at()
     }
 
-    /// An error of `kind` with no detail.
-    pub fn new(kind: ErrorKind) -> Self {
-        MetricError(Box::new(Repr {
-            kind,
-            metric: None,
-            message: None,
-            detail: None,
-        }))
+    /// An error of `kind` with no detail (zero heap allocation).
+    pub const fn new(kind: ErrorKind) -> Self {
+        Self { kind, extra: None }
     }
 
     /// An error of `kind` wrapping the metric's own error.
@@ -146,9 +144,19 @@ impl MetricError {
         Self::new(kind).with_detail(detail)
     }
 
-    /// The `Stopped` error for `reason`.
-    pub fn stopped(reason: StopReason) -> Self {
+    /// The `Stopped` error for `reason` (zero heap allocation).
+    pub const fn stopped(reason: StopReason) -> Self {
         Self::new(ErrorKind::Stopped(reason))
+    }
+
+    fn extra_mut(&mut self) -> &mut Extra {
+        self.extra.get_or_insert_with(|| {
+            Box::new(Extra {
+                metric: None,
+                message: None,
+                detail: None,
+            })
+        })
     }
 
     /// Attach the metric's own error (boxed; reachable via `source()`).
@@ -157,51 +165,51 @@ impl MetricError {
     where
         E: core::error::Error + Send + Sync + 'static,
     {
-        self.0.detail = Some(Box::new(detail));
+        self.extra_mut().detail = Some(Box::new(detail));
         self
     }
 
     /// Attach an already-boxed detail error.
     #[must_use]
     pub fn with_boxed_detail(mut self, detail: Box<dyn core::error::Error + Send + Sync>) -> Self {
-        self.0.detail = Some(detail);
+        self.extra_mut().detail = Some(detail);
         self
     }
 
     /// Stamp the originating metric family (`"fsim"`, `"cvvdp"`).
     #[must_use]
     pub fn with_metric(mut self, family: &'static str) -> Self {
-        self.0.metric = Some(family);
+        self.extra_mut().metric = Some(family);
         self
     }
 
     /// Attach a human-readable message (shown when there is no detail).
     #[must_use]
     pub fn with_message(mut self, message: impl Into<Cow<'static, str>>) -> Self {
-        self.0.message = Some(message.into());
+        self.extra_mut().message = Some(message.into());
         self
     }
 
     /// The coarse classification.
-    pub fn kind(&self) -> ErrorKind {
-        self.0.kind
+    pub const fn kind(&self) -> ErrorKind {
+        self.kind
     }
 
     /// The originating metric family, if stamped.
     pub fn metric(&self) -> Option<&'static str> {
-        self.0.metric
+        self.extra.as_deref().and_then(|e| e.metric)
     }
 
     /// The attached message, if any.
     pub fn message(&self) -> Option<&str> {
-        self.0.message.as_deref()
+        self.extra.as_deref().and_then(|e| e.message.as_deref())
     }
 
     /// The metric's own error, if any.
     pub fn detail(&self) -> Option<&(dyn core::error::Error + 'static)> {
-        self.0
-            .detail
+        self.extra
             .as_deref()
+            .and_then(|e| e.detail.as_deref())
             .map(|d| d as &(dyn core::error::Error + 'static))
     }
 }
@@ -209,10 +217,13 @@ impl MetricError {
 impl fmt::Debug for MetricError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MetricError")
-            .field("kind", &self.0.kind)
-            .field("metric", &self.0.metric)
-            .field("message", &self.0.message)
-            .field("detail", &self.0.detail)
+            .field("kind", &self.kind)
+            .field("metric", &self.metric())
+            .field("message", &self.message())
+            .field(
+                "detail",
+                &self.extra.as_deref().and_then(|e| e.detail.as_ref()),
+            )
             .finish()
     }
 }
@@ -220,14 +231,14 @@ impl fmt::Debug for MetricError {
 impl fmt::Display for MetricError {
     /// `"{metric}: {kind}: {message}: {detail}"`, omitting absent parts.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(m) = self.0.metric {
+        if let Some(m) = self.metric() {
             write!(f, "{m}: ")?;
         }
-        write!(f, "{}", self.0.kind)?;
-        if let Some(msg) = &self.0.message {
+        write!(f, "{}", self.kind)?;
+        if let Some(msg) = self.message() {
             write!(f, ": {msg}")?;
         }
-        if let Some(d) = &self.0.detail {
+        if let Some(d) = self.detail() {
             write!(f, ": {d}")?;
         }
         Ok(())
@@ -248,7 +259,7 @@ impl From<StopReason> for MetricError {
 
 impl AsStopReason for MetricError {
     fn as_stop_reason(&self) -> Option<StopReason> {
-        match self.0.kind {
+        match self.kind {
             ErrorKind::Stopped(r) => Some(r),
             _ => None,
         }

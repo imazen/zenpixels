@@ -1,10 +1,10 @@
 //! One-image scoring and explicit reference/candidate pairing.
+use crate::FrameView;
 use crate::{
     EvalOpts, Evaluation, Metric, MetricId, MetricResult, PrepareReference, Score, ScoreSpec,
     WarmReference, score_image,
 };
 use alloc::{format, sync::Arc, vec::Vec};
-use zenpixels::PixelView;
 
 /// A configured one-image quality metric. Uses the same native assessments,
 /// optional maps and operation controls as full-reference scoring.
@@ -13,10 +13,32 @@ pub trait NoReferenceMetric {
     type Output: Evaluation;
     /// Effective configuration and actual implementation provenance.
     fn id(&self) -> MetricId;
+    /// Fixed scalar output descriptors emitted by this configuration, in
+    /// emission order, when known ahead of evaluation. Empty means dynamic or
+    /// undeclared (inspect an actual [`Evaluation`]).
+    fn score_specs(&self) -> &[ScoreSpec] {
+        &[]
+    }
+    /// Common native diagnostic map descriptors available on request, when
+    /// known ahead of evaluation. The first entry is the default
+    /// [`Self::primary_map_key`]. Empty means no common maps or dynamic maps.
+    fn map_specs(&self) -> &[ScoreSpec] {
+        &[]
+    }
+    /// Headline map key when common native diagnostics are available.
+    /// Defaults to the first key in [`Self::map_specs`], if any.
+    fn primary_map_key(&self) -> Option<&str> {
+        self.map_specs().first().map(ScoreSpec::key)
+    }
+    /// Minimum supported `(width, height)` in pixels, when fixed by this
+    /// configuration. `None` means unknown, dynamic, or `(1, 1)`.
+    fn min_size(&self) -> Option<(u32, u32)> {
+        None
+    }
     /// Score one image; use [`crate::score_image`] for checked calls.
     fn evaluate_image(
         &mut self,
-        image: &PixelView<'_>,
+        image: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output>;
 }
@@ -65,7 +87,7 @@ impl<T: Evaluation> Evaluation for PairedEvaluation<T> {
 type Reference<T> = (Arc<T>, Arc<[ScoreSpec]>);
 fn reference<M: NoReferenceMetric>(
     metric: &mut M,
-    image: &PixelView<'_>,
+    image: &FrameView<'_>,
     opts: EvalOpts<'_>,
 ) -> MetricResult<Reference<M::Output>> {
     let result = score_image(metric, image, opts.without_diagnostics())?;
@@ -86,10 +108,21 @@ impl<M: NoReferenceMetric> Metric for PairedNoReference<M> {
     fn id(&self) -> MetricId {
         self.0.id()
     }
+    // `score_specs` intentionally stays `&[]` because paired evaluation appends
+    // dynamically named `<key>_ref` descriptors alongside candidate scores.
+    fn map_specs(&self) -> &[ScoreSpec] {
+        self.0.map_specs()
+    }
+    fn primary_map_key(&self) -> Option<&str> {
+        self.0.primary_map_key()
+    }
+    fn min_size(&self) -> Option<(u32, u32)> {
+        self.0.min_size()
+    }
     fn evaluate(
         &mut self,
-        r: &PixelView<'_>,
-        d: &PixelView<'_>,
+        r: &FrameView<'_>,
+        d: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
         let (reference, reference_specs) = reference(&mut self.0, r, opts)?;
@@ -101,35 +134,36 @@ impl<M: NoReferenceMetric> Metric for PairedNoReference<M> {
         })
     }
 }
-/// Actual cached reference result and exclusive borrow of a one-image scorer.
-/// Construct through [`crate::prepare_reference`] on [`PairedNoReference`].
-pub struct PairedReference<'a, M: NoReferenceMetric> {
-    metric: &'a mut M,
+/// Owned scorer and cached reference assessment. Construct through
+/// [`crate::prepare_reference`] on a cloneable [`PairedNoReference`].
+pub struct PairedReference<M: NoReferenceMetric> {
+    metric: M,
     reference: Arc<M::Output>,
     reference_specs: Arc<[ScoreSpec]>,
 }
-impl<M: NoReferenceMetric> PrepareReference for PairedNoReference<M> {
-    type Prepared<'a>
-        = PairedReference<'a, M>
-    where
-        Self: 'a;
+impl<M: NoReferenceMetric + Clone + 'static> PrepareReference for PairedNoReference<M>
+where
+    M::Output: 'static,
+{
+    type Prepared = PairedReference<M>;
     fn warm_reference(
-        &mut self,
-        r: &PixelView<'_>,
+        &self,
+        r: &FrameView<'_>,
         opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Prepared<'_>> {
-        let (reference, reference_specs) = reference(&mut self.0, r, opts)?;
+    ) -> MetricResult<Self::Prepared> {
+        let mut metric = self.0.clone();
+        let (reference, reference_specs) = reference(&mut metric, r, opts)?;
         Ok(PairedReference {
-            metric: &mut self.0,
+            metric,
             reference,
             reference_specs,
         })
     }
 }
-impl<M: NoReferenceMetric> WarmReference for PairedReference<'_, M> {
+impl<M: NoReferenceMetric> WarmReference for PairedReference<M> {
     type Output = PairedEvaluation<M::Output>;
-    fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
-        let candidate = score_image(self.metric, d, opts)?;
+    fn evaluate(&mut self, d: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        let candidate = score_image(&mut self.metric, d, opts)?;
         Ok(PairedEvaluation {
             reference: Arc::clone(&self.reference),
             candidate,

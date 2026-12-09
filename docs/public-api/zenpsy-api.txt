@@ -1,0 +1,363 @@
+# zenpsy-api public API — supported surface (default features)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+
+## summary
+#
+#   pub modules                                 1
+#   pub types (struct/enum/trait/alias)        46
+#   pub consts/statics                         46
+#   pub macros                                  1
+#   free functions                              7
+#   inherent methods                          135
+#   struct fields                               8
+#   enum variants                              24
+#   re-exports                                  4
+#   trait roster entries (type × trait)       134
+#   conditional trait impls (verbatim)         17
+#   auto-trait-complete types                  11
+#   auto-trait exceptions                      12
+#
+# per-module pub lines:
+#   (root)                          272
+
+## items (272 lines)
+
+pub mod zenpsy_api
+pub use StopReason
+pub use how_far
+pub use whereat
+pub use zenpixels
+pub macro implementation!
+#[non_exhaustive] pub enum Backend
+pub Backend::Cpu
+#[non_exhaustive] pub Backend::Gpu
+pub Backend::Gpu::api: &'static str
+pub const fn Backend::gpu(&'static str) -> Self
+#[non_exhaustive] pub enum Direction
+pub Direction::Higher
+pub Direction::Lower
+pub Direction::Unordered
+#[non_exhaustive] pub enum ErrorKind
+pub ErrorKind::Backend
+pub ErrorKind::Degenerate
+pub ErrorKind::DimensionMismatch
+pub ErrorKind::Internal
+pub ErrorKind::InvalidConfig
+pub ErrorKind::InvalidInput
+pub ErrorKind::NoMap
+pub ErrorKind::Resource
+pub ErrorKind::Stopped(enough::reason::StopReason)
+pub ErrorKind::TooSmall
+pub ErrorKind::UnsupportedInput
+pub ErrorKind::UnsupportedRequest
+pub const fn ErrorKind::as_str(self) -> &'static str
+pub const fn ErrorKind::is_deterministic(self) -> bool
+#[non_exhaustive] pub enum FrameView<'a>
+pub FrameView::Packed(zenpixels::pixel::view::PixelView<'a>)
+pub FrameView::Planar(zenpixels::planar::PlanarView<'a>)
+pub fn FrameView<'a>::crop(&self, zenpixels::layout::PixelRect) -> MetricResult<FrameView<'a>>
+pub fn FrameView<'a>::hdr(&self) -> zenpixels::color::HdrMetadata
+pub fn FrameView<'a>::hdr_ref(&self) -> core::option::Option<&zenpixels::color::HdrMetadata>
+pub fn FrameView<'a>::height(&self) -> u32
+pub fn FrameView<'a>::size(&self) -> (u32, u32)
+pub fn FrameView<'a>::width(&self) -> u32
+#[non_exhaustive] pub enum MapRequest<'a>
+pub MapRequest::Named(&'a str)
+pub MapRequest::Native
+pub MapRequest::None
+pub enum PatchDecision
+pub PatchDecision::Commit
+pub PatchDecision::Rollback
+pub struct Erased<M, C>
+pub fn Erased<M, Caps<S, R, P>>::enable_patch(self) -> Erased<M, Caps<S, R, Enabled>>
+pub fn Erased<M, Caps<S, R, P>>::enable_region(self) -> Erased<M, Caps<S, Enabled, P>>
+pub fn Erased<M, Caps<S, R, P>>::enable_sync(self) -> Erased<M, Caps<Enabled, R, P>>
+pub const fn Erased<M>::new(M) -> Self
+pub struct ErasedEvaluation
+pub fn ErasedEvaluation::native<T: 'static>(&self) -> core::option::Option<&T>
+pub fn ErasedEvaluation::new<T: Evaluation + 'static>(T) -> Self
+#[non_exhaustive] pub struct EvalOpts<'a>
+pub fn EvalOpts<'a>::checkpoint(&self) -> MetricResult<()>
+pub const fn EvalOpts<'a>::diagnostics(&self) -> bool
+pub const fn EvalOpts<'a>::map_request(&self) -> MapRequest<'a>
+pub const fn EvalOpts<'a>::max_pixels(&self) -> core::option::Option<u64>
+pub const fn EvalOpts<'a>::max_threads(&self) -> core::option::Option<core::num::nonzero::NonZeroUsize>
+pub const fn EvalOpts<'a>::new() -> EvalOpts<'static>
+pub const fn EvalOpts<'a>::pulse(&self) -> &'a dyn how_far::pulse::Pulse
+pub fn EvalOpts<'a>::stop(&self) -> &'a dyn enough::Stop
+pub fn EvalOpts<'a>::with_map<'b>(self, &'b str) -> EvalOpts<'b> where 'a: 'b
+pub const fn EvalOpts<'a>::with_max_pixels(self, u64) -> Self
+pub const fn EvalOpts<'a>::with_max_threads(self, core::num::nonzero::NonZeroUsize) -> Self
+pub const fn EvalOpts<'a>::with_native_map(self) -> Self
+pub fn EvalOpts<'a>::with_pulse<'b>(self, &'b dyn how_far::pulse::Pulse) -> EvalOpts<'b> where 'a: 'b
+pub struct EvaluationRef<'a>
+pub fn EvaluationRef<'a>::map(self, &str) -> core::option::Option<MapView<'a>>
+pub fn EvaluationRef<'a>::new<T: Evaluation>(&'a T) -> Self
+pub fn EvaluationRef<'a>::primary_map(self) -> core::option::Option<MapView<'a>>
+pub fn EvaluationRef<'a>::primary_score(self) -> core::option::Option<Score<'a>>
+pub fn EvaluationRef<'a>::score(self, &str) -> core::option::Option<Score<'a>>
+pub fn EvaluationRef<'a>::visit_maps(self, impl core::ops::function::FnMut(MapView<'a>))
+pub fn EvaluationRef<'a>::visit_scores(self, impl core::ops::function::FnMut(Score<'a>))
+#[non_exhaustive] pub struct Implementation
+pub const fn Implementation::backend(&self) -> Backend
+pub const fn Implementation::build(&self) -> core::option::Option<&'static str>
+pub const fn Implementation::crate_name(&self) -> &'static str
+pub const fn Implementation::crate_version(&self) -> &'static str
+pub const fn Implementation::new(&'static str, &'static str, u32) -> Self
+pub const fn Implementation::score_revision(&self) -> u32
+pub const fn Implementation::with_backend(self, Backend) -> Self
+pub const fn Implementation::with_build(self, core::option::Option<&'static str>) -> Self
+#[non_exhaustive] pub struct MapGrid
+pub const fn MapGrid::cell_bounds(self, u32, u32) -> (i64, i64, i64, i64)
+pub const fn MapGrid::cell_height(self) -> u32
+pub const fn MapGrid::cell_width(self) -> u32
+pub const fn MapGrid::input_height(self) -> u32
+pub const fn MapGrid::input_width(self) -> u32
+pub const fn MapGrid::is_pixel_aligned(self) -> bool
+pub fn MapGrid::new(u32, u32) -> MetricResult<Self>
+pub const fn MapGrid::origin_x(self) -> i64
+pub const fn MapGrid::origin_y(self) -> i64
+pub fn MapGrid::with_cells(self, i64, i64, u32, u32) -> MetricResult<Self>
+#[non_exhaustive] pub struct MapView<'a>
+pub MapView::grid: MapGrid
+pub MapView::spec: &'a ScoreSpec
+pub MapView::values: zenpixels::plane::PlaneView<'a>
+pub fn MapView<'a>::f32_grid(&self) -> core::option::Option<zenpixels::plane::typed::TypedGridView<'a, f32>>
+pub fn MapView<'a>::f32_row(&self, u32) -> core::option::Option<&'a [f32]>
+pub fn MapView<'a>::from_f32(&'a ScoreSpec, &'a [f32], u32, u32) -> MetricResult<Self>
+pub fn MapView<'a>::from_f32_strided(&'a ScoreSpec, &'a [f32], u32, u32, usize) -> MetricResult<Self>
+pub const fn MapView<'a>::height(&self) -> u32
+pub fn MapView<'a>::loss_at(&self, u32, u32) -> core::option::Option<f64>
+pub const fn MapView<'a>::new(&'a ScoreSpec, zenpixels::plane::PlaneView<'a>, MapGrid) -> Self
+pub fn MapView<'a>::sample_f64(&self, u32, u32) -> core::option::Option<f64>
+pub const fn MapView<'a>::width(&self) -> u32
+pub const fn MapView<'a>::with_grid(self, MapGrid) -> Self
+#[non_exhaustive] pub struct MetricError
+pub fn MetricError::detail(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+pub fn MetricError::from_detail<E>(ErrorKind, E) -> Self where E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn MetricError::from_located<E>(ErrorKind, whereat::at::At<E>) -> whereat::at::At<Self> where E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub const fn MetricError::kind(&self) -> ErrorKind
+pub fn MetricError::message(&self) -> core::option::Option<&str>
+pub fn MetricError::metric(&self) -> core::option::Option<&'static str>
+pub const fn MetricError::new(ErrorKind) -> Self
+pub const fn MetricError::stopped(enough::reason::StopReason) -> Self
+pub fn MetricError::with_boxed_detail(self, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>) -> Self
+pub fn MetricError::with_detail<E>(self, E) -> Self where E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn MetricError::with_message(self, impl core::convert::Into<alloc::borrow::Cow<'static, str>>) -> Self
+pub fn MetricError::with_metric(self, &'static str) -> Self
+#[non_exhaustive] pub struct MetricId
+pub fn MetricId::config(&self) -> &[(alloc::borrow::Cow<'static, str>, alloc::borrow::Cow<'static, str>)]
+pub fn MetricId::config_value(&self, &str) -> core::option::Option<&str>
+pub fn MetricId::family(&self) -> &'static str
+pub fn MetricId::implementation(&self) -> &Implementation
+pub fn MetricId::new(&'static str, Implementation) -> Self
+pub fn MetricId::reference(&self) -> &str
+pub fn MetricId::variant(&self) -> core::option::Option<&'static str>
+pub fn MetricId::with_backend(self, Backend) -> Self
+pub fn MetricId::with_config(self, impl core::convert::Into<alloc::borrow::Cow<'static, str>>, impl core::fmt::Display) -> Self
+pub fn MetricId::with_reference(self, impl core::convert::Into<alloc::borrow::Cow<'static, str>>) -> Self
+pub fn MetricId::with_variant(self, &'static str) -> Self
+pub struct PairedEvaluation<T>
+pub fn PairedEvaluation<T>::candidate(&self) -> &T
+pub fn PairedEvaluation<T>::reference(&self) -> &T
+pub struct PairedNoReference<M>(_)
+pub const fn PairedNoReference<M>::new(M) -> Self
+pub struct PairedReference<M: NoReferenceMetric>
+pub struct PreparedPatchSession<S>
+pub fn PreparedPatchSession<S>::apply_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<S as PatchSession>::Output>
+pub fn PreparedPatchSession<S>::is_deterministic(&self) -> bool
+pub fn PreparedPatchSession<S>::probe_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<S as PatchSession>::Output>
+pub fn PreparedPatchSession<S>::release_scratch(&mut self)
+pub fn PreparedPatchSession<S>::reset_candidate(&mut self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<S as PatchSession>::Output>
+pub fn PreparedPatchSession<S>::size(&self) -> (u32, u32)
+pub fn PreparedPatchSession<S>::try_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<PatchDecision>) -> MetricResult<PatchDecision>
+pub fn PreparedPatchSession<S>::with_apply_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub fn PreparedPatchSession<S>::with_current(&self, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub fn PreparedPatchSession<S>::with_probe_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub struct PreparedReference<P>
+pub fn PreparedReference<P>::patch_halo_pixels(&self) -> core::option::Option<u32>
+pub fn PreparedReference<P>::patch_session_memory(&self) -> core::option::Option<ReferenceMemory>
+pub fn PreparedReference<P>::prepare_patch_session(&self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<PreparedPatchSession<<P as PreparePatchSession>::Session>>
+pub fn PreparedReference<P>::prepare_region(&self, zenpixels::layout::PixelRect, EvalOpts<'_>) -> MetricResult<PreparedReference<<P as PrepareRegion>::Region>>
+pub fn PreparedReference<P>::score(&mut self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<P as WarmReference>::Output>
+pub fn PreparedReference<P>::score_shared(&self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<P as WarmReference>::Output>
+pub fn PreparedReference<P>::size(&self) -> (u32, u32)
+pub fn PreparedReference<P>::with_evaluation(&mut self, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub fn PreparedReference<P>::with_evaluation_shared(&self, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+#[non_exhaustive] pub struct ReferenceMemory
+pub ReferenceMemory::eval_scratch_bytes: core::option::Option<u64>
+pub ReferenceMemory::persistent_bytes: u64
+pub const fn ReferenceMemory::new(u64, core::option::Option<u64>) -> Self
+pub fn ReferenceMemory::peak_bytes(self) -> core::option::Option<u64>
+#[non_exhaustive] pub struct Score<'a>
+pub Score::spec: &'a ScoreSpec
+pub Score::value: f64
+pub fn Score<'a>::loss(&self) -> core::option::Option<f64>
+pub const fn Score<'a>::new(&'a ScoreSpec, f64) -> Self
+#[non_exhaustive] pub struct ScoreSpec
+pub const fn ScoreSpec::direction(&self) -> Direction
+pub fn ScoreSpec::key(&self) -> &str
+pub fn ScoreSpec::loss(&self, f64) -> core::option::Option<f64>
+pub const fn ScoreSpec::new(&'static str, Direction) -> Self
+pub const fn ScoreSpec::new_with_unit(&'static str, Direction, &'static str) -> Self
+pub const fn ScoreSpec::perfect(&self) -> core::option::Option<f64>
+pub const fn ScoreSpec::positive_infinity(&self) -> bool
+pub fn ScoreSpec::unit(&self) -> &str
+pub fn ScoreSpec::with_key(self, impl core::convert::Into<alloc::borrow::Cow<'static, str>>) -> Self
+pub const fn ScoreSpec::with_perfect(self, f64) -> Self
+pub const fn ScoreSpec::with_positive_infinity(self, bool) -> Self
+pub fn ScoreSpec::with_unit(self, impl core::convert::Into<alloc::borrow::Cow<'static, str>>) -> Self
+pub trait DynPrepareReference: Metric<Output = ErasedEvaluation>
+pub fn DynPrepareReference::reference_memory_erased(&self, u32, u32) -> core::option::Option<ReferenceMemory>
+pub fn DynPrepareReference::supports_patch_sessions(&self) -> bool
+pub fn DynPrepareReference::supports_regions(&self) -> bool
+pub fn DynPrepareReference::supports_sync_prepare(&self) -> bool
+pub fn DynPrepareReference::warm_reference_erased(&self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<alloc::boxed::Box<dyn DynWarmReference>>
+pub fn DynPrepareReference::warm_reference_erased_sync(&self, &FrameView<'_>, EvalOpts<'_>) -> core::option::Option<MetricResult<alloc::boxed::Box<(dyn DynWarmReference + core::marker::Send + core::marker::Sync)>>>
+pub trait DynWarmReference: WarmReference<Output = ErasedEvaluation>
+pub fn DynWarmReference::patch_halo_pixels(&self) -> core::option::Option<u32>
+pub fn DynWarmReference::patch_session_memory(&self) -> core::option::Option<ReferenceMemory>
+pub fn DynWarmReference::region_memory(&self, u32, u32) -> core::option::Option<ReferenceMemory>
+pub fn DynWarmReference::supports_patch_sessions(&self) -> bool
+pub fn DynWarmReference::supports_regions(&self) -> bool
+pub fn DynWarmReference::warm_patch_session_erased<'a>(&'a self, &FrameView<'_>, EvalOpts<'_>) -> core::option::Option<MetricResult<alloc::boxed::Box<DynPatchSession<'a>>>>
+pub fn DynWarmReference::warm_region_erased<'a>(&'a self, zenpixels::layout::PixelRect, EvalOpts<'_>) -> core::option::Option<MetricResult<alloc::boxed::Box<(dyn DynWarmReference + 'a)>>>
+pub trait Evaluation
+pub fn Evaluation::map<'a>(&'a self, &str) -> core::option::Option<MapView<'a>>
+pub fn Evaluation::maps(&self) -> impl core::iter::traits::iterator::Iterator<Item = MapView<'_>>
+pub fn Evaluation::primary_map<'a>(&'a self) -> core::option::Option<MapView<'a>>
+pub fn Evaluation::primary_score<'a>(&'a self) -> core::option::Option<Score<'a>>
+pub fn Evaluation::score<'a>(&'a self, &str) -> core::option::Option<Score<'a>>
+pub fn Evaluation::scores(&self) -> impl core::iter::traits::iterator::Iterator<Item = Score<'_>>
+pub fn Evaluation::visit_maps<'a>(&'a self, &mut dyn core::ops::function::FnMut(MapView<'a>))
+pub fn Evaluation::visit_scores<'a>(&'a self, &mut dyn core::ops::function::FnMut(Score<'a>))
+pub trait Metric
+pub type Metric::Output: Evaluation
+pub fn Metric::evaluate(&mut self, &FrameView<'_>, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Output>
+pub fn Metric::id(&self) -> MetricId
+pub fn Metric::map_specs(&self) -> &[ScoreSpec]
+pub fn Metric::min_size(&self) -> core::option::Option<(u32, u32)>
+pub fn Metric::primary_map_key(&self) -> core::option::Option<&str>
+pub fn Metric::score_specs(&self) -> &[ScoreSpec]
+pub trait NoReferenceMetric
+pub type NoReferenceMetric::Output: Evaluation
+pub fn NoReferenceMetric::evaluate_image(&mut self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Output>
+pub fn NoReferenceMetric::id(&self) -> MetricId
+pub fn NoReferenceMetric::map_specs(&self) -> &[ScoreSpec]
+pub fn NoReferenceMetric::min_size(&self) -> core::option::Option<(u32, u32)>
+pub fn NoReferenceMetric::primary_map_key(&self) -> core::option::Option<&str>
+pub fn NoReferenceMetric::score_specs(&self) -> &[ScoreSpec]
+pub trait PatchSession
+pub type PatchSession::Output: Evaluation
+pub fn PatchSession::apply_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Output>
+pub fn PatchSession::is_deterministic(&self) -> bool
+pub fn PatchSession::probe_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Output>
+pub fn PatchSession::release_scratch(&mut self)
+pub fn PatchSession::reset_candidate(&mut self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Output>
+pub fn PatchSession::try_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<PatchDecision>) -> MetricResult<PatchDecision>
+pub fn PatchSession::with_apply_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub fn PatchSession::with_current(&self, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub fn PatchSession::with_probe_patch(&mut self, zenpixels::layout::PixelRect, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub trait PreparePatchSession: WarmReference
+pub type PreparePatchSession::Session<'a> where Self: 'a: PatchSession<Output = Self::Output>
+pub fn PreparePatchSession::patch_halo_pixels(&self) -> core::option::Option<u32>
+pub fn PreparePatchSession::patch_session_memory(&self) -> core::option::Option<ReferenceMemory>
+pub fn PreparePatchSession::warm_patch_session<'a>(&'a self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Session>
+pub trait PrepareReference: Metric
+pub type PrepareReference::Prepared: WarmReference<Output = Self::Output> + 'static
+pub fn PrepareReference::reference_memory(&self, u32, u32) -> core::option::Option<ReferenceMemory>
+pub fn PrepareReference::warm_reference(&self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Prepared>
+pub trait PrepareRegion: WarmReference
+pub type PrepareRegion::Region<'a> where Self: 'a: WarmReference<Output = Self::Output>
+pub fn PrepareRegion::region_memory(&self, u32, u32) -> core::option::Option<ReferenceMemory>
+pub fn PrepareRegion::warm_region<'a>(&'a self, zenpixels::layout::PixelRect, EvalOpts<'_>) -> MetricResult<Self::Region>
+pub trait ResultMetricExt<T>
+pub type ResultMetricExt::Error
+pub fn ResultMetricExt::metric_err(self, &'static str, ErrorKind) -> MetricResult<T>
+pub fn ResultMetricExt::metric_err_with(self, &'static str, impl core::ops::function::FnOnce(&Self::Error) -> ErrorKind) -> MetricResult<T> where Self: core::marker::Sized
+pub trait WarmReference
+pub type WarmReference::Output: Evaluation
+pub fn WarmReference::evaluate(&mut self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Output>
+pub fn WarmReference::evaluate_shared(&self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Output>
+pub fn WarmReference::is_deterministic(&self) -> bool
+pub fn WarmReference::release_scratch(&mut self)
+pub fn WarmReference::with_evaluation(&mut self, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub fn WarmReference::with_evaluation_shared(&self, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub fn fail<T>(MetricError) -> MetricResult<T>
+pub fn find_metric_error<'a>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a MetricError>
+pub fn is_stopped(&whereat::at::At<MetricError>) -> bool
+pub fn prepare_reference<M: PrepareReference + ?core::marker::Sized>(&M, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<PreparedReference<<M as PrepareReference>::Prepared>>
+pub fn score<M: Metric + ?core::marker::Sized>(&mut M, &FrameView<'_>, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<M as Metric>::Output>
+pub fn score_image<M: NoReferenceMetric + ?core::marker::Sized>(&mut M, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<M as NoReferenceMetric>::Output>
+pub fn stop_reason(&whereat::at::At<MetricError>) -> core::option::Option<enough::reason::StopReason>
+pub type DynMetric<'a> = (dyn Metric<Output = ErasedEvaluation> + 'a)
+pub type DynNoReferenceMetric<'a> = (dyn NoReferenceMetric<Output = ErasedEvaluation> + 'a)
+pub type DynPatchSession<'a> = (dyn PatchSession<Output = ErasedEvaluation> + 'a)
+pub type MetricResult<T> = core::result::Result<T, whereat::at::At<MetricError>>
+
+## trait impls (27 types)
+
+Backend: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+Direction: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+Erased<M, C>: Forget, Move
+ErasedEvaluation: Evaluation, Forget, Move
+ErrorKind: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
+EvalOpts<'_>: Debug, Default
+EvalOpts<'a>: Clone, Copy, Forget, Move
+EvaluationRef<'a>: Clone, Copy, Forget, Move
+FrameView<'a>: Clone, Debug, Forget, From<zenpixels::groups::ImageSignalView<'a>>, From<zenpixels::pixel::view::PixelView<'a>>, From<zenpixels::planar::PlanarView<'a>>, Move
+Implementation: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+MapGrid: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+MapRequest<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+MapView<'a>: Clone, Copy, Debug, Forget, Move
+MetricError: Debug, Display, Error, Forget, From<enough::reason::StopReason>, Move, enough::reason::AsStopReason
+MetricId: Clone, Debug, Display, Eq, Forget, Hash, Move, PartialEq
+PairedEvaluation<T>: Evaluation, Forget, Move
+PairedNoReference<M>: Forget, Metric, Move
+PairedReference<M>: Forget, Move, WarmReference
+PatchDecision: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+PreparedPatchSession<S>: Forget, Move, PatchSession
+PreparedReference<P>: Forget, Move, PreparePatchSession, PrepareRegion, WarmReference
+ReferenceMemory: Clone, Copy, Debug, Forget, Move
+Score<'a>: Clone, Copy, Debug, Forget, Move
+ScoreSpec: Clone, Debug, Forget, Move, PartialEq
+alloc::boxed::Box<M>: Metric, NoReferenceMetric, PrepareReference
+alloc::boxed::Box<P>: PreparePatchSession, PrepareRegion, WarmReference
+alloc::boxed::Box<S>: PatchSession
+impl<M: Metric, C> Metric for Erased<M, C> where <M as Metric>::Output: 'static
+impl<M: NoReferenceMetric, C> NoReferenceMetric for Erased<M, C> where <M as NoReferenceMetric>::Output: 'static
+impl<M: PrepareReference, C: 'static> PrepareReference for Erased<M, C> where <M as Metric>::Output: 'static
+impl<P: PreparePatchSession, C> PreparePatchSession for Erased<P, C> where <P as WarmReference>::Output: 'static
+impl<P: PrepareRegion, C> PrepareRegion for Erased<P, C> where <P as WarmReference>::Output: 'static
+impl<P: WarmReference, C> WarmReference for Erased<P, C> where <P as WarmReference>::Output: 'static
+impl<S: PatchSession, C> PatchSession for Erased<S, C> where <S as PatchSession>::Output: 'static
+impl<M: NoReferenceMetric + core::clone::Clone + 'static> PrepareReference for PairedNoReference<M> where <M as NoReferenceMetric>::Output: 'static
+impl<M: Metric, C> Metric for Erased<M, C> where <M as Metric>::Output: 'static
+impl<M: NoReferenceMetric, C> NoReferenceMetric for Erased<M, C> where <M as NoReferenceMetric>::Output: 'static
+impl<S: PatchSession, C> PatchSession for Erased<S, C> where <S as PatchSession>::Output: 'static
+impl<P: PreparePatchSession, C> PreparePatchSession for Erased<P, C> where <P as WarmReference>::Output: 'static
+impl<M: NoReferenceMetric + core::clone::Clone + 'static> PrepareReference for PairedNoReference<M> where <M as NoReferenceMetric>::Output: 'static
+impl<M: PrepareReference, C: 'static> PrepareReference for Erased<M, C> where <M as Metric>::Output: 'static
+impl<P: PrepareRegion, C> PrepareRegion for Erased<P, C> where <P as WarmReference>::Output: 'static
+impl<T, E> ResultMetricExt<T> for core::result::Result<T, E> where E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+impl<P: WarmReference, C> WarmReference for Erased<P, C> where <P as WarmReference>::Output: 'static
+
+## auto traits
+
+Erased<M, C>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+ErasedEvaluation: !RefUnwindSafe !Send !Sync !UnwindSafe
+EvalOpts<'a>: !RefUnwindSafe !UnwindSafe
+EvaluationRef<'a>: !RefUnwindSafe !Send !Sync !UnwindSafe
+FrameView<'a>: !RefUnwindSafe !UnwindSafe
+MapView<'a>: !RefUnwindSafe !UnwindSafe
+MetricError: !RefUnwindSafe !UnwindSafe
+PairedEvaluation<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+PairedNoReference<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+PairedReference<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+PreparedPatchSession<S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+PreparedReference<P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
