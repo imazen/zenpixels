@@ -1512,3 +1512,59 @@ fn gainmap_rgb_quantizes_gamma_corrected_stops_to_nearest_u8() {
     assert_eq!(encoded, [0, 16, 64, 143, 255, 255]);
     assert_eq!(extractor.metadata(), metadata);
 }
+
+#[cfg(feature = "gainmap")]
+#[test]
+fn content_fit_cached_gains_match_streamed_for_degenerate_ratios() {
+    use zenpixels_convert::gainmap::{GainMapExtractConfig, extract_gain_map_only};
+    use zenpixels_convert::{Stop, StopOnly, StopReason};
+
+    struct ActiveStop;
+    impl Stop for ActiveStop {
+        fn check(&self) -> Result<(), StopReason> {
+            Ok(())
+        }
+    }
+
+    let pulse = StopOnly::borrowed(&ActiveStop);
+    let width = 23;
+    let height = 17;
+    let mut base = PixelBuf::new(width, height, PixelFormat::RGBF32_LINEAR).unwrap();
+    let mut alt = PixelBuf::new(width, height, PixelFormat::RGBF32_LINEAR).unwrap();
+    let cells = [
+        (0.25_f32, 0.5_f32),
+        (0.0, 0.25),
+        (0.25, 0.0),
+        (0.0, 0.0),
+        (-0.25, -0.5),
+        (-0.5, 0.25),
+    ];
+    for y in 0..height {
+        for x in 0..width as usize {
+            for c in 0..3 {
+                let cell = (x / 4 + y as usize / 4 + c) % cells.len();
+                let (b, a) = cells[cell];
+                let off = (x * 3 + c) * 4;
+                base.row_mut(y)[off..off + 4].copy_from_slice(&b.to_ne_bytes());
+                alt.row_mut(y)[off..off + 4].copy_from_slice(&a.to_ne_bytes());
+            }
+        }
+    }
+    for (base_headroom, alt_headroom) in [(0.0, 2.0), (2.0, 0.0)] {
+        let config = GainMapExtractConfig::ultrahdr()
+            .with_scale_factor(4)
+            .with_content_fit(true)
+            .with_multi_channel(true)
+            .with_offsets(0.0, 0.0)
+            .with_gain_range_stops(-2.0, 3.0)
+            .with_headroom_stops(base_headroom, alt_headroom);
+        let (cached, cm) =
+            extract_gain_map_only(&base.as_view(), &alt.as_view(), &config, None).unwrap();
+        let (streamed, sm) =
+            extract_gain_map_only(&base.as_view(), &alt.as_view(), &config, Some(&pulse)).unwrap();
+        assert_eq!(cm, sm);
+        for y in 0..cached.height() {
+            assert_eq!(cached.row(y), streamed.row(y));
+        }
+    }
+}

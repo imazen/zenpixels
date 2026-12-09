@@ -2638,66 +2638,97 @@ impl GainMapRowExtractor {
             return Err(err_at(ConvertError::DimensionMismatch));
         }
 
-        let max_code = gm_layout.packing().max_code(gm_layout.sample(), 0).max(1);
-        let max_f = max_code as f32;
+        self.process_row(
+            base_linear,
+            alt_linear,
+            channels,
+            gm_layout,
+            RowGainOutput::Encode(dst_row),
+        );
+        Ok(())
+    }
 
-        if gm_ch == 3 {
-            for x in 0..pixels {
-                let o = x * channels;
-                for c in 0..3 {
-                    let log2_r = compute_log2_ratio(
-                        self.sign,
-                        base_linear[o + c],
-                        alt_linear[o + c],
-                        self.k_base[c],
-                        self.k_alt[c],
-                        self.min_g[c],
-                        self.min_g[c] + self.span_g[c],
-                    );
-                    self.observed_min_stops = self.observed_min_stops.min(log2_r);
-                    self.observed_max_stops = self.observed_max_stops.max(log2_r);
+    fn process_row(
+        &mut self,
+        base: &[f32],
+        alternate: &[f32],
+        channels: usize,
+        layout: SampleLayout,
+        mut output: RowGainOutput<'_>,
+    ) {
+        let gm_channels = layout.channels();
+        let max_code = layout.packing().max_code(layout.sample(), 0).max(1);
+        let mut observed_min = self.observed_min_stops;
+        let mut observed_max = self.observed_max_stops;
+        let mut emit = |index: usize, channel: usize, log: f32| {
+            let lo = self.min_g[channel];
+            let span = self.span_g[channel];
+            let bounded = gain_for_grid(log, lo, lo + span);
+            observed_min = observed_min.min(bounded);
+            observed_max = observed_max.max(bounded);
+            match &mut output {
+                RowGainOutput::Encode(dst) => {
                     let code = quantize_log2_gain(
-                        log2_r,
-                        self.min_g[c],
-                        self.span_g[c],
-                        self.gamma[c],
+                        bounded,
+                        lo,
+                        span,
+                        self.gamma[channel],
                         max_code,
-                        max_f,
+                        max_code as f32,
                     );
-                    write_gm_code(gm_layout, dst_row, x * 3 + c, c, code);
+                    write_gm_code(layout, dst, index, channel, code);
                 }
+                RowGainOutput::Measure(Some(cache)) => cache[index] = log,
+                RowGainOutput::Measure(None) => {}
             }
-        } else {
-            let [yr, yg, yb] = self.luma;
-            let max_g0 = self.min_g[0] + self.span_g[0];
-            for x in 0..pixels {
-                let o = x * channels;
-                let lb = yr * base_linear[o] + yg * base_linear[o + 1] + yb * base_linear[o + 2];
-                let la = yr * alt_linear[o] + yg * alt_linear[o + 1] + yb * alt_linear[o + 2];
-                let log2_r = compute_log2_ratio(
-                    self.sign,
-                    lb,
-                    la,
-                    self.k_base[0],
-                    self.k_alt[0],
-                    self.min_g[0],
-                    max_g0,
+        };
+        for (x, (base, alt)) in base
+            .chunks_exact(channels)
+            .zip(alternate.chunks_exact(channels))
+            .enumerate()
+        {
+            if gm_channels == 3 {
+                for c in 0..3 {
+                    emit(
+                        x * 3 + c,
+                        c,
+                        compute_log2_ratio(
+                            self.sign,
+                            base[c],
+                            alt[c],
+                            self.k_base[c],
+                            self.k_alt[c],
+                        ),
+                    );
+                }
+            } else {
+                let [r, g, b] = self.luma;
+                let lb = r * base[0] + g * base[1] + b * base[2];
+                let la = r * alt[0] + g * alt[1] + b * alt[2];
+                emit(
+                    x,
+                    0,
+                    compute_log2_ratio(self.sign, lb, la, self.k_base[0], self.k_alt[0]),
                 );
-                self.observed_min_stops = self.observed_min_stops.min(log2_r);
-                self.observed_max_stops = self.observed_max_stops.max(log2_r);
-                let code = quantize_log2_gain(
-                    log2_r,
-                    self.min_g[0],
-                    self.span_g[0],
-                    self.gamma[0],
-                    max_code,
-                    max_f,
-                );
-                write_gm_code(gm_layout, dst_row, x, 0, code);
             }
         }
+        self.observed_min_stops = observed_min;
+        self.observed_max_stops = observed_max;
+    }
 
-        Ok(())
+    fn encode_measured_row(&self, logs: &[f32], layout: SampleLayout, dst: &mut [u8]) {
+        let channels = layout.channels();
+        let max_code = layout.packing().max_code(layout.sample(), 0).max(1);
+        for (x, logs) in logs.chunks_exact(channels).enumerate() {
+            for (c, &log) in logs.iter().enumerate() {
+                let min = self.min_g[c];
+                let span = self.span_g[c];
+                let log = gain_for_grid(log, min, min + span);
+                let code =
+                    quantize_log2_gain(log, min, span, self.gamma[c], max_code, max_code as f32);
+                write_gm_code(layout, dst, x * channels + c, c, code);
+            }
+        }
     }
 
     /// Observe the `(min_log2_stops, max_log2_stops)` gain range accumulated across all
@@ -2746,35 +2777,42 @@ impl GainMapRowExtractor {
     }
 }
 
+enum RowGainOutput<'a> {
+    Measure(Option<&'a mut [f32]>),
+    Encode(&'a mut [u8]),
+}
+
+/// A degenerate ratio uses the corresponding endpoint of the *encoding*
+/// grid. Store an infinity marker so a measured row can use the final grid.
 #[inline]
-fn compute_log2_ratio(
-    sign: f32,
-    base_val: f32,
-    alt_val: f32,
-    k_base: f32,
-    k_alt: f32,
-    min_g: f32,
-    max_g: f32,
-) -> f32 {
-    let num = f64::from(alt_val) + f64::from(k_alt);
-    let den = f64::from(base_val) + f64::from(k_base);
+fn gain_for_grid(log: f32, min: f32, max: f32) -> f32 {
+    if log == f32::NEG_INFINITY {
+        min
+    } else if log == f32::INFINITY {
+        max
+    } else {
+        log
+    }
+}
+
+#[inline]
+fn compute_log2_ratio(sign: f32, base: f32, alternate: f32, k_base: f32, k_alt: f32) -> f32 {
+    let num = f64::from(alternate) + f64::from(k_alt);
+    let den = f64::from(base) + f64::from(k_base);
     if !num.is_finite() || !den.is_finite() {
         return 0.0;
     }
-    if (num > 0.0 && den > 0.0) || (num < 0.0 && den < 0.0) {
-        let lg = (f64::from(sign) * libm::log2(num / den)) as f32;
-        if lg.is_finite() {
-            return lg.clamp(-MAX_LOG2_GAIN, MAX_LOG2_GAIN);
-        }
-    }
     if num == den {
-        0.0
-    } else if num > den {
-        if sign > 0.0 { max_g } else { min_g }
-    } else if sign > 0.0 {
-        min_g
+        return if num == 0.0 { 0.0 } else { 0.0 * sign };
+    }
+    if (num > 0.0 && den > 0.0) || (num < 0.0 && den < 0.0) {
+        return ((f64::from(sign) * libm::log2(num / den)) as f32)
+            .clamp(-MAX_LOG2_GAIN, MAX_LOG2_GAIN);
+    }
+    if (num > den) == (sign > 0.0) {
+        f32::INFINITY
     } else {
-        max_g
+        f32::NEG_INFINITY
     }
 }
 
@@ -2878,7 +2916,7 @@ pub fn extract_gain_map_only(
             });
         }
         let mut measured = if config.downsample == GainMapDownsample::Box && scale >= 4 {
-            MeasuredBoxRows::try_new(base_src, scale)
+            MeasuredGainRows::try_new(base_src, scale, gm_spec.layout().channels())
         } else {
             None
         };
@@ -3029,24 +3067,23 @@ pub fn extract_gain_map_with_pulse(
         .map_err(|e| err_at((*e.error()).into()))
 }
 
-// Reuse box-filtered renditions between the two passes when the reduced grid
-// fits in a bounded cache. Large maps and cancellable streaming keep the
+// Reuse measured gains between the two passes when the reduced grid fits
+// in a bounded cache. Large maps and cancellable streaming keep the
 // original two-pass row pipeline and its O(width) working memory.
-struct MeasuredBoxRows {
+struct MeasuredGainRows {
     rows: Vec<f32>,
     width: u32,
     height: u32,
-    luma: [f32; 3],
 }
 
-impl MeasuredBoxRows {
-    fn try_new(base: &PixelView<'_>, scale: u8) -> Option<Self> {
+impl MeasuredGainRows {
+    fn try_new(base: &PixelView<'_>, scale: u8, channels: usize) -> Option<Self> {
         const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
         let width = base.width().div_ceil(u32::from(scale));
         let height = base.height().div_ceil(u32::from(scale));
         let samples = (width as usize)
             .checked_mul(height as usize)?
-            .checked_mul(6)?;
+            .checked_mul(channels)?;
         if samples > MAX_CACHE_BYTES / size_of::<f32>() {
             return None;
         }
@@ -3054,7 +3091,6 @@ impl MeasuredBoxRows {
             rows: alloc_f32(samples).ok()?,
             width,
             height,
-            luma: [0.0; 3],
         })
     }
 
@@ -3069,16 +3105,13 @@ impl MeasuredBoxRows {
         let mut output = PixelBuf::new(self.width, self.height, format)
             .map_err(|e| err_at((*e.error()).into()))?
             .with_orientation(orientation);
-        let mut extractor = GainMapRowExtractor::new_with_luma(metadata.clone(), self.luma)?;
-        for (y, pair) in self.rows.chunks_exact(self.width as usize * 6).enumerate() {
-            let (base, alternate) = pair.split_at(self.width as usize * 3);
-            extractor.encode_row_linear_f32(
-                base,
-                alternate,
-                LinearInputChannels::Rgb,
-                layout,
-                output.row_mut(y as u32),
-            )?;
+        let extractor = GainMapRowExtractor::new_with_luma(metadata.clone(), [0.0; 3])?;
+        for (y, row) in self
+            .rows
+            .chunks_exact(self.width as usize * layout.channels())
+            .enumerate()
+        {
+            extractor.encode_measured_row(row, layout, output.row_mut(y as u32));
         }
         Ok(output)
     }
@@ -3162,7 +3195,7 @@ fn extract_gain_map_internal(
     base_policy: &ConvertPolicy,
     pulse: Option<&dyn Pulse>,
     measure_only: bool,
-    mut measured_box_rows: Option<&mut MeasuredBoxRows>,
+    mut measured_box_rows: Option<&mut MeasuredGainRows>,
 ) -> Result<(PixelBuf, ObservedGainRange), At<ConvertError>> {
     let pulse = live_pulse(pulse);
     check_pulse(pulse)?;
@@ -3260,34 +3293,17 @@ fn extract_gain_map_internal(
     let mut base_row = alloc_f32(row_floats)?;
     let mut alt_row = alloc_f32(row_floats)?;
 
-    let mut dummy_row = Vec::new();
-    if measure_only {
-        let b = (gm_w as usize)
-            .checked_mul(gm_spec.layout().bytes_per_pixel())
-            .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
-        dummy_row
-            .try_reserve_exact(b)
-            .map_err(|_| err_at(ConvertError::AllocationFailed))?;
-        dummy_row.resize(b, 0u8);
-    }
-
     if scale == 1 {
         let mut gm_v = gain_buf.as_view_mut();
         for y in 0..h {
             convert_extraction_row(&base_plan, y, base_src, &mut base_row, &mut rgba)?;
             convert_extraction_row(&alt_plan, y, alternate_src, &mut alt_row, &mut rgba)?;
-            let dst_slice = if measure_only {
-                &mut dummy_row[..]
+            let output = if measure_only {
+                RowGainOutput::Measure(None)
             } else {
-                gm_v.row_mut(y)
+                RowGainOutput::Encode(gm_v.row_mut(y))
             };
-            extractor.encode_row_linear_f32(
-                &base_row,
-                &alt_row,
-                LinearInputChannels::Rgb,
-                gm_spec.layout(),
-                dst_slice,
-            )?;
+            extractor.process_row(&base_row, &alt_row, 3, gm_spec.layout(), output);
             step_pulse(pulse, 1)?;
         }
         return Ok((gain_buf, extractor.observed_gain_stops()));
@@ -3310,18 +3326,12 @@ fn extract_gain_map_internal(
                     gm_base_row[dx..dx + 3].copy_from_slice(&base_row[sx..sx + 3]);
                     gm_alt_row[dx..dx + 3].copy_from_slice(&alt_row[sx..sx + 3]);
                 }
-                let dst_slice = if measure_only {
-                    &mut dummy_row[..]
+                let output = if measure_only {
+                    RowGainOutput::Measure(None)
                 } else {
-                    gm_v.row_mut(gy)
+                    RowGainOutput::Encode(gm_v.row_mut(gy))
                 };
-                extractor.encode_row_linear_f32(
-                    &gm_base_row,
-                    &gm_alt_row,
-                    LinearInputChannels::Rgb,
-                    gm_spec.layout(),
-                    dst_slice,
-                )?;
+                extractor.process_row(&gm_base_row, &gm_alt_row, 3, gm_spec.layout(), output);
                 step_pulse(pulse, 1)?;
             }
         }
@@ -3345,25 +3355,16 @@ fn extract_gain_map_internal(
                 for v in &mut gm_alt_row {
                     *v *= inv_y;
                 }
-                if let Some(measured) = measured_box_rows.as_deref_mut() {
-                    let offset = gy as usize * gm_floats * 2;
-                    measured.rows[offset..offset + gm_floats].copy_from_slice(&gm_base_row);
-                    measured.rows[offset + gm_floats..offset + gm_floats * 2]
-                        .copy_from_slice(&gm_alt_row);
-                    measured.luma = extractor.luma;
-                }
-                let dst_slice = if measure_only {
-                    &mut dummy_row[..]
+                let output = if measure_only {
+                    let cache = measured_box_rows.as_deref_mut().map(|measured| {
+                        let row_len = gm_w as usize * gm_spec.layout().channels();
+                        &mut measured.rows[gy as usize * row_len..(gy as usize + 1) * row_len]
+                    });
+                    RowGainOutput::Measure(cache)
                 } else {
-                    gm_v.row_mut(gy)
+                    RowGainOutput::Encode(gm_v.row_mut(gy))
                 };
-                extractor.encode_row_linear_f32(
-                    &gm_base_row,
-                    &gm_alt_row,
-                    LinearInputChannels::Rgb,
-                    gm_spec.layout(),
-                    dst_slice,
-                )?;
+                extractor.process_row(&gm_base_row, &gm_alt_row, 3, gm_spec.layout(), output);
                 step_pulse(pulse, 1)?;
             }
         }
@@ -3417,18 +3418,12 @@ fn extract_gain_map_internal(
                         gm_alt_row[d + 2] += ab * wy;
                     }
                 }
-                let dst_slice = if measure_only {
-                    &mut dummy_row[..]
+                let output = if measure_only {
+                    RowGainOutput::Measure(None)
                 } else {
-                    gm_v.row_mut(gy)
+                    RowGainOutput::Encode(gm_v.row_mut(gy))
                 };
-                extractor.encode_row_linear_f32(
-                    &gm_base_row,
-                    &gm_alt_row,
-                    LinearInputChannels::Rgb,
-                    gm_spec.layout(),
-                    dst_slice,
-                )?;
+                extractor.process_row(&gm_base_row, &gm_alt_row, 3, gm_spec.layout(), output);
                 step_pulse(pulse, 1)?;
             }
         }

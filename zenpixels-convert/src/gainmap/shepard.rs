@@ -45,14 +45,14 @@ impl Shepard {
         let x = Axis::new(map_width, width);
         let y = Axis::new(map_height, height);
         let scale = width / map_width;
+        let same_integral_scale = scale != 0
+            && width == map_width * scale
+            && height / map_height == scale
+            && height == map_height * scale;
         let mut weights = Vec::new();
         // Common exact ratios have periodic phases. Cap the table at 16 KiB
         // and fall back to on-demand weights for other geometries.
-        if (1..=16).contains(&scale)
-            && width == map_width * scale
-            && height / map_height == scale
-            && height == map_height * scale
-        {
+        if same_integral_scale && scale <= 16 {
             let entries = (4 * scale * scale) as usize;
             weights
                 .try_reserve_exact(entries)
@@ -75,13 +75,17 @@ impl Shepard {
         Ok(Self {
             x,
             y,
-            scale: scale as usize,
+            scale: if same_integral_scale {
+                scale as usize
+            } else {
+                0
+            },
             weights,
         })
     }
 
     pub(super) fn rows(&self, y: u32) -> (u32, u32) {
-        if self.weights.is_empty() {
+        if self.scale == 0 {
             let (top, bottom, _) = self.y.sample(y);
             (top as u32, bottom as u32)
         } else {
@@ -91,7 +95,7 @@ impl Shepard {
     }
 
     pub(super) fn blend(&self, y: u32, top: &[f32], bottom: &[f32], dst: &mut [f32]) {
-        if self.weights.is_empty() {
+        if self.scale == 0 {
             let (_, _, dy) = self.y.sample(y);
             for (x, out) in dst.iter_mut().enumerate() {
                 let (left, right, dx) = self.x.sample(x as u32);
@@ -104,6 +108,18 @@ impl Shepard {
         let (lo, hi) = self.rows(y);
         let at_bottom = lo == hi;
         let scale = self.scale;
+        if self.weights.is_empty() {
+            let fy = (y as usize % scale) as f32 / scale as f32;
+            for (cell, dst) in dst.chunks_exact_mut(scale).enumerate() {
+                let next = (cell + 1).min(top.len() - 1);
+                for (ix, out) in dst.iter_mut().enumerate() {
+                    let weights =
+                        corner_weights(ix as f32 / scale as f32, fy, next == cell, at_bottom);
+                    *out = blend(weights, top[cell], bottom[cell], top[next], bottom[next]);
+                }
+            }
+            return;
+        }
         let row = usize::from(at_bottom) * 2 * scale * scale + (y as usize % scale) * scale;
         let interior = &self.weights[row..row + scale];
         let edge = &self.weights[row + scale * scale..row + scale * scale + scale];
@@ -165,14 +181,16 @@ mod tests {
     fn libultrahdr_cpu_sampler_matches_exact_and_fractional_grids() {
         // Normalized samples from libultrahdr's sampleMap on a 2x2 U8
         // checkerboard, using its integral LUT at 4x and float sampler at 4.5x.
-        let points = [(1, 1), (3, 5), (7, 3), (7, 7)];
         for (side, expected) in [
             (8, [0.401_491_6_f32, 0.309_017, 0.427_050_98, 0.0]),
             (9, [0.376_696_8_f32, 0.342_051_24, 0.427_451_46, 0.0]),
+            (34, [0.142_406_82_f32, 0.396_188_3, 0.566_350_4, 0.0]),
         ] {
             let sampler = Shepard::new(side, side, 2, 2).unwrap();
             let map = [[0.0, 1.0], [1.0, 0.0]];
-            let mut row = [0.0_f32; 9];
+            let mut row = [0.0_f32; 34];
+            let edge = if side == 34 { 33 } else { 7 };
+            let points = [(1, 1), (3, 5), (edge, 3), (edge, edge as u32)];
             for ((x, y), oracle) in points.into_iter().zip(expected) {
                 let (top, bottom) = sampler.rows(y);
                 sampler.blend(
