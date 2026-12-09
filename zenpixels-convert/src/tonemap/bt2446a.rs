@@ -151,7 +151,7 @@ pub struct Bt2446A {
 }
 
 /// Pipeline-managed BT.2446 Method A [`ToneMapper`](crate::tonemap::ToneMapper)
-/// descriptor whose HDR/SDR peak luminances are supplied by [`ImagePlan`](crate::ImagePlan)
+/// descriptor whose HDR/SDR peak luminances are supplied by [`PixelPlan`](crate::PixelPlan)
 /// or [`RowPlan`](crate::RowPlan) at
 /// [`ToneMapper::prepare`](crate::tonemap::ToneMapper::prepare) time.
 ///
@@ -190,7 +190,7 @@ impl Bt2446A {
     /// [`ToneMapper::prepare`](crate::tonemap::ToneMapper::prepare) time.
     ///
     /// Use this when you don't know the source peak nits at the
-    /// builder-construction site and want [`ImagePlan`](crate::ImagePlan) to
+    /// builder-construction site and want [`PixelPlan`](crate::PixelPlan) to
     /// resolve peaks via [`PeakSource`](zenpixels::PeakSource) or
     /// [`measure_content_light_level`](crate::measure_content_light_level).
     #[must_use]
@@ -561,8 +561,8 @@ pub(crate) fn bt2446a_tier(
     );
 }
 
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-#[archmage::arcane]
+#[cfg(feature = "avx512")]
+#[archmage::attune]
 pub(crate) fn bt2446a_tier_v4x_t(
     token: archmage::X64V4xToken,
     row: &mut [[f32; 3]],

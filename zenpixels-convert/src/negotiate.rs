@@ -1,10 +1,10 @@
 //! Codec format negotiation: select the lowest-loss, lowest-effort supported [`PixelFormat`].
 
-use zenpixels::{ColorSpace, PixelFormat, Primaries, Transfer};
+use core::cmp::Ordering;
+use zenpixels::{Nits, PixelFormat};
 
-use crate::plan::{
-    color_primaries, color_transfer, preflight_and_classify, same_color_meaning, try_substitute_icc,
-};
+use crate::error::ConvertError;
+use crate::plan::{RowPlan, preflight_and_classify, same_color_meaning, try_substitute_icc};
 use crate::policy::{ConvertPolicy, DepthPolicy, GamutPolicy};
 
 /// Category of information lost when converting `src` to a candidate format.
@@ -24,16 +24,74 @@ pub enum LossKind {
 }
 
 /// Deterministic cost score for comparing candidate encoder formats.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+///
+/// Ordered lexicographically by `(loss_rank, loss_mask, effort, bytes_per_pixel)` (lower is better).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct FormatCost {
     /// Highest severity information loss (lower is better; `0` = lossless).
-    pub loss_rank: u8,
+    loss_rank: u8,
     /// Secondary bitmask of all active loss axes (breaks ties when two candidates share `loss_rank`).
-    pub loss_mask: u8,
+    loss_mask: u8,
     /// Conversion effort (`0` = identity zero-copy, `1` = byte/layout swizzle, `2` = color/transfer math).
-    pub effort: u8,
+    effort: u8,
     /// Bytes per pixel tiebreaker (smaller preferred when loss & effort match).
-    pub bytes_per_pixel: u8,
+    bytes_per_pixel: u8,
+}
+
+impl FormatCost {
+    /// Highest severity information loss (`0` = lossless, `1` = depth, `2` = gamut, `3` = chroma, `4` = alpha).
+    #[inline]
+    #[must_use]
+    pub const fn loss_rank(&self) -> u8 {
+        self.loss_rank
+    }
+
+    /// Bitmask of all active loss axes (breaks ties when two candidates share `loss_rank`).
+    #[inline]
+    #[must_use]
+    pub const fn loss_mask(&self) -> u8 {
+        self.loss_mask
+    }
+
+    /// Conversion effort tier (`0` = identity zero-copy, `1` = byte/layout swizzle, `2` = color/transfer math).
+    #[inline]
+    #[must_use]
+    pub const fn effort(&self) -> u8 {
+        self.effort
+    }
+
+    /// Bytes per pixel tiebreaker (smaller preferred when loss & effort match).
+    #[inline]
+    #[must_use]
+    pub const fn bytes_per_pixel(&self) -> u8 {
+        self.bytes_per_pixel
+    }
+}
+
+impl Ord for FormatCost {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        (
+            self.loss_rank,
+            self.loss_mask,
+            self.effort,
+            self.bytes_per_pixel,
+        )
+            .cmp(&(
+                other.loss_rank,
+                other.loss_mask,
+                other.effort,
+                other.bytes_per_pixel,
+            ))
+    }
+}
+
+impl PartialOrd for FormatCost {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// Selected negotiation candidate with its cost breakdown.
@@ -96,15 +154,60 @@ impl Negotiate {
         supported: &[PixelFormat],
         policy: &ConvertPolicy,
     ) -> Option<NegotiatedFormat> {
+        Self::select_or_err(src, supported, policy).ok()
+    }
+
+    /// Select the best feasible candidate, or return the most informative rejection
+    /// [`ConvertError`] observed across `supported` (or [`ConvertError::UnsupportedRoute`]
+    /// if `supported` is empty).
+    pub(crate) fn select_or_err(
+        src: &PixelFormat,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<NegotiatedFormat, ConvertError> {
         let mut best: Option<NegotiatedFormat> = None;
+        let mut best_err: Option<(u8, ConvertError)> = None;
         for (index, cand) in supported.iter().enumerate() {
-            if let Some(scored) = score_candidate(src, cand, index, policy)
-                && best.as_ref().is_none_or(|prev| scored.cost < prev.cost)
-            {
-                best = Some(scored);
+            match score_candidate(src, cand, index, policy) {
+                Ok(scored) => {
+                    if best.as_ref().is_none_or(|prev| scored.cost < prev.cost) {
+                        best = Some(scored);
+                    }
+                }
+                Err(err) => {
+                    let prio = error_specificity(&err);
+                    if best_err.as_ref().is_none_or(|(p, _)| prio > *p) {
+                        best_err = Some((prio, err));
+                    }
+                }
             }
         }
-        best
+        match best {
+            Some(chosen) => Ok(chosen),
+            None => Err(best_err
+                .map(|(_, e)| e)
+                .unwrap_or(ConvertError::UnsupportedRoute)),
+        }
+    }
+}
+
+/// Rank rejection specificity so callers get actionable errors (missing HDR anchor / CMS /
+/// feature / policy refusal) ahead of generic `UnsupportedRoute`.
+fn error_specificity(err: &ConvertError) -> u8 {
+    match err {
+        ConvertError::MissingHdrAnchor
+        | ConvertError::HlgRenderingRequired
+        | ConvertError::MissingDeclaredPeak
+        | ConvertError::HdrFeatureRequired
+        | ConvertError::FeatureRequired(_)
+        | ConvertError::CmsRequired
+        | ConvertError::FullImageMapperNotSupported => 3,
+        ConvertError::DepthReductionForbidden
+        | ConvertError::AlphaLossForbidden
+        | ConvertError::RangeConversionForbidden
+        | ConvertError::GamutLossForbidden => 2,
+        ConvertError::UnsupportedRoute => 0,
+        _ => 1,
     }
 }
 
@@ -113,8 +216,8 @@ fn score_candidate(
     cand: &PixelFormat,
     index: usize,
     policy: &ConvertPolicy,
-) -> Option<NegotiatedFormat> {
-    let pre = preflight_and_classify(src, cand, policy).ok()?;
+) -> Result<NegotiatedFormat, ConvertError> {
+    let pre = preflight_and_classify(src, cand, policy).map_err(|e| e.error().clone())?;
 
     if !pre.is_identity {
         // Check CMS substitution vs direct CMS feasibility.
@@ -131,21 +234,33 @@ fn score_candidate(
         let direct_cms = pre.uses_cms && (eff_src_owned.is_none() || eff_dst_owned.is_none());
 
         if direct_cms {
-            let cms = policy.cms.as_ref()?;
+            let Some(cms) = policy.cms.as_ref() else {
+                return Err(ConvertError::CmsRequired);
+            };
             if policy.depth == DepthPolicy::OrderedDither
                 || policy.gamut == GamutPolicy::SoftCompress
             {
-                return None;
+                return Err(ConvertError::UnsupportedRoute);
             }
             if !cms.supports_formats(src, cand) {
-                return None;
+                return Err(ConvertError::UnsupportedRoute);
             }
         } else {
             let eff_src = eff_src_owned.as_ref().unwrap_or(src);
             let eff_dst = eff_dst_owned.as_ref().unwrap_or(cand);
-            if !native_route_feasible(eff_src, eff_dst, policy, pre.matte_color.is_some()) {
-                return None;
-            }
+            // Ask the real planner directly (single source of truth for route feasibility).
+            // Supply a synthetic HDR peak only when the route is actually HDR->SDR or an
+            // unproven-range linear float source so unit-interval-proven linear F32 never
+            // falsely demands a tone mapper when `bt2446a` is disabled.
+            let probe_peak = if pre.is_hdr_to_sdr
+                || (crate::plan::is_scene_linear_hdr_candidate(eff_src, eff_dst)
+                    && !policy.source_claims.float.is_unit_interval())
+            {
+                Some(Nits::new_positive_or_panic(10_000.0))
+            } else {
+                None
+            };
+            RowPlan::build(eff_src, eff_dst, policy, probe_peak).map_err(|e| e.error().clone())?;
         }
     }
 
@@ -192,136 +307,10 @@ fn score_candidate(
         effort,
         bytes_per_pixel: cand.layout().bytes_per_pixel().min(255) as u8,
     };
-    Some(NegotiatedFormat {
+    Ok(NegotiatedFormat {
         index,
         format: cand.clone(),
         loss,
         cost,
     })
-}
-
-fn native_route_feasible(
-    src: &PixelFormat,
-    dst: &PixelFormat,
-    policy: &ConvertPolicy,
-    matte_active: bool,
-) -> bool {
-    let st = color_transfer(src.color());
-    let dt = color_transfer(dst.color());
-    let sp = color_primaries(src.color());
-    let dp = color_primaries(dst.color());
-
-    if (st.is_hdr() || dt.is_hdr()) && !cfg!(feature = "hdr-transfers") {
-        return false;
-    }
-    if (matches!(src.color(), ColorSpace::Oklab { .. })
-        || matches!(dst.color(), ColorSpace::Oklab { .. }))
-        && !cfg!(feature = "oklab")
-    {
-        return false;
-    }
-    if (matches!(src.color(), ColorSpace::Perceptual { .. })
-        || matches!(dst.color(), ColorSpace::Perceptual { .. }))
-        && !cfg!(feature = "perceptual")
-    {
-        return false;
-    }
-    if policy.gamut == GamutPolicy::SoftCompress && !cfg!(feature = "oklab") {
-        return false;
-    }
-
-    let src_is_pq = st == Transfer::Pq;
-    let dst_is_pq = dt == Transfer::Pq;
-    if src_is_pq
-        && !dst_is_pq
-        && dst.color().diffuse_white().is_none()
-        && policy.diffuse_white.is_none()
-    {
-        return false;
-    }
-    if !src_is_pq
-        && dst_is_pq
-        && src.color().diffuse_white().is_none()
-        && policy.diffuse_white.is_none()
-    {
-        return false;
-    }
-
-    let gamut_changes = !sp.same_chromaticity(dp) && src.color().is_rgb() && dst.color().is_rgb();
-    if gamut_changes && (sp.is_unknown() || dp.is_unknown()) {
-        return false;
-    }
-
-    // B09: RGB -> Gray requires resolvable luma weights (FromSourcePrimaries on Unknown fails).
-    if src.color().is_rgb()
-        && matches!(dst.color(), ColorSpace::Gray { .. })
-        && crate::strip::resolve_luma_weights(policy.luma, sp).is_none()
-    {
-        return false;
-    }
-
-    // B05 + G14: HDR -> SDR (including unproven scene-linear float -> SDR) with tone
-    // mapping enabled requires a streaming tone mapper (either injected on policy or the
-    // built-in `bt2446a` feature).
-    let is_hdr_to_sdr = (st.is_hdr()
-        && !dt.is_hdr()
-        && matches!(
-            dst.color(),
-            ColorSpace::Rgb { .. } | ColorSpace::RgbCustom { .. } | ColorSpace::Gray { .. }
-        ))
-        || (crate::plan::is_scene_linear_hdr_candidate(src, dst)
-            && !policy.source_claims.float.is_unit_interval());
-    if is_hdr_to_sdr && policy.tone_map_hdr_to_sdr {
-        match crate::plan::resolve_tone_mapper(policy) {
-            Ok(m) if !m.requirements().full_image => {}
-            _ => return false,
-        }
-    }
-
-    let need_linear = !st.same_curve(dt)
-        || gamut_changes
-        || matte_active
-        || matches!(
-            src.color(),
-            ColorSpace::Oklab { .. } | ColorSpace::Perceptual { .. } | ColorSpace::Xyz { .. }
-        )
-        || matches!(
-            dst.color(),
-            ColorSpace::Oklab { .. } | ColorSpace::Perceptual { .. } | ColorSpace::Xyz { .. }
-        )
-        || (src.color().is_rgb()
-            && matches!(dst.color(), ColorSpace::Gray { .. })
-            && policy.luma_domain == crate::policy::LumaDomain::LinearLight)
-        || (src.color().diffuse_white() != dst.color().diffuse_white()
-            && src.color().diffuse_white().is_some()
-            && dst.color().diffuse_white().is_some());
-
-    if (need_linear || !st.same_curve(dt)) && (st == Transfer::Unknown || dt == Transfer::Unknown) {
-        return false;
-    }
-
-    let is_bt2020_full = |cs: &ColorSpace| {
-        matches!(
-            cs,
-            ColorSpace::Rgb {
-                primaries: Primaries::Bt2020,
-                range: zenpixels::SignalRange::Full,
-                ..
-            }
-        )
-    };
-    if matches!(st, Transfer::Hlg(zenpixels::HlgMode::Scene))
-        && !matches!(dt, Transfer::Hlg(zenpixels::HlgMode::Scene))
-        && (policy.hlg_rendering.is_none() || !is_bt2020_full(src.color()))
-    {
-        return false;
-    }
-    if matches!(dt, Transfer::Hlg(zenpixels::HlgMode::Scene))
-        && !matches!(st, Transfer::Hlg(zenpixels::HlgMode::Scene))
-        && (policy.hlg_rendering.is_none() || !is_bt2020_full(dst.color()))
-    {
-        return false;
-    }
-
-    true
 }

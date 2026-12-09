@@ -21,7 +21,7 @@ use how_far::Pulse;
 use whereat::At;
 use zenpixels::{
     AlphaMode, ChromaSiting, Cicp, ColorSpace, DiffuseWhite, HdrMetadata, Nits, PixelFormat,
-    PixelRect, PixelView, PlanarBuf, PlanarViewMut, PlaneFormat, PlaneRole, Primaries,
+    PixelRect, PixelView, PlanarBuf, PlanarViewMut, PlaneFormat, PlaneRole, Primaries, RowAlign,
     SampleLayout, SampleType, SignalRange, Transfer,
 };
 
@@ -594,18 +594,9 @@ impl PlanarCapturePlan {
             } else {
                 SampleLayout::GRAYF32
             };
-            let inter_cs = ColorSpace::Gray {
-                transfer,
-                range: SignalRange::Full,
-                alpha: dst_alpha,
-                diffuse_white: dst.diffuse_white,
-            };
-            let tagged_cs = ColorSpace::Gray {
-                transfer,
-                range: dst_range,
-                alpha: dst_alpha,
-                diffuse_white: dst.diffuse_white,
-            };
+            let inter_cs =
+                ColorSpace::gray(transfer, SignalRange::Full, dst_alpha, dst.diffuse_white);
+            let tagged_cs = ColorSpace::gray(transfer, dst_range, dst_alpha, dst.diffuse_white);
             (layout_inter, inter_cs, tagged_cs)
         } else {
             let layout_inter = if has_alpha {
@@ -613,20 +604,15 @@ impl PlanarCapturePlan {
             } else {
                 SampleLayout::RGBF32
             };
-            let inter_cs = ColorSpace::Rgb {
+            let inter_cs = ColorSpace::rgb(
                 primaries,
                 transfer,
-                range: SignalRange::Full,
-                alpha: dst_alpha,
-                diffuse_white: dst.diffuse_white,
-            };
-            let tagged_cs = ColorSpace::Rgb {
-                primaries,
-                transfer,
-                range: dst_range,
-                alpha: dst_alpha,
-                diffuse_white: dst.diffuse_white,
-            };
+                SignalRange::Full,
+                dst_alpha,
+                dst.diffuse_white,
+            );
+            let tagged_cs =
+                ColorSpace::rgb(primaries, transfer, dst_range, dst_alpha, dst.diffuse_white);
             (layout_inter, inter_cs, tagged_cs)
         };
         let inter_fmt =
@@ -735,6 +721,38 @@ impl PlanarCapturePlan {
     #[must_use]
     pub const fn resolved_siting(&self) -> ChromaSiting {
         self.resolved_siting
+    }
+
+    /// Update the active visible rectangle for strip-by-strip streaming capture.
+    #[inline]
+    pub(crate) fn set_visible_rect(&mut self, vis: PixelRect) {
+        self.spec.visible_rect = vis;
+    }
+
+    /// Resolved planar output metadata for streaming `FrameInfo`.
+    #[inline]
+    pub(crate) fn resolved_planar_info(
+        &self,
+    ) -> (
+        ChromaSiting,
+        ColorSpace,
+        zenpixels::MatrixCoefficients,
+        SignalRange,
+        Option<AlphaMode>,
+        bool,
+    ) {
+        let alpha = match self.dst_color.alpha() {
+            AlphaMode::None => None,
+            a => Some(a),
+        };
+        (
+            self.resolved_siting,
+            self.dst_color.clone(),
+            self.spec.signal.matrix(),
+            self.range,
+            alpha,
+            self.dst_can_represent_hdr,
+        )
     }
 
     /// Number of `f64` elements required in [`CaptureScratch`] for [`execute`](Self::execute).
@@ -946,14 +964,15 @@ impl PlanarCapturePlan {
         } else {
             HdrMetadata::default()
         };
-        let mut out = PlanarBuf::new(vis.width, vis.height, &self.spec.planes)
-            .map_err(|e| err_at((*e.error()).into()))?
-            .with_chroma_siting(self.resolved_siting)
-            .with_color(self.dst_color.clone())
-            .with_matrix_coefficients(self.spec.signal.matrix())
-            .with_range_override(self.range)
-            .with_hdr(hdr)
-            .with_orientation(src.orientation());
+        let mut out =
+            PlanarBuf::new_zeroed(vis.width, vis.height, &self.spec.planes, RowAlign::Tight)
+                .map_err(|e| err_at((*e.error()).into()))?
+                .with_chroma_siting(self.resolved_siting)
+                .with_color(self.dst_color.clone())
+                .with_matrix_coefficients(self.spec.signal.matrix())
+                .with_range_override(self.range)
+                .with_hdr(hdr)
+                .with_orientation(src.orientation());
         if self.dst_color.alpha() != AlphaMode::None {
             out = out.with_alpha_override(self.dst_color.alpha());
         }
@@ -962,7 +981,7 @@ impl PlanarCapturePlan {
         }
         {
             let mut view_mut = out
-                .try_cow_view_mut()
+                .try_as_view_mut()
                 .map_err(|e| err_at((*e.error()).into()))?;
             self.execute_with_pulse(src, &mut view_mut, scratch, pulse)?;
         }

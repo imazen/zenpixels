@@ -43,11 +43,13 @@ pub enum CodeMapError {
     /// The signal range has no defined code rule here.
     UnsupportedRange(SignalRange),
     /// Narrow-range anchors are not integers below eight bits.
+    #[non_exhaustive]
     NarrowBelowEightBits {
         /// The offending code depth.
         bits: u8,
     },
     /// Full-range chroma has no exact neutral/span relation between depths.
+    #[non_exhaustive]
     FullRangeChromaDepth {
         /// Source code depth.
         from_bits: u8,
@@ -55,12 +57,39 @@ pub enum CodeMapError {
         to_bits: u8,
     },
     /// Source and destination word slices differ in length.
+    #[non_exhaustive]
     LengthMismatch {
         /// Source words.
         source: usize,
         /// Destination words.
         destination: usize,
     },
+}
+
+impl CodeMapError {
+    /// Construct a [`CodeMapError::NarrowBelowEightBits`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn narrow_below_eight_bits(bits: u8) -> Self {
+        Self::NarrowBelowEightBits { bits }
+    }
+
+    /// Construct a [`CodeMapError::FullRangeChromaDepth`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn full_range_chroma_depth(from_bits: u8, to_bits: u8) -> Self {
+        Self::FullRangeChromaDepth { from_bits, to_bits }
+    }
+
+    /// Construct a [`CodeMapError::LengthMismatch`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn length_mismatch(source: usize, destination: usize) -> Self {
+        Self::LengthMismatch {
+            source,
+            destination,
+        }
+    }
 }
 
 impl fmt::Display for CodeMapError {
@@ -217,11 +246,13 @@ impl CodeMap {
 #[non_exhaustive]
 pub enum CodesError {
     /// The destination is not canonical full-packing `U8`/`U16` Gray, GrayAlpha, RGB, or RGBA.
+    #[non_exhaustive]
     Destination {
         /// The destination spec.
         actual: PixelFormat,
     },
     /// The destination's signal range differs from the components' range.
+    #[non_exhaustive]
     RangeMismatch {
         /// Range of the native components.
         source: SignalRange,
@@ -229,6 +260,7 @@ pub enum CodesError {
         destination: SignalRange,
     },
     /// The number of components differs from the destination's channels.
+    #[non_exhaustive]
     ComponentCount {
         /// Destination channels.
         expected: usize,
@@ -236,6 +268,7 @@ pub enum CodesError {
         actual: usize,
     },
     /// A component has more code bits than the destination; widening only.
+    #[non_exhaustive]
     Narrowing {
         /// Component index.
         component: usize,
@@ -245,6 +278,7 @@ pub enum CodesError {
         destination_bits: u8,
     },
     /// A component's encoding has no exact rule for its role and range.
+    #[non_exhaustive]
     Map {
         /// Component index.
         component: usize,
@@ -252,6 +286,7 @@ pub enum CodesError {
         error: CodeMapError,
     },
     /// The requested region extends beyond a component plane.
+    #[non_exhaustive]
     Extent {
         /// Component index.
         component: usize,
@@ -264,6 +299,67 @@ pub enum CodesError {
     },
     /// A plane read failed after validation; an internal consistency error.
     Read(CodePlaneError),
+}
+
+impl CodesError {
+    /// Construct a [`CodesError::Destination`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn destination(actual: PixelFormat) -> Self {
+        Self::Destination { actual }
+    }
+
+    /// Construct a [`CodesError::RangeMismatch`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn range_mismatch(source: SignalRange, destination: SignalRange) -> Self {
+        Self::RangeMismatch {
+            source,
+            destination,
+        }
+    }
+
+    /// Construct a [`CodesError::ComponentCount`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn component_count(expected: usize, actual: usize) -> Self {
+        Self::ComponentCount { expected, actual }
+    }
+
+    /// Construct a [`CodesError::Narrowing`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn narrowing(component: usize, bits: u8, destination_bits: u8) -> Self {
+        Self::Narrowing {
+            component,
+            bits,
+            destination_bits,
+        }
+    }
+
+    /// Construct a [`CodesError::Map`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn map(component: usize, error: CodeMapError) -> Self {
+        Self::Map { component, error }
+    }
+
+    /// Construct a [`CodesError::Extent`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn extent(
+        component: usize,
+        origin: (usize, usize),
+        extent: (usize, usize),
+        plane: (usize, usize),
+    ) -> Self {
+        Self::Extent {
+            component,
+            origin,
+            extent,
+            plane,
+        }
+    }
 }
 
 impl fmt::Display for CodesError {

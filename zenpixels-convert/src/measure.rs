@@ -232,37 +232,37 @@ fn measurement_linear_color(
     method: LightLevelMethod,
 ) -> ColorSpace {
     match method {
-        LightLevelMethod::LuminanceBt2020 => ColorSpace::Rgb {
-            primaries: zenpixels::Primaries::Bt2020,
-            transfer: Transfer::Linear,
-            range: zenpixels::SignalRange::Full,
-            alpha: zenpixels::AlphaMode::None,
-            diffuse_white: Some(white),
-        },
+        LightLevelMethod::LuminanceBt2020 => ColorSpace::rgb(
+            zenpixels::Primaries::Bt2020,
+            Transfer::Linear,
+            zenpixels::SignalRange::Full,
+            zenpixels::AlphaMode::None,
+            Some(white),
+        ),
         LightLevelMethod::MaxRgb => match &spec.color() {
             ColorSpace::Rgb { primaries, .. } if *primaries != zenpixels::Primaries::Unknown => {
-                ColorSpace::Rgb {
-                    primaries: *primaries,
-                    transfer: Transfer::Linear,
-                    range: zenpixels::SignalRange::Full,
-                    alpha: zenpixels::AlphaMode::None,
-                    diffuse_white: Some(white),
-                }
+                ColorSpace::rgb(
+                    *primaries,
+                    Transfer::Linear,
+                    zenpixels::SignalRange::Full,
+                    zenpixels::AlphaMode::None,
+                    Some(white),
+                )
             }
-            ColorSpace::RgbCustom { primaries, .. } => ColorSpace::RgbCustom {
-                primaries: primaries.clone(),
-                transfer: Transfer::Linear,
-                range: zenpixels::SignalRange::Full,
-                alpha: zenpixels::AlphaMode::None,
-                diffuse_white: Some(white),
-            },
-            _ => ColorSpace::Rgb {
-                primaries: zenpixels::Primaries::Bt2020,
-                transfer: Transfer::Linear,
-                range: zenpixels::SignalRange::Full,
-                alpha: zenpixels::AlphaMode::None,
-                diffuse_white: Some(white),
-            },
+            ColorSpace::RgbCustom { primaries, .. } => ColorSpace::rgb_custom_arc(
+                primaries.clone(),
+                Transfer::Linear,
+                zenpixels::SignalRange::Full,
+                zenpixels::AlphaMode::None,
+                Some(white),
+            ),
+            _ => ColorSpace::rgb(
+                zenpixels::Primaries::Bt2020,
+                Transfer::Linear,
+                zenpixels::SignalRange::Full,
+                zenpixels::AlphaMode::None,
+                Some(white),
+            ),
         },
     }
 }
@@ -707,6 +707,7 @@ pub(crate) fn measure_max_nits_streaming_dyn(
                 range: zenpixels::SignalRange::Full,
                 alpha,
                 diffuse_white: src_white,
+                ..
             } if *primaries != zenpixels::Primaries::Unknown
                 && *alpha != zenpixels::AlphaMode::Premultiplied =>
             {

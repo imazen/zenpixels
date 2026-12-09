@@ -504,8 +504,8 @@ fn hlg_soa_tier(
     hlg_soa_dispatch!(f32x8, 8, token, r, g, b, len, prepared);
 }
 
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-#[archmage::arcane]
+#[cfg(feature = "avx512")]
+#[archmage::attune]
 fn hlg_soa_tier_v4x_t(
     token: archmage::X64V4xToken,
     r: &mut [f32],

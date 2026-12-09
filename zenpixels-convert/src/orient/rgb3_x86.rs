@@ -14,7 +14,7 @@ const COMPRESS_REV: [u8; 16] = [12, 13, 14, 8, 9, 10, 4, 5, 6, 0, 1, 2, 128, 128
 /// slop, guarded on the band touching the image's last row); stores are
 /// slop-free 8+4 bytes; every remainder pixel takes the scalar
 /// `forward_map` path against flat destination bytes.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose3_v3(
     _token: X64V3Token,
     src: &PixelSlice<'_>,
@@ -25,10 +25,10 @@ pub(super) fn transpose3_v3(
 ) {
     let (flip_sx, flip_sy) =
         inverse_flips(orientation).expect("transpose3_v3 called for transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     // Both 128-bit lanes get the same per-lane masks; the cross-lane
     // dword permute then compacts the two 12-byte lane halves into one

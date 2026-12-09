@@ -1,10 +1,10 @@
-//! Type-safe row-level ([`RowPlan`]) and image-level ([`ImagePlan`]) conversion plans.
+//! Type-safe row-level ([`RowPlan`]) and image-level ([`PixelPlan`]) conversion plans.
 //!
 //! - [`RowPlan::build`] accepts **`hdr_peak: Option<Nits>`** — a compile-time
 //!   known peak luminance. Passing `PeakSource::Measured` to a single-row
 //!   converter is impossible at compile time. Executing a `RowPlan` allocates
 //!   **zero heap scratch** (uses a 1 KiB stack 64-pixel SoA tile).
-//! - [`ImagePlan::build`] accepts **`peak: PeakSource`** (`Measured`, `Declared`,
+//! - [`PixelPlan::build`] accepts **`peak: PeakSource`** (`Measured`, `Declared`,
 //!   or `Fixed(Nits)`), streams HDR peak measurement in O(1) row memory, runs
 //!   uniformly over any [`PixelSource`] → [`PixelSink`] (`PixelView`, `PixelBuf`,
 //!   `BandedBuf`), caches invariant row plans, and propagates proven [`SampleClaims`].
@@ -105,7 +105,7 @@ impl RowPlan {
     ///
     /// For HDR → SDR tone mapping with a pipeline-managed mapper, pass
     /// `resolved_source_peak: Some(nits)` (`None` means no peak supplied — never "measure this
-    /// row"). To measure peak automatically over a whole image, use [`ImagePlan::build`] with
+    /// row"). To measure peak automatically over a whole image, use [`PixelPlan::build`] with
     /// [`PeakSource::Measured`].
     #[inline]
     pub fn build(
@@ -756,7 +756,10 @@ impl RowPlan {
         if dst_range == SignalRange::Narrow
             && (range_change || need_linear_space || !dst_hlg_tf.is_linear() || narrow_depth_change)
         {
-            ops.push(MicroOp::CompressNarrow { bits: dst_bits });
+            ops.push(MicroOp::CompressNarrow {
+                bits: dst_bits,
+                clip_nominal: policy.gamut == GamutPolicy::Clip,
+            });
         }
 
         let src_opaque_alpha = src.color().alpha() == AlphaMode::Opaque;
@@ -1082,9 +1085,9 @@ impl<D: PixelSink + ?Sized> PixelSink for RefSink<'_, D> {
 
 /// Whole-image conversion plan supporting streaming HDR peak measurement
 /// ([`PeakSource::Measured`]), container metadata peaks ([`PeakSource::Declared`]),
-/// and uniform execution across [`PixelView`](zenpixels::PixelView), [`PixelBuf`], and [`BandedBuf`](zenpixels::BandedBuf).
+/// and uniform execution across [`PixelView`](zenpixels::PixelView) and single-slab or banded [`PixelBuf`].
 #[derive(Clone, Debug)]
-pub struct ImagePlan {
+pub struct PixelPlan {
     src: PixelFormat,
     dst: PixelFormat,
     policy: ConvertPolicy,
@@ -1094,7 +1097,7 @@ pub struct ImagePlan {
     cached_row_plan: Option<RowPlan>,
 }
 
-impl ImagePlan {
+impl PixelPlan {
     /// Policy used to construct this plan (crate-internal for streaming `OutputPlan`).
     #[inline]
     pub(crate) fn policy(&self) -> &ConvertPolicy {
@@ -1119,7 +1122,7 @@ impl ImagePlan {
         Self::build_inner(src.as_ref(), dst.as_ref(), policy, peak, None)
     }
 
-    /// Build a reusable [`ImagePlan`] with optional cooperative cancellation and progress via
+    /// Build a reusable [`PixelPlan`] with optional cooperative cancellation and progress via
     /// `pulse` (forwarded to [`CmsBackend::build_transform`](crate::CmsBackend::build_transform)
     /// and [`ToneMapper::prepare`](crate::ToneMapper::prepare) when eagerly compiling the row
     /// plan; pass `None` when not needed).
@@ -1358,31 +1361,7 @@ impl ImagePlan {
             &built_plan
         };
 
-        let preserves_icc_hdr = matches!(self.dst.color(), ColorSpace::Icc { .. })
-            && !(self.src.layout().sample().is_float() && !self.dst.layout().sample().is_float());
-        let out_hdr = if same_photometry(self.src.color(), self.dst.color())
-            && (self.dst.can_represent_hdr() || preserves_icc_hdr)
-        {
-            src.source_hdr()
-        } else {
-            HdrMetadata::default()
-        };
-        let out_facts = match &row_plan.exec {
-            RowExec::Byte(bp) => {
-                derive_output_facts_byte(&self.src, &self.dst, merged_src_facts, *bp)
-            }
-            _ => row_plan.output_claims(),
-        };
-        if same_color_meaning(self.src.color(), self.dst.color())
-            && let Some(orig) = src.source_origin()
-        {
-            dst.sink_set_origin(orig.clone());
-        } else {
-            // Clear any stale `ColorOrigin` on a reused sink when color meaning changed!
-            dst.sink_set_origin(zenpixels::ColorOrigin::assumed());
-        }
-        dst.sink_set_orientation(src.source_orientation());
-        dst.sink_finish(out_facts, out_hdr);
+        finish_conversion(row_plan, src, dst, &self.policy);
         Ok(())
     }
 
@@ -1441,12 +1420,12 @@ impl ImagePlan {
     }
 
     /// One-shot conversion from any [`PixelSource`] ([`PixelBuf`], [`PixelView`](zenpixels::PixelView),
-    /// [`BandedBuf`](zenpixels::BandedBuf), or `dyn PixelSource`) into a newly allocated
+    /// banded [`PixelBuf`], or `dyn PixelSource`) into a newly allocated
     /// tightly packed [`PixelBuf`].
     ///
     /// Resolves HDR source peak via [`PeakSource::Measured`] **only when HDR→SDR tone mapping
     /// actually requires it**; for explicit peak control (`Declared` / `Fixed`), use
-    /// [`ImagePlan::convert_with_peak`].
+    /// [`PixelPlan::convert_with_peak`].
     #[inline]
     pub fn convert<S: PixelSource + ?Sized>(
         src: &S,
@@ -1460,6 +1439,25 @@ impl ImagePlan {
             PeakSource::Measured,
             None,
         )
+    }
+
+    /// One-shot layout-retargeting conversion preserving the source [`ColorSpace`].
+    ///
+    /// Derives the destination format via
+    /// [`PixelFormat::with_layout_adapting_alpha`](zenpixels::PixelFormat::with_layout_adapting_alpha)
+    /// and converts via [`PixelPlan::convert`].
+    #[inline]
+    pub fn convert_to_layout<S: PixelSource + ?Sized>(
+        src: &S,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        let target = src
+            .source_format()
+            .with_layout_adapting_alpha(layout, added_alpha)
+            .map_err(|e| err_at((*e.error()).into()))?;
+        Self::convert(src, &target, policy)
     }
 
     /// One-shot conversion from any [`PixelSource`] into a newly allocated [`PixelBuf`]
@@ -1516,10 +1514,10 @@ impl ImagePlan {
 
     /// One-shot conversion from any [`PixelSource`] into any existing [`PixelSink`]
     /// (`PixelBuf`, [`PixelViewMut`](zenpixels::PixelViewMut), or
-    /// [`BandedBuf`](zenpixels::BandedBuf)) with O(1) row scratch memory.
+    /// banded [`PixelBuf`]) with O(1) row scratch memory.
     ///
     /// Resolves HDR source peak via [`PeakSource::Measured`] **only when HDR→SDR tone mapping
-    /// actually requires it**; for explicit peak control, use [`ImagePlan::convert_into_with_peak`].
+    /// actually requires it**; for explicit peak control, use [`PixelPlan::convert_into_with_peak`].
     #[inline]
     pub fn convert_into<S: PixelSource + ?Sized, D: PixelSink + ?Sized>(
         src: &S,
@@ -1576,13 +1574,14 @@ impl ImagePlan {
     }
 
     /// One-shot conversion from any [`PixelSource`] to full-range sRGB `RGB8` under
-    /// `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
+    /// [`ConvertPolicy::codec_fit`] (includes `AlphaPolicy::DiscardIfOpaque`, BT.2408 diffuse
+    /// white, and 1000-nit reference HLG rendering so PQ/HLG HDR sources convert cleanly).
     ///
     /// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
     /// `AlphaMode::Undefined`, or `src.source_claims().all_opaque == true`) — it does **not** scan
     /// pixels. For straight-alpha buffers whose pixels happen to be opaque, run
     /// [`PixelScanExt::measure_claims`](crate::PixelScanExt::measure_claims) first (or pass [`AlphaPolicy::CompositeOnto`] /
-    /// [`AlphaPolicy::DiscardUnchecked`] to [`ImagePlan::convert`]).
+    /// [`AlphaPolicy::DiscardUnchecked`] to [`PixelPlan::convert`]).
     #[doc(alias = "to_rgb8")]
     #[inline]
     pub fn to_rgb8_if_opaque<S: PixelSource + ?Sized>(
@@ -1593,18 +1592,18 @@ impl ImagePlan {
 
     #[inline(never)]
     fn to_rgb8_if_opaque_dyn(src: &dyn PixelSource) -> Result<PixelBuf, At<ConvertError>> {
-        let policy = ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque);
         Self::convert_with_peak_dyn(
             src,
             &zenpixels::formats::RGB8_SRGB,
-            &policy,
+            &ConvertPolicy::codec_fit(),
             PeakSource::Measured,
             None,
         )
     }
 
     /// One-shot conversion from any [`PixelSource`] to full-range sRGB straight-alpha `RGBA8`
-    /// under [`ConvertPolicy::permissive`].
+    /// under [`ConvertPolicy::codec_fit`] (HDR-safe for PQ and HLG inputs via BT.2408 diffuse
+    /// white and 1000-nit reference HLG rendering).
     #[inline]
     pub fn to_rgba8<S: PixelSource + ?Sized>(src: &S) -> Result<PixelBuf, At<ConvertError>> {
         Self::to_rgba8_dyn(&RefSource(src))
@@ -1615,20 +1614,21 @@ impl ImagePlan {
         Self::convert_with_peak_dyn(
             src,
             &zenpixels::formats::RGBA8_SRGB,
-            &ConvertPolicy::permissive(),
+            &ConvertPolicy::codec_fit(),
             PeakSource::Measured,
             None,
         )
     }
 
     /// One-shot conversion from any [`PixelSource`] to full-range sRGB `GRAY8` (encoded Y' luma
-    /// by default) under `ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque)`.
+    /// by default) under [`ConvertPolicy::codec_fit`] (includes `AlphaPolicy::DiscardIfOpaque`,
+    /// BT.2408 diffuse white, and 1000-nit reference HLG rendering).
     ///
     /// `DiscardIfOpaque` is a **metadata-only** check (`AlphaMode::None`, `AlphaMode::Opaque`,
     /// `AlphaMode::Undefined`, or `src.source_claims().all_opaque == true`) — it does **not** scan
     /// pixels. For straight-alpha buffers whose pixels happen to be opaque, run
     /// [`PixelScanExt::measure_claims`](crate::PixelScanExt::measure_claims) first (or pass [`AlphaPolicy::CompositeOnto`] /
-    /// [`AlphaPolicy::DiscardUnchecked`] to [`ImagePlan::convert`]).
+    /// [`AlphaPolicy::DiscardUnchecked`] to [`PixelPlan::convert`]).
     #[doc(alias = "to_gray8")]
     #[inline]
     pub fn to_gray8_if_opaque<S: PixelSource + ?Sized>(
@@ -1639,18 +1639,18 @@ impl ImagePlan {
 
     #[inline(never)]
     fn to_gray8_if_opaque_dyn(src: &dyn PixelSource) -> Result<PixelBuf, At<ConvertError>> {
-        let policy = ConvertPolicy::permissive().with_alpha(AlphaPolicy::DiscardIfOpaque);
         Self::convert_with_peak_dyn(
             src,
             &zenpixels::formats::GRAY8_SRGB,
-            &policy,
+            &ConvertPolicy::codec_fit(),
             PeakSource::Measured,
             None,
         )
     }
 
     /// One-shot conversion from any [`PixelSource`] to full-range sRGB straight-alpha `BGRA8`
-    /// under [`ConvertPolicy::permissive`].
+    /// under [`ConvertPolicy::codec_fit`] (HDR-safe for PQ and HLG inputs via BT.2408 diffuse
+    /// white and 1000-nit reference HLG rendering).
     #[inline]
     pub fn to_bgra8<S: PixelSource + ?Sized>(src: &S) -> Result<PixelBuf, At<ConvertError>> {
         Self::to_bgra8_dyn(&RefSource(src))
@@ -1661,13 +1661,13 @@ impl ImagePlan {
         Self::convert_with_peak_dyn(
             src,
             &zenpixels::formats::BGRA8_SRGB,
-            &ConvertPolicy::permissive(),
+            &ConvertPolicy::codec_fit(),
             PeakSource::Measured,
             None,
         )
     }
 
-    fn needs_measured_peak_pass(&self, policy: &ConvertPolicy) -> bool {
+    pub(crate) fn needs_measured_peak_pass(&self, policy: &ConvertPolicy) -> bool {
         if self.peak != PeakSource::Measured || !policy.tone_map_hdr_to_sdr {
             return false;
         }
@@ -1690,7 +1690,7 @@ impl ImagePlan {
     }
 
     #[inline(never)]
-    fn resolve_peak_dyn(
+    pub(crate) fn resolve_peak_dyn(
         &self,
         src: &dyn PixelSource,
         policy: &ConvertPolicy,
@@ -1808,61 +1808,80 @@ impl ImagePlan {
     }
 }
 
-/// Ergonomic one-shot conversion methods directly on any [`PixelSource`]
-/// ([`PixelBuf`], [`PixelView`](zenpixels::PixelView), [`BandedBuf`](zenpixels::BandedBuf), or `dyn PixelSource`).
+mod sealed {
+    pub trait Sealed {}
+    impl<T: Sealed + ?Sized> Sealed for &T {}
+    impl Sealed for zenpixels::PixelBuf {}
+    impl Sealed for zenpixels::PixelView<'_> {}
+    impl Sealed for zenpixels::PixelViewMut<'_> {}
+    impl Sealed for zenpixels::BandView<'_> {}
+    impl Sealed for zenpixels::PixelCow<'_> {}
+    impl Sealed for dyn zenpixels::PixelSource + '_ {}
+    impl Sealed for zenpixels::PlanarView<'_> {}
+    impl Sealed for zenpixels::PlanarBuf {}
+    impl Sealed for zenpixels::ImageSignalView<'_> {}
+    impl Sealed for zenpixels::ImageSignal {}
+    impl Sealed for zenpixels::ImageView<'_> {}
+    impl Sealed for zenpixels::ImageBuf {}
+}
+
+/// Unified ergonomic one-shot conversion methods across packed (`PixelBuf`, `PixelView`,
+/// `PixelViewMut`, `BandView`, `PixelCow`, `dyn PixelSource`), planar (`PlanarView`, `PlanarBuf`),
+/// polymorphic signal (`ImageSignalView`, `ImageSignal`), and multi-group image (`ImageView`,
+/// `ImageBuf`) carriers.
 ///
-/// Every method is a 1-line `#[inline]` shim over [`ImagePlan`]'s type-erased execution core,
-/// so calling `src.convert_to(...)` or `src.convert_into(&mut dst, ...)` across any combination
-/// of carriers compiles to a single non-generic implementation with zero monomorphization bloat.
-pub trait PixelConvertExt: PixelSource {
+/// Also re-exported as [`ConvertExt`] so callers can import either name without ambiguity.
+/// Packed sources forward into [`PixelPlan`]'s type-erased execution core; planar and multi-layer
+/// sources route through [`ConvertPlan`](crate::ConvertPlan) (taking a 1-pass SIMD fast path when
+/// bit-exact, or bounded 16-row streaming otherwise, and refusing unacknowledged gain maps on
+/// `ImageView` / `ImageBuf`).
+pub trait PixelConvertExt: sealed::Sealed {
     /// Convert `self` into a newly allocated tightly packed [`PixelBuf`].
     ///
     /// Resolves HDR source peak via [`PeakSource::Measured`] only when HDR→SDR tone mapping
     /// requires it; use [`convert_to_with_peak`](Self::convert_to_with_peak) for explicit control.
-    #[inline]
     fn convert_to(
         &self,
         destination_format: impl AsRef<PixelFormat>,
         policy: &ConvertPolicy,
-    ) -> Result<PixelBuf, At<ConvertError>> {
-        ImagePlan::convert(self, destination_format, policy)
-    }
+    ) -> Result<PixelBuf, At<ConvertError>>;
+
+    /// Convert `self` to a new [`SampleLayout`](zenpixels::SampleLayout) while preserving `self`'s [`ColorSpace`]
+    /// and adapting [`AlphaMode`] via [`PixelFormat::with_layout_adapting_alpha`](zenpixels::PixelFormat::with_layout_adapting_alpha).
+    fn convert_to_layout(
+        &self,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>>;
 
     /// Convert `self` into a newly allocated [`PixelBuf`] with an explicit [`PeakSource`].
-    #[inline]
     fn convert_to_with_peak(
         &self,
         destination_format: impl AsRef<PixelFormat>,
         policy: &ConvertPolicy,
         peak: PeakSource,
-    ) -> Result<PixelBuf, At<ConvertError>> {
-        ImagePlan::convert_with_peak(self, destination_format, policy, peak)
-    }
+    ) -> Result<PixelBuf, At<ConvertError>>;
 
     /// Convert `self` directly into any existing [`PixelSink`] (`PixelBuf`,
-    /// [`PixelViewMut`](zenpixels::PixelViewMut), or [`BandedBuf`](zenpixels::BandedBuf)).
-    #[inline]
+    /// [`PixelViewMut`](zenpixels::PixelViewMut), or banded [`PixelBuf`]).
     fn convert_into<D: PixelSink + ?Sized>(
         &self,
         dst: &mut D,
         policy: &ConvertPolicy,
-    ) -> Result<(), At<ConvertError>> {
-        ImagePlan::convert_into(self, dst, policy)
-    }
+    ) -> Result<(), At<ConvertError>>;
 
     /// Convert `self` directly into any existing [`PixelSink`] with an explicit [`PeakSource`].
-    #[inline]
     fn convert_into_with_peak<D: PixelSink + ?Sized>(
         &self,
         dst: &mut D,
         policy: &ConvertPolicy,
         peak: PeakSource,
-    ) -> Result<(), At<ConvertError>> {
-        ImagePlan::convert_into_with_peak(self, dst, policy, peak)
-    }
+    ) -> Result<(), At<ConvertError>>;
 
-    /// Convert `self` to full-range sRGB `RGB8`, refusing unproven alpha discard
-    /// (`AlphaPolicy::DiscardIfOpaque`).
+    /// Convert `self` to full-range sRGB `RGB8` under [`ConvertPolicy::codec_fit`], refusing
+    /// unproven alpha discard (`AlphaPolicy::DiscardIfOpaque`) while handling PQ/HLG HDR sources
+    /// cleanly via BT.2408 diffuse white and 1000-nit reference HLG rendering.
     ///
     /// The alpha-discard decision trusts the source format and attached facts.
     /// To prove opacity from the bytes of an owned buffer, use
@@ -1870,17 +1889,19 @@ pub trait PixelConvertExt: PixelSource {
     #[doc(alias = "to_rgb8")]
     #[inline]
     fn to_rgb8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
-        ImagePlan::to_rgb8_if_opaque(self)
+        self.convert_to(&zenpixels::formats::RGB8_SRGB, &ConvertPolicy::codec_fit())
     }
 
-    /// Convert `self` to full-range sRGB straight-alpha `RGBA8` under [`ConvertPolicy::permissive`].
+    /// Convert `self` to full-range sRGB straight-alpha `RGBA8` under [`ConvertPolicy::codec_fit`]
+    /// (HDR-safe for PQ and HLG sources).
     #[inline]
     fn to_rgba8(&self) -> Result<PixelBuf, At<ConvertError>> {
-        ImagePlan::to_rgba8(self)
+        self.convert_to(&zenpixels::formats::RGBA8_SRGB, &ConvertPolicy::codec_fit())
     }
 
-    /// Convert `self` to full-range sRGB `GRAY8`, refusing unproven alpha discard
-    /// (`AlphaPolicy::DiscardIfOpaque`).
+    /// Convert `self` to full-range sRGB `GRAY8` under [`ConvertPolicy::codec_fit`], refusing
+    /// unproven alpha discard (`AlphaPolicy::DiscardIfOpaque`) while handling PQ/HLG HDR sources
+    /// cleanly.
     ///
     /// The alpha-discard decision trusts the source format and attached facts.
     /// To prove opacity from the bytes of an owned buffer, use
@@ -1888,17 +1909,572 @@ pub trait PixelConvertExt: PixelSource {
     #[doc(alias = "to_gray8")]
     #[inline]
     fn to_gray8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
-        ImagePlan::to_gray8_if_opaque(self)
+        self.convert_to(&zenpixels::formats::GRAY8_SRGB, &ConvertPolicy::codec_fit())
     }
 
-    /// Convert `self` to full-range sRGB straight-alpha `BGRA8` under [`ConvertPolicy::permissive`].
+    /// Convert `self` to full-range sRGB straight-alpha `BGRA8` under [`ConvertPolicy::codec_fit`]
+    /// (HDR-safe for PQ and HLG sources).
     #[inline]
     fn to_bgra8(&self) -> Result<PixelBuf, At<ConvertError>> {
-        ImagePlan::to_bgra8(self)
+        self.convert_to(&zenpixels::formats::BGRA8_SRGB, &ConvertPolicy::codec_fit())
     }
 }
 
-impl<S: PixelSource + ?Sized> PixelConvertExt for S {}
+/// Canonical unified alias for [`PixelConvertExt`].
+pub use PixelConvertExt as ConvertExt;
+
+macro_rules! impl_packed_convert_ext {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl PixelConvertExt for $ty {
+                #[inline]
+                fn convert_to(
+                    &self,
+                    destination_format: impl AsRef<PixelFormat>,
+                    policy: &ConvertPolicy,
+                ) -> Result<PixelBuf, At<ConvertError>> {
+                    PixelPlan::convert(self, destination_format, policy)
+                }
+
+                #[inline]
+                fn convert_to_layout(
+                    &self,
+                    layout: zenpixels::SampleLayout,
+                    added_alpha: AlphaMode,
+                    policy: &ConvertPolicy,
+                ) -> Result<PixelBuf, At<ConvertError>> {
+                    PixelPlan::convert_to_layout(self, layout, added_alpha, policy)
+                }
+
+                #[inline]
+                fn convert_to_with_peak(
+                    &self,
+                    destination_format: impl AsRef<PixelFormat>,
+                    policy: &ConvertPolicy,
+                    peak: PeakSource,
+                ) -> Result<PixelBuf, At<ConvertError>> {
+                    PixelPlan::convert_with_peak(self, destination_format, policy, peak)
+                }
+
+                #[inline]
+                fn convert_into<D: PixelSink + ?Sized>(
+                    &self,
+                    dst: &mut D,
+                    policy: &ConvertPolicy,
+                ) -> Result<(), At<ConvertError>> {
+                    PixelPlan::convert_into(self, dst, policy)
+                }
+
+                #[inline]
+                fn convert_into_with_peak<D: PixelSink + ?Sized>(
+                    &self,
+                    dst: &mut D,
+                    policy: &ConvertPolicy,
+                    peak: PeakSource,
+                ) -> Result<(), At<ConvertError>> {
+                    PixelPlan::convert_into_with_peak(self, dst, policy, peak)
+                }
+
+                #[inline]
+                fn to_rgb8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
+                    PixelPlan::to_rgb8_if_opaque(self)
+                }
+
+                #[inline]
+                fn to_rgba8(&self) -> Result<PixelBuf, At<ConvertError>> {
+                    PixelPlan::to_rgba8(self)
+                }
+
+                #[inline]
+                fn to_gray8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
+                    PixelPlan::to_gray8_if_opaque(self)
+                }
+
+                #[inline]
+                fn to_bgra8(&self) -> Result<PixelBuf, At<ConvertError>> {
+                    PixelPlan::to_bgra8(self)
+                }
+            }
+        )*
+    };
+}
+
+impl_packed_convert_ext!(
+    PixelBuf,
+    zenpixels::PixelView<'_>,
+    zenpixels::PixelViewMut<'_>,
+    zenpixels::BandView<'_>,
+    zenpixels::PixelCow<'_>,
+    dyn PixelSource + '_,
+);
+
+fn planar_target_format_for_layout(
+    view: &zenpixels::PlanarView<'_>,
+    layout: zenpixels::SampleLayout,
+    added_alpha: AlphaMode,
+) -> Result<PixelFormat, At<ConvertError>> {
+    let base = crate::planar::reconstruction_format(view)?;
+    match base.with_layout_adapting_alpha(layout, added_alpha) {
+        Ok(fmt) => Ok(fmt),
+        Err(e) => {
+            if let Ok(reconstructed) = crate::planar::reconstructed_planar_format(view, layout) {
+                if !view.plane_by_role(zenpixels::PlaneRole::Alpha).is_some()
+                    && layout.order().has_alpha_slot()
+                {
+                    PixelFormat::new(
+                        layout,
+                        reconstructed.color().clone().with_alpha(added_alpha),
+                    )
+                    .map_err(|err| err_at((*err.error()).into()))
+                } else {
+                    Ok(reconstructed)
+                }
+            } else {
+                Err(err_at((*e.error()).into()))
+            }
+        }
+    }
+}
+
+impl PixelConvertExt for zenpixels::PlanarView<'_> {
+    #[inline]
+    fn convert_to(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        crate::ConvertPlan::convert_signal(
+            zenpixels::ImageSignalView::Planar(self.clone()),
+            destination_format.as_ref(),
+            policy,
+        )
+    }
+
+    #[inline]
+    fn convert_to_layout(
+        &self,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        let dst = planar_target_format_for_layout(self, layout, added_alpha)?;
+        self.convert_to(&dst, policy)
+    }
+
+    #[inline]
+    fn convert_to_with_peak(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        crate::ConvertPlan::convert_signal_with_options(
+            zenpixels::ImageSignalView::Planar(self.clone()),
+            destination_format.as_ref(),
+            policy,
+            peak,
+            crate::PlanarReconstructionOptions::default(),
+            None,
+        )
+    }
+
+    #[inline]
+    fn convert_into<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        crate::ConvertPlan::convert_signal_into(
+            zenpixels::ImageSignalView::Planar(self.clone()),
+            dst,
+            policy,
+        )
+    }
+
+    #[inline]
+    fn convert_into_with_peak<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        crate::ConvertPlan::convert_signal_into_with_options(
+            zenpixels::ImageSignalView::Planar(self.clone()),
+            dst,
+            policy,
+            peak,
+            crate::PlanarReconstructionOptions::default(),
+            None,
+        )
+    }
+}
+
+impl PixelConvertExt for zenpixels::PlanarBuf {
+    #[inline]
+    fn convert_to(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view().convert_to(destination_format, policy)
+    }
+
+    #[inline]
+    fn convert_to_layout(
+        &self,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view()
+            .convert_to_layout(layout, added_alpha, policy)
+    }
+
+    #[inline]
+    fn convert_to_with_peak(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view()
+            .convert_to_with_peak(destination_format, policy, peak)
+    }
+
+    #[inline]
+    fn convert_into<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        self.as_view().convert_into(dst, policy)
+    }
+
+    #[inline]
+    fn convert_into_with_peak<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        self.as_view().convert_into_with_peak(dst, policy, peak)
+    }
+}
+
+impl PixelConvertExt for zenpixels::ImageSignalView<'_> {
+    #[inline]
+    fn convert_to(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        crate::ConvertPlan::convert_signal(self.clone(), destination_format.as_ref(), policy)
+    }
+
+    #[inline]
+    fn convert_to_layout(
+        &self,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        match self {
+            zenpixels::ImageSignalView::Packed(pv) => {
+                pv.convert_to_layout(layout, added_alpha, policy)
+            }
+            zenpixels::ImageSignalView::Planar(pl) => {
+                pl.convert_to_layout(layout, added_alpha, policy)
+            }
+        }
+    }
+
+    #[inline]
+    fn convert_to_with_peak(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        crate::ConvertPlan::convert_signal_with_options(
+            self.clone(),
+            destination_format.as_ref(),
+            policy,
+            peak,
+            crate::PlanarReconstructionOptions::default(),
+            None,
+        )
+    }
+
+    #[inline]
+    fn convert_into<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        crate::ConvertPlan::convert_signal_into(self.clone(), dst, policy)
+    }
+
+    #[inline]
+    fn convert_into_with_peak<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        crate::ConvertPlan::convert_signal_into_with_options(
+            self.clone(),
+            dst,
+            policy,
+            peak,
+            crate::PlanarReconstructionOptions::default(),
+            None,
+        )
+    }
+}
+
+impl PixelConvertExt for zenpixels::ImageSignal {
+    #[inline]
+    fn convert_to(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view().convert_to(destination_format, policy)
+    }
+
+    #[inline]
+    fn convert_to_layout(
+        &self,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view()
+            .convert_to_layout(layout, added_alpha, policy)
+    }
+
+    #[inline]
+    fn convert_to_with_peak(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view()
+            .convert_to_with_peak(destination_format, policy, peak)
+    }
+
+    #[inline]
+    fn convert_into<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        self.as_view().convert_into(dst, policy)
+    }
+
+    #[inline]
+    fn convert_into_with_peak<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        self.as_view().convert_into_with_peak(dst, policy, peak)
+    }
+}
+
+impl PixelConvertExt for zenpixels::ImageView<'_> {
+    #[inline]
+    fn convert_to(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        crate::ConvertPlan::convert_image(self, destination_format.as_ref(), policy)
+    }
+
+    #[inline]
+    fn convert_to_layout(
+        &self,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        if self
+            .groups_iter()
+            .any(|g| matches!(g.role(), zenpixels::GroupRole::GainMap { .. }))
+        {
+            return Err(err_at(ConvertError::UnsupportedRoute));
+        }
+        self.primary()
+            .convert_to_layout(layout, added_alpha, policy)
+    }
+
+    #[inline]
+    fn convert_to_with_peak(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        if self
+            .groups_iter()
+            .any(|g| matches!(g.role(), zenpixels::GroupRole::GainMap { .. }))
+        {
+            return Err(err_at(ConvertError::UnsupportedRoute));
+        }
+        self.primary()
+            .convert_to_with_peak(destination_format, policy, peak)
+    }
+
+    #[inline]
+    fn convert_into<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        crate::ConvertPlan::convert_image_into(self, dst, policy)
+    }
+
+    #[inline]
+    fn convert_into_with_peak<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        if self
+            .groups_iter()
+            .any(|g| matches!(g.role(), zenpixels::GroupRole::GainMap { .. }))
+        {
+            return Err(err_at(ConvertError::UnsupportedRoute));
+        }
+        self.primary().convert_into_with_peak(dst, policy, peak)
+    }
+}
+
+impl PixelConvertExt for zenpixels::ImageBuf {
+    #[inline]
+    fn convert_to(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view().convert_to(destination_format, policy)
+    }
+
+    #[inline]
+    fn convert_to_layout(
+        &self,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view()
+            .convert_to_layout(layout, added_alpha, policy)
+    }
+
+    #[inline]
+    fn convert_to_with_peak(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        self.as_view()
+            .convert_to_with_peak(destination_format, policy, peak)
+    }
+
+    #[inline]
+    fn convert_into<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        self.as_view().convert_into(dst, policy)
+    }
+
+    #[inline]
+    fn convert_into_with_peak<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        self.as_view().convert_into_with_peak(dst, policy, peak)
+    }
+}
+
+impl<T: PixelConvertExt + ?Sized> PixelConvertExt for &T {
+    #[inline]
+    fn convert_to(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        (**self).convert_to(destination_format, policy)
+    }
+
+    #[inline]
+    fn convert_to_layout(
+        &self,
+        layout: zenpixels::SampleLayout,
+        added_alpha: AlphaMode,
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        (**self).convert_to_layout(layout, added_alpha, policy)
+    }
+
+    #[inline]
+    fn convert_to_with_peak(
+        &self,
+        destination_format: impl AsRef<PixelFormat>,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        (**self).convert_to_with_peak(destination_format, policy, peak)
+    }
+
+    #[inline]
+    fn convert_into<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+    ) -> Result<(), At<ConvertError>> {
+        (**self).convert_into(dst, policy)
+    }
+
+    #[inline]
+    fn convert_into_with_peak<D: PixelSink + ?Sized>(
+        &self,
+        dst: &mut D,
+        policy: &ConvertPolicy,
+        peak: PeakSource,
+    ) -> Result<(), At<ConvertError>> {
+        (**self).convert_into_with_peak(dst, policy, peak)
+    }
+
+    #[inline]
+    fn to_rgb8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
+        (**self).to_rgb8_if_opaque()
+    }
+
+    #[inline]
+    fn to_rgba8(&self) -> Result<PixelBuf, At<ConvertError>> {
+        (**self).to_rgba8()
+    }
+
+    #[inline]
+    fn to_gray8_if_opaque(&self) -> Result<PixelBuf, At<ConvertError>> {
+        (**self).to_gray8_if_opaque()
+    }
+
+    #[inline]
+    fn to_bgra8(&self) -> Result<PixelBuf, At<ConvertError>> {
+        (**self).to_bgra8()
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Internal validation, preflight, and planning helpers
@@ -2292,6 +2868,7 @@ pub(crate) fn try_substitute_icc(
             color_channels,
             alpha,
             intent,
+            ..
         } => {
             // Check ICC header color-space signature matches carrier channel count.
             let sig = zenpixels::IccColorSpace::from_icc(profile)?;
@@ -2312,20 +2889,15 @@ pub(crate) fn try_substitute_icc(
                 profile, *intent, tolerance,
             )?;
             let color = if *color_channels == 1 {
-                ColorSpace::Gray {
-                    transfer: id.transfer(),
-                    range: SignalRange::Full,
-                    alpha: *alpha,
-                    diffuse_white: None,
-                }
+                ColorSpace::gray(id.transfer(), SignalRange::Full, *alpha, None)
             } else if *color_channels == 3 {
-                ColorSpace::Rgb {
-                    primaries: id.primaries(),
-                    transfer: id.transfer(),
-                    range: SignalRange::Full,
-                    alpha: *alpha,
-                    diffuse_white: None,
-                }
+                ColorSpace::rgb(
+                    id.primaries(),
+                    id.transfer(),
+                    SignalRange::Full,
+                    *alpha,
+                    None,
+                )
             } else {
                 return None;
             };
@@ -2641,13 +3213,7 @@ impl RgbPrimaries {
         white: Option<DiffuseWhite>,
     ) -> ColorSpace {
         match self {
-            Self::Standard(primaries) => ColorSpace::Rgb {
-                primaries,
-                transfer,
-                range,
-                alpha,
-                diffuse_white: white,
-            },
+            Self::Standard(primaries) => ColorSpace::rgb(primaries, transfer, range, alpha, white),
             Self::Custom(primaries) => {
                 ColorSpace::rgb_custom(primaries, transfer, range, alpha, white)
             }
@@ -3073,4 +3639,40 @@ fn derive_output_facts_math(
         .with_all_opaque(all_opaque)
         .with_all_grayscale(all_grayscale)
         .with_binary_alpha(binary_alpha)
+}
+
+/// Shared metadata completion for eager and directly fused lazy sinks.
+pub(crate) fn finish_conversion(
+    row_plan: &RowPlan,
+    src: &dyn PixelSource,
+    dst: &mut dyn PixelSink,
+    policy: &ConvertPolicy,
+) {
+    let merged_src_facts = merge_facts(policy.source_claims, src.source_claims());
+    let preserves_icc_hdr = matches!(row_plan.dst.color(), ColorSpace::Icc { .. })
+        && !(row_plan.src.layout().sample().is_float()
+            && !row_plan.dst.layout().sample().is_float());
+    let out_hdr = if same_photometry(row_plan.src.color(), row_plan.dst.color())
+        && (row_plan.dst.can_represent_hdr() || preserves_icc_hdr)
+    {
+        src.source_hdr()
+    } else {
+        HdrMetadata::default()
+    };
+    let out_facts = match &row_plan.exec {
+        RowExec::Byte(bp) => {
+            derive_output_facts_byte(&row_plan.src, &row_plan.dst, merged_src_facts, *bp)
+        }
+        _ => row_plan.output_claims(),
+    };
+    if same_color_meaning(row_plan.src.color(), row_plan.dst.color())
+        && let Some(orig) = src.source_origin()
+    {
+        dst.sink_set_origin(orig.clone());
+    } else {
+        // Clear any stale `ColorOrigin` on a reused sink when color meaning changed!
+        dst.sink_set_origin(zenpixels::ColorOrigin::assumed());
+    }
+    dst.sink_set_orientation(src.source_orientation());
+    dst.sink_finish(out_facts, out_hdr);
 }

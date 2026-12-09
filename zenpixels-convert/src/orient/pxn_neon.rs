@@ -117,7 +117,7 @@ fn scalar_last_band_guard(
 /// 8×16 gray8 tiles (Simd `1x8x16`): 8 q-loads, three vzipq_u8 rounds,
 /// sixteen 8-byte half-stores. flip_sy reverses each 8-byte run
 /// (`vrev64_u8`); flip_sx reverses tile/store order.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose1_neon(
     _token: NeonToken,
     src: &PixelSlice<'_>,
@@ -127,10 +127,10 @@ pub(super) fn transpose1_neon(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let full_w = w & !15;
     let full_h = h & !15;
@@ -220,7 +220,7 @@ pub(super) fn transpose1_neon(
 }
 
 /// 8×8 2-byte tiles (Simd `2x8x8`): vzipq_u16 cascade, 16-byte stores.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose2_neon(
     _token: NeonToken,
     src: &PixelSlice<'_>,
@@ -230,10 +230,10 @@ pub(super) fn transpose2_neon(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let full_w = w & !7;
     let full_h = h & !7;
@@ -318,7 +318,7 @@ pub(super) fn transpose2_neon(
 
 /// Store the low 12 bytes of a q register with no slop: 8-byte half
 /// store + 4-byte scalar tail. Macro so it expands inside the
-/// `#[arcane]` target-feature regions (a plain fn would need its own
+/// `#[attune(wrap)]` target-feature regions (a plain fn would need its own
 /// `#[target_feature]` to call the NEON value intrinsics).
 macro_rules! store12 {
     ($dbytes:ident, $doff:expr, $v:expr) => {{
@@ -339,7 +339,7 @@ const COMPRESS3_REV: [u8; 16] = [12, 13, 14, 8, 9, 10, 4, 5, 6, 0, 1, 2, 255, 25
 /// 4×4 RGB8 tiles: tbl-expand 3→4, vzipq_u32 4×4 transpose, tbl-compress
 /// 4→3, slop-free 8+4 stores. Loads carry 4 bytes of slop, guarded on
 /// the band touching the image's final row (same contract as x86).
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose3_neon(
     _token: NeonToken,
     src: &PixelSlice<'_>,
@@ -349,10 +349,10 @@ pub(super) fn transpose3_neon(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let expand = vld1q_u8(&EXPAND3);
     let compress = vld1q_u8(if flip_sy {
@@ -447,7 +447,7 @@ pub(super) fn transpose3_neon(
 }
 
 /// 4×4 4-byte tiles (Simd `4x4x4`): two vzipq_u32 rounds, 16-byte stores.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose4_neon(
     _token: NeonToken,
     src: &PixelSlice<'_>,
@@ -457,10 +457,10 @@ pub(super) fn transpose4_neon(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let full_w = w & !3;
     let full_h = h & !7;
@@ -530,7 +530,7 @@ pub(super) fn transpose4_neon(
 }
 
 /// 2×2 8-byte tiles: vtrn1q/vtrn2q_u64.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose8_neon(
     _token: NeonToken,
     src: &PixelSlice<'_>,
@@ -540,10 +540,10 @@ pub(super) fn transpose8_neon(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let full_w = w & !3;
     let full_h = h & !3;
@@ -628,7 +628,7 @@ const COMPRESS6_REV: [u8; 16] = [8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 4, 5, 128, 12
 
 /// 2×2 6-byte tiles: tbl-expand 6→8, u64 trn, tbl-compress, 8+4 stores.
 /// Loads carry 4 bytes of slop, guarded on the final-row band.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose6_neon(
     _token: NeonToken,
     src: &PixelSlice<'_>,
@@ -638,10 +638,10 @@ pub(super) fn transpose6_neon(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let expand = vld1q_u8(&EXPAND6);
     let compress = vld1q_u8(if flip_sy {
@@ -730,7 +730,7 @@ pub(super) fn transpose6_neon(
 /// 2×2 12-byte tiles: each pixel rides one q register (12 valid bytes);
 /// two 12-byte stores per destination run. Loads at +0 carry 4 bytes of
 /// slop, guarded on the final-row band.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose12_neon(
     _token: NeonToken,
     src: &PixelSlice<'_>,
@@ -740,10 +740,10 @@ pub(super) fn transpose12_neon(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let full_w = w & !1;
     let full_h = h & !3;

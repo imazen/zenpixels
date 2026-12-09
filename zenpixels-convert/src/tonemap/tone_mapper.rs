@@ -1,4 +1,4 @@
-//! Pluggable HDR→SDR tone mapping for [`RowPlan`](crate::RowPlan) and [`ImagePlan`](crate::ImagePlan).
+//! Pluggable HDR→SDR tone mapping for [`RowPlan`](crate::RowPlan) and [`PixelPlan`](crate::PixelPlan).
 
 use alloc::boxed::Box;
 use core::fmt::Debug;
@@ -7,7 +7,7 @@ use core::panic::{RefUnwindSafe, UnwindSafe};
 use how_far::Pulse;
 use zenpixels::Primaries;
 
-/// Pluggable HDR→SDR tone mapper for [`RowPlan`](crate::RowPlan) and [`ImagePlan`](crate::ImagePlan).
+/// Pluggable HDR→SDR tone mapper for [`RowPlan`](crate::RowPlan) and [`PixelPlan`](crate::PixelPlan).
 ///
 /// Implementations declare their analysis needs via
 /// [`requirements`](Self::requirements), then receive the gathered

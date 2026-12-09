@@ -1,15 +1,20 @@
-//! Physical EXIF orientation baking — rotate / flip any pixel view or buffer.
+//! Physical EXIF orientation baking — rotate / flip any pixel view or buffer (1-band or N-band).
 //!
 //! Supports all 8 dihedral orientations (`Identity`, `FlipH`, `FlipV`, `Rotate180`,
 //! `Transpose`, `Rotate90`, `Rotate270`, `Transverse`) across all pixel widths
 //! (`1, 2, 3, 4, 6, 8, 12, 16+` B/px) with SIMD register transposes (`pxn_x86`,
 //! `rgb3_x86`, `pxn_neon`, and WASM SIMD128 4×4) under `#![forbid(unsafe_code)]`.
+//!
+//! Because [`PixelBuf`] / [`PixelView`] / [`PixelViewMut`] carry intrinsic band support,
+//! every orientation entry point handles both single-slab and multi-band buffers seamlessly
+//! across arbitrary independent source and destination band heights with zero full-frame
+//! contiguous allocation.
 
 use core::cmp::min;
 use how_far::Pulse;
 use whereat::At;
 use zenpixels::{
-    BandSizing, BandedBuf, Orientation, PixelBuf, PixelRect, PixelSink, PixelView, PixelViewMut,
+    BandSizing, BandView, BandViewMut, Orientation, PixelBuf, PixelRect, PixelView, PixelViewMut,
 };
 
 use crate::error::{ConvertError, err_at};
@@ -18,20 +23,22 @@ use crate::pulse::{check_pulse, live_pulse, step_pulse};
 #[cfg(feature = "fast-transpose")]
 use archmage::prelude::*;
 
-// Private aliases so our preserved SIMD kernel files (`pxn_x86`, `rgb3_x86`, `pxn_neon`)
-// operate directly on 0.5 `PixelView` / `PixelViewMut` with zero changes.
+// Private aliases so our SIMD transpose kernels (`pxn_x86`, `rgb3_x86`, `pxn_neon`)
+// operate directly on contiguous `BandView` / `BandViewMut` slabs.
 #[allow(dead_code)]
-type PixelSlice<'a> = PixelView<'a>;
+type PixelSlice<'a> = BandView<'a>;
 #[allow(dead_code)]
-type PixelSliceMut<'a> = PixelViewMut<'a>;
+type PixelSliceMut<'a> = BandViewMut<'a>;
 
 const TILE: u32 = 32;
 const PULSE_STRIP_ROWS: u32 = 64;
 
-/// Apply `orientation` to `src`, returning a freshly allocated tightly packed [`PixelBuf`].
+/// Apply `orientation` to `src`, returning a freshly allocated [`PixelBuf`].
 ///
 /// Preserves `src.hdr()`, `src.attached_claims()`, and `src.origin()`. The returned buffer has
 /// [`Orientation::Identity`] because `orientation` has been physically applied to the pixels.
+/// Works identically for single-slab and banded views (use [`PixelBuf::new_banded`] +
+/// [`apply_orientation_into`] to specify custom output band sizing).
 #[doc(alias = "rotate")]
 #[doc(alias = "transpose")]
 #[doc(alias = "exif")]
@@ -42,9 +49,8 @@ pub fn apply_orientation(
     apply_orientation_with_pulse(src, orientation, None)
 }
 
-/// Apply `orientation` to `src`, returning a freshly allocated tightly packed [`PixelBuf`],
-/// with optional cooperative cancellation and row progress via `pulse` (pass `None` when not
-/// needed).
+/// Apply `orientation` to `src`, returning a freshly allocated [`PixelBuf`], with optional
+/// cooperative cancellation and row progress via `pulse`.
 pub fn apply_orientation_with_pulse(
     src: &PixelView<'_>,
     orientation: Orientation,
@@ -53,9 +59,19 @@ pub fn apply_orientation_with_pulse(
     let pulse = live_pulse(pulse);
     check_pulse(pulse)?;
     let (ow, oh) = orientation.output_dimensions(src.width(), src.height());
-    let mut out = PixelBuf::new(ow, oh, src.format().clone())
-        .map_err(|e| err_at((*e.error()).into()))?
-        .with_hdr(src.hdr());
+    let mut out = if src.is_banded() {
+        let first_h = src.bands().next().map_or(oh, |b| b.height()).max(1);
+        PixelBuf::new_banded(
+            ow,
+            oh,
+            src.format().clone(),
+            BandSizing::RowsPerBand(first_h),
+        )
+    } else {
+        PixelBuf::new(ow, oh, src.format().clone())
+    }
+    .map_err(|e| err_at((*e.error()).into()))?
+    .with_hdr(src.hdr());
     if let Some(origin) = src.origin() {
         out = out.with_origin(origin.clone());
     }
@@ -66,8 +82,7 @@ pub fn apply_orientation_with_pulse(
 }
 
 /// Apply explicit `orientation` to an owned [`PixelBuf`], returning `buf` **zero-copy** on
-/// [`Orientation::Identity`] and always emitting [`Orientation::Identity`] metadata on the result
-/// (matching [`apply_orientation`]).
+/// [`Orientation::Identity`] and always emitting [`Orientation::Identity`] metadata on the result.
 ///
 /// Pending input `buf.orientation()` is not implicitly composed; use [`bake_orientation_owned`]
 /// to apply and clear pending orientation.
@@ -79,7 +94,7 @@ pub fn apply_orientation_owned(
 }
 
 /// Apply explicit `orientation` to an owned [`PixelBuf`] with optional cooperative cancellation
-/// and row progress via `pulse` (pass `None` when not needed).
+/// and row progress via `pulse`.
 pub fn apply_orientation_owned_with_pulse(
     mut buf: PixelBuf,
     orientation: Orientation,
@@ -94,8 +109,8 @@ pub fn apply_orientation_owned_with_pulse(
     apply_orientation_with_pulse(&buf.as_view(), orientation, pulse)
 }
 
-/// Physically bake `src.orientation()` into pixels, returning a tightly packed [`PixelBuf`]
-/// with [`Orientation::Identity`].
+/// Physically bake `src.orientation()` into pixels, returning a [`PixelBuf`] with
+/// [`Orientation::Identity`].
 #[doc(alias = "rotate")]
 #[doc(alias = "exif")]
 pub fn bake_orientation(src: &PixelView<'_>) -> Result<PixelBuf, At<ConvertError>> {
@@ -113,161 +128,9 @@ pub fn bake_orientation_owned(buf: PixelBuf) -> Result<PixelBuf, At<ConvertError
     apply_orientation(&buf.as_view(), orient)
 }
 
-/// Physically bake `src.orientation()` into a [`BandedBuf`] partitioned according to `sizing`
-/// ([`BandSizing::MaxBandBytes`] or [`BandSizing::RowsPerBand`]) with [`Orientation::Identity`]
-/// on the result.
-pub fn bake_orientation_banded(
-    src: &BandedBuf,
-    sizing: BandSizing,
-) -> Result<BandedBuf, At<ConvertError>> {
-    apply_orientation_banded(src, src.orientation(), sizing)
-}
-
-/// Apply explicit `orientation` to a [`BandedBuf`], returning a freshly allocated [`BandedBuf`]
-/// partitioned according to `sizing` with [`Orientation::Identity`] metadata and
-/// **zero full-frame contiguous allocation**.
-///
-/// Preserves `src.hdr()`, `src.attached_claims()`, and `src.origin()`.
-pub fn apply_orientation_banded(
-    src: &BandedBuf,
-    orientation: Orientation,
-    sizing: BandSizing,
-) -> Result<BandedBuf, At<ConvertError>> {
-    apply_orientation_banded_with_pulse(src, orientation, sizing, None)
-}
-
-/// Apply explicit `orientation` to a [`BandedBuf`] with optional cooperative cancellation and
-/// progress via `pulse` (pass `None` when not needed).
-pub fn apply_orientation_banded_with_pulse(
-    src: &BandedBuf,
-    orientation: Orientation,
-    sizing: BandSizing,
-    pulse: Option<&dyn Pulse>,
-) -> Result<BandedBuf, At<ConvertError>> {
-    let pulse = live_pulse(pulse);
-    check_pulse(pulse)?;
-    let (ow, oh) = orientation.output_dimensions(src.width(), src.height());
-    let mut out = BandedBuf::new(ow, oh, src.format().clone(), sizing)
-        .map_err(|e| err_at((*e.error()).into()))?
-        .with_origin(src.origin().clone());
-    apply_orientation_banded_into_with_pulse(src, orientation, &mut out, pulse)?;
-    out.sink_finish(src.attached_claims(), src.hdr());
-    Ok(out)
-}
-
-/// Apply `orientation` from `src` into pre-allocated `dst` [`BandedBuf`] with
-/// **zero heap allocation** and full SIMD tile transposes across every `(src_band, dst_band)`
-/// intersection.
-///
-/// Works for arbitrary independent source and destination band heights and all 8 orientations.
-pub fn apply_orientation_banded_into(
-    src: &BandedBuf,
-    orientation: Orientation,
-    dst: &mut BandedBuf,
-) -> Result<(), At<ConvertError>> {
-    apply_orientation_banded_into_with_pulse(src, orientation, dst, None)
-}
-
-/// Apply `orientation` from `src` into pre-allocated `dst` [`BandedBuf`] with optional
-/// cooperative cancellation and progress via `pulse` (pass `None` when not needed).
-pub fn apply_orientation_banded_into_with_pulse(
-    src: &BandedBuf,
-    orientation: Orientation,
-    dst: &mut BandedBuf,
-    pulse: Option<&dyn Pulse>,
-) -> Result<(), At<ConvertError>> {
-    let pulse = live_pulse(pulse);
-    check_pulse(pulse)?;
-    let w = src.width();
-    let h = src.height();
-    let (ow, oh) = orientation.output_dimensions(w, h);
-    if dst.width() != ow || dst.height() != oh || dst.format().layout() != src.format().layout() {
-        return Err(err_at(ConvertError::DimensionMismatch));
-    }
-    if dst.format().color() != src.format().color() {
-        return Err(err_at(ConvertError::UnsupportedRoute));
-    }
-    if w == 0 || h == 0 || src.format().layout().bytes_per_pixel() == 0 {
-        return Ok(());
-    }
-
-    let src_band_rows = src.rows_per_band();
-    let dst_band_rows = dst.rows_per_band();
-    let src_band_count = src.band_count();
-    let dst_band_count = dst.band_count();
-
-    if !orientation.swaps_axes() {
-        let flips_v = matches!(orientation, Orientation::FlipV | Orientation::Rotate180);
-        for sb_idx in 0..src_band_count {
-            let sy0 = (sb_idx as u32) * src_band_rows;
-            let src_band = src.band_view(sb_idx).expect("valid src band");
-            let sh = src_band.height();
-            let sy1 = sy0 + sh;
-            let (m_dy0, m_dy1) = if flips_v {
-                (h - sy1, h - sy0)
-            } else {
-                (sy0, sy1)
-            };
-            let first_db = (m_dy0 / dst_band_rows) as usize;
-            let last_db = ((m_dy1 - 1) / dst_band_rows) as usize;
-            for db_idx in first_db..=last_db {
-                let dy0 = (db_idx as u32) * dst_band_rows;
-                let mut dst_band = dst
-                    .try_cow_band_view_mut(db_idx)
-                    .map_err(|e| err_at((*e.error()).into()))?;
-                let dy1 = dy0 + dst_band.height();
-                let iy0 = dy0.max(m_dy0);
-                let iy1 = dy1.min(m_dy1);
-                if iy0 >= iy1 {
-                    continue;
-                }
-                let ih = iy1 - iy0;
-                let is_y0 = if flips_v { h - iy1 } else { iy0 };
-                let src_sub = src_band
-                    .sub_rows(is_y0 - sy0, ih)
-                    .map_err(|e| err_at((*e.error()).into()))?;
-                let mut dst_sub = dst_band
-                    .sub_rows_mut(iy0 - dy0, ih)
-                    .map_err(|e| err_at((*e.error()).into()))?;
-                apply_orientation_into_with_pulse(&src_sub, orientation, &mut dst_sub, pulse)?;
-            }
-        }
-    } else {
-        let rev_sy_to_dx = matches!(orientation, Orientation::Rotate90 | Orientation::Transverse);
-        let rev_sx_to_dy = matches!(
-            orientation,
-            Orientation::Rotate270 | Orientation::Transverse
-        );
-        for sb_idx in 0..src_band_count {
-            let sy0 = (sb_idx as u32) * src_band_rows;
-            let src_band = src.band_view(sb_idx).expect("valid src band");
-            let sh = src_band.height();
-            let sy1 = sy0 + sh;
-            let dx0 = if rev_sy_to_dx { h - sy1 } else { sy0 };
-            for db_idx in 0..dst_band_count {
-                check_pulse(pulse)?;
-                let dy0 = (db_idx as u32) * dst_band_rows;
-                let mut dst_band = dst
-                    .try_cow_band_view_mut(db_idx)
-                    .map_err(|e| err_at((*e.error()).into()))?;
-                let dh = dst_band.height();
-                let dy1 = dy0 + dh;
-                let sx0 = if rev_sx_to_dy { w - dy1 } else { dy0 };
-                let src_tile = src_band
-                    .crop(PixelRect::new(sx0, 0, dh, sh))
-                    .map_err(|e| err_at((*e.error()).into()))?;
-                let mut dst_tile = dst_band
-                    .crop_mut(PixelRect::new(dx0, 0, sh, dh))
-                    .map_err(|e| err_at((*e.error()).into()))?;
-                apply_orientation_into_with_pulse(&src_tile, orientation, &mut dst_tile, None)?;
-            }
-            step_pulse(pulse, u64::from(sh))?;
-        }
-    }
-    Ok(())
-}
-
 /// Apply `orientation` to `src`, writing into caller-provided `dst` with **zero heap allocation**.
+///
+/// Works uniformly across single-slab and multi-band views with arbitrary independent band heights.
 pub fn apply_orientation_into(
     src: &PixelView<'_>,
     orientation: Orientation,
@@ -277,7 +140,7 @@ pub fn apply_orientation_into(
 }
 
 /// Apply `orientation` to `src`, writing into caller-provided `dst` with **zero heap allocation**
-/// and optional cooperative cancellation/progress via `pulse` (pass `None` when not needed).
+/// and optional cooperative cancellation/progress via `pulse`.
 pub fn apply_orientation_into_with_pulse(
     src: &PixelView<'_>,
     orientation: Orientation,
@@ -304,6 +167,86 @@ pub fn apply_orientation_into_with_pulse(
     if w == 0 || h == 0 || bpp == 0 {
         return Ok(());
     }
+
+    // Fast path: single-slab src and single-slab dst run directly on the two contiguous bands.
+    if !src.is_banded() && !dst.is_banded() {
+        let sb = src.bands().next().expect("non-empty single-slab src");
+        let mut db = dst.bands_mut().next().expect("non-empty single-slab dst");
+        return apply_orientation_band_into(&sb, orientation, &mut db, pulse);
+    }
+
+    // Banded path: intersect every (src_band, dst_band) pair with full SIMD tile transposes
+    // and zero heap allocation.
+    if !orientation.swaps_axes() {
+        let flips_v = matches!(orientation, Orientation::FlipV | Orientation::Rotate180);
+        for src_band in src.bands() {
+            let sy0 = src_band.start_y();
+            let sh = src_band.height();
+            let sy1 = sy0 + sh;
+            let (m_dy0, m_dy1) = if flips_v {
+                (h - sy1, h - sy0)
+            } else {
+                (sy0, sy1)
+            };
+            for mut dst_band in dst.bands_mut() {
+                let dy0 = dst_band.start_y();
+                let dy1 = dy0 + dst_band.height();
+                let iy0 = dy0.max(m_dy0);
+                let iy1 = dy1.min(m_dy1);
+                if iy0 >= iy1 {
+                    continue;
+                }
+                let ih = iy1 - iy0;
+                let is_y0 = if flips_v { h - iy1 } else { iy0 };
+                let src_sub = src_band
+                    .sub_rows(is_y0 - sy0, ih)
+                    .map_err(|e| err_at((*e.error()).into()))?;
+                let mut dst_sub = dst_band
+                    .sub_rows_mut(iy0 - dy0, ih)
+                    .map_err(|e| err_at((*e.error()).into()))?;
+                apply_orientation_band_into(&src_sub, orientation, &mut dst_sub, pulse)?;
+            }
+        }
+    } else {
+        let rev_sy_to_dx = matches!(orientation, Orientation::Rotate90 | Orientation::Transverse);
+        let rev_sx_to_dy = matches!(
+            orientation,
+            Orientation::Rotate270 | Orientation::Transverse
+        );
+        for src_band in src.bands() {
+            let sy0 = src_band.start_y();
+            let sh = src_band.height();
+            let sy1 = sy0 + sh;
+            let dx0 = if rev_sy_to_dx { h - sy1 } else { sy0 };
+            for mut dst_band in dst.bands_mut() {
+                check_pulse(pulse)?;
+                let dy0 = dst_band.start_y();
+                let dh = dst_band.height();
+                let dy1 = dy0 + dh;
+                let sx0 = if rev_sx_to_dy { w - dy1 } else { dy0 };
+                let src_tile = src_band
+                    .crop(PixelRect::new(sx0, 0, dh, sh))
+                    .map_err(|e| err_at((*e.error()).into()))?;
+                let mut dst_tile = dst_band
+                    .crop_mut(PixelRect::new(dx0, 0, sh, dh))
+                    .map_err(|e| err_at((*e.error()).into()))?;
+                apply_orientation_band_into(&src_tile, orientation, &mut dst_tile, None)?;
+            }
+            step_pulse(pulse, u64::from(sh))?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_orientation_band_into(
+    src: &BandView<'_>,
+    orientation: Orientation,
+    dst: &mut BandViewMut<'_>,
+    pulse: Option<&dyn Pulse>,
+) -> Result<(), At<ConvertError>> {
+    let w = src.width();
+    let h = src.height();
+    let bpp = src.format().layout().bytes_per_pixel();
 
     match orientation {
         Orientation::Identity => {
@@ -333,8 +276,7 @@ pub fn apply_orientation_into_with_pulse(
         Orientation::Transpose
         | Orientation::Rotate90
         | Orientation::Rotate270
-        | Orientation::Transverse
-        | _ => {
+        | Orientation::Transverse => {
             if pulse.is_none() || h <= PULSE_STRIP_ROWS {
                 do_transpose(src, dst, orientation, w, h, bpp);
                 step_pulse(pulse, u64::from(h))?;
@@ -405,7 +347,7 @@ fn reverse_row(src: &[u8], dst: &mut [u8], width: usize, bpp: usize) {
 #[inline]
 fn scatter_pixel(
     s: &[u8],
-    dst: &mut PixelViewMut<'_>,
+    dst: &mut BandViewMut<'_>,
     orientation: Orientation,
     sx: u32,
     sy: u32,
@@ -420,8 +362,8 @@ fn scatter_pixel(
 }
 
 fn do_transpose(
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &BandView<'_>,
+    dst: &mut BandViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -529,13 +471,13 @@ fn inverse_flips(orientation: Orientation) -> Option<(bool, bool)> {
 )]
 #[inline(never)]
 fn transpose_tiled<const BPP: usize>(
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &BandView<'_>,
+    dst: &mut BandViewMut<'_>,
     (flip_sx, flip_sy): (bool, bool),
     w: u32,
     h: u32,
 ) {
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     // For a 1-row image, `stride` is unused (and may even exceed `isize::MAX`); normalize to 0.
     let sstride = if h <= 1 { 0 } else { src.stride_bytes() };
     let (ow, oh) = (h, w);
@@ -579,8 +521,8 @@ fn transpose_tiled<const BPP: usize>(
 )]
 #[inline(never)]
 fn transpose_blocked(
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &BandView<'_>,
+    dst: &mut BandViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -607,8 +549,8 @@ fn transpose_blocked(
 #[cfg(feature = "fast-transpose")]
 #[inline(never)]
 fn transpose_edges<const BPP: usize>(
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &BandView<'_>,
+    dst: &mut BandViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -616,7 +558,7 @@ fn transpose_edges<const BPP: usize>(
     full_h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let source = src.as_strided_bytes();
+    let source = src.as_bytes();
     let stride = src.stride_bytes();
     // Each source column becomes one contiguous destination row segment.
     let mut place_rect = |xs: core::ops::Range<u32>, ys: core::ops::Range<u32>| {
@@ -672,8 +614,8 @@ fn tile_dest(
 #[cfg(feature = "fast-transpose")]
 #[attune(dispatch, -_v3, -_neon, define(f32x4))]
 fn transpose4_simd(
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &BandView<'_>,
+    dst: &mut BandViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -723,8 +665,8 @@ fn transpose4_simd(
 }
 
 fn transpose16_deep(
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &BandView<'_>,
+    dst: &mut BandViewMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -732,10 +674,10 @@ fn transpose16_deep(
     let Some((flip_sx, flip_sy)) = inverse_flips(orientation) else {
         return transpose_blocked(src, dst, orientation, w, h, 16);
     };
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     const T: usize = 16;
     let full_w = w & !15;

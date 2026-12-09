@@ -1,5 +1,5 @@
 # zenpixels-convert public API — additions from non-default features
-# features: avx512,bt2446a,cms-lcms,cms-moxcms,fast,fast-transpose,gainmap,hdr-transfers,icc-db,imgref,oklab,perceptual,precise-portable,rgb,std
+# features: allocator-api,avx512,bt2446a,cms-lcms,cms-moxcms,fast,fast-transpose,gainmap,hdr-transfers,icc-db,imgref,imgref-1,oklab,perceptual,precise-portable,rgb,rgb-08,std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -14,7 +14,7 @@
 #   pub consts/statics                          9
 #   free functions                              4
 #   inherent methods                           15
-#   trait roster entries (type × trait)        26
+#   trait roster entries (type × trait)        36
 #   auto-trait-complete types                   5
 #
 # per-module pub lines:
@@ -57,8 +57,8 @@ pub fn MoxCms::binding() -> cms::CmsBinding
 
 ## trait impls (5 types)
 
-Lcms: Clone, Copy, Debug, Default, cms::CmsBackend
-LcmsUnoptimized: Clone, Copy, Debug, Default, cms::CmsBackend
-MoxCms: Clone, Copy, Debug, Default, cms::CmsBackend
-tonemap::bt2446a::Bt2446A: Clone, Copy, Debug, tonemap::tone_mapper::ToneMapper
-tonemap::bt2446a::Bt2446APipelineManaged: Clone, Copy, Debug, Default, Eq, PartialEq, tonemap::tone_mapper::ToneMapper
+Lcms: Clone, Copy, Debug, Default, Forget, Move, cms::CmsBackend
+LcmsUnoptimized: Clone, Copy, Debug, Default, Forget, Move, cms::CmsBackend
+MoxCms: Clone, Copy, Debug, Default, Forget, Move, cms::CmsBackend
+tonemap::bt2446a::Bt2446A: Clone, Copy, Debug, Forget, Move, tonemap::tone_mapper::ToneMapper
+tonemap::bt2446a::Bt2446APipelineManaged: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, tonemap::tone_mapper::ToneMapper

@@ -191,7 +191,7 @@ pub(crate) fn f32_to_f16_bits(v: f32) -> u16 {
 // (the software decoder preserves the signaling bit, while hardware quiets it).
 // The decoder below normalizes the quiet bit while preserving sign and payload.
 //
-// We dispatch the best token at runtime with `incant!` over `#[rite]`
+// We dispatch the best token at runtime with `attuned!` over `#[attune]`
 // forwarders, then call the token's `F16Convert` slice method. This replaces
 // the crate's former bespoke x86-only F16C path (which fell back to scalar on
 // aarch64) and removes the hand-written intrinsics. No `unsafe` in source.
@@ -209,7 +209,7 @@ pub(crate) fn f16_bits_to_f32_slice(src: &[u16], dst: &mut [f32]) {
         dst.len(),
         "f16_bits_to_f32_slice length mismatch"
     );
-    archmage::incant!(cvt_f16_to_f32(src, dst), [-v4])
+    archmage::attuned!(cvt_f16_to_f32(src, dst), [_v3, _neon, _wasm128, _scalar])
 }
 
 /// Convert a slice of f32 values into a slice of f16 bits with
@@ -221,18 +221,18 @@ pub(crate) fn f32_to_f16_bits_slice(src: &[f32], dst: &mut [u16]) {
         dst.len(),
         "f32_to_f16_bits_slice length mismatch"
     );
-    archmage::incant!(cvt_f32_to_f16(src, dst), [-v4])
+    archmage::attuned!(cvt_f32_to_f16(src, dst), [_v3, _neon, _wasm128, _scalar])
 }
 
-/// Token-keyed forwarder to `F16Convert::f16_to_f32_slice`. `#[magetypes]`
-/// generates the `_v3`/`_neon`/`_wasm128`/`_scalar` variants `incant!`
+/// Token-keyed forwarder to `F16Convert::f16_to_f32_slice`. `#[attune]`
+/// generates the `_v3_t`/`_neon_t`/`_wasm128_t`/`_scalar_t` variants `attuned!`
 /// dispatches to. There is deliberately **no `_v4`**: AVX-512 tokens do not
 /// implement `F16Convert` (they cannot satisfy its `F32x4Convert` supertrait),
 /// and they don't need to — the V3 slice method's own `f16c_*_select` summons
 /// up to the 16-wide AVX-512F kernel at runtime when the CPU proves V4 and the
-/// `avx512` feature is built. So on a V4 machine `incant!` picks `_v3` and the
-/// wider path is still taken inside it. The call sites pass `[-v4]` to match.
-#[magetypes(v3, neon, wasm128)]
+/// `avx512` feature is built. So on a V4 machine `attuned!` picks `_v3` and the
+/// wider path is still taken inside it. The call sites pass `[_v3, _neon, _wasm128, _scalar]` to match.
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
 fn cvt_f16_to_f32(token: Token, src: &[u16], dst: &mut [f32]) {
     token.f16_to_f32_slice(src, dst);
     // F16C already quiets NaNs in complete four-lane groups. Its software
@@ -252,7 +252,7 @@ fn cvt_f16_to_f32(token: Token, src: &[u16], dst: &mut [f32]) {
 
 /// Token-keyed forwarder to `F16Convert::f32_to_f16_slice`. No `_v4` — the V3
 /// entry summons-up to AVX-512F internally; see `cvt_f16_to_f32`.
-#[magetypes(v3, neon, wasm128)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t)]
 fn cvt_f32_to_f16(token: Token, src: &[f32], dst: &mut [u16]) {
     token.f32_to_f16_slice(src, dst);
 }

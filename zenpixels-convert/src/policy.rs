@@ -102,58 +102,58 @@ pub enum LumaDomain {
 ///
 /// ## Preset Defaults
 ///
-/// | Field | `lossless()` / `default()` | `working_linear()` | `permissive()` | `display_sdr(white, peak)` |
-/// |---|---|---|---|---|
-/// | `depth` | `Forbid` | `Round` | `Round` | `Round` |
-/// | `alpha` | `Forbid` | `DiscardIfOpaque` | `DiscardUnchecked` | `CompositeOnto(BLACK)` |
-/// | `gamut` | `PreserveExtended` | `PreserveExtended` | `Clip` | `Clip` |
-/// | `range` | `Forbid` | `Convert` | `Convert` | `Convert` |
-/// | `diffuse_white` | `None` | `Some(BT2408)` | `None` | `Some(white)` |
-/// | `hlg_rendering` | `None` | `None` | `None` | `Some(REFERENCE_1000_NIT)` |
-/// | `tone_map_hdr_to_sdr` | `false` | `false` | `false` | `true` |
-/// | `allow_icc_substitution` | `false` | `true` | `true` | `true` |
-/// | `allow_approximate` | `false` | `false` | `false` | `false` |
+/// | Field | `lossless()` / `default()` | `working_linear()` | `codec_fit()` | `canvas_render()` | `permissive()` | `display_sdr(white, peak)` |
+/// |---|---|---|---|---|---|---|
+/// | `depth` | `Forbid` | `Round` | `Round` | `Round` | `Round` | `Round` |
+/// | `alpha` | `Forbid` | `DiscardIfOpaque` | `DiscardIfOpaque` | `CompositeOnto(BLACK)` | `DiscardUnchecked` | `CompositeOnto(BLACK)` |
+/// | `gamut` | `PreserveExtended` | `PreserveExtended` | `Clip` | `Clip` | `Clip` | `Clip` |
+/// | `range` | `Forbid` | `Convert` | `Convert` | `Convert` | `Convert` | `Convert` |
+/// | `diffuse_white` | `None` | `Some(BT2408)` | `Some(BT2408)` | `Some(BT2408)` | `None` | `Some(white)` |
+/// | `hlg_rendering` | `None` | `None` | `Some(REFERENCE_1000_NIT)` | `Some(REFERENCE_1000_NIT)` | `None` | `Some(REFERENCE_1000_NIT)` |
+/// | `tone_map_hdr_to_sdr` | `false` | `false` | `false` | `false` | `false` | `true` |
+/// | `allow_icc_substitution` | `false` | `true` | `true` | `true` | `true` | `true` |
+/// | `allow_approximate` | `false` | `false` | `false` | `false` | `false` | `false` |
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ConvertPolicy {
     /// Depth/quantization behavior.
-    pub depth: DepthPolicy,
+    pub(crate) depth: DepthPolicy,
     /// Alpha removal / compositing behavior.
-    pub alpha: AlphaPolicy,
+    pub(crate) alpha: AlphaPolicy,
     /// Gamut narrowing / extended-range behavior.
-    pub gamut: GamutPolicy,
+    pub(crate) gamut: GamutPolicy,
     /// Explicit Full ↔ Narrow range conversion policy.
-    pub range: RangePolicy,
+    pub(crate) range: RangePolicy,
     /// RGB → Gray luma weights.
-    pub luma: LumaCoefficients,
+    pub(crate) luma: LumaCoefficients,
     /// Domain in which `RGB → Gray` weights are evaluated (`Encoded` Y' default vs `LinearLight` Y).
-    pub luma_domain: LumaDomain,
+    pub(crate) luma_domain: LumaDomain,
     /// Relative-linear `1.0` diffuse white anchor (required when crossing PQ ↔ relative light unless carried on `ColorSpace`).
-    pub diffuse_white: Option<DiffuseWhite>,
+    pub(crate) diffuse_white: Option<DiffuseWhite>,
     /// Target SDR peak luminance in cd/m² for HDR → SDR tone mapping (default `100.0` cd/m²).
-    pub sdr_peak: Nits,
+    pub(crate) sdr_peak: Nits,
     /// Explicit HLG display rendering override when source/dest carries `HlgMode::Scene`.
-    pub hlg_rendering: Option<HlgRendering>,
+    pub(crate) hlg_rendering: Option<HlgRendering>,
     /// Optional custom HDR → SDR tone mapper (defaults to built-in `Bt2446A` when `bt2446a` feature is enabled).
-    pub tone_mapper: Option<Arc<dyn ToneMapper>>,
+    pub(crate) tone_mapper: Option<Arc<dyn ToneMapper>>,
     /// Optional CMS backend for arbitrary `ColorSpace::Icc` or `ColorSpace::Cmyk` transforms.
-    pub cms: Option<Arc<dyn CmsBackend>>,
+    pub(crate) cms: Option<Arc<dyn CmsBackend>>,
     /// Optional hermetic accelerator table override (when `None`, consults the process registry / `fast` feature default).
-    pub accelerators: Option<Accelerators>,
-    /// Caller-asserted source sample facts (merged with buffer facts in `ImagePlan`).
-    pub source_claims: SampleClaims,
+    pub(crate) accelerators: Option<Accelerators>,
+    /// Caller-asserted source sample facts (merged with buffer facts in `PixelPlan`).
+    pub(crate) source_claims: SampleClaims,
     /// Whether to apply tone mapping when converting HDR → SDR (`true` in `display_sdr()`, `false` in `lossless()`/`working_linear()`).
-    pub tone_map_hdr_to_sdr: bool,
+    pub(crate) tone_map_hdr_to_sdr: bool,
     /// Whether recognized matrix+TRC ICC profiles may substitute directly into native math
     /// (for non-absolute intents) instead of requiring a CMS backend.
     ///
     /// Default is `true` in `permissive()`/`working_linear()`/`display_sdr()`, and `false` in `lossless()`.
-    pub allow_icc_substitution: bool,
+    pub(crate) allow_icc_substitution: bool,
     /// Whether opt-in fast fixed-point approximations (max error <= 1 LSB vs exact float,
     /// e.g. Q13/Q14 integer LUT U8 sRGB-matrix fast path) may be selected.
     ///
     /// Default is `false` (exact 0-bit parity with the float strip pipeline).
-    pub allow_approximate: bool,
+    pub(crate) allow_approximate: bool,
 }
 
 impl Default for ConvertPolicy {
@@ -247,6 +247,61 @@ impl ConvertPolicy {
             allow_icc_substitution: true,
             allow_approximate: false,
         }
+    }
+
+    /// Zero-argument display-referred SDR policy anchored at ITU-R BT.2408 (`203 cd/m²` diffuse white and SDR peak).
+    ///
+    /// Equivalent to `ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive_or_panic(203.0))`.
+    #[inline]
+    #[must_use]
+    pub fn display_sdr_bt2408() -> Self {
+        Self::display_sdr(DiffuseWhite::BT2408, Nits::new_positive_or_panic(203.0))
+    }
+
+    /// Pragmatic codec and pipeline pixel-adaptation policy.
+    ///
+    /// Rounds depth reductions, expands/compresses narrow studio range, allows dropping
+    /// unused padding (`Rgbx`/`Bgrx`) and proven-opaque alpha (`AlphaMode::Opaque` or
+    /// `SampleClaims::all_opaque`) while refusing silent destruction of live non-opaque
+    /// transparency, anchors PQ ↔ relative routes at BT.2408 (`203 cd/m²`), provides
+    /// reference 1000-nit HLG rendering, and enables matrix+TRC ICC substitution (which
+    /// `.with_color_services(&ColorServices::strict_no_icc())` clears cleanly).
+    ///
+    /// Leaves `tone_map_hdr_to_sdr = false` so behavior is feature-independent; chain
+    /// `.with_tone_mapping(true)` or `.with_tone_mapper(...)` when tone mapping is desired.
+    #[must_use]
+    pub fn codec_fit() -> Self {
+        Self {
+            depth: DepthPolicy::Round,
+            alpha: AlphaPolicy::DiscardIfOpaque,
+            gamut: GamutPolicy::Clip,
+            range: RangePolicy::Convert,
+            luma: LumaCoefficients::FromSourcePrimaries,
+            luma_domain: LumaDomain::Encoded,
+            diffuse_white: Some(DiffuseWhite::BT2408),
+            sdr_peak: Nits::new_positive_or_panic(203.0),
+            hlg_rendering: Some(HlgRendering::REFERENCE_1000_NIT),
+            tone_mapper: None,
+            cms: None,
+            accelerators: None,
+            source_claims: SampleClaims::NONE,
+            tone_map_hdr_to_sdr: false,
+            allow_icc_substitution: true,
+            allow_approximate: false,
+        }
+    }
+
+    /// Pragmatic display/canvas presentation policy.
+    ///
+    /// Identical to [`ConvertPolicy::codec_fit`], except that dropping live alpha onto an
+    /// opaque canvas (`RGBA → RGB`, `GrayA → Gray`) composites cleanly over linear black
+    /// (`AlphaPolicy::CompositeOnto(Color::BLACK)`) rather than refusing or leaking
+    /// uncomposited transparent RGB values. When the destination retains alpha (e.g.
+    /// `RGBA8_SRGB`), the matte setting is a zero-cost no-op.
+    #[inline]
+    #[must_use]
+    pub fn canvas_render() -> Self {
+        Self::codec_fit().with_alpha(AlphaPolicy::CompositeOnto(Color::BLACK))
     }
 
     /// Permissive general-purpose policy (rounds depth, clips gamut, converts narrow range, discards alpha unchecked unless configured).
@@ -410,7 +465,7 @@ impl ConvertPolicy {
     }
 
     /// Supply proven source [`SampleClaims`] for row-level plans without buffer headers
-    /// (merged with runtime buffer facts in [`ImagePlan`](crate::ImagePlan)).
+    /// (merged with runtime buffer facts in [`PixelPlan`](crate::PixelPlan)).
     #[inline]
     #[must_use]
     pub fn with_source_claims(mut self, facts: SampleClaims) -> Self {
@@ -433,5 +488,254 @@ impl ConvertPolicy {
     pub fn with_approximate(mut self, allow: bool) -> Self {
         self.allow_approximate = allow;
         self
+    }
+
+    /// Configured depth/quantization policy.
+    #[inline]
+    #[must_use]
+    pub const fn depth(&self) -> DepthPolicy {
+        self.depth
+    }
+
+    /// Configured alpha removal / compositing policy.
+    #[inline]
+    #[must_use]
+    pub const fn alpha(&self) -> AlphaPolicy {
+        self.alpha
+    }
+
+    /// Configured gamut narrowing / extended-range policy.
+    #[inline]
+    #[must_use]
+    pub const fn gamut(&self) -> GamutPolicy {
+        self.gamut
+    }
+
+    /// Configured Full ↔ Narrow range conversion policy.
+    #[inline]
+    #[must_use]
+    pub const fn range(&self) -> RangePolicy {
+        self.range
+    }
+
+    /// Configured RGB → Gray luma coefficients.
+    #[inline]
+    #[must_use]
+    pub const fn luma(&self) -> LumaCoefficients {
+        self.luma
+    }
+
+    /// Configured domain in which RGB → Gray luma weights are evaluated.
+    #[inline]
+    #[must_use]
+    pub const fn luma_domain(&self) -> LumaDomain {
+        self.luma_domain
+    }
+
+    /// Configured relative-linear `1.0` diffuse white anchor, if any.
+    #[inline]
+    #[must_use]
+    pub const fn diffuse_white(&self) -> Option<DiffuseWhite> {
+        self.diffuse_white
+    }
+
+    /// Configured target SDR peak luminance in cd/m².
+    #[inline]
+    #[must_use]
+    pub const fn sdr_peak(&self) -> Nits {
+        self.sdr_peak
+    }
+
+    /// Configured HLG display rendering override, if any.
+    #[inline]
+    #[must_use]
+    pub const fn hlg_rendering(&self) -> Option<HlgRendering> {
+        self.hlg_rendering
+    }
+
+    /// Attached custom HDR → SDR tone mapper, if any.
+    #[inline]
+    #[must_use]
+    pub fn tone_mapper(&self) -> Option<&Arc<dyn ToneMapper>> {
+        self.tone_mapper.as_ref()
+    }
+
+    /// Attached CMS backend, if any.
+    #[inline]
+    #[must_use]
+    pub fn cms(&self) -> Option<&Arc<dyn CmsBackend>> {
+        self.cms.as_ref()
+    }
+
+    /// Attached hermetic accelerator override, if any.
+    #[inline]
+    #[must_use]
+    pub const fn accelerators(&self) -> Option<Accelerators> {
+        self.accelerators
+    }
+
+    /// Caller-asserted source sample claims.
+    #[inline]
+    #[must_use]
+    pub const fn source_claims(&self) -> SampleClaims {
+        self.source_claims
+    }
+
+    /// Whether HDR → SDR tone mapping is enabled.
+    #[inline]
+    #[must_use]
+    pub const fn tone_map_hdr_to_sdr(&self) -> bool {
+        self.tone_map_hdr_to_sdr
+    }
+
+    /// Whether recognized matrix+TRC ICC profiles may substitute into native math.
+    #[inline]
+    #[must_use]
+    pub const fn allow_icc_substitution(&self) -> bool {
+        self.allow_icc_substitution
+    }
+
+    /// Whether opt-in fast fixed-point approximations may be selected.
+    #[inline]
+    #[must_use]
+    pub const fn allow_approximate(&self) -> bool {
+        self.allow_approximate
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ConvertError, PixelPlan, RowPlan};
+    use zenpixels::{
+        AlphaMode, ColorSpace, PixelBuf, PixelFormat, Primaries, SampleLayout, SignalRange,
+        Transfer,
+    };
+
+    #[test]
+    fn codec_fit_handles_narrow_range_padding_and_opaque_alpha() {
+        let policy = ConvertPolicy::codec_fit();
+
+        // Narrow -> Full succeeds.
+        let narrow_rgb8 = PixelFormat::new(
+            SampleLayout::RGB8,
+            ColorSpace::rgb(
+                Primaries::Bt709,
+                Transfer::Srgb,
+                SignalRange::Narrow,
+                AlphaMode::None,
+                None,
+            ),
+        )
+        .unwrap();
+        assert!(RowPlan::build(&narrow_rgb8, &PixelFormat::RGB8_SRGB, &policy, None).is_ok());
+
+        // Rgbx padding -> Rgb succeeds.
+        assert!(
+            RowPlan::build(
+                &PixelFormat::RGBX8_SRGB,
+                &PixelFormat::RGB8_SRGB,
+                &policy,
+                None
+            )
+            .is_ok()
+        );
+
+        // AlphaMode::Opaque -> RGB succeeds.
+        let rgba_opaque = PixelFormat::new(
+            SampleLayout::RGBA8,
+            ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
+        )
+        .unwrap();
+        assert!(RowPlan::build(&rgba_opaque, &PixelFormat::RGB8_SRGB, &policy, None).is_ok());
+
+        // Straight RGBA with unproven alpha -> RGB is refused.
+        let err = RowPlan::build(
+            &PixelFormat::RGBA8_SRGB,
+            &PixelFormat::RGB8_SRGB,
+            &policy,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(*err.error(), ConvertError::AlphaLossForbidden);
+
+        // Straight RGBA with proven all_opaque claim -> RGB succeeds.
+        let mut opaque_claims = SampleClaims::NONE;
+        opaque_claims.all_opaque = true;
+        let proven_policy = policy.clone().with_source_claims(opaque_claims);
+        assert!(
+            RowPlan::build(
+                &PixelFormat::RGBA8_SRGB,
+                &PixelFormat::RGB8_SRGB,
+                &proven_policy,
+                None
+            )
+            .is_ok()
+        );
+    }
+
+    #[cfg(feature = "hdr-transfers")]
+    #[test]
+    fn codec_fit_anchors_pq_and_hlg_routes() {
+        let policy = ConvertPolicy::codec_fit();
+        assert!(
+            RowPlan::build(
+                &PixelFormat::RGB16_BT2100_PQ,
+                &PixelFormat::RGB8_SRGB,
+                &policy,
+                None
+            )
+            .is_ok()
+        );
+        assert!(
+            RowPlan::build(
+                &PixelFormat::RGB16_BT2100_HLG_SCENE,
+                &PixelFormat::RGB8_SRGB,
+                &policy,
+                None
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn codec_fit_strict_no_icc_clears_substitution() {
+        let strict =
+            ConvertPolicy::codec_fit().with_color_services(&ColorServices::strict_no_icc());
+        assert!(!strict.allow_icc_substitution);
+        assert!(strict.cms.is_none());
+    }
+
+    #[test]
+    fn canvas_render_composites_live_alpha_over_black_and_preserves_identity() {
+        let policy = ConvertPolicy::canvas_render();
+        let identity = RowPlan::build(
+            &PixelFormat::RGBA8_SRGB,
+            &PixelFormat::RGBA8_SRGB,
+            &policy,
+            None,
+        )
+        .unwrap();
+        assert!(identity.is_identity());
+
+        // Semi-transparent red over black should darken cleanly rather than leaving raw 255.
+        let src =
+            PixelBuf::from_bytes(vec![255, 0, 0, 128], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
+        let out = PixelPlan::convert(&src.as_view(), &PixelFormat::RGB8_SRGB, &policy).unwrap();
+        let px = out.row(0);
+        assert!(
+            px[0] > 100 && px[0] < 220,
+            "expected composited red, got {px:?}"
+        );
+        assert_eq!(px[1], 0);
+        assert_eq!(px[2], 0);
+    }
+
+    #[test]
+    fn display_sdr_bt2408_matches_bt2408_anchors() {
+        let p = ConvertPolicy::display_sdr_bt2408();
+        assert_eq!(p.diffuse_white, Some(DiffuseWhite::BT2408));
+        assert!((p.sdr_peak.nits() - 203.0).abs() < 1e-4);
+        assert!(p.tone_map_hdr_to_sdr);
     }
 }

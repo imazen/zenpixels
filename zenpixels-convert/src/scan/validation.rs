@@ -93,10 +93,13 @@ pub enum ClaimVerificationError {
     /// The requested depth cannot be checked on this format.
     ExactDepthIncompatible(ExactDepthError),
     /// At least one alpha sample in this view-relative row differs from maximum.
+    #[non_exhaustive]
     NonOpaqueAlpha { row: u32 },
     /// At least one alpha sample in this view-relative row is neither zero nor maximum.
+    #[non_exhaustive]
     NonBinaryAlpha { row: u32 },
     /// At least one required floating-point property could not be established.
+    #[non_exhaustive]
     Float {
         /// The properties the caller asked to verify.
         required: FloatClaims,
@@ -105,6 +108,29 @@ pub enum ClaimVerificationError {
     },
     /// The samples could not be proven grayscale.
     NotGrayscale,
+}
+
+impl ClaimVerificationError {
+    /// Construct a [`ClaimVerificationError::NonOpaqueAlpha`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn non_opaque_alpha(row: u32) -> Self {
+        Self::NonOpaqueAlpha { row }
+    }
+
+    /// Construct a [`ClaimVerificationError::NonBinaryAlpha`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn non_binary_alpha(row: u32) -> Self {
+        Self::NonBinaryAlpha { row }
+    }
+
+    /// Construct a [`ClaimVerificationError::Float`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn float(required: FloatClaims, observed: FloatClaims) -> Self {
+        Self::Float { required, observed }
+    }
 }
 
 impl fmt::Display for ClaimVerificationError {
