@@ -473,6 +473,7 @@ impl St2086Codes {
 
 /// Named parameter struct for [`HlgRendering::new`], preventing swapped `black_nits` and `system_gamma`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HlgRenderingParams {
     /// Target/reference display peak luminance in cd/m².
     pub peak: Nits,
@@ -480,6 +481,19 @@ pub struct HlgRenderingParams {
     pub black_nits: f32,
     /// Surround-adjusted HLG system gamma (`0.5..=3.0`, e.g. `1.2` at 1000 nits / 5 nit surround).
     pub system_gamma: f32,
+}
+
+impl HlgRenderingParams {
+    /// Construct [`HlgRenderingParams`] with explicit `peak`, `black_nits`, and `system_gamma`.
+    #[inline]
+    #[must_use]
+    pub const fn new(peak: Nits, black_nits: f32, system_gamma: f32) -> Self {
+        Self {
+            peak,
+            black_nits,
+            system_gamma,
+        }
+    }
 }
 
 /// Explicit HLG display rendering conditions. No implicit default exists.

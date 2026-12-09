@@ -14,7 +14,7 @@ exclude = [
 resolver = "2"
 
 [workspace.dependencies]
-zenpixels = { path = "zenpixels", version = "0.5.0", default-features = false }
+zenpixels = { path = "zenpixels", version = "0.6.0", default-features = false }
 
 [workspace.package]
 edition = "2024"

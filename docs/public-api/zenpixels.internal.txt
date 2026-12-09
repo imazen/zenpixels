@@ -9,71 +9,66 @@
 
 ## summary
 #
-#   inherent methods                           74
-#   trait roster entries (type × trait)        82
+#   inherent methods                           73
+#   trait roster entries (type × trait)        83
 #
 # per-module pub lines:
 #   (root)                            6
-#   buffer                            7
-#   cicp                              5
+#   cicp                              4
 #   claims                            2
-#   color                            24
-#   hashing                           1
+#   color                            14
 #   hdr                               7
-#   icc                               4
-#   layout                           12
-#   orientation                       1
+#   icc                               2
+#   image                            11
+#   imgref                            3
+#   interop                          11
+#   layout                            9
 #   pixel_types                       2
-#   sample                            2
-#   storage                           1
+#   sample                            1
+#   stream                            1
 
-## items (74 lines)
+## items (73 lines)
 
-pub fn ChromaSiting::assert_fields_are_eq(&self)
-pub fn ChromaSubsampling::assert_fields_are_eq(&self)
-pub fn CodePlaneError::assert_fields_are_eq(&self)
+pub fn image::color::Luma<S>::into_owned_image_buffer(PixelBuf) -> core::result::Result<Self::OwnedBuffer, whereat::at::At<BufferError>>
+pub fn image::color::LumaA<S>::into_owned_image_buffer(PixelBuf) -> core::result::Result<Self::OwnedBuffer, whereat::at::At<BufferError>>
+pub fn image::color::Rgb<S>::into_owned_image_buffer(PixelBuf) -> core::result::Result<Self::OwnedBuffer, whereat::at::At<BufferError>>
+pub fn image::color::Rgba<S>::into_owned_image_buffer(PixelBuf) -> core::result::Result<Self::OwnedBuffer, whereat::at::At<BufferError>>
+pub fn image::images::buffer::ImageBuffer<P, C>::borrow_pixel_view(&self) -> core::result::Result<PixelView<'_>, whereat::at::At<BufferError>>
+pub fn image::images::buffer::ImageBuffer<P, C>::borrow_pixel_view_mut(&mut self) -> core::result::Result<PixelViewMut<'_>, whereat::at::At<BufferError>>
+pub fn image::images::buffer::ImageBuffer<P, alloc::vec::Vec<<P as image::traits::Pixel>::Subpixel>>::into_pixel_buf(self, core::option::Option<color::ColorSpace>) -> core::result::Result<PixelBuf, whereat::at::At<BufferError>>
+pub fn image::images::dynimage::DynamicImage::borrow_pixel_view(&self) -> core::result::Result<PixelView<'_>, whereat::at::At<BufferError>>
+pub fn image::images::dynimage::DynamicImage::borrow_pixel_view_mut(&mut self) -> core::result::Result<PixelViewMut<'_>, whereat::at::At<BufferError>>
+pub fn image::images::dynimage::DynamicImage::from_pixel_buf(PixelBuf) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn image::images::dynimage::DynamicImage::into_pixel_buf(self, core::option::Option<color::ColorSpace>) -> core::result::Result<PixelBuf, whereat::at::At<BufferError>>
+pub fn imgref::ImgRef<'a, T>::into_parts(self) -> (&'a [T], usize, usize, usize)
+pub fn imgref::ImgRefMut<'a, T>::into_parts_mut(self) -> (&'a mut [T], usize, usize, usize)
+pub fn imgref::ImgVec<T>::into_contiguous_parts(self) -> (alloc::vec::Vec<T>, usize, usize, usize)
+pub fn BandSizing::assert_fields_are_eq(&self)
+pub fn Bgrx::assert_fields_are_eq(&self)
+pub fn BufferError::assert_fields_are_eq(&self)
 pub fn ExactDepth::assert_fields_are_eq(&self)
-pub fn ExactDepthError::assert_fields_are_eq(&self)
 pub fn InterleavedCodeLayout::assert_fields_are_eq(&self)
-pub fn buffer::BandRowLocation::assert_fields_are_eq(&self)
-pub fn buffer::BandSizing::assert_fields_are_eq(&self)
-pub fn buffer::Bgrx::assert_fields_are_eq(&self)
-pub fn buffer::BitPackingAccess::assert_fields_are_eq(&self)
-pub fn buffer::BufFill::assert_fields_are_eq(&self)
-pub fn buffer::BufferError::assert_fields_are_eq(&self)
-pub fn buffer::Rgbx::assert_fields_are_eq(&self)
+pub fn Rgbx::assert_fields_are_eq(&self)
 pub fn cicp::Cicp::assert_fields_are_eq(&self)
 pub fn cicp::CicpError::assert_fields_are_eq(&self)
-pub fn cicp::CicpProjectionError::assert_fields_are_eq(&self)
 pub fn cicp::CicpTag::assert_fields_are_eq(&self)
 pub fn cicp::MatrixCoefficients::assert_fields_are_eq(&self)
 pub fn claims::FloatClaims::assert_fields_are_eq(&self)
 pub fn claims::SampleClaims::assert_fields_are_eq(&self)
-pub fn color::AlphaMode::assert_fields_are_eq(&self)
 pub fn color::ColorError::assert_fields_are_eq(&self)
 pub fn color::ColorOrigin::assert_fields_are_eq(&self)
 pub fn color::ColorSpace::assert_fields_are_eq(&self)
 pub fn color::CustomPrimaries::assert_fields_are_eq(&self)
 pub fn color::GainMapChannels::assert_fields_are_eq(&self)
-pub fn color::GainMapColorSpace::assert_fields_are_eq(&self)
 pub fn color::GainMapComponent::assert_fields_are_eq(&self)
-pub fn color::GainMapDirection::assert_fields_are_eq(&self)
 pub fn color::GainMapMetadata::assert_fields_are_eq(&self)
 pub fn color::Gamma::assert_fields_are_eq(&self)
 pub fn color::HlgMode::assert_fields_are_eq(&self)
-pub fn color::IccColorSpace::assert_fields_are_eq(&self)
-pub fn color::IccValidationError::assert_fields_are_eq(&self)
-pub fn color::OriginKind::assert_fields_are_eq(&self)
-pub fn color::PerceptualSpace::assert_fields_are_eq(&self)
 pub fn color::PixelFormat::assert_fields_are_eq(&self)
-pub fn color::Primaries::assert_fields_are_eq(&self)
-pub fn color::RenderingIntent::assert_fields_are_eq(&self)
-pub fn color::SignalRange::assert_fields_are_eq(&self)
 pub fn color::SignedFraction::assert_fields_are_eq(&self)
 pub fn color::Transfer::assert_fields_are_eq(&self)
 pub fn color::UnsignedFraction::assert_fields_are_eq(&self)
 pub fn color::WhitePoint::assert_fields_are_eq(&self)
-pub fn hashing::HashInclusions::assert_fields_are_eq(&self)
 pub fn hdr::ClliCodes::assert_fields_are_eq(&self)
 pub fn hdr::ContentLightLevel::assert_fields_are_eq(&self)
 pub fn hdr::DiffuseWhite::assert_fields_are_eq(&self)
@@ -83,29 +78,38 @@ pub fn hdr::PeakSource::assert_fields_are_eq(&self)
 pub fn hdr::St2086Codes::assert_fields_are_eq(&self)
 pub fn icc::IccFingerprint::assert_fields_are_eq(&self)
 pub fn icc::IccIdentification::assert_fields_are_eq(&self)
-pub fn icc::IccMatchTolerance::assert_fields_are_eq(&self)
-pub fn icc::IdentificationUse::assert_fields_are_eq(&self)
+pub fn interop::DynamicImageInterop::borrow_pixel_view(&self) -> core::result::Result<PixelView<'_>, whereat::at::At<BufferError>>
+pub fn interop::DynamicImageInterop::borrow_pixel_view_mut(&mut self) -> core::result::Result<PixelViewMut<'_>, whereat::at::At<BufferError>>
+pub fn interop::DynamicImageInterop::from_pixel_buf(PixelBuf) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn interop::DynamicImageInterop::into_pixel_buf(self, core::option::Option<color::ColorSpace>) -> core::result::Result<PixelBuf, whereat::at::At<BufferError>>
+pub fn interop::ImageBufferMut::borrow_pixel_view_mut(&mut self) -> core::result::Result<PixelViewMut<'_>, whereat::at::At<BufferError>>
+pub fn interop::ImageBufferOwned::into_pixel_buf(self, core::option::Option<color::ColorSpace>) -> core::result::Result<PixelBuf, whereat::at::At<BufferError>>
+pub fn interop::ImageBufferPixel::into_owned_image_buffer(PixelBuf) -> core::result::Result<Self::OwnedBuffer, whereat::at::At<BufferError>>
+pub fn interop::ImageBufferRef::borrow_pixel_view(&self) -> core::result::Result<PixelView<'_>, whereat::at::At<BufferError>>
+pub fn interop::ImgRefInput::into_parts(self) -> (&'a [Self::Elem], usize, usize, usize)
+pub fn interop::ImgRefMutInput::into_parts_mut(self) -> (&'a mut [Self::Elem], usize, usize, usize)
+pub fn interop::ImgVecInput::into_contiguous_parts(self) -> (alloc::vec::Vec<Self::Elem>, usize, usize, usize)
 pub fn layout::BitPacking::assert_fields_are_eq(&self)
 pub fn layout::ChannelOrder::assert_fields_are_eq(&self)
-pub fn layout::InteropTarget::assert_fields_are_eq(&self)
 pub fn layout::LayoutError::assert_fields_are_eq(&self)
 pub fn layout::PixelRect::assert_fields_are_eq(&self)
-pub fn layout::PlaneComponents::assert_fields_are_eq(&self)
 pub fn layout::PlaneFormat::assert_fields_are_eq(&self)
 pub fn layout::PlaneRole::assert_fields_are_eq(&self)
 pub fn layout::RowAlign::assert_fields_are_eq(&self)
 pub fn layout::SampleLayout::assert_fields_are_eq(&self)
 pub fn layout::SampleStride::assert_fields_are_eq(&self)
-pub fn layout::SampleType::assert_fields_are_eq(&self)
-pub fn orientation::Orientation::assert_fields_are_eq(&self)
 pub fn pixel_types::GrayAlpha16::assert_fields_are_eq(&self)
 pub fn pixel_types::GrayAlpha8::assert_fields_are_eq(&self)
 pub fn sample::SampleEncoding::assert_fields_are_eq(&self)
-pub fn sample::SampleEncodingError::assert_fields_are_eq(&self)
-pub fn storage::StorageError::assert_fields_are_eq(&self)
+pub fn stream::WindowedConfig::assert_fields_are_eq(&self)
 
-## trait impls (82 types)
+## trait impls (83 types)
 
+BandSizing: TrivialClone
+Bgrx: TrivialClone
+BitPackingAccess: TrivialClone
+BufFill: TrivialClone
+BufferError: TrivialClone
 ChromaSiting: TrivialClone
 ChromaSubsampling: TrivialClone
 CodePlane<'a>: TrivialClone
@@ -113,15 +117,7 @@ CodePlaneError: TrivialClone
 ExactDepth: TrivialClone
 ExactDepthError: TrivialClone
 InterleavedCodeLayout: TrivialClone
-buffer::BandRowLocation: TrivialClone
-buffer::BandSizing: TrivialClone
-buffer::Bgrx: TrivialClone
-buffer::BitPackingAccess: TrivialClone
-buffer::BufFill: TrivialClone
-buffer::BufferError: TrivialClone
-buffer::InPlaceTransformInput<'a>: TrivialClone
-buffer::PlaneView<'a>: TrivialClone
-buffer::Rgbx: TrivialClone
+Rgbx: TrivialClone
 cicp::Cicp: TrivialClone
 cicp::CicpError: TrivialClone
 cicp::CicpProjectionError: TrivialClone
@@ -134,13 +130,10 @@ color::Chromaticity: TrivialClone
 color::Color: TrivialClone
 color::ColorError: TrivialClone
 color::CustomPrimaries: TrivialClone
-color::GainMapChannels: TrivialClone
 color::GainMapColorSpace: TrivialClone
 color::GainMapComponent: TrivialClone
 color::GainMapDirection: TrivialClone
-color::GainMapMetadata: TrivialClone
 color::Gamma: TrivialClone
-color::HdrMetadata: TrivialClone
 color::HlgMode: TrivialClone
 color::IccColorSpace: TrivialClone
 color::IccValidationError: TrivialClone
@@ -153,6 +146,9 @@ color::SignedFraction: TrivialClone
 color::Transfer: TrivialClone
 color::UnsignedFraction: TrivialClone
 color::WhitePoint: TrivialClone
+groups::DepthKind: TrivialClone
+groups::GridRegistration: TrivialClone
+groups::MatteKind: TrivialClone
 hashing::HashInclusions: TrivialClone
 hdr::ClliCodes: TrivialClone
 hdr::ContentLightLevel: TrivialClone
@@ -180,11 +176,15 @@ layout::SampleLayout: TrivialClone
 layout::SampleStride: TrivialClone
 layout::SampleType: TrivialClone
 orientation::Orientation: TrivialClone
+pixel::InPlaceTransformInput<'a>: TrivialClone
 pixel_types::F16Sample: TrivialClone
 pixel_types::GrayAlpha16: TrivialClone
 pixel_types::GrayAlpha8: TrivialClone
 pixel_types::GrayAlphaF16: TrivialClone
 pixel_types::GrayAlphaF32: TrivialClone
+plane::PlaneBandView<'a>: TrivialClone
+plane::PlaneView<'a>: TrivialClone
 sample::SampleEncoding: TrivialClone
 sample::SampleEncodingError: TrivialClone
 storage::StorageError: TrivialClone
+stream::WindowedConfig: TrivialClone

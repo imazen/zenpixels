@@ -5,21 +5,21 @@
 //! Guarantees:
 //! - Identical `u64` digests on 32-bit, 64-bit, little-endian, and big-endian targets.
 //! - Identical digests regardless of row stride, trailing buffer slop, backing storage
-//!   variant (`Vec`, `Aligned64`, `External`, `ExternalMut`), or [`BandedBuf`] band sizing.
+//!   variant (`Vec`, `Aligned64`, `Pooled`, `External`, `ExternalMut`), or intrinsic [`PixelBuf`] band sizing.
 //! - Undefined padding channels (`Rgbx`, `Bgrx`), [`AlphaMode::Opaque`] stored alpha lanes,
 //!   and unused high/low bits in non-`Full` [`BitPacking`] / [`crate::SampleEncoding`] layouts are
 //!   excluded from the hash so padding garbage never perturbs fingerprints.
 
 use core::hash::{Hash, Hasher};
 
-use crate::buffer::{
-    BandedBuf, PixelBuf, PixelCow, PixelSource, PixelView, PixelViewMut, PlanarBuf, PlanarView,
-    PlanarViewMut, PlaneBuf, PlaneView, PlaneViewMut,
-};
 use crate::claims::SampleClaims;
 use crate::color::{AlphaMode, PixelFormat};
 use crate::layout::{BitPacking, ChannelOrder, SampleType};
 use crate::sample::{CodePlane, CodePlaneMut};
+use crate::{
+    BandView, PixelBuf, PixelCow, PixelSource, PixelView, PixelViewMut, PlanarBuf, PlanarView,
+    PlanarViewMut, PlaneBuf, PlaneView, PlaneViewMut,
+};
 
 /// Fields included in a portable pixel fingerprint. Storage padding is always excluded.
 ///
@@ -249,7 +249,7 @@ fn hash_packed_row<H: Hasher>(row: &[u8], width: u32, spec: &PixelFormat, state:
     }
 }
 
-fn hash_packed_source<S: PixelSource + ?Sized>(src: &S, inclusions: HashInclusions) -> u64 {
+fn hash_packed_source(src: &dyn PixelSource, inclusions: HashInclusions) -> u64 {
     let width = src.source_width();
     let height = src.source_height();
     let spec = src.source_format();
@@ -425,10 +425,8 @@ impl PixelCow<'_> {
     }
 }
 
-impl BandedBuf {
+impl BandView<'_> {
     /// Compute a portable, endian-, stride-, and band-size-independent XXH3 fingerprint.
-    ///
-    /// Guaranteed to equal `PixelBuf::hash_with` for the same pixels and metadata.
     #[must_use]
     pub fn hash_with(&self, inclusions: HashInclusions) -> u64 {
         hash_packed_source(self, inclusions)
