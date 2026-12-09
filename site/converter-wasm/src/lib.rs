@@ -1,3 +1,4 @@
+//! Executable zenpixels 0.6 carrier types and conversion kernels for the docs site.
 #![forbid(unsafe_code)]
 
 mod storage;
@@ -114,30 +115,15 @@ fn spec_from_json(v: &Value) -> Result<PixelFormat, String> {
         | ChannelOrder::Rgba
         | ChannelOrder::Bgra
         | ChannelOrder::Rgbx
-        | ChannelOrder::Bgrx => ColorSpace::Rgb {
-            primaries: primaries(v)?,
-            transfer: transfer(v)?,
-            range,
-            alpha: alpha_mode,
-            diffuse_white: None,
-        },
-        ChannelOrder::Gray | ChannelOrder::GrayAlpha => ColorSpace::Gray {
-            transfer: transfer(v)?,
-            range,
-            alpha: alpha_mode,
-            diffuse_white: None,
-        },
-        ChannelOrder::Oklab | ChannelOrder::OklabA => ColorSpace::Oklab { alpha: alpha_mode },
-        ChannelOrder::Cmyk => ColorSpace::Cmyk {
-            icc: None,
-            alpha: alpha_mode,
-            inverted: false,
-        },
-        ChannelOrder::CmykInverted => ColorSpace::Cmyk {
-            icc: None,
-            alpha: alpha_mode,
-            inverted: true,
-        },
+        | ChannelOrder::Bgrx => {
+            ColorSpace::rgb(primaries(v)?, transfer(v)?, range, alpha_mode, None)
+        }
+        ChannelOrder::Gray | ChannelOrder::GrayAlpha => {
+            ColorSpace::gray(transfer(v)?, range, alpha_mode, None)
+        }
+        ChannelOrder::Oklab | ChannelOrder::OklabA => ColorSpace::oklab(alpha_mode),
+        ChannelOrder::Cmyk => ColorSpace::cmyk(false, alpha_mode, None),
+        ChannelOrder::CmykInverted => ColorSpace::cmyk(true, alpha_mode, None),
         _ => return Err("Unsupported channel order".into()),
     };
     PixelFormat::new(layout, color).map_err(|e| e.to_string())
@@ -213,11 +199,11 @@ fn run(v: &Value) -> Result<Value, String> {
         };
         let peak =
             Nits::new_positive(number("peak")?).ok_or("HLG peak must be finite and positive")?;
-        let rendering = HlgRendering::new(zenpixels_convert::HlgRenderingParams {
+        let rendering = HlgRendering::new(zenpixels_convert::HlgRenderingParams::new(
             peak,
-            black_nits: number("black")?,
-            system_gamma: number("gamma")?,
-        })
+            number("black")?,
+            number("gamma")?,
+        ))
         .ok_or("HLG black must be 0..=1% of peak; gamma must be 0.5..=3; values must be finite")?;
         policy = policy.with_hlg_rendering(rendering);
     }

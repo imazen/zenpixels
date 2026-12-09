@@ -1,4 +1,4 @@
-//! Executable examples of existing typed component views.
+//! Executable 0.6 Grid layout proofs and typed component views.
 use serde_json::{Value, json};
 use zenpixels::{
     CodePlane, InterleavedCodeLayout, PixelViewMut, SampleEncoding, SampleType, SignalRange,
@@ -112,7 +112,17 @@ fn rgb565() -> Result<Value, String> {
     unpack_code_planes_into(&readers, SignalRange::Full, (0, 0), &mut dst)
         .map_err(|e| e.to_string())?;
     let bytes: Vec<_> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
+    // Narrow once at the boundary; TypedGridView itself is 32-byte Copy (4 words) and row access
+    // carries no repeated runtime layout check.
+    let grid =
+        zenpixels::TypedGridBuf::<[f32; 4]>::from_vec(vec![[0.25f32, 0.5, 0.75, 1.0]; 4], 2, 2)
+            .map_err(|e| e.to_string())?;
+    let typed = grid.as_view();
+    let copy = typed;
     Ok(json!({
+        "typedGridBytes": core::mem::size_of_val(&typed),
+        "typedGridWords": core::mem::size_of_val(&typed) / core::mem::size_of::<usize>(),
+        "typedGridFirst": copy.row(0)[0],
         "case": "rgb565",
         "role": "RGB565",
         "bytes": bytes,

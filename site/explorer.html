@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pixel Format Explorer</title>
+<title>Pixel Bytes (WASM) · zenpixels 0.6</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;600&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
@@ -221,16 +221,37 @@ dl.gloss dd { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
 pre { margin: 0; padding: 16px; background: var(--night); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; font: .8rem/1.6 var(--font-mono); }
 .copyrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: grid; gap: 6px; }
+
+/* Collapsible primer + glossary cheat-sheet */
+.cheat-details { background: color-mix(in srgb, var(--panel) 84%, transparent); border: 1px solid var(--line); border-radius: 18px; padding: 16px 20px; min-width: 0; }
+.cheat-details summary { cursor: pointer; font-family: var(--font-display); font-size: 1rem; color: var(--text); list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.cheat-details summary::-webkit-details-marker { display: none; }
+.cheat-details summary span.tag { font-family: var(--font-mono); font-size: .72rem; color: var(--gold); text-transform: uppercase; letter-spacing: .08em; }
+.cheat-inner { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 16px; min-width: 0; }
+@media (max-width: 820px) { .cheat-inner { grid-template-columns: minmax(0, 1fr); } }
+.cheat-col { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.cheat-col h2 { font-size: 1rem; }
+.gloss-bullets { margin: 0; padding-left: 16px; display: grid; gap: 6px; font-size: .86rem; color: var(--muted); }
+.gloss-bullets li { line-height: 1.44; overflow-wrap: anywhere; }
+.gloss-bullets strong { color: var(--text); }
+
 </style>
 </head>
 <body>
 <div class="wrap">
-<nav class="site-nav" aria-label="Documentation"><a href="index.html">Quick starts</a><a href="types.html">Data structures</a><a href="explorer.html" aria-current="page">Explore bytes</a><a href="guide.html">Guide</a><a href="types-and-relationships.html">Type drilldown</a><a href="transfers.html">Transfer functions</a><a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a><a href="kernels.html">Kernel browser</a><a href="speed-and-size.html">Speed &amp; light builds</a><a href="eli5.html">ELI5</a><a href="rustdoc/zenpixels/index.html">Rustdoc API</a><a href="color-explorer/">Color decisions</a></nav>
+<nav class="site-nav" aria-label="Documentation">
+  <a href="index.html">Overview &amp; 3D</a>
+  <a href="types.html">Types &amp; Architecture</a>
+  <a href="explorer.html" aria-current="page">Pixel Bytes (WASM)</a>
+  <a href="color-hdr.html">Color, Curves &amp; HDR</a>
+  <a href="kernels.html">SIMD Kernels</a>
+  <a href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a>
+</nav>
 <header class="hero">
   <div class="stack">
     <p class="eyebrow">zenpixels · pixel format explorer</p>
     <h1>One pixel,<br><span>every byte<span class="px" aria-hidden="true"></span></span></h1>
-    <p class="lede">A color on screen is just a few numbers in memory. Which numbers depends on the pixel format. Pick one and watch the same color change shape. All you need to start is knowing what a web hex code is.</p>
+    <p class="lede">Pick any color and pixel format to inspect exact memory bytes, row strides, CodePlane bitfields, and live 0.6 WASM conversions.</p>
     <div class="stack" style="gap:8px">
       <span class="lbl" id="chipslbl">Pick a format</span>
       <div class="chips" id="chips" role="group" aria-labelledby="chipslbl"></div>
@@ -363,43 +384,39 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
     <div class="tablewrap" tabindex="0" role="region" aria-label="Comparison of pixel formats"><table id="cmp"></table></div>
   </section>
 
-  <section class="sec" aria-labelledby="h-primer">
-    <div class="sec-head"><span class="num">04</span><h2 id="h-primer">From a hex code to everything else</h2></div>
-    <p class="sub">A hex code like #FF7A1A is already a pixel format with every choice fixed. Each idea below loosens one choice. "Show me" sets up the explorer to demonstrate it.</p>
-    <ol class="primer" id="primer"></ol>
-  </section>
-
-  <section class="sec" aria-labelledby="h-gloss">
-    <div class="sec-head"><span class="num">05</span><h2 id="h-gloss">Words you will meet</h2></div>
-    <dl class="gloss">
-      <div><dt>Channel and sample</dt><dd>A channel is one ingredient of a pixel (red, alpha, cyan, lightness). A sample is one channel's number in one pixel.</dd></div>
-      <div><dt>Sample type</dt><dd>How each sample is stored: <code>U8</code> (0–255), <code>U16</code> (0–65535), floating-point <code>F16</code>/<code>F32</code>, or native types such as <code>I16</code> and <code>U64</code>. <code>PixelFormat</code> pairs <code>SampleLayout</code> with <code>ColorSpace</code> to define what those numbers mean.</dd></div>
-      <div><dt>Transfer function</dt><dd>The curve between stored number and amount of light. sRGB spends more codes on darks, the way eyes do. Linear stores light itself.</dd></div>
-      <div><dt>Primaries</dt><dd>Which exact red, green and blue the numbers mix. Wide gamuts can reach colors outside sRGB. Converting primaries adjusts the numbers to preserve the represented color where possible.</dd></div>
-      <div><dt>White point</dt><dd>The color equal R, G and B make. The known primaries in this demo use D65 (x 0.3127, y 0.3290).</dd></div>
-      <div><dt>Gamut</dt><dd>Every color a set of primaries reaches with values 0 to 1. Outside it you need values below 0 or above 1, which only floats can hold.</dd></div>
-      <div><dt>Signal range</dt><dd>Full uses every code. Narrow (TV) puts black at 16 and white at 235 in 8 bits; 4096 and 60160 in 16 bits.</dd></div>
-      <div><dt>Alpha</dt><dd>Straight: color and opacity apart. Premultiplied: color already times opacity. Opaque: always full. Undefined: a padding byte that means nothing.</dd></div>
-      <div><dt>Channel order</dt><dd>BGRA stores blue first. Still RGB color, just a different order in memory; zenpixels records it in <code>SampleLayout::order</code>.</dd></div>
-      <div><dt>Stride and subimages</dt><dd>Bytes from one row start to the next. A <code>PixelView</code> can borrow a cropped <code>PixelRect</code> and keep its parent's stride. Padding needs sample alignment, not a whole number of pixels; <code>row(y)</code> returns only the view's active pixels.</dd></div>
-      <div><dt>Endianness</dt><dd>Which byte of a multi-byte number comes first. zenpixels uses the CPU's own order; 16-bit PNG files are big-endian, so decoders swap.</dd></div>
-      <div><dt>PixelFormat</dt><dd><code>PixelFormat</code> = <code>SampleLayout</code> (type, order, bit packing) plus <code>ColorSpace</code> (curve, primaries, alpha, range, or ICC). Same bytes, different format: a different color. <a href="types.html">See the interactive Type Atlas →</a></dd></div>
-      <div><dt>Native samples</dt><dd><code>I16</code>, <code>F64</code> and friends compose directly via <code>SampleLayout::new(SampleType::I16, ChannelOrder::Rgb)</code>. Identity carriage preserves their bits; general numerical conversion refuses unsupported integer types. Raw integer code views live in <code>CodePlane</code> / <code>SampleEncoding</code>.</dd></div>
-      <div><dt>CMYK and ICC</dt><dd>Printer ink amounts. Turning them into screen color needs that printer's ICC profile and a color management system.</dd></div>
-      <div><dt>Oklab</dt><dd>Perceptual color: L is lightness, a runs green to red, b runs blue to yellow. Edits in Oklab look even.</dd></div>
-      <div><dt>PQ and HLG</dt><dd>HDR curves. PQ codes absolute brightness up to 10,000 nits; conversion from relative light needs a white anchor. Mapping HLG into display light needs explicit rendering conditions.</dd></div>
-    </dl>
-  </section>
+  <details class="cheat-details" id="cheat-primer-gloss">
+    <summary><span>Format Cheat-Sheet &amp; Interactive Hex Demos</span><span class="tag">Expand</span></summary>
+    <div class="cheat-inner">
+      <div class="cheat-col">
+        <h2 id="h-primer">From #hex to any pixel format</h2>
+        <p class="sub" style="font-size:.84rem">Each button below configures the explorer to demonstrate one axis.</p>
+        <ol class="primer" id="primer"></ol>
+      </div>
+      <div class="cheat-col">
+        <h2 id="h-gloss">Key terms (2-second definitions)</h2>
+        <ul class="gloss-bullets">
+          <li><strong>Channel vs sample:</strong> channel = component (R, G, B, A); sample = its stored number in one pixel.</li>
+          <li><strong>SampleLayout:</strong> sample type (<code>U8</code>/<code>U16</code>/<code>F16</code>/<code>F32</code>/<code>I16</code>), channel order (<code>RGBA</code>/<code>BGRA</code>), and bit packing.</li>
+          <li><strong>ColorSpace:</strong> transfer curve (sRGB/Linear/PQ/HLG), primaries (BT.709/P3/BT.2020), alpha mode, signal range, or ICC.</li>
+          <li><strong>Grid vs Raster:</strong> <a href="types.html#Grid">Grid</a> = physical bytes; <a href="types.html#Raster">Raster</a> = Grid + active color meaning.</li>
+          <li><strong>Stride &amp; crops:</strong> row byte step; <code>PixelView</code> crops share parent stride with 0 copies.</li>
+          <li><strong>Signal range:</strong> Full uses all codes; Narrow (TV) puts black/white at 16..235 (8b) or 4096..60160 (16b).</li>
+          <li><strong>Alpha modes:</strong> Straight (separate), Premultiplied (RGB×A), Opaque (always 1.0), Undefined (ignored padding).</li>
+          <li><strong>Endianness:</strong> in-memory pixels use native CPU order; 16-bit PNGs are big-endian and swap on decode.</li>
+        </ul>
+      </div>
+    </div>
+  </details>
 
   <section class="sec" aria-labelledby="h-code">
-    <div class="copyrow"><div class="sec-head"><span class="num">06</span><h2 id="h-code">In Rust</h2></div><button type="button" class="btn" id="copy">Copy code</button></div>
-    <p>This example allocates zero-filled storage with the selected format and row layout. The borrowed view can cover the whole image or a crop. <a href="guide.html#borrow-the-part-you-need">See a cropped view in the guide</a>.</p>
+    <div class="copyrow"><div class="sec-head"><span class="num">04</span><h2 id="h-code">In Rust</h2></div><button type="button" class="btn" id="copy">Copy code</button></div>
+    <p>This example allocates zero-filled storage with the selected format and row layout. The borrowed view can cover the whole image or a crop. <a href="types.html#PixelView">Inspect PixelView crops</a>.</p>
     <pre id="code"></pre>
   </section>
 
   <section class="sec" aria-labelledby="h-converter">
-    <div class="sec-head"><span class="num">07</span><h2 id="h-converter">Converter simulator</h2></div>
-    <p class="sub">Convert the current stored pixels with the real zenpixels-convert WASM build. Source controls are above; destination controls are below. Alpha discard and depth reduction are allowed; the selected luma weights apply. Unsupported routes return the crate's error. Want fast native SIMD without bloating library or Wasm builds? <a href="speed-and-size.html">Balance speed and light compilation with const helpers</a>.</p>
+    <div class="sec-head"><span class="num">05</span><h2 id="h-converter">Converter simulator</h2></div>
+    <p class="sub">Convert the current stored pixels with the real zenpixels-convert WASM build. Source controls are above; destination controls are below. Alpha discard and depth reduction are allowed; the selected luma weights apply. Unsupported routes return the crate's error. Want fast native SIMD without bloating library or Wasm builds? <a href="kernels.html#h-budgets">Balance speed and light compilation with const helpers</a>.</p>
     <div class="memctl">
       <div class="field"><label for="to-format">Destination format</label><select id="to-format"></select></div>
       <div class="field"><label for="to-transfer">Destination transfer</label><select id="to-transfer"></select></div>
@@ -415,9 +432,9 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
       <div class="controls">
         <div class="field"><label for="hlg-peak">Display peak (nits)</label><input id="hlg-peak" type="number" value="1000" min="0.001" step="any"></div>
         <div class="field"><label for="hlg-black">Display black (nits)</label><input id="hlg-black" type="number" value="0" min="0" step="any"></div>
-        <div class="field"><label for="hlg-gamma">Effective system gamma</label><input id="hlg-gamma" type="number" value="1.2" min="0.5" max="3" step="any"></div>
+        <div class="field"><label for="hlg-gamma">Effective system gamma</label><input id="hlg-gamma" type="number" value="1.2" min="0.6" max="3" step="any"></div>
       </div>
-      <p>Checking the box explicitly selects the displayed conditions. Gamma includes the caller’s surround assumption. HLG ICC synthesis remains unavailable. <a href="transfers.html#h-hlg-web">Explore HLG display presets, black lift &amp; coupled OOTF →</a></p>
+      <p>Checking the box explicitly selects the displayed conditions. Gamma includes the caller’s surround assumption. HLG ICC synthesis remains unavailable. <a href="color-hdr.html#h-hlg-web">Explore HLG display presets, black lift &amp; coupled OOTF →</a></p>
     </fieldset>
     <p>WASM uses native little-endian samples. The source's displayed byte order is a viewing choice. PQ conversion requires an explicit white anchor. This row converter also needs source and target peaks for tone mapping; whole-buffer conversion can measure the source peak. HLG rendering requires explicit display peak, black, effective gamma and SDR white; supported endpoints use full-range BT.2020 RGB/RGBA. Enable it below. The model uses the PQ anchor selected above. CMYK needs an ICC profile, which this simulator does not supply. General signed/wide numerical conversions are refused; exact code reading is shown in the storage examples.</p>
     <div id="wasm-status" class="note" role="status">Loading optional WASM converter…</div>
@@ -426,7 +443,7 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
     <details><summary>Conversion plan and steps</summary><pre id="wasm-plan" style="white-space:pre-wrap"></pre></details>
   </section>
   <section class="sec" aria-labelledby="h-storage">
-    <div class="sec-head"><span class="num">08</span><h2 id="h-storage">Planes, interleaved components and native codes</h2></div>
+    <div class="sec-head"><span class="num">06</span><h2 id="h-storage">Planes, interleaved components and native codes</h2></div>
     <p><code>PlaneRole::CbCr</code> and <code>CrCb</code> already describe interleaved chroma. <code>CodePlane::component</code> selects one component from interleaved storage, with its own <code>SampleEncoding</code>. Interleaving and RGB10 + alpha1 do not by themselves require a new view type.</p>
     <div class="controls">
       <div class="field"><label for="storage-case">Live storage example</label><select id="storage-case">
@@ -453,9 +470,8 @@ footer { color: var(--muted); font-size: .82rem; padding: 10px 0 40px; display: 
 
 <footer>
   <p id="build-identity">No build stamp loaded.</p>
-  <p><a href="guide.html">Pixel types in Rust</a> · <a href="transfers.html">Transfer functions</a> · <a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a> · <a href="kernels.html">Kernel browser</a> · <a href="speed-and-size.html">Speed &amp; light builds</a> · <a href="eli5.html">Plain-English ELI5</a> · <a href="color-explorer/">Color and sample decisions</a> · <a href="format_browser.html">Format recommendations</a> · <a href="https://github.com/imazen/zenpixels">Source and documentation</a> · <a href="review.html">Design review and outstanding issues</a></p>
-  <p>The build stamp identifies the source revision compiled into this explorer. The JavaScript color model is an illustration, not a converter correctness oracle. It uses double-precision sRGB, BT.709, Adobe gamma, PQ, scene-transfer HLG and Oklab formulas. The converter panel runs that build of zenpixels-convert on the actual stored samples and reports byte differences without treating the illustration as ground truth.</p>
-  <p>The big swatch is drawn with CSS <code>color(srgb-linear …)</code>, so a wide-gamut screen shows colors outside sRGB. Brightness above white is not shown.</p>
+  <p><a href="index.html">Overview &amp; 3D</a> · <a href="types.html">Types &amp; Architecture</a> · <a href="explorer.html">Pixel Bytes (WASM)</a> · <a href="color-hdr.html">Color, Curves &amp; HDR</a> · <a href="kernels.html">SIMD Kernels</a> · <a href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a> · <a href="https://github.com/imazen/zenpixels">GitHub</a></p>
+  <p>The converter panel runs the live <code>zenpixels-convert</code> 0.6 WASM build on stored bytes; the JS color model is an interactive illustration. Swatches use CSS <code>color(srgb-linear …)</code> for wide-gamut preview.</p>
 </footer>
 </div>
 <script>
@@ -1073,15 +1089,15 @@ function rustCode(R, st) {
     lines.push(`let layout = SampleLayout::new(SampleType::${f.ct}, ChannelOrder::${ordName});`);
     let colorExpr;
     if (f.layout === "Cmyk" || f.layout === "CmykInverted") {
-      colorExpr = `ColorSpace::Cmyk { inverted: ${f.layout === "CmykInverted"}, alpha: AlphaMode::None, icc: None }`;
+      colorExpr = `ColorSpace::cmyk(${f.layout === "CmykInverted"}, AlphaMode::None, None)`;
     } else if (f.layout === "Gray" || f.layout === "GrayAlpha") {
       uses.add("Transfer"); uses.add("SignalRange");
       if (cfg.transfer === "Hlg") uses.add("HlgMode");
-      colorExpr = `ColorSpace::Gray { transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, diffuse_white: None }`;
+      colorExpr = `ColorSpace::gray(${tfExpr}, ${rangeExpr}, ${alphaExpr}, None)`;
     } else {
       uses.add("Primaries"); uses.add("Transfer"); uses.add("SignalRange");
       if (cfg.transfer === "Hlg") uses.add("HlgMode");
-      colorExpr = `ColorSpace::Rgb { primaries: Primaries::${cfg.primaries}, transfer: ${tfExpr}, range: ${rangeExpr}, alpha: ${alphaExpr}, diffuse_white: None }`;
+      colorExpr = `ColorSpace::rgb(Primaries::${cfg.primaries}, ${tfExpr}, ${rangeExpr}, ${alphaExpr}, None)`;
     }
     lines.push(`let format = PixelFormat::new(layout, ${colorExpr})?;`);
   }

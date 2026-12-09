@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Conversion Kernel Browser · zenpixels 0.5</title>
-<meta name="description" content="Explore every live-extracted 0.5 ByteFastPath, FastRow, StripBuf MicroOp, SIMD kernel, planar engine, orientation transpose, and scan predicate in zenpixels-convert — and inspect exact const Accelerators preset coverage.">
+<title>SIMD Kernels &amp; Size Budgets · zenpixels 0.6</title>
+<meta name="description" content="Explore every live-extracted 0.6 ByteFastPath, FastRow, StripBuf MicroOp, SIMD kernel, planar engine, orientation transpose, and scan predicate in zenpixels-convert — and inspect exact const Accelerators preset coverage.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;600&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
@@ -94,32 +94,40 @@ details.kitem[open] { border-color: var(--gold); }
 .kbody b { color: var(--text); }
 .kmeta { display: flex; flex-wrap: wrap; gap: 10px 18px; font-family: var(--font-mono); font-size: .74rem; padding-top: 10px; }
 .note { font-size: .86rem; padding: 10px 13px; border-radius: 10px; border-left: 3px solid var(--gold); background: color-mix(in srgb, var(--gold) 10%, var(--night)); }
+
+.budget-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 860px) { .budget-grid { grid-template-columns: minmax(0, 1fr); } }
+.budget-card { background: var(--night); border: 1px solid var(--line); border-top: 3px solid var(--c, var(--gold)); border-radius: 12px; padding: 14px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.budget-list { margin: 0; padding-left: 17px; display: grid; gap: 6px; font-size: .85rem; color: var(--muted); }
+.budget-list li { line-height: 1.44; overflow-wrap: anywhere; }
+.budget-list strong { color: var(--text); }
+table.compact { width: 100%; border-collapse: collapse; font-size: .8rem; min-width: 420px; }
+table.compact th, table.compact td { padding: 7px 9px; border-bottom: 1px solid var(--line); text-align: left; }
+table.compact th { font-family: var(--font-mono); font-size: .66rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); background: var(--night-2); }
+table.compact td.r, table.compact th.r { text-align: right; font-family: var(--font-mono); }
+table.compact tr:last-child td { border-bottom: 0; }
+
 footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: grid; gap: 6px; }
 </style>
 </head>
 <body>
 <div class="wrap">
 <nav class="site-nav" aria-label="Documentation">
-  <a href="index.html">Quick starts</a>
-  <a href="types.html">Data structures</a>
-  <a href="explorer.html">Explore bytes</a>
-  <a href="guide.html">Guide</a>
-  <a href="types-and-relationships.html">Type drilldown</a>
-  <a href="transfers.html">Transfer functions</a>
-  <a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a>
-  <a href="kernels.html" aria-current="page">Kernel browser</a>
-  <a href="speed-and-size.html">Speed &amp; light builds</a>
-  <a href="eli5.html">ELI5</a>
-  <a href="rustdoc/zenpixels/index.html">Rustdoc API</a>
+  <a href="index.html">Overview &amp; 3D</a>
+  <a href="types.html">Types &amp; Architecture</a>
+  <a href="explorer.html">Pixel Bytes (WASM)</a>
+  <a href="color-hdr.html">Color, Curves &amp; HDR</a>
+  <a href="kernels.html" aria-current="page">SIMD Kernels</a>
+  <a href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a>
 </nav>
 
-<p class="eyebrow">zenpixels-convert 0.5 · live-extracted architecture</p>
-<h1>0.5 conversion kernels &amp; dead-stripping SIMD</h1>
-<p class="lede">Every valid native pixel pair runs in <strong>one</strong> compact 64-pixel stack strip loop (<code>strip::exec_strip_row</code>, 1 KiB L1 stack, 0 B heap scratch). On top of that universal core, <code>zenpixels-convert 0.5</code> layers zero-float <code>ByteFastPath</code>s, direct <code>FastRow</code> passes, composable <code>StripBuf</code> <code>MicroOp</code>s, planar YCbCr engines, and opt-in function-pointer <code>Accelerators</code> slots with verified <strong>0-bit SIMD/scalar parity</strong>.</p>
+<p class="eyebrow">zenpixels-convert 0.6 · live-extracted architecture</p>
+<h1>0.6 conversion kernels &amp; dead-stripping SIMD</h1>
+<p class="lede">One 64-pixel stack strip core (1 KiB L1, 0 B heap) layered with ByteFastPath, FastRow, and dead-strippable <code>const Accelerators</code> SIMD slots at 0-bit scalar parity.</p>
 
 <main class="story">
   <section class="sec" aria-labelledby="h-why">
-    <div class="sec-head"><span class="num">01</span><h2 id="h-why">The 0.5 3-tier execution engine + specialized modules</h2></div>
+    <div class="sec-head"><span class="num">01</span><h2 id="h-why">The 0.6 3-tier execution engine + specialized modules</h2></div>
     <div class="kpis" id="kpis"></div>
     <div class="axes">
       <article class="axis" style="--c:#f6c85f">
@@ -179,11 +187,67 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
         </tbody>
       </table>
     </div>
-    <p class="note"><strong>*Feature-gated slots:</strong> <code>Oklab</code> requires <code>feature = "oklab"</code>, <code>PQ/HLG</code> requires <code>feature = "hdr-transfers"</code>, and <code>GainMap</code> requires <code>feature = "gainmap"</code> (all enabled in default Cargo features, dead-stripped unless linked via <code>Accelerators</code>). Non-slot engines (<code>measure_claims()</code>, <code>fast-transpose</code>, <code>bt2446a</code>) are gated directly by their Cargo features and shown in "All catalog entries". <a href="speed-and-size.html">See size &amp; speed budgets →</a></p>
+    <p class="note"><strong>*Feature-gated slots:</strong> <code>Oklab</code> requires <code>feature = "oklab"</code>, <code>PQ/HLG</code> requires <code>feature = "hdr-transfers"</code>, and <code>GainMap</code> requires <code>feature = "gainmap"</code> (all enabled in default Cargo features, dead-stripped unless linked via <code>Accelerators</code>). Non-slot engines (<code>measure_claims()</code>, <code>fast-transpose</code>, <code>bt2446a</code>) are gated directly by their Cargo features and shown in "All catalog entries". <a href="#h-budgets">See binary size &amp; Cargo feature budgets ↓</a></p>
+  </section>
+
+  <section class="sec" aria-labelledby="h-budgets">
+    <div class="sec-head"><span class="num">03</span><h2 id="h-budgets">Dead-stripped binary size &amp; Cargo feature budgets</h2></div>
+    <p class="sub">Two independent dials: Cargo features prune color spaces at compile time; <code>const Accelerators</code> prunes unused SIMD kernels at link time.</p>
+
+    <div class="budget-grid">
+      <article class="budget-card" style="--c:#35d893">
+        <h3>4 opt-in SIMD tiers (0-bit parity)</h3>
+        <ul class="budget-list">
+          <li><strong>Tier 0 — Universal scalar (default):</strong> 0 B linked SIMD; ideal for libraries, codecs, and tiny WASM tools.</li>
+          <li><strong>Tier 1 — Process-wide startup:</strong> call <code>Accelerators::WEB_HDR.install_global()</code> or <code>ALL.install_global()</code> once in <code>main()</code>.</li>
+          <li><strong>Tier 2 — Hermetic <code>const Accelerators</code>:</strong> pass <code>ConvertPolicy::with_accelerators(...)</code> by value for exact dead-stripping (overrides global).</li>
+          <li><strong>Tier 3 — Binary-only <code>fast</code> feature:</strong> sets <code>Accelerators::default()</code> to <code>ROW_PIPELINE</code> (never enable in library crates!).</li>
+          <li><strong>Measured fast-paths:</strong> <code>view.measure_claims()</code> + <code>with_source_claims()</code> skips NaN/clamp/alpha checks; <code>with_allow_approximate(true)</code> opts into Q14 sRGB8 matrix.</li>
+        </ul>
+      </article>
+
+      <article class="budget-card" style="--c:#f6c85f">
+        <h3>Stripped LTO size delta (0.4 baseline harness)</h3>
+        <div class="tbl-scroll">
+          <table class="compact">
+            <thead>
+              <tr><th>Target / Features</th><th class="r">Scalar</th><th class="r">+LAYOUT</th><th class="r">+WEB_SDR</th><th class="r">+ALL</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>wasm32 -Oz +simd128</code> (lean)</td><td class="r"><strong>+87 KB</strong></td><td class="r">+141 KB</td><td class="r">+207 KB</td><td class="r">+244 KB</td></tr>
+              <tr><td><code>wasm32 -Oz +simd128</code> (default)</td><td class="r"><strong>+159 KB</strong></td><td class="r">+215 KB</td><td class="r">+285 KB</td><td class="r">+372 KB</td></tr>
+              <tr><td><code>x86_64 -Os</code> (lean)</td><td class="r"><strong>+121 KB</strong></td><td class="r">+188 KB</td><td class="r">+287 KB</td><td class="r">+447 KB</td></tr>
+              <tr><td><code>x86_64 -O3</code> (lean)</td><td class="r"><strong>+159 KB</strong></td><td class="r">+278 KB</td><td class="r">+408 KB</td><td class="r">+494 KB</td></tr>
+              <tr><td><code>x86_64 -O3</code> (default)</td><td class="r"><strong>+386 KB</strong></td><td class="r">+505 KB</td><td class="r">+637 KB</td><td class="r">+855 KB</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p style="font-size:.78rem;color:var(--muted)">Lean = <code>default-features = false, features = ["rgb"]</code>. Stripped fat-LTO <code>bin − base</code>.</p>
+      </article>
+    </div>
+
+    <div class="tbl-scroll">
+      <table class="matrix">
+        <thead>
+          <tr><th>Cargo feature</th><th class="c">Default</th><th>What it enables (when off → explicit error or stripped)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>std</code></td><td class="c yes">on</td><td>Standard library support (disable for <code>no_std + alloc</code>).</td></tr>
+          <tr><td><code>fast-transpose</code></td><td class="c yes">on</td><td>In-register SIMD transpose kernels for <code>orient::apply_orientation*</code>.</td></tr>
+          <tr><td><code>oklab</code></td><td class="c yes">on</td><td>Oklab / OklabA &amp; OKLch <code>SoftCompress</code> (off → <code>FeatureRequired("oklab")</code>).</td></tr>
+          <tr><td><code>hdr-transfers</code></td><td class="c yes">on</td><td>PQ / HLG transfers &amp; BT.2100-3 HLG display rendering (off → <code>FeatureRequired</code>).</td></tr>
+          <tr><td><code>gainmap</code></td><td class="c yes">on</td><td>ISO 21496-1 / UltraHDR dual-layer gain-map reconstruction &amp; extraction.</td></tr>
+          <tr><td><code>bt2446a</code></td><td class="c no">off</td><td>Built-in BT.2446A HDR→SDR tone mapping (off → <code>HdrFeatureRequired</code>).</td></tr>
+          <tr><td><code>perceptual</code></td><td class="c no">off</td><td><code>Oklch</code>, <code>CieLab</code>, <code>CieLch</code>, <code>Jzazbz</code>, <code>Jzczhz</code>, <code>Hsl</code>, <code>Hsv</code>.</td></tr>
+          <tr><td><code>cms-moxcms</code> / <code>cms-lcms</code></td><td class="c no">off</td><td>Pluggable ICC/CMYK CMS backends (bound via <code>ColorServices</code>).</td></tr>
+          <tr><td><code>icc-db</code> / <code>avx512</code> / <code>fast</code></td><td class="c no">off</td><td>LZ4 CICP→ICC recipe DB · 16-lane AVX-512 tiers · binary-only default <code>ROW_PIPELINE</code>.</td></tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 
   <section class="sec" aria-labelledby="h-browse">
-    <div class="sec-head"><span class="num">03</span><h2 id="h-browse">Explore every kernel extracted from this checkout</h2></div>
+    <div class="sec-head"><span class="num">04</span><h2 id="h-browse">Explore every kernel extracted from this checkout</h2></div>
     <p class="sub">Filter by exact <code>Accelerators</code> preset to see which kernels &amp; steps are active or linked under each bundle — or search by name, slot, file, or backend.</p>
 
     <div class="preset-strip" id="preset-strip" aria-label="Filter by Accelerators preset">
@@ -212,15 +276,15 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
 </main>
 
 <footer>
-  <p><a href="index.html">Quick starts</a> · <a href="types.html">Data structures</a> · <a href="explorer.html">Pixel explorer</a> · <a href="guide.html">Guide</a> · <a href="transfers.html">Transfer functions</a> · <a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a> · <a href="speed-and-size.html">Speed &amp; light builds</a> · <a href="eli5.html">ELI5</a></p>
-  <p>Catalog generated directly from <code>zenpixels-convert/src/</code> by <code>scripts/gen-kernel-catalog.py</code> during <code>site/build.sh</code>. External SIMD kernels inside <code>garb</code> and <code>linear-srgb</code> are referenced by backend tag.</p>
+  <p><a href="index.html">Overview &amp; 3D</a> · <a href="types.html">Types &amp; Architecture</a> · <a href="explorer.html">Pixel Bytes (WASM)</a> · <a href="color-hdr.html">Color, Curves &amp; HDR</a> · <a href="kernels.html">SIMD Kernels</a> · <a href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a> · <a href="https://github.com/imazen/zenpixels">GitHub</a></p>
+  <p>Catalog generated directly from <code>zenpixels-convert/src/</code> by <code>scripts/gen-kernel-catalog.py</code> during <code>site/build.sh</code>.</p>
 </footer>
 </div>
 
 <script src="kernels-data.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const CAT = window.KERNEL_CATALOG || { ref: 'feat/0.5-greenfield', total: 0, byKind: {}, byFamily: {}, entries: [] };
+const CAT = window.KERNEL_CATALOG || { ref: 'feat/zenpixels-06-greenfield', total: 0, byKind: {}, byFamily: {}, entries: [] };
 let activePreset = 'any';
 
 function presetMatches(entry, preset) {
@@ -240,7 +304,7 @@ function presetMatches(entry, preset) {
 
 function initMeta() {
   const kpis = [
-    ['Total catalog entries', CAT.total, 'Live-extracted from 0.5 src'],
+    ['Total catalog entries', CAT.total, 'Live-extracted from 0.6 src'],
     ['ByteFastPath variants', CAT.byKind['ByteFastPath'] || 0, 'Zero-float byte/int fast paths'],
     ['FastRow + Strip MicroOp', (CAT.byKind['FastRow'] || 0) + (CAT.byKind['Strip MicroOp'] || 0), 'Direct row + 1 KiB SoA ops'],
     ['SIMD row kernels', CAT.byKind['SIMD Kernel'] || 0, 'Strip / gamut / transfer / HDR / Oklab / GainMap'],
@@ -284,7 +348,7 @@ function renderList() {
   const fam = $('f-family').value;
   const kind = $('f-kind').value;
   const feat = $('f-feat').value;
-  const gitRef = encodeURI(CAT.ref || 'feat/0.5-greenfield');
+  const gitRef = encodeURI(CAT.ref || 'feat/zenpixels-06-greenfield');
 
   const filtered = CAT.entries.filter(e => {
     if (!presetMatches(e, activePreset)) return false;
@@ -301,7 +365,7 @@ function renderList() {
   const suffix = activePreset === 'HDR' || activePreset === 'OKLAB' || activePreset === 'GAINMAP'
     ? ` (showing SIMD/fast-path kernels enabled by Accelerators::${activePreset}; scalar core is always available)`
     : '';
-  $('match-count').textContent = `Showing ${filtered.length} of ${CAT.total} real 0.5 kernels/steps in zenpixels-convert${suffix}.`;
+  $('match-count').textContent = `Showing ${filtered.length} of ${CAT.total} real 0.6 kernels/steps in zenpixels-convert${suffix}.`;
   $('klist').innerHTML = filtered.map(e => {
     const ghUrl = `https://github.com/imazen/zenpixels/blob/${gitRef}/${e.file}#L${e.line}`;
     return `<details class="kitem">

@@ -3,20 +3,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/source"
 cargo build --manifest-path site/converter-wasm/Cargo.toml --locked --release --target wasm32-unknown-unknown
-wasm-bindgen --version | grep -Fx 'wasm-bindgen 0.2.130'
-wasm-bindgen "${CARGO_TARGET_DIR:-site/converter-wasm/target}/wasm32-unknown-unknown/release/pixel_explorer_converter.wasm" --target web --out-dir site/wasm --out-name converter
+BINDGEN="${WASM_BINDGEN:-wasm-bindgen}"
+if [ "$("$BINDGEN" --version)" != 'wasm-bindgen 0.2.130' ]; then
+  echo 'site/build.sh requires wasm-bindgen-cli 0.2.130; install that exact version or set WASM_BINDGEN to its executable.' >&2
+  exit 1
+fi
+"$BINDGEN" "${CARGO_TARGET_DIR:-site/converter-wasm/target}/wasm32-unknown-unknown/release/pixel_explorer_converter.wasm" --target web --out-dir site/wasm --out-name converter
+
+rm -rf site/dist
 mkdir -p site/dist/color-explorer site/dist/public-api
-cp site/index.html site/explorer.html site/types.html site/review.html site/converter.js site/transfers.html site/color-hdr.html site/kernels.html site/dist/
+cp site/index.html site/types.html site/explorer.html site/color-hdr.html site/kernels.html \
+   site/converter.js site/spec-data.js site/visual-tour.css site/visual-tour.js site/viz-3d-video.js \
+   site/dist/
 cp docs/public-api/*.txt site/dist/public-api/
 python3 scripts/gen-kernel-catalog.py site/dist/kernels-data.js
-for doc in docs/guide.md docs/types-and-relationships.md docs/migration-0.2-to-0.5.md docs/speed-and-size.md docs/eli5.md; do
-  cname="$(basename "$doc" .md | tr '.-' '__')"
-  rustdoc --edition=2024 --crate-name="$cname" "$doc" -o site/dist --markdown-no-toc --markdown-css guide.css --html-in-header site/guide-head.html --html-before-content site/guide-nav.html
-done
-cp site/guide.css site/dist/
 cp -R site/wasm site/dist/
-cp docs/color-explorer/{index.html,model.js,view.js} site/dist/color-explorer/
-cp docs/format_browser.html site/dist/
 
 if [ "${SKIP_RUSTDOC:-0}" != "1" ]; then
   RUSTDOC_TARGET="${CARGO_TARGET_DIR:-target}"
@@ -26,89 +27,71 @@ if [ "${SKIP_RUSTDOC:-0}" != "1" ]; then
   cp -R "$RUSTDOC_TARGET/doc" site/dist/rustdoc
 fi
 
-# Rewrite sibling .md links between rendered teaching pages to .html, set
-# per-page meta descriptions, add an interactive-diagram banner before raw
-# mermaid blocks, and point source-only links at GitHub.
+# Emit build metadata and hash-preserving redirect stubs for retired legacy paths.
 python3 - <<'PY'
 from pathlib import Path
-import json, re, subprocess
+import json, subprocess
 from datetime import datetime, timezone
 
-Path('site/dist/build-info.json').write_text(json.dumps({
+dist = Path('site/dist')
+(dist / 'build-info.json').write_text(json.dumps({
     'revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
     'dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip()),
     'builtAt': datetime.now(timezone.utc).isoformat(),
 }))
 
-pages = {
-    'guide.html': 'A practical 0.5 guide to owning images, borrowing cropped views, describing pixel formats, and converting pixels with zenpixels.',
-    'types-and-relationships.html': 'Complete 0.5 Type Atlas & visual drilldown for zenpixels and zenpixels-convert structs, enums, traits, and contracts.',
-    'migration-0.2-to-0.5.html': 'Step-by-step migration guide from zenpixels 0.2 and 0.4 to the 0.5 greenfield API.',
-    'speed-and-size.html': 'Balance SIMD speed and light compilation in zenpixels-convert 0.5 using the 64-pixel strip core, accelerators presets, const Accelerators helpers, and Cargo features.',
-    'eli5.html': 'Plain-English mental model for zenpixels 0.5, zenpixels-convert, linear-srgb, and garb, covering core types, opt-in SIMD, SampleClaims, Oklab, CMS, and HDR gotchas.',
+redirects = {
+    'architecture.html': 'types.html',
+    'types-and-relationships.html': 'types.html',
+    'transfers.html': 'color-hdr.html#h-charts',
+    'color-explorer/index.html': '../color-hdr.html#h-signaling',
+    'guide.html': 'index.html',
+    'eli5.html': 'index.html',
+    'migration-0.2-to-0.5.html': 'index.html',
+    'speed-and-size.html': 'kernels.html',
+    'format_browser.html': 'explorer.html',
+    'review.html': 'explorer.html',
 }
-md_link = re.compile(r'href="(guide|types-and-relationships|migration-0\.2-to-0\.5|speed-and-size|eli5)\.md(#[^"]*)?"')
-desc_meta = re.compile(r'<meta name="description" content="[^"]*">')
-mermaid_block = re.compile(r'<div class="example-wrap"><pre class="language-mermaid"><code>(.*?)</code></pre></div>', re.S)
 
-mermaid_script = """<script type="module">
-const nodes = document.querySelectorAll('pre.mermaid');
-if (nodes.length) {
-  try {
-    const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'loose',
-      theme: 'base',
-      themeVariables: {
-        darkMode: true,
-        background: '#11152c',
-        primaryColor: '#181d3a',
-        primaryTextColor: '#eef0f8',
-        primaryBorderColor: '#4c5ba0',
-        lineColor: '#f6c85f',
-        secondaryColor: '#1e254c',
-        secondaryTextColor: '#eef0f8',
-        secondaryBorderColor: '#35d893',
-        tertiaryColor: '#131733',
-        tertiaryTextColor: '#eef0f8',
-        clusterBkg: '#0f1328',
-        clusterBorder: '#3b4580',
-        edgeLabelBackground: '#0d1020',
-        fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
-        fontSize: '14px',
-      },
-      flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
-    });
-    await mermaid.run({ nodes });
-    document.documentElement.dataset.mermaidRendered = 'true';
-  } catch (err) {
-    document.documentElement.dataset.mermaidRendered = 'fallback';
-  }
-}
+for src, target in redirects.items():
+    base, sep, default_hash = target.partition('#')
+    default_hash_js = json.dumps('#' + default_hash) if sep else '""'
+    base_js = json.dumps(base)
+    stub = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Redirecting · zenpixels 0.6</title>
+<meta http-equiv="refresh" content="0; url={target}">
+<link rel="canonical" href="{target}">
+<script>
+(function () {{
+  var base = {base_js};
+  var fallbackHash = {default_hash_js};
+  var hash = location.hash || fallbackHash;
+  location.replace(base + hash);
+}})();
 </script>
-</body>"""
-
-for name, desc in pages.items():
-    p = Path('site/dist') / name
-    html = p.read_text()
-    html = md_link.sub(lambda m: f'href="{m.group(1)}.html{m.group(2) or ""}"', html)
-    html = desc_meta.sub(f'<meta name="description" content="{desc}">', html, count=1)
-    if mermaid_block.search(html):
-        html = mermaid_block.sub(
-            lambda m: (
-                '<figure class="mermaid-diagram">'
-                '<pre class="mermaid">' + m.group(1) + '</pre>'
-                '<figcaption class="mermaid-caption">'
-                'Rendered Mermaid diagram · '
-                '<a href="types.html">Open the interactive clickable Data Structures Atlas →</a>'
-                '</figcaption></figure>'
-            ),
-            html,
-        )
-        html = html.replace('</body>', mermaid_script, 1)
-    p.write_text(html)
-
-p = Path('site/dist/color-explorer/index.html')
-p.write_text(p.read_text().replace('../finalization-release-contract.md', 'https://github.com/imazen/zenpixels/blob/main/docs/finalization-release-contract.md'))
+</head>
+<body>
+<p>Moved to <a href="{target}">{target}</a>.</p>
+</body>
+</html>
+"""
+    out = dist / src
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(stub)
 PY
+
+# Check embedded inspector destinations against the generated module paths.
+if [ "${SKIP_RUSTDOC:-0}" != "1" ]; then
+python3 - <<'PYLINKS'
+from pathlib import Path
+import re
+root = Path('site/dist')
+for page in root.glob('*.html'):
+    for link in re.findall(r'rustdoc/[A-Za-z0-9_/.-]+\.html', page.read_text()):
+        if not (root / link).is_file():
+            raise SystemExit(f'{page}: missing generated Rustdoc link {link}')
+PYLINKS
+fi

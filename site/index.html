@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>zenpixels 0.5 · Quick Starts &amp; Documentation</title>
-<meta name="description" content="Copy-ready zenpixels 0.5 quick starts for manual codec transcoding, arbitrary input to sRGB8, HDR tone mapping, streaming rows, ICC/CMYK CMS, planar YCbCr, and zero-copy crops.">
+<title>zenpixels 0.6 · Overview, 3D Pipeline &amp; Quick Starts</title>
+<meta name="description" content="Visual-first interactive zenpixels 0.6 overview: 3D video slab &amp; streaming stage, 8-slide architecture tour, copy-ready compiled Rust quick starts, and 0.6 mental-model cheat-sheet.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Martian+Mono:wght@400;600&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="visual-tour.css">
 <style>
 :root {
   --night: #0d1020; --night-2: #131733; --panel: #181d3a; --panel-2: #1d2346;
@@ -167,82 +168,95 @@ pre code a.tlink:hover { color: #fff; border-bottom-color: #fff; }
 .ecard strong { font-family: var(--font-display); font-size: .94rem; color: var(--text); }
 .ecard p { font-size: .84rem; color: var(--muted); }
 
+
+/* Compact 2-column visual cheat-sheet (mental model + migration) */
+.cheat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 820px) { .cheat-grid { grid-template-columns: minmax(0, 1fr); } }
+.cheat-card {
+  background: var(--night); border: 1px solid var(--line); border-top: 3px solid var(--c, var(--gold));
+  border-radius: 14px; padding: 16px; display: grid; gap: 10px; align-content: start; min-width: 0;
+}
+.cheat-list { margin: 0; padding-left: 18px; display: grid; gap: 7px; font-size: .87rem; color: var(--muted); }
+.cheat-list li { line-height: 1.46; overflow-wrap: anywhere; }
+.cheat-list strong { color: var(--text); }
+.mig-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.mig-table th, .mig-table td { padding: 6px 8px; border-bottom: 1px solid rgba(43,50,96,.65); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.mig-table th { font-family: var(--font-mono); font-size: .66rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.mig-table tr:last-child td { border-bottom: 0; }
+.mig-arrow { color: var(--gold); font-family: var(--font-mono); white-space: nowrap; width: 22px; text-align: center; }
+
 footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: grid; gap: 6px; }
 </style>
 </head>
 <body>
 <div class="wrap">
 <nav class="site-nav" aria-label="Documentation">
-  <a href="index.html" aria-current="page">Quick starts</a>
-  <a href="types.html">Data structures</a>
-  <a href="explorer.html">Explore bytes</a>
-  <a href="guide.html">Guide</a>
-  <a href="types-and-relationships.html">Type drilldown</a>
-  <a href="migration-0.2-to-0.5.html">Migration</a>
-  <a href="transfers.html">Transfer functions</a>
-  <a href="color-hdr.html">Primaries, HDR &amp; CICP/ICC</a>
-  <a href="kernels.html">Kernel browser</a>
-  <a href="speed-and-size.html">Speed &amp; light builds</a>
-  <a href="eli5.html">ELI5</a>
-  <a href="rustdoc/zenpixels/index.html">Rustdoc API</a>
+  <a href="index.html" aria-current="page">Overview &amp; 3D</a>
+  <a href="types.html">Types &amp; Architecture</a>
+  <a href="explorer.html">Pixel Bytes (WASM)</a>
+  <a href="color-hdr.html">Color, Curves &amp; HDR</a>
+  <a href="kernels.html">SIMD Kernels</a>
+  <a href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a>
 </nav>
 
 <header class="hero">
   <div class="hero-grid">
-    <div style="display:grid;gap:14px">
-      <p class="eyebrow">zenpixels 0.5 · rust pixel interchange &amp; color conversion</p>
-      <h1>Copy-ready quick starts for real image pipelines</h1>
-      <p class="lede">Start with the task you actually need: transcoding between codecs with matching CICP/ICC tags, turning arbitrary decoded images into 8-bit sRGB, tone-mapping HDR PQ/HLG, streaming rows with zero heap scratch, or encoding planar YCbCr. Every snippet below is compiled and executed against the live 0.5 workspace — click any type name to jump straight into the <a href="types.html">Interactive Data Structures Atlas</a>.</p>
+    <div style="display:grid;gap:12px">
+      <p class="eyebrow">zenpixels 0.6 · rust pixel interchange &amp; simd color conversion</p>
+      <h1>Visual pixel pipelines, zero-unsafe Rust</h1>
+      <p class="lede">Explore the 3D memory &amp; streaming pipeline below, inspect real pixel bytes in WASM, or copy compiled 0.6 recipes.</p>
       <div class="cta-row">
-        <a class="cta-btn primary" href="types.html">Explore Data Structures Atlas →</a>
-        <a class="cta-btn" href="explorer.html">Inspect One Pixel's Bytes</a>
-        <a class="cta-btn" href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a>
-        <a class="cta-btn" href="public-api/zenpixels.txt">Public API (.txt)</a>
+        <a class="cta-btn primary" href="types.html">Types &amp; Architecture →</a>
+        <a class="cta-btn" href="explorer.html">Pixel Bytes (WASM)</a>
+        <a class="cta-btn" href="color-hdr.html">Color, Curves &amp; HDR</a>
+        <a class="cta-btn" href="kernels.html">SIMD Kernels</a>
       </div>
     </div>
 
     <aside class="cargo-card" aria-label="Crate selection">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <span class="eyebrow" style="margin:0">Pick your crate</span>
         <span class="badge feat">#![forbid(unsafe_code)] · no_std + alloc</span>
       </div>
       <pre><code><span class="tok-com"># Codec / pipeline boundary (interchange types only):</span>
-zenpixels = <span class="tok-str">"0.5"</span>
+zenpixels = <span class="tok-str">"0.6"</span>
 
 <span class="tok-com"># Conversion engine (re-exports all of zenpixels::*):</span>
-zenpixels-convert = <span class="tok-str">"0.5"</span>
+zenpixels-convert = <span class="tok-str">"0.6"</span>
 <span class="tok-com"># Optional: features = ["bt2446a", "cms-moxcms", "fast"]</span></code></pre>
-      <p style="font-size:.84rem;color:var(--muted)"><code>ConvertPolicy::default()</code> equals <code>ConvertPolicy::lossless()</code> — silent alpha drop, bit-depth truncation, gamut clipping, and unanchored HDR conversions fail loudly until you opt in.</p>
+      <p style="font-size:.82rem;color:var(--muted)"><code>ConvertPolicy::default()</code> is <strong>lossless</strong> — lossy depth, alpha, gamut, and HDR steps require explicit opt-in.</p>
     </aside>
   </div>
 
   <div class="pillars" aria-label="4-type mental model">
     <a class="pillar" style="--c:#f6c85f" href="types.html#PixelFormat">
       <strong>1. PixelFormat</strong>
-      <span>What bytes mean: SampleLayout + ColorSpace (transfer, primaries, alpha, range, or ICC).</span>
+      <span><code>SampleLayout</code> + <code>ColorSpace</code> (transfer, primaries, alpha, range, or ICC).</span>
     </a>
     <a class="pillar" style="--c:#35d893" href="types.html#PixelBuf">
       <strong>2. PixelBuf / PixelView</strong>
-      <span>Owned or borrowed strided 2D bytes + Orientation, HdrMetadata, ColorOrigin, SampleClaims.</span>
+      <span>Owned or borrowed strided 2D bytes + orientation, HDR metadata, and provenance.</span>
     </a>
     <a class="pillar" style="--c:#5b8dff" href="types.html#ConvertPolicy">
       <strong>3. ConvertPolicy</strong>
-      <span>Explicit permission gates for depth, alpha, gamut, range, HDR peak, CMS, and SIMD.</span>
+      <span>Explicit gates for depth, alpha, gamut, range, HDR peak, CMS, and SIMD budget.</span>
     </a>
     <a class="pillar" style="--c:#ff5a9c" href="types.html#OutputPlan">
       <strong>4. OutputPlan → EncodeReady</strong>
-      <span>Negotiates target format and bundles converted pixels with guaranteed-matching CICP/ICC.</span>
+      <span>Negotiates encoder formats and bundles pixels with guaranteed-matching CICP/ICC.</span>
     </a>
   </div>
 </header>
 
 <main class="story">
+  <div id="tour-mount"></div>
+
   <section class="sec" aria-labelledby="h-recipes">
     <div class="sec-head">
       <span class="num">01</span>
       <div>
-        <h2 id="h-recipes">Common tasks — ready to paste &amp; run</h2>
-        <p class="sub">Every type token in the code blocks links directly to its full definition, contracts, and gotchas in <a href="types.html">Data structures</a>.</p>
+        <h2 id="h-recipes">Copy-ready 0.6 Rust quick starts</h2>
+        <p class="sub">Compiled against this checkout; click any type token to jump into <a href="types.html">Types &amp; Architecture</a>.</p>
       </div>
     </div>
 
@@ -250,83 +264,89 @@ zenpixels-convert = <span class="tok-str">"0.5"</span>
     <div class="recipe-grid" id="recipe-grid"></div>
   </section>
 
-  <section class="sec" aria-labelledby="h-explore">
+  <section class="sec" aria-labelledby="h-cheatsheet">
     <div class="sec-head">
       <span class="num">02</span>
       <div>
-        <h2 id="h-explore">Interactive tools, guides &amp; API exports</h2>
-        <p class="sub">Go deeper into pixel memory layout, transfer math, HDR headroom, SIMD kernels, and full 0.5 API signatures.</p>
+        <h2 id="h-cheatsheet">0.6 mental model &amp; migration cheat-sheet</h2>
+        <p class="sub">The key invariants and <code>0.2 / 0.4 → 0.6</code> renames at a glance.</p>
+      </div>
+    </div>
+
+    <div class="cheat-grid">
+      <article class="cheat-card" style="--c:#35d893">
+        <h3>0.6 mental model (6 rules)</h3>
+        <ul class="cheat-list">
+          <li><strong>Grid vs Raster:</strong> <a class="tlink" href="types.html#Grid">Grid</a> holds raw physical bytes; <a class="tlink" href="types.html#Raster">Raster</a> attaches active <a class="tlink" href="types.html#ColorSpace">ColorSpace</a> + metadata.</li>
+          <li><strong>Lossless default:</strong> <a class="tlink" href="types.html#ConvertPolicy">ConvertPolicy::default()</a> refuses silent alpha drop, bit truncation, gamut clip, or unanchored HDR.</li>
+          <li><strong>Origin vs Active:</strong> <a class="tlink" href="types.html#ColorOrigin">ColorOrigin</a> records what the file declared; <a class="tlink" href="types.html#ColorSpace">ColorSpace</a> records what pixels currently are.</li>
+          <li><strong>Measured claims:</strong> <a class="tlink" href="types.html#SampleClaims">SampleClaims</a> unlocks opaque/NaN-free/u16-lossless fast paths via <code>measure_claims()</code>.</li>
+          <li><strong>Atomic encode tags:</strong> <a class="tlink" href="types.html#OutputPlan">OutputPlan</a> emits <a class="tlink" href="types.html#EncodeReady">EncodeReady</a> so converted pixels and CICP/ICC never drift.</li>
+          <li><strong>Pay-for-SIMD:</strong> opt into <code>const Accelerators</code> presets with 0-bit scalar parity; unused kernels dead-strip to 0 B.</li>
+        </ul>
+      </article>
+
+      <article class="cheat-card" style="--c:#f6c85f">
+        <h3>0.2 / 0.4 → 0.6 quick mapping</h3>
+        <table class="mig-table">
+          <thead><tr><th>0.2 / 0.4</th><th></th><th>0.6</th></tr></thead>
+          <tbody>
+            <tr><td><code>PixelDescriptor</code></td><td class="mig-arrow">→</td><td><a class="tlink" href="types.html#PixelFormat"><code>PixelFormat</code></a> (<code>SampleLayout</code> + <code>ColorSpace</code>)</td></tr>
+            <tr><td><code>PixelSlice</code> / <code>PixelSliceMut</code></td><td class="mig-arrow">→</td><td><a class="tlink" href="types.html#PixelView"><code>PixelView</code></a> / <code>PixelViewMut</code></td></tr>
+            <tr><td><code>PixelBuffer</code></td><td class="mig-arrow">→</td><td><a class="tlink" href="types.html#PixelBuf"><code>PixelBuf</code></a> (or <code>BandBuf</code> / <code>PlanarBuf</code>)</td></tr>
+            <tr><td><code>ConvertOptions</code></td><td class="mig-arrow">→</td><td><a class="tlink" href="types.html#ConvertPolicy"><code>ConvertPolicy</code></a> (lossless by default)</td></tr>
+            <tr><td><code>RowConverter</code></td><td class="mig-arrow">→</td><td><a class="tlink" href="types.html#RowPlan"><code>RowPlan</code></a> / <a class="tlink" href="types.html#ConvertPlan"><code>ConvertPlan</code></a></td></tr>
+            <tr><td><code>OutputFormat</code></td><td class="mig-arrow">→</td><td><a class="tlink" href="types.html#OutputPlan"><code>OutputPlan</code></a> → <a class="tlink" href="types.html#EncodeReady"><code>EncodeReady</code></a></td></tr>
+            <tr><td><code>TransferFunction</code> / <code>ColorPrimaries</code></td><td class="mig-arrow">→</td><td><a class="tlink" href="types.html#Primaries"><code>Transfer</code></a> / <a class="tlink" href="types.html#Primaries"><code>Primaries</code></a></td></tr>
+            <tr><td><code>cicp_to_icc</code></td><td class="mig-arrow">→</td><td><a class="tlink" href="types.html#Cicp"><code>Cicp</code></a> + <a class="tlink" href="types.html#ColorServices"><code>ColorServices</code></a></td></tr>
+          </tbody>
+        </table>
+      </article>
+    </div>
+  </section>
+
+  <section class="sec" aria-labelledby="h-explore">
+    <div class="sec-head">
+      <span class="num">03</span>
+      <div>
+        <h2 id="h-explore">Interactive visual tools</h2>
+        <p class="sub">Five focused pages — zero prose walls, live math &amp; real 0.6 WASM.</p>
       </div>
     </div>
 
     <div class="explore-grid">
       <a class="ecard" href="types.html">
-        <span class="ek">Interactive Atlas</span>
-        <strong>Data Structures &amp; Connections</strong>
-        <p>Clickable 5-layer SVG architecture map of all 38 0.5 type families with contracts, gotchas, and syntax-highlighted examples.</p>
+        <span class="ek">2 SVG Graphs + Directory</span>
+        <strong>Types &amp; Architecture</strong>
+        <p>Full-stack 28-node type atlas + 6-tab domain diagrams with contracts, gotchas, and 30+ compiled Rust examples.</p>
       </a>
       <a class="ecard" href="explorer.html">
-        <span class="ek">Live WASM Specimen</span>
-        <strong>Pixel Format Byte Explorer</strong>
-        <p>Inspect one pixel's exact bytes, stride padding, narrow range, and live <code>zenpixels-convert</code> 0.5 WASM conversions.</p>
-      </a>
-      <a class="ecard" href="guide.html">
-        <span class="ek">Practical Guide</span>
-        <strong>Complete 0.5 Walkthrough</strong>
-        <p>End-to-end guide covering ownership, zero-copy crops, policies, negotiation, planar YCbCr, and error tracing.</p>
-      </a>
-      <a class="ecard" href="types-and-relationships.html">
-        <span class="ek">Mermaid + Deep Dive</span>
-        <strong>Type Drilldown Reference</strong>
-        <p>Long-form searchable architecture reference with rendered Mermaid diagrams and compiled Rust walkthroughs.</p>
-      </a>
-      <a class="ecard" href="transfers.html">
-        <span class="ek">Interactive Plots</span>
-        <strong>Transfer Functions (EOTF / OETF)</strong>
-        <p>Compare sRGB, BT.709, Gamma 2.2, PQ, and HLG curves, bit-allocation density, and live 0.5 Rust codegen.</p>
+        <span class="ek">Live WASM Simulator</span>
+        <strong>Pixel Bytes (WASM)</strong>
+        <p>Inspect one pixel's exact bytes, stride padding, narrow range, <code>CodePlane</code> bitfields, and live 0.6 WASM conversions.</p>
       </a>
       <a class="ecard" href="color-hdr.html">
-        <span class="ek">CIE + Tone Map</span>
-        <strong>Primaries, HDR &amp; CICP/ICC</strong>
-        <p>Interactive CIE 1931/1976 gamut triangles, nit headroom ruler, BT.2446A curve, and CICP/ICC authority rules.</p>
+        <span class="ek">5 Live Curves &amp; Diagrams</span>
+        <strong>Color, Curves &amp; HDR</strong>
+        <p>EOTF/OETF curves, bit density, CIE 1931/1976 gamuts, nit ruler, BT.2446A tone mapping, and CICP vs ICC authority.</p>
       </a>
       <a class="ecard" href="kernels.html">
-        <span class="ek">Live Source Catalog</span>
-        <strong>Conversion Kernel Browser</strong>
-        <p>Inspect every 0.5 ByteFastPath, FastRow, StripBuf MicroOp, planar engine, and exact <code>Accelerators</code> preset coverage.</p>
+        <span class="ek">140+ Attuned Kernels</span>
+        <strong>SIMD Kernels</strong>
+        <p>Live catalog of every 0.6 ByteFastPath, FastRow, StripBuf MicroOp, <code>const Accelerators</code> matrix, and binary-size budgets.</p>
       </a>
-      <a class="ecard" href="speed-and-size.html">
-        <span class="ek">Performance &amp; Budgets</span>
-        <strong>Speed &amp; Light Builds</strong>
-        <p>How the 1 KiB stack strip core and <code>const Accelerators</code> dead-strip unused SIMD to 0 B with 0-bit parity.</p>
-      </a>
-      <a class="ecard" href="migration-0.2-to-0.5.html">
-        <span class="ek">Upgrading</span>
-        <strong>Migration: 0.2 / 0.4 → 0.5</strong>
-        <p>Side-by-side mapping from legacy <code>PixelDescriptor</code> / <code>PixelSlice</code> / <code>RowConverter</code> to 0.5.</p>
-      </a>
-      <a class="ecard" href="eli5.html">
-        <span class="ek">Mental Model</span>
-        <strong>Plain-English ELI5</strong>
-        <p>Short intuitive walkthrough of why pixel types, transfer curves, SampleClaims, and policies work this way.</p>
-      </a>
-      <a class="ecard" href="rustdoc/zenpixels/index.html">
-        <span class="ek">API Reference</span>
-        <strong>Unified Rustdoc (3 Crates)</strong>
+      <a class="ecard" href="rustdoc/zenpixels_convert/index.html">
+        <span class="ek">Generated Docs</span>
+        <strong>Rustdoc API (3 Crates)</strong>
         <p>Zero-warning rustdoc for <code>zenpixels</code>, <code>zenpixels-convert</code>, and <code>zenpsy-api</code> built from this exact commit.</p>
-      </a>
-      <a class="ecard" href="public-api/zenpixels.txt">
-        <span class="ek">Diffable Signatures</span>
-        <strong>Public API Snapshots</strong>
-        <p>Exact <code>cargo public-api</code> text exports: <code>zenpixels.txt</code>, <code>zenpixels-convert.txt</code>, and feature matrix.</p>
       </a>
     </div>
   </section>
 </main>
 
 <footer>
-  <p><a href="types.html">Data structures</a> · <a href="explorer.html">Explore bytes</a> · <a href="guide.html">Guide</a> · <a href="types-and-relationships.html">Type drilldown</a> · <a href="migration-0.2-to-0.5.html">Migration</a> · <a href="transfers.html">Transfer functions</a> · <a href="color-hdr.html">Primaries &amp; HDR</a> · <a href="kernels.html">Kernel browser</a> · <a href="speed-and-size.html">Speed &amp; size</a> · <a href="eli5.html">ELI5</a> · <a href="rustdoc/zenpixels/index.html">Rustdoc API</a></p>
-  <p>Public API exports: <a href="public-api/zenpixels.txt">zenpixels.txt</a> · <a href="public-api/zenpixels-convert.txt">zenpixels-convert.txt</a> · <a href="public-api/zenpixels-convert.features.txt">zenpixels-convert.features.txt</a> · <a href="review.html">Design review</a> · <a href="https://github.com/imazen/zenpixels">GitHub</a></p>
+  <p><a href="index.html">Overview &amp; 3D</a> · <a href="types.html">Types &amp; Architecture</a> · <a href="explorer.html">Pixel Bytes (WASM)</a> · <a href="color-hdr.html">Color, Curves &amp; HDR</a> · <a href="kernels.html">SIMD Kernels</a> · <a href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a></p>
+  <p>Public API exports: <a href="public-api/zenpixels.txt">zenpixels.txt</a> · <a href="public-api/zenpixels-convert.txt">zenpixels-convert.txt</a> · <a href="public-api/zenpixels-convert.features.txt">zenpixels-convert.features.txt</a> · <a href="https://github.com/imazen/zenpixels">GitHub</a></p>
 </footer>
 </div>
 
@@ -342,11 +362,12 @@ const TYPE_LINKS = {
   Orientation: 'Orientation', SampleClaims: 'SampleClaims', FloatClaims: 'SampleClaims',
   ExactDepth: 'SampleClaims', PixelRect: 'PixelRect', Nits: 'Nits', PeakSource: 'Nits',
   PixelBuf: 'PixelBuf', PixelView: 'PixelView', PixelViewMut: 'PixelViewMut',
-  PixelCow: 'PixelCow', PixelStorage: 'PixelStorage', BandedBuf: 'BandedBuf',
+  Grid: 'Grid', Raster: 'Raster', RasterView: 'Raster', ImageBuf: 'ImageBuf', GroupRole: 'ImageBuf', StripSource: 'StripSource', ConvertExt: 'ConvertExt',
+  PixelCow: 'PixelCow', Slab: 'Slab', BandedBuf: 'BandedBuf',
   PixelSource: 'PixelSource', PixelSink: 'PixelSource',
   PlanarBuf: 'PlanarBuf', PlanarView: 'PlanarBuf', PlanarViewMut: 'PlanarBuf',
   PlaneBuf: 'PlaneBuf', PlaneView: 'PlaneBuf', PlaneFormat: 'PlaneBuf', PlaneRole: 'PlaneBuf',
-  ChromaSiting: 'PlaneBuf', DualLayerHdrBuf: 'DualLayerHdrBuf', GainMapMetadata: 'Orientation',
+  ChromaSiting: 'PlaneBuf', GainMapMetadata: 'Orientation',
   ConvertPolicy: 'ConvertPolicy', AlphaPolicy: 'ConvertPolicy', DepthPolicy: 'ConvertPolicy',
   GamutPolicy: 'ConvertPolicy', RangePolicy: 'ConvertPolicy', Color: 'ConvertPolicy',
   ColorServices: 'ColorServices', CmsBinding: 'CmsBinding', CmsBackend: 'CmsBinding',
@@ -420,8 +441,8 @@ const RECIPES = [
     types: ['PixelBuf', 'ConvertPolicy', 'Bt2446A', 'AlphaPolicy', 'ImagePlan', 'PixelConvertExt'],
     code: `use std::sync::Arc;
 use zenpixels_convert::{
-    AlphaPolicy, Bt2446A, Color, ConvertPolicy, DiffuseWhite, ImagePlan, Nits,
-    PixelBuf, PixelConvertExt, PixelScanExt, PixelFormat, formats,
+    AlphaPolicy, Bt2446A, Color, ConvertPolicy, DiffuseWhite, Nits,
+    PixelBuf, PixelConvertExt, PixelPlan, PixelScanExt, PixelFormat, formats,
 };
 
 // Suppose a decoder produced a 16-bit Display P3 straight-alpha image (or HDR PQ/HLG):
@@ -446,7 +467,7 @@ assert_eq!(rgb8_checked.format(), &formats::RGB8_SRGB);
 let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(203.0).unwrap())
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()))
     .with_alpha(AlphaPolicy::CompositeOnto(Color::WHITE));
-let srgb8 = ImagePlan::convert(&decoded, &formats::RGB8_SRGB, &policy)?;
+let srgb8 = PixelPlan::convert(&decoded, &formats::RGB8_SRGB, &policy)?;
 assert_eq!(srgb8.format(), &formats::RGB8_SRGB);`,
   },
   {
@@ -506,8 +527,8 @@ assert_eq!(ready.cicp(), Some(Cicp::DISPLAY_P3));
     types: ['ImagePlan', 'PeakSource', 'HdrMetadata', 'Bt2446A', 'DiffuseWhite'],
     code: `use std::sync::Arc;
 use zenpixels_convert::{
-    Bt2446A, ContentLightLevel, ConvertPolicy, DiffuseWhite, HdrMetadata, ImagePlan, Nits,
-    PeakSource, PixelBuf, PixelFormat, formats,
+    Bt2446A, ContentLightLevel, ConvertPolicy, DiffuseWhite, HdrMetadata, Nits,
+    PeakSource, PixelBuf, PixelFormat, PixelPlan, formats,
 };
 
 // 16-bit BT.2100 PQ frame (narrow or full range; here full range 0..=65535)
@@ -524,7 +545,7 @@ let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive
 
 // PeakSource::Measured streams peak luminance in O(width) scratch;
 // swap to PeakSource::Declared to trust HDR metadata without scanning!
-let plan = ImagePlan::build(hdr.format(), &formats::RGB8_SRGB, &policy, PeakSource::Measured)?;
+let plan = PixelPlan::build(hdr.format(), &formats::RGB8_SRGB, &policy, PeakSource::Measured)?;
 let sdr = plan.execute(&hdr)?;
 assert_eq!(sdr.format(), &formats::RGB8_SRGB);
 assert!(sdr.hdr().is_empty()); // HDR metadata is cleared automatically on SDR output`,
@@ -563,18 +584,18 @@ for y in 0..height {
     types: ['ColorServices', 'CmsBinding', 'ColorSpace', 'ConvertPolicy', 'PixelBuf'],
     code: `use std::sync::Arc;
 use zenpixels_convert::{
-    AlphaMode, ColorServices, ColorSpace, ConvertPolicy, ImagePlan, MoxCms, PixelBuf, PixelFormat,
+    AlphaMode, ColorServices, ColorSpace, ConvertPolicy, MoxCms, PixelBuf, PixelFormat, PixelPlan,
     RenderingIntent, SampleLayout, formats, icc_profiles,
 };
 
 let icc_fmt = PixelFormat::new(
     SampleLayout::RGB8,
-    ColorSpace::Icc {
-        profile: Arc::from(icc_profiles::DISPLAY_P3_V4),
-        color_channels: 3,
-        alpha: AlphaMode::None,
-        intent: RenderingIntent::RelativeColorimetric,
-    },
+    ColorSpace::icc(
+        Arc::from(icc_profiles::DISPLAY_P3_V4),
+        3,
+        AlphaMode::None,
+        RenderingIntent::RelativeColorimetric,
+    ),
 )?;
 let src = PixelBuf::from_typed(vec![255u8, 0, 0, 0, 255, 0], 2, 1, icc_fmt)?;
 
@@ -584,7 +605,7 @@ let policy = ConvertPolicy::permissive()
     .with_color_services(&services)
     .with_icc_substitution(false); // force full CMS route
 
-let dst = ImagePlan::convert(&src, &formats::RGB8_SRGB, &policy)?;
+let dst = PixelPlan::convert(&src, &formats::RGB8_SRGB, &policy)?;
 assert_eq!(dst.format(), &formats::RGB8_SRGB);`,
   },
   {
@@ -722,7 +743,7 @@ function renderRecipes() {
         <div class="recipe-tags" aria-label="Related types in Data Structures Atlas">
           ${r.types.map(t => `<a href="types.html#${TYPE_LINKS[t] || t}">${t} →</a>`).join('')}
         </div>
-        <span>Compiled &amp; tested against <code>zenpixels-convert 0.5</code></span>
+        <span>Compiled &amp; tested against <code>zenpixels-convert 0.6</code></span>
       </div>
     </article>
   `).join('');
@@ -745,6 +766,11 @@ function renderRecipes() {
 
 renderCategories();
 renderRecipes();
+</script>
+<script src="viz-3d-video.js"></script>
+<script src="visual-tour.js"></script>
+<script>
+  window.mountZenpixelsTour(document.getElementById('tour-mount'), { basePrefix: '' });
 </script>
 </body>
 </html>
