@@ -3,8 +3,8 @@
 use core::fmt;
 
 use super::SampleEncoding;
-use crate::buffer::{PlaneView, PlaneViewMut};
 use crate::layout::SampleType;
+use crate::{PlaneView, PlaneViewMut};
 
 /// Chroma resolution relative to the complete luma plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,24 +22,35 @@ pub enum ChromaSubsampling {
     Yuv440,
     /// Quarter horizontal resolution, rounded up at an odd edge (4:1:1).
     Yuv411,
+    /// Quarter horizontal and half vertical resolution, rounded up at an odd edge (4:1:0).
+    Yuv410,
+    /// Non-uniform or non-YCbCr per-plane subsampling (e.g. asymmetric chroma, single-channel
+    /// subsampling such as XYB `B`-only 2×2, or subsampled RGB/CMYK/alpha/generic planes).
+    ///
+    /// Query each plane's [`PlaneFormat::subsampling`](crate::PlaneFormat::subsampling) for its
+    /// exact `(hx, vy)` divisors.
+    PerPlane,
 }
 
 impl ChromaSubsampling {
-    /// Horizontal and vertical subsampling divisors `(hx, vy)`, or `None` for [`Mono`](Self::Mono).
+    /// Uniform chroma horizontal and vertical subsampling divisors `(hx, vy)`, or `None` for
+    /// [`Mono`](Self::Mono) and [`PerPlane`](Self::PerPlane).
     #[inline]
     #[must_use]
     pub const fn factors(self) -> Option<(u8, u8)> {
         match self {
-            Self::Mono => None,
+            Self::Mono | Self::PerPlane => None,
             Self::Yuv444 => Some((1, 1)),
             Self::Yuv422 => Some((2, 1)),
             Self::Yuv420 => Some((2, 2)),
             Self::Yuv440 => Some((1, 2)),
             Self::Yuv411 => Some((4, 1)),
+            Self::Yuv410 => Some((4, 2)),
         }
     }
 
-    /// Chroma plane `(width, height)` for a luma size, rounded up at odd edges; `None` for [`Mono`](Self::Mono).
+    /// Chroma plane `(width, height)` for a luma size, rounded up at odd edges; `None` for
+    /// [`Mono`](Self::Mono) and [`PerPlane`](Self::PerPlane).
     #[inline]
     #[must_use]
     pub const fn chroma_size(self, width: u32, height: u32) -> Option<(u32, u32)> {
@@ -335,34 +346,37 @@ impl<'a> CodePlane<'a> {
         if spec.sample() != encoding.storage() {
             return Err(CodePlaneError::StorageMismatch);
         }
+        let Some((data, stride)) = plane.as_strided() else {
+            return Err(CodePlaneError::Geometry);
+        };
         let width_words = (plane.width() as usize)
             .checked_mul(components)
             .ok_or(CodePlaneError::Geometry)?;
         let height = plane.height() as usize;
         match spec.sample() {
             SampleType::U8 => Self::component_from_u8(
-                plane.data(),
+                data,
                 InterleavedCodeLayout {
                     width_words,
                     height,
-                    stride_words: plane.stride_bytes(),
+                    stride_words: stride,
                     component_count: components,
                     component_index: index,
                 },
                 encoding,
             ),
             SampleType::U16 => {
-                if plane.stride_bytes() % 2 != 0 {
+                if stride % 2 != 0 {
                     return Err(CodePlaneError::Geometry);
                 }
-                let words = bytemuck::try_cast_slice::<u8, u16>(plane.data())
+                let words = bytemuck::try_cast_slice::<u8, u16>(data)
                     .map_err(|_| CodePlaneError::Geometry)?;
                 Self::component_from_u16(
                     words,
                     InterleavedCodeLayout {
                         width_words,
                         height,
-                        stride_words: plane.stride_bytes() / 2,
+                        stride_words: stride / 2,
                         component_count: components,
                         component_index: index,
                     },
@@ -589,8 +603,9 @@ impl<'a> CodePlaneMut<'a> {
             .checked_mul(components)
             .ok_or(CodePlaneError::Geometry)?;
         let height = plane.height() as usize;
-        let stride = plane.stride_bytes();
-        let data = plane.into_data_mut();
+        let Some((data, stride)) = plane.into_strided_mut() else {
+            return Err(CodePlaneError::Geometry);
+        };
         match spec.sample() {
             SampleType::U8 => Self::component_from_u8_mut(
                 data,

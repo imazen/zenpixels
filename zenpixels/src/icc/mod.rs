@@ -302,6 +302,7 @@ pub struct IccIdentification {
 
 /// TRC matching tolerance tier for [`IccIdentification::from_icc_for_intent`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum IccMatchTolerance {
     /// Strict ±1 `u16` TRC tolerance (exact parametric v4 profiles).
     #[doc(alias = "Exact")]
@@ -316,6 +317,7 @@ pub enum IccMatchTolerance {
 /// Combines FNV-1a64 and MurmurHash3_x86_32 (seed `3_242_157_231`, explicit little-endian
 /// words on every target) over the profile with non-colorimetric metadata header fields zeroed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct IccFingerprint {
     /// 64-bit FNV-1a hash of the normalized profile bytes.
     pub fnv1a64: u64,

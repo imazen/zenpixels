@@ -14,7 +14,9 @@ use whereat::At;
 
 use crate::cicp::{Cicp, CicpProjectionError, CicpTag};
 use crate::hdr::{ContentLightLevel, DiffuseWhite, HlgRendering, MasteringDisplay};
-use crate::layout::{ChannelOrder, InteropTarget, LayoutError, SampleLayout, SampleType};
+use crate::layout::{
+    BitPacking, ChannelOrder, InteropTarget, LayoutError, SampleLayout, SampleType,
+};
 
 /// Validated CIE 1931 `(x, y)` chromaticity coordinate with bit-exact equality & hashing.
 #[derive(Clone, Copy, Debug)]
@@ -1434,10 +1436,12 @@ impl IccColorSpace {
 
 /// Authoritative color meaning of pixel samples — an algebraic enum with zero
 /// contradictory or impossible combinations.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Eq, Hash)]
+#[allow(clippy::derived_hash_with_manual_eq)] // manual PartialEq adds Arc::ptr_eq fast path with identical value semantics
 #[non_exhaustive]
 pub enum ColorSpace {
     /// Standard tristimulus RGB color space (standardized 1-byte [`Primaries`]).
+    #[non_exhaustive]
     Rgb {
         /// Chromaticity primaries.
         primaries: Primaries,
@@ -1455,6 +1459,7 @@ pub enum ColorSpace {
     ///
     /// Stored behind [`Arc<CustomPrimaries>`] so `ColorSpace` stays 32 B and cloning is zero-allocation
     /// while keeping standard [`Primaries`] a 1-byte `Copy + const` enum.
+    #[non_exhaustive]
     RgbCustom {
         /// Validated custom CIE 1931 primaries and white point.
         primaries: Arc<CustomPrimaries>,
@@ -1468,6 +1473,7 @@ pub enum ColorSpace {
         diffuse_white: Option<DiffuseWhite>,
     },
     /// Achromatic single-channel luminance / luma.
+    #[non_exhaustive]
     Gray {
         /// Transfer function.
         transfer: Transfer,
@@ -1479,6 +1485,7 @@ pub enum ColorSpace {
         diffuse_white: Option<DiffuseWhite>,
     },
     /// CIE 1931 linear XYZ tristimulus space (e.g. TIFF SGILog / LogLuv).
+    #[non_exhaustive]
     Xyz {
         /// Reference white point (e.g. `WhitePoint::D65`, `WhitePoint::E`, `WhitePoint::D50`).
         white_point: WhitePoint,
@@ -1488,11 +1495,13 @@ pub enum ColorSpace {
         diffuse_white: Option<DiffuseWhite>,
     },
     /// Björn Ottosson's Oklab — CIE XYZ D65-anchored (no primaries or transfer field!).
+    #[non_exhaustive]
     Oklab {
         /// Alpha interpretation (`None`, `Opaque`, `Straight`, `Premultiplied`).
         alpha: AlphaMode,
     },
     /// Additional perceptual or cylindrical color space (`Oklch`, `CieLab`, `Jzazbz`, `Hsl`, `Hsv`, …).
+    #[non_exhaustive]
     Perceptual {
         /// Which perceptual/cylindrical model the channels represent.
         space: PerceptualSpace,
@@ -1500,6 +1509,7 @@ pub enum ColorSpace {
         alpha: AlphaMode,
     },
     /// Subtractive printer ink (`CMYK`) — requires an explicit CMS backend and ICC profile to convert to display color.
+    #[non_exhaustive]
     Cmyk {
         /// Whether ink polarity is inverted (`max = no ink`, Adobe JPEG/JXL convention).
         inverted: bool,
@@ -1509,6 +1519,7 @@ pub enum ColorSpace {
         icc: Option<Arc<[u8]>>,
     },
     /// Arbitrary authoritative ICC profile — no conflicting CICP primaries/transfer alongside it.
+    #[non_exhaustive]
     Icc {
         /// Raw ICC profile bytes.
         profile: Arc<[u8]>,
@@ -1520,6 +1531,7 @@ pub enum ColorSpace {
         intent: RenderingIntent,
     },
     /// Non-color numeric data (depth maps, normals, masks, generic signed/wide payloads).
+    #[non_exhaustive]
     Untagged {
         /// Total channel count **including** any alpha slot.
         total_channels: u8,
@@ -1528,7 +1540,234 @@ pub enum ColorSpace {
     },
 }
 
+impl PartialEq for ColorSpace {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Rgb {
+                    primaries: p1,
+                    transfer: t1,
+                    range: r1,
+                    alpha: a1,
+                    diffuse_white: w1,
+                },
+                Self::Rgb {
+                    primaries: p2,
+                    transfer: t2,
+                    range: r2,
+                    alpha: a2,
+                    diffuse_white: w2,
+                },
+            ) => p1 == p2 && t1 == t2 && r1 == r2 && a1 == a2 && w1 == w2,
+            (
+                Self::RgbCustom {
+                    primaries: p1,
+                    transfer: t1,
+                    range: r1,
+                    alpha: a1,
+                    diffuse_white: w1,
+                },
+                Self::RgbCustom {
+                    primaries: p2,
+                    transfer: t2,
+                    range: r2,
+                    alpha: a2,
+                    diffuse_white: w2,
+                },
+            ) => t1 == t2 && r1 == r2 && a1 == a2 && w1 == w2 && (Arc::ptr_eq(p1, p2) || p1 == p2),
+            (
+                Self::Gray {
+                    transfer: t1,
+                    range: r1,
+                    alpha: a1,
+                    diffuse_white: w1,
+                },
+                Self::Gray {
+                    transfer: t2,
+                    range: r2,
+                    alpha: a2,
+                    diffuse_white: w2,
+                },
+            ) => t1 == t2 && r1 == r2 && a1 == a2 && w1 == w2,
+            (
+                Self::Xyz {
+                    white_point: wp1,
+                    alpha: a1,
+                    diffuse_white: w1,
+                },
+                Self::Xyz {
+                    white_point: wp2,
+                    alpha: a2,
+                    diffuse_white: w2,
+                },
+            ) => wp1 == wp2 && a1 == a2 && w1 == w2,
+            (Self::Oklab { alpha: a1 }, Self::Oklab { alpha: a2 }) => a1 == a2,
+            (
+                Self::Perceptual {
+                    space: s1,
+                    alpha: a1,
+                },
+                Self::Perceptual {
+                    space: s2,
+                    alpha: a2,
+                },
+            ) => s1 == s2 && a1 == a2,
+            (
+                Self::Cmyk {
+                    inverted: i1,
+                    alpha: a1,
+                    icc: p1,
+                },
+                Self::Cmyk {
+                    inverted: i2,
+                    alpha: a2,
+                    icc: p2,
+                },
+            ) => {
+                i1 == i2
+                    && a1 == a2
+                    && match (p1, p2) {
+                        (Some(x), Some(y)) => Arc::ptr_eq(x, y) || x == y,
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }
+            (
+                Self::Icc {
+                    profile: p1,
+                    color_channels: c1,
+                    alpha: a1,
+                    intent: i1,
+                },
+                Self::Icc {
+                    profile: p2,
+                    color_channels: c2,
+                    alpha: a2,
+                    intent: i2,
+                },
+            ) => c1 == c2 && a1 == a2 && i1 == i2 && (Arc::ptr_eq(p1, p2) || p1 == p2),
+            (
+                Self::Untagged {
+                    total_channels: c1,
+                    alpha: a1,
+                },
+                Self::Untagged {
+                    total_channels: c2,
+                    alpha: a2,
+                },
+            ) => c1 == c2 && a1 == a2,
+            _ => false,
+        }
+    }
+}
+
 impl ColorSpace {
+    /// Construct a standard tristimulus [`ColorSpace::Rgb`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn rgb(
+        primaries: Primaries,
+        transfer: Transfer,
+        range: SignalRange,
+        alpha: AlphaMode,
+        diffuse_white: Option<DiffuseWhite>,
+    ) -> Self {
+        Self::Rgb {
+            primaries,
+            transfer,
+            range,
+            alpha,
+            diffuse_white,
+        }
+    }
+
+    /// Construct an achromatic [`ColorSpace::Gray`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn gray(
+        transfer: Transfer,
+        range: SignalRange,
+        alpha: AlphaMode,
+        diffuse_white: Option<DiffuseWhite>,
+    ) -> Self {
+        Self::Gray {
+            transfer,
+            range,
+            alpha,
+            diffuse_white,
+        }
+    }
+
+    /// Construct a CIE 1931 linear [`ColorSpace::Xyz`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn xyz(
+        white_point: WhitePoint,
+        alpha: AlphaMode,
+        diffuse_white: Option<DiffuseWhite>,
+    ) -> Self {
+        Self::Xyz {
+            white_point,
+            alpha,
+            diffuse_white,
+        }
+    }
+
+    /// Construct an [`ColorSpace::Oklab`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn oklab(alpha: AlphaMode) -> Self {
+        Self::Oklab { alpha }
+    }
+
+    /// Construct a [`ColorSpace::Perceptual`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn perceptual(space: PerceptualSpace, alpha: AlphaMode) -> Self {
+        Self::Perceptual { space, alpha }
+    }
+
+    /// Construct a [`ColorSpace::Cmyk`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn cmyk(inverted: bool, alpha: AlphaMode, icc: Option<Arc<[u8]>>) -> Self {
+        Self::Cmyk {
+            inverted,
+            alpha,
+            icc,
+        }
+    }
+
+    /// Construct a [`ColorSpace::Icc`] variant directly from profile bytes and declared channel count.
+    ///
+    /// Use [`ColorSpace::from_icc`] when you want the color channel count validated and derived
+    /// from the ICC header automatically.
+    #[inline]
+    #[must_use]
+    pub const fn icc(
+        profile: Arc<[u8]>,
+        color_channels: u8,
+        alpha: AlphaMode,
+        intent: RenderingIntent,
+    ) -> Self {
+        Self::Icc {
+            profile,
+            color_channels,
+            alpha,
+            intent,
+        }
+    }
+
+    /// Construct a non-color [`ColorSpace::Untagged`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn untagged(total_channels: u8, alpha: AlphaMode) -> Self {
+        Self::Untagged {
+            total_channels,
+            alpha,
+        }
+    }
+
     /// Standard full-range sRGB (opaque / no alpha).
     pub const SRGB: Self = Self::Rgb {
         primaries: Primaries::Bt709,
@@ -2447,120 +2686,6 @@ const fn validate_color_layout(layout: SampleLayout, color: &ColorSpace) -> Resu
     Ok(())
 }
 
-/// Borrowed-or-owned [`PixelFormat`] carried inside [`PixelView<'a>`](crate::PixelView) and
-/// [`PixelViewMut<'a>`](crate::PixelViewMut).
-///
-/// Eliminates `Arc` refcount bumps on `PixelBuf::as_view()`, `as_view_mut()`, `crop()`,
-/// and `sub_rows()`, while storing owned specs behind an [`Arc`] so [`PixelView`](crate::PixelView)
-/// and [`PixelViewMut`](crate::PixelViewMut) stay compact (`size_of::<FormatCow<'_>>() == 16`).
-///
-/// Ordinary view constructors ([`PixelView::new`](crate::PixelView::new),
-/// [`PixelViewMut::new`](crate::PixelViewMut::new)) accept `&'a PixelFormat` directly (guaranteed
-/// zero heap allocation — pass [`&formats::RGB8_SRGB`](crate::formats::RGB8_SRGB) or `&local_spec`). When a view
-/// genuinely needs to own a dynamically constructed [`PixelFormat`], pass an explicit [`FormatCow`]
-/// via [`PixelView::new_with_format_cow`](crate::PixelView::new_with_format_cow) using
-/// [`FormatCow::from_owned`] or [`FormatCow::from_arc`].
-#[derive(Clone, Debug)]
-pub enum FormatCow<'a> {
-    /// Zero-clone reference to an [`PixelFormat`] owned by a buffer, caller, or static preset.
-    Borrowed(&'a PixelFormat),
-    /// Heap-shared owned [`PixelFormat`] (e.g. a dynamically constructed custom or ICC spec).
-    Owned(Arc<PixelFormat>),
-}
-
-impl<'a> FormatCow<'a> {
-    /// Wrap an owned [`PixelFormat`], borrowing a zero-allocation `&'static PixelFormat` when `format`
-    /// matches a built-in preset, or allocating an [`Arc<PixelFormat>`] otherwise.
-    #[inline]
-    #[must_use]
-    pub fn from_owned(format: PixelFormat) -> Self {
-        if let Some(static_ref) = format.as_static_ref() {
-            Self::Borrowed(static_ref)
-        } else {
-            Self::Owned(Arc::new(format))
-        }
-    }
-
-    /// Wrap an existing [`Arc<PixelFormat>`] with zero additional allocation.
-    #[inline]
-    #[must_use]
-    pub const fn from_arc(format: Arc<PixelFormat>) -> Self {
-        Self::Owned(format)
-    }
-
-    /// Borrow the underlying [`PixelFormat`].
-    #[inline]
-    #[must_use]
-    pub fn as_format(&self) -> &PixelFormat {
-        match self {
-            Self::Borrowed(s) => s,
-            Self::Owned(s) => s,
-        }
-    }
-
-    /// Re-borrow as a zero-clone [`FormatCow::Borrowed`] tied to `&self`.
-    #[inline]
-    #[must_use]
-    pub fn to_borrowed(&self) -> FormatCow<'_> {
-        FormatCow::Borrowed(self.as_format())
-    }
-
-    /// Convert into an owned [`PixelFormat`] (cloning only if borrowed or shared).
-    #[inline]
-    #[must_use]
-    pub fn into_owned(self) -> PixelFormat {
-        match self {
-            Self::Borrowed(s) => s.clone(),
-            Self::Owned(s) => Arc::unwrap_or_clone(s),
-        }
-    }
-}
-
-impl core::ops::Deref for FormatCow<'_> {
-    type Target = PixelFormat;
-    #[inline]
-    fn deref(&self) -> &PixelFormat {
-        self.as_format()
-    }
-}
-
-impl AsRef<PixelFormat> for FormatCow<'_> {
-    #[inline]
-    fn as_ref(&self) -> &PixelFormat {
-        self.as_format()
-    }
-}
-
-impl PartialEq for FormatCow<'_> {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.as_format() == other.as_format()
-    }
-}
-
-impl Eq for FormatCow<'_> {}
-
-impl Hash for FormatCow<'_> {
-    #[inline]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_format().hash(state);
-    }
-}
-
-impl<'a> From<&'a PixelFormat> for FormatCow<'a> {
-    #[inline]
-    fn from(spec: &'a PixelFormat) -> Self {
-        Self::Borrowed(spec)
-    }
-}
-
-impl From<Arc<PixelFormat>> for FormatCow<'_> {
-    #[inline]
-    fn from(spec: Arc<PixelFormat>) -> Self {
-        Self::Owned(spec)
-    }
-}
-
 /// Complete, validated description of an interleaved pixel: physical [`SampleLayout`] + algebraic [`ColorSpace`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -2577,6 +2702,27 @@ impl AsRef<PixelFormat> for PixelFormat {
     #[inline]
     fn as_ref(&self) -> &PixelFormat {
         self
+    }
+}
+
+impl From<&PixelFormat> for PixelFormat {
+    #[inline]
+    fn from(spec: &PixelFormat) -> Self {
+        spec.clone()
+    }
+}
+
+impl<'a> From<&'a PixelFormat> for alloc::borrow::Cow<'a, PixelFormat> {
+    #[inline]
+    fn from(spec: &'a PixelFormat) -> Self {
+        Self::Borrowed(spec)
+    }
+}
+
+impl From<PixelFormat> for alloc::borrow::Cow<'_, PixelFormat> {
+    #[inline]
+    fn from(spec: PixelFormat) -> Self {
+        Self::Owned(spec)
     }
 }
 
@@ -2681,6 +2827,112 @@ impl PixelFormat {
         &self.color
     }
 
+    /// Storage sample type (`self.layout().sample()`).
+    #[inline]
+    #[must_use]
+    pub const fn sample(&self) -> SampleType {
+        self.layout.sample()
+    }
+
+    /// Channel ordering (`self.layout().order()`).
+    #[inline]
+    #[must_use]
+    pub const fn order(&self) -> ChannelOrder {
+        self.layout.order()
+    }
+
+    /// Bit packing (`self.layout().packing()`).
+    #[inline]
+    #[must_use]
+    pub const fn packing(&self) -> BitPacking {
+        self.layout.packing()
+    }
+
+    /// Channel count (`self.layout().channels()`).
+    #[inline]
+    #[must_use]
+    pub const fn channels(&self) -> usize {
+        self.layout.channels()
+    }
+
+    /// Bytes per pixel (`self.layout().bytes_per_pixel()`).
+    #[inline]
+    #[must_use]
+    pub const fn bytes_per_pixel(&self) -> usize {
+        self.layout.bytes_per_pixel()
+    }
+
+    /// Effective per-channel bit depth (`self.layout().effective_bits()`).
+    #[inline]
+    #[must_use]
+    pub const fn effective_bits(&self) -> u8 {
+        self.layout.effective_bits()
+    }
+
+    /// Alpha representation (`self.color().alpha()`).
+    #[inline]
+    #[must_use]
+    pub const fn alpha(&self) -> AlphaMode {
+        self.color.alpha()
+    }
+
+    /// True when the layout carries an alpha channel whose mode is neither `None` nor `Opaque`.
+    #[inline]
+    #[must_use]
+    pub const fn has_alpha(&self) -> bool {
+        self.layout.order().has_alpha_slot()
+            && !matches!(self.color.alpha(), AlphaMode::None | AlphaMode::Opaque)
+    }
+
+    /// Standardized RGB primaries, if applicable (`self.color().primaries()`).
+    #[inline]
+    #[must_use]
+    pub const fn primaries(&self) -> Option<Primaries> {
+        self.color.primaries()
+    }
+
+    /// Transfer function, if applicable (`self.color().transfer()`).
+    #[inline]
+    #[must_use]
+    pub const fn transfer(&self) -> Option<Transfer> {
+        self.color.transfer()
+    }
+
+    /// Signal range, if applicable (`self.color().range()`).
+    #[inline]
+    #[must_use]
+    pub const fn range(&self) -> Option<SignalRange> {
+        self.color.range()
+    }
+
+    /// Diffuse white anchor in nits, if signaled (`self.color().diffuse_white()`).
+    #[inline]
+    #[must_use]
+    pub const fn diffuse_white(&self) -> Option<DiffuseWhite> {
+        self.color.diffuse_white()
+    }
+
+    /// True when the color space uses an HDR transfer function (`self.color().is_hdr()`).
+    #[inline]
+    #[must_use]
+    pub const fn is_hdr(&self) -> bool {
+        self.color.is_hdr()
+    }
+
+    /// True when the color space is an RGB family (`self.color().is_rgb()`).
+    #[inline]
+    #[must_use]
+    pub const fn is_rgb(&self) -> bool {
+        self.color.is_rgb()
+    }
+
+    /// True when the color space is `ColorSpace::Gray`.
+    #[inline]
+    #[must_use]
+    pub const fn is_gray(&self) -> bool {
+        matches!(self.color, ColorSpace::Gray { .. })
+    }
+
     /// 8-bit sRGB RGB (`RGB8`).
     ///
     /// For a `'static` borrowed reference (`&'static PixelFormat`) in [`PixelView::new`](crate::PixelView::new),
@@ -2746,7 +2998,7 @@ impl PixelFormat {
 
     /// Return a `'static` preset reference if `self` equals one of the built-in common specs.
     ///
-    /// Used by [`FormatCow::from_owned`] and interop bridges (`from_pixels_with_color`, `from_imgref`,
+    /// Used by borrowed views (`PixelView::new`) and interop bridges (`from_pixels_with_color`, `from_imgref`,
     /// `from_image_buffer`) to avoid heap allocation for sRGB, Display P3, linear, HDR, and Oklab presets.
     #[inline]
     #[must_use]
@@ -2950,6 +3202,52 @@ impl PixelFormat {
         validate_alpha_order(self.layout.order(), alpha).map_err(|e| whereat::at!(e))?;
         self.color = self.color.with_alpha(alpha);
         Ok(self)
+    }
+
+    /// Return a copy with `layout` replaced, re-validating against `self.color()`.
+    pub fn with_layout(self, layout: SampleLayout) -> Result<Self, At<ColorError>> {
+        Self::new(layout, self.color)
+    }
+
+    /// Return a format keeping `self.color()` while targeting `layout` and adapting `AlphaMode`:
+    ///
+    /// - If `layout.order().has_padding_slot()`, sets `AlphaMode::Undefined`.
+    /// - If `layout.order().has_alpha_slot()`, preserves `Straight`/`Premultiplied`/`Opaque` and
+    ///   maps `None` or `Undefined` to `added_alpha`.
+    /// - Otherwise sets `AlphaMode::None`.
+    pub fn with_layout_adapting_alpha(
+        &self,
+        layout: SampleLayout,
+        added_alpha: AlphaMode,
+    ) -> Result<Self, At<ColorError>> {
+        let order = layout.order();
+        let target_alpha = if order.has_padding_slot() {
+            AlphaMode::Undefined
+        } else if order.has_alpha_slot() {
+            match self.color.alpha() {
+                AlphaMode::None | AlphaMode::Undefined => added_alpha,
+                existing => existing,
+            }
+        } else {
+            AlphaMode::None
+        };
+        let adapted_color = self.color.clone().with_alpha(target_alpha);
+        Self::new(layout, adapted_color)
+    }
+
+    /// Return a format with the same layout and alpha mode, governed by an authoritative ICC `profile`.
+    pub fn with_icc(
+        &self,
+        profile: Arc<[u8]>,
+        intent: RenderingIntent,
+    ) -> Result<Self, At<ColorError>> {
+        let color = ColorSpace::Icc {
+            profile,
+            color_channels: self.layout.order().color_channels(),
+            intent,
+            alpha: self.color.alpha(),
+        };
+        Self::new(self.layout, color)
     }
 
     /// Attach a [`DiffuseWhite`] anchor (no-op on non-RGB/Gray/XYZ variants).
@@ -3258,7 +3556,7 @@ impl PixelFormat {
 /// Descriptive HDR container metadata (CLL / ST 2086 mastering display).
 ///
 /// Purely informational — never silently selects a display or tone-mapping peak.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct HdrMetadata {
     /// Content light level (`MaxCLL` / `MaxFALL`).
@@ -3411,11 +3709,6 @@ impl ColorOrigin {
             icc: Some(icc),
             cicp: Some(cicp),
         }
-    }
-
-    #[inline]
-    pub(crate) const fn is_assumed(&self) -> bool {
-        matches!(self.kind, OriginKind::Assumed) && self.icc.is_none() && self.cicp.is_none()
     }
 }
 
@@ -3748,7 +4041,8 @@ impl GainMapComponent {
 }
 
 /// Metadata record arity per ISO 21496-1 §5.2.5.1 — strictly independent of gain-map image channels (1 or 3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum GainMapChannels {
     /// Single shared parameter record (`is_multichannel = false`).
     Shared(GainMapComponent),
@@ -3760,9 +4054,9 @@ impl GainMapChannels {
     /// Access parameter record for channel `c` (`0..3`).
     #[inline]
     #[must_use]
-    pub const fn channel(self, c: usize) -> GainMapComponent {
+    pub const fn channel(&self, c: usize) -> GainMapComponent {
         match self {
-            Self::Shared(comp) => comp,
+            Self::Shared(comp) => *comp,
             Self::PerChannel(arr) => arr[c],
         }
     }
@@ -3770,14 +4064,14 @@ impl GainMapChannels {
     /// Whether three explicit per-channel records were authored (`is_multichannel`).
     #[inline]
     #[must_use]
-    pub const fn is_multichannel(self) -> bool {
+    pub const fn is_multichannel(&self) -> bool {
         matches!(self, Self::PerChannel(_))
     }
 
     /// Validate all component records.
     #[inline]
     #[must_use]
-    pub const fn is_valid(self) -> bool {
+    pub const fn is_valid(&self) -> bool {
         match self {
             Self::Shared(c) => c.is_valid(),
             Self::PerChannel([r, g, b]) => r.is_valid() && g.is_valid() && b.is_valid(),
@@ -3787,6 +4081,7 @@ impl GainMapChannels {
 
 /// Which rendition's linear RGB primaries host channelwise gain application (ISO 21496-1 `use_base_colour_space`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum GainMapColorSpace {
     /// Apply channelwise gain in the base rendition's linear RGB primaries (`use_base_colour_space = true`).
     #[default]
@@ -3808,7 +4103,7 @@ pub enum GainMapDirection {
 ///
 /// Preserves exact unreduced rational pairs for lossless metadata transcoding across
 /// JPEG APP2, AVIF `tmap`, and JXL `jhgm` while projecting cleanly to float for rendering.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct GainMapMetadata {
     /// Shared (1-record) or per-channel (3-record) gain curve parameters.
@@ -3870,35 +4165,35 @@ impl GainMapMetadata {
     /// Shared or per-channel gain parameters.
     #[inline]
     #[must_use]
-    pub const fn channels(self) -> GainMapChannels {
-        self.channels
+    pub const fn channels(&self) -> &GainMapChannels {
+        &self.channels
     }
 
     /// Exact base rendition headroom in log₂ stops.
     #[inline]
     #[must_use]
-    pub const fn base_hdr_headroom(self) -> UnsignedFraction {
+    pub const fn base_hdr_headroom(&self) -> UnsignedFraction {
         self.base_hdr_headroom
     }
 
     /// Exact alternate rendition headroom in log₂ stops.
     #[inline]
     #[must_use]
-    pub const fn alternate_hdr_headroom(self) -> UnsignedFraction {
+    pub const fn alternate_hdr_headroom(&self) -> UnsignedFraction {
         self.alternate_hdr_headroom
     }
 
     /// RGB primaries in which gain is applied.
     #[inline]
     #[must_use]
-    pub const fn application_space(self) -> GainMapColorSpace {
+    pub const fn application_space(&self) -> GainMapColorSpace {
         self.application_space
     }
 
     /// Explicit ISO 21496-1 direction flag, if present.
     #[inline]
     #[must_use]
-    pub const fn backward_direction(self) -> Option<bool> {
+    pub const fn backward_direction(&self) -> Option<bool> {
         self.backward_direction
     }
 
@@ -3938,7 +4233,7 @@ impl GainMapMetadata {
     /// headroom ordering).
     #[inline]
     #[must_use]
-    pub const fn is_valid(self) -> bool {
+    pub const fn is_valid(&self) -> bool {
         self.channels.is_valid() && self.direction().is_some()
     }
 
@@ -3947,7 +4242,7 @@ impl GainMapMetadata {
     /// flag contradicts the headroom ordering.
     #[inline]
     #[must_use]
-    pub const fn direction(self) -> Option<GainMapDirection> {
+    pub const fn direction(&self) -> Option<GainMapDirection> {
         match (
             self.base_hdr_headroom
                 .cmp_rational(self.alternate_hdr_headroom),
@@ -3962,7 +4257,7 @@ impl GainMapMetadata {
     /// Access parameter record for channel `c` (`0..3`).
     #[inline]
     #[must_use]
-    pub const fn channel(self, c: usize) -> GainMapComponent {
+    pub const fn channel(&self, c: usize) -> GainMapComponent {
         self.channels.channel(c)
     }
 }
@@ -4095,7 +4390,7 @@ mod gain_map_invariant_tests {
         let map = crate::PixelBuf::new(4, 2, map_format).unwrap();
 
         assert_eq!(
-            *crate::DualLayerHdrBuf::new(base, map, metadata)
+            *crate::ImageBuf::with_gain_map(base, map, metadata, None)
                 .unwrap_err()
                 .error(),
             crate::BufferError::InvalidGainMapMetadata,

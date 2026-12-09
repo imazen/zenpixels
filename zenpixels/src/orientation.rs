@@ -43,7 +43,6 @@
 /// assert_eq!(roundtrip, Orientation::Identity);
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 #[repr(u8)]
 pub enum Orientation {
     /// No transformation. EXIF 1.
