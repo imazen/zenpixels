@@ -14,7 +14,7 @@
 #   pub consts/statics                          2
 #   inherent methods                          128
 #   enum variants                               6
-#   trait roster entries (type × trait)        41
+#   trait roster entries (type × trait)        39
 #   conditional trait impls (verbatim)          7
 #   auto-trait-complete types                   1
 #
@@ -193,7 +193,7 @@ alloc::rcs::arc::Arc<WordVecIn<T, A>>: storage::ByteStorage
 alloc::rcs::arc::Arc<alloc::vec::Vec<T, A>>: storage::ByteStorage
 alloc::vec::Vec<T, A>: storage::ByteStorage, storage::ByteStorageMut
 cicp::Cicp: From<image::metadata::cicp::Cicp>
-hashing::HashInclusions: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+hashing::HashInclusions: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 image::images::buffer::RgbImage: interop::Rgb8ImageOwned
 image::images::buffer::RgbaImage: interop::Rgba8ImageOwned
 image::images::dynimage::DynamicImage: TryFrom<PixelBuf>, interop::DynamicImageInterop

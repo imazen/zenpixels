@@ -261,3 +261,33 @@ fn plane_strided_samples_copy_eq_and_planar_helpers() {
         Some((_, _, _, Some(_)))
     ));
 }
+
+#[test]
+fn color_space_rgb_full_and_gray_full_const_constructors() {
+    use zenpixels::{AlphaMode, Primaries, SignalRange, Transfer};
+
+    const SRGB_FULL: ColorSpace = ColorSpace::rgb_full(Primaries::Bt709, Transfer::Srgb);
+    const GRAY_FULL: ColorSpace = ColorSpace::gray_full(Transfer::Srgb);
+
+    assert_eq!(SRGB_FULL, ColorSpace::SRGB);
+    assert_eq!(GRAY_FULL, ColorSpace::GRAY_SRGB);
+    assert_eq!(
+        ColorSpace::rgb_full(Primaries::DisplayP3, Transfer::Srgb).with_alpha(AlphaMode::Straight),
+        ColorSpace::rgb(
+            Primaries::DisplayP3,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::Straight,
+            None,
+        )
+    );
+    assert_eq!(
+        ColorSpace::gray_full(Transfer::Linear).with_alpha(AlphaMode::Straight),
+        ColorSpace::gray(
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::Straight,
+            None,
+        )
+    );
+}

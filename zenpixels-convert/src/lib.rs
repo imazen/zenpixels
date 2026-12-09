@@ -5,8 +5,8 @@
 //! reconstruction, EXIF orientation, planar YCbCr/RGB/monochrome reconstruction & capture,
 //! and codec format negotiation for [`zenpixels`].
 //!
-//! Re-exports the entire [`zenpixels`] core surface (`pub use zenpixels::*;`) at
-//! the crate root without shadowing a single module name.
+//! Re-exports the curated 0.6 [`zenpixels`] core surface at the crate root so
+//! future `zenpixels` additions cannot collide with conversion items.
 //!
 //! ## Which Type & Entry Point Should I Use?
 //!
@@ -50,8 +50,41 @@ extern crate alloc;
 
 whereat::define_at_crate_info!(path = "zenpixels-convert/");
 
-/// Full re-export of [`zenpixels`] core types (zero module name collisions!).
-pub use zenpixels::*;
+/// Curated re-export of the 0.6 [`zenpixels`] core surface (prevents future `zenpixels` additions
+/// from colliding with `zenpixels-convert` items under glob imports).
+pub use zenpixels;
+#[cfg(feature = "imgref-1")]
+pub use zenpixels::interop;
+pub use zenpixels::{
+    AlignedSamples, AlphaMode, At, BandSizing, BandView, BandViewMut, Bands, BandsMut, Bgrx,
+    BitPacking, BitPackingAccess, BitPackingRead, BitPackingTransform, BufFill, BufferError,
+    BufferPool, ByteStorage, ByteStorageMut, ChannelOrder, ChromaSiting, ChromaSubsampling,
+    Chromaticity, Cicp, CicpError, CicpProjectionError, CicpTag, ClliCodes, CodePlane,
+    CodePlaneError, CodePlaneMut, Color, ColorError, ColorOrigin, ColorSpace, ContentLightLevel,
+    CustomPrimaries, DepthKind, DiffuseWhite, ExactDepth, ExactDepthError, F16Sample, FloatClaims,
+    FrameInfo, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapDirection,
+    GainMapImage, GainMapMetadata, GainMapView, Gamma, GrayAlpha8, GrayAlpha16, GrayAlphaF16,
+    GrayAlphaF32, GridRegistration, GroupRole, GroupViews, HdrMetadata, HlgMode, HlgRendering,
+    HlgRenderingParams, IccColorSpace, IccFingerprint, IccMatchTolerance, IccValidationError,
+    ImageBuf, ImageSignal, ImageSignalView, ImageView, InPlaceTransformDecision,
+    InPlaceTransformInput, InPlaceTransformOutput, InterleavedCodeLayout, InteropTarget,
+    IntoStripSource, LayoutError, MapErr, MasteringDisplay, MatrixCoefficients, MatteKind, Nits,
+    Orientation, OriginKind, PeakSource, PerceptualSpace, PixelBuf, PixelBufParts, PixelCow,
+    PixelElement, PixelFormat, PixelRect, PixelSink, PixelSource, PixelStorage, PixelView,
+    PixelViewMut, PlanarBandView, PlanarBands, PlanarBuf, PlanarInfo, PlanarLayout, PlanarView,
+    PlanarViewMut, PlaneBandView, PlaneBandViewMut, PlaneBands, PlaneBandsMut, PlaneBuf,
+    PlaneComponents, PlaneFormat, PlaneGroupBuf, PlaneGroupView, PlaneRole, PlaneView,
+    PlaneViewMut, Primaries, RenderingIntent, ResidentStrips, RewindStripSource, Rgbx, RowAlign,
+    Rows, RowsAs, RowsAsMut, RowsMut, SampleClaims, SampleEncoding, SampleEncodingError,
+    SampleLayout, SampleStride, SampleType, SharedAlignedSlab, SignalInfo, SignalRange,
+    SignedFraction, St2086Codes, StorageError, StorageSample, StreamError, StreamScratch, Strip,
+    StripEntry, StripSource, Transfer, TypedElement, TypedGridBuf, TypedGridView, TypedGridViewMut,
+    TypedRows, TypedRowsMut, UnsignedFraction, WhitePoint, Windowed, WindowedConfig, WindowedStrip,
+    Windows, cicp, claims, color, color_primaries_name, formats, full_range_grid_nests, groups,
+    hdr, icc, layout, matrix_coefficients_name, narrow_range_grid_nests, orientation, pixel,
+    pixel_types, plane, sample, storage, stream, transfer_characteristics_name,
+    validate_icc_structure,
+};
 
 pub mod accelerators;
 pub mod cms;

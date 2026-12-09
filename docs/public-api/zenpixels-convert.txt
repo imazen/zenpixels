@@ -15,13 +15,13 @@
 #   inherent methods                          404
 #   struct fields                             136
 #   enum variants                             232
-#   re-exports                                  8
-#   trait roster entries (type × trait)       441
+#   re-exports                                186
+#   trait roster entries (type × trait)       317
 #   auto-trait-complete types                  49
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          582
+#   (root)                          760
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -44,17 +44,195 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1098 lines)
+## items (1276 lines)
 
 pub mod zenpixels_convert
-pub use <<zenpixels::*>>
+pub use AlignedSamples
+pub use AlphaMode
 pub use AsStopReason
+pub use At
+pub use BandSizing
+pub use BandView
+pub use BandViewMut
+pub use Bands
+pub use BandsMut
+pub use Bgrx
+pub use BitPacking
+pub use BitPackingAccess
+pub use BitPackingRead
+pub use BitPackingTransform
+pub use BufFill
+pub use BufferError
+pub use BufferPool
+pub use ByteStorage
+pub use ByteStorageMut
+pub use ChannelOrder
+pub use ChromaSiting
+pub use ChromaSubsampling
+pub use Chromaticity
+pub use Cicp
+pub use CicpError
+pub use CicpProjectionError
+pub use CicpTag
+pub use ClliCodes
+pub use CodePlane
+pub use CodePlaneError
+pub use CodePlaneMut
+pub use Color
+pub use ColorError
+pub use ColorOrigin
+pub use ColorSpace
+pub use ContentLightLevel
+pub use CustomPrimaries
+pub use DepthKind
+pub use DiffuseWhite
+pub use ExactDepth
+pub use ExactDepthError
+pub use F16Sample
+pub use FloatClaims
+pub use FrameInfo
+pub use GainMapChannels
+pub use GainMapColorSpace
+pub use GainMapComponent
+pub use GainMapDirection
+pub use GainMapImage
+pub use GainMapMetadata
+pub use GainMapView
+pub use Gamma
+pub use GrayAlpha16
+pub use GrayAlpha8
+pub use GrayAlphaF16
+pub use GrayAlphaF32
+pub use GridRegistration
+pub use GroupRole
+pub use GroupViews
+pub use HdrMetadata
+pub use HlgMode
+pub use HlgRendering
+pub use HlgRenderingParams
+pub use IccColorSpace
+pub use IccFingerprint
+pub use IccMatchTolerance
+pub use IccValidationError
+pub use ImageBuf
+pub use ImageSignal
+pub use ImageSignalView
+pub use ImageView
+pub use InPlaceTransformDecision
+pub use InPlaceTransformInput
+pub use InPlaceTransformOutput
+pub use InterleavedCodeLayout
+pub use InteropTarget
+pub use IntoStripSource
+pub use LayoutError
+pub use MapErr
+pub use MasteringDisplay
+pub use MatrixCoefficients
+pub use MatteKind
+pub use Nits
 pub use NoPulse
+pub use Orientation
+pub use OriginKind
+pub use PeakSource
+pub use PerceptualSpace
+pub use PixelBuf
+pub use PixelBufParts
+pub use PixelCow
+pub use PixelElement
+pub use PixelFormat
+pub use PixelRect
+pub use PixelSink
+pub use PixelSource
+pub use PixelStorage
+pub use PixelView
+pub use PixelViewMut
+pub use PlanarBandView
+pub use PlanarBands
+pub use PlanarBuf
+pub use PlanarInfo
+pub use PlanarLayout
+pub use PlanarView
+pub use PlanarViewMut
+pub use PlaneBandView
+pub use PlaneBandViewMut
+pub use PlaneBands
+pub use PlaneBandsMut
+pub use PlaneBuf
+pub use PlaneComponents
+pub use PlaneFormat
+pub use PlaneGroupBuf
+pub use PlaneGroupView
+pub use PlaneRole
+pub use PlaneView
+pub use PlaneViewMut
+pub use Primaries
 pub use Pulse
+pub use RenderingIntent
+pub use ResidentStrips
+pub use RewindStripSource
+pub use Rgbx
+pub use RowAlign
+pub use Rows
+pub use RowsAs
+pub use RowsAsMut
+pub use RowsMut
+pub use SampleClaims
+pub use SampleEncoding
+pub use SampleEncodingError
+pub use SampleLayout
+pub use SampleStride
+pub use SampleType
+pub use SharedAlignedSlab
+pub use SignalInfo
+pub use SignalRange
+pub use SignedFraction
+pub use St2086Codes
 pub use Stop
 pub use StopOnly
 pub use StopReason
+pub use StorageError
+pub use StorageSample
+pub use StreamError
+pub use StreamScratch
+pub use Strip
+pub use StripEntry
+pub use StripSource
+pub use Transfer
+pub use TypedElement
+pub use TypedGridBuf
+pub use TypedGridView
+pub use TypedGridViewMut
+pub use TypedRows
+pub use TypedRowsMut
+pub use UnsignedFraction
 pub use Unstoppable
+pub use WhitePoint
+pub use Windowed
+pub use WindowedConfig
+pub use WindowedStrip
+pub use Windows
+pub use cicp
+pub use claims
+pub use color
+pub use color_primaries_name
+pub use formats
+pub use full_range_grid_nests
+pub use groups
+pub use hdr
+pub use icc
+pub use layout
+pub use matrix_coefficients_name
+pub use narrow_range_grid_nests
+pub use orientation
+pub use pixel
+pub use pixel_types
+pub use plane
+pub use sample
+pub use storage
+pub use stream
+pub use transfer_characteristics_name
+pub use validate_icc_structure
+pub use zenpixels
 pub mod accelerators
 pub const accelerators::Accelerators::ALL: Self
 pub const accelerators::Accelerators::GAINMAP: Self
@@ -1145,73 +1323,71 @@ pub fn reconstruct_planar_to_buf_with_pulse(&zenpixels::planar::PlanarView<'_>, 
 pub fn reconstructed_planar_format(&zenpixels::planar::PlanarView<'_>, zenpixels::layout::SampleLayout) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<error::ConvertError>> [also: planar]
 pub fn unpack_code_planes_into(&[zenpixels::sample::plane::CodePlane<'_>], zenpixels::color::SignalRange, (usize, usize), &mut zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<zenpixels::sample::exact::ExactDepth, whereat::at::At<codes::CodesError>> [also: codes]
 
-## trait impls (77 types)
+## trait impls (75 types)
 
 &T: plan::PixelConvertExt
 (dyn zenpixels::pixel::traits::PixelSource + '_): plan::PixelConvertExt
-ClaimVerificationError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-PixelCheckError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-SampleBounds: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-SampleValidationError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-accelerators::Accelerators: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-cms::CmsBinding: Clone, Debug, Forget, Move
-cms::CmsChoice: Clone, Debug, Default, Forget, Move
-cms::CmsQuote: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-cms::ColorServices: Clone, Debug, Default, Forget, Move
-codes::CodeMap: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-codes::CodeMapError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-codes::CodeRole: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-codes::CodesError: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
-compact::AlphaCompaction: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-compact::CompactOutcome: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-compact::CompactionReport: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-convert_plan::ConvertPlan: Forget, Move
-error::ConvertError: Clone, Debug, Display, Eq, Error, Forget, From<enough::reason::StopReason>, From<zenpixels::color::ColorError>, From<zenpixels::layout::LayoutError>, From<zenpixels::pixel_ops::BufferError>, Move, PartialEq, enough::reason::AsStopReason
-gainmap::GainMapApplier: Clone, Debug, Forget, Move
-gainmap::GainMapApplyConfig: Clone, Debug, Forget, Move
-gainmap::GainMapDownsample: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-gainmap::GainMapExtractConfig: Clone, Debug, Default, Forget, Move
-gainmap::GainMapLayer: Clone, Debug, Eq, Forget, Move, PartialEq
-gainmap::GainMapOrientation: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-gainmap::GainMapResample: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-gainmap::GainMapRowExtractor: Clone, Debug, Forget, Move
-gainmap::GainMapTarget: Clone, Copy, Debug, Forget, Move, PartialEq
-gainmap::LinearInputChannels: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-gamut::GamutMatrix: Clone, Copy, Debug, Forget, Move, PartialEq
-icc_profiles::SynthesizedIcc: Clone, Debug, Eq, Forget, Move, PartialEq
-measure::LightLevelHistogram: Clone, Debug, Forget, Move
-measure::LightLevelMethod: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-negotiate::FormatCost: Clone, Copy, Debug, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-negotiate::LossKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-negotiate::Negotiate: Forget, Move
-negotiate::NegotiatedFormat: Clone, Debug, Eq, Forget, Move, PartialEq
-oklab::OklabSpace: Clone, Copy, Debug, Forget, Move, PartialEq
-output::EncodeReady<'a>: Clone, Debug, Forget, Move
-output::OutputPlan: Clone, Debug, Forget, Move
-output::OutputSignaling: Clone, Debug, Default, Eq, Forget, Move, PartialEq
-output::ResolvedSignaling: Clone, Debug, Default, Eq, Forget, Move, PartialEq
-plan::PixelPlan: Clone, Debug, Forget, Move
-plan::RowPlan: Clone, Debug, Forget, Move
-planar::ChromaUpsample: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-planar::PlanarReconstructionOptions: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-planar_capture::CaptureScratch<'a>: Debug, Forget, Move
+ClaimVerificationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+PixelCheckError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+SampleBounds: Clone, Copy, Debug, Default, Eq, PartialEq
+SampleValidationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+accelerators::Accelerators: Clone, Copy, Debug, Default, Eq, PartialEq
+cms::CmsBinding: Clone, Debug
+cms::CmsChoice: Clone, Debug, Default
+cms::CmsQuote: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+cms::ColorServices: Clone, Debug, Default
+codes::CodeMap: Clone, Copy, Debug, Eq, PartialEq
+codes::CodeMapError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+codes::CodeRole: Clone, Copy, Debug, Eq, Hash, PartialEq
+codes::CodesError: Clone, Debug, Display, Eq, Error, PartialEq
+compact::AlphaCompaction: Clone, Copy, Debug, Eq, Hash, PartialEq
+compact::CompactOutcome: Clone, Copy, Debug, Eq, Hash, PartialEq
+compact::CompactionReport: Clone, Copy, Debug, Default, Eq, PartialEq
+error::ConvertError: Clone, Debug, Display, Eq, Error, From<enough::reason::StopReason>, From<zenpixels::color::ColorError>, From<zenpixels::layout::LayoutError>, From<zenpixels::pixel_ops::BufferError>, PartialEq, enough::reason::AsStopReason
+gainmap::GainMapApplier: Clone, Debug
+gainmap::GainMapApplyConfig: Clone, Debug
+gainmap::GainMapDownsample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+gainmap::GainMapExtractConfig: Clone, Debug, Default
+gainmap::GainMapLayer: Clone, Debug, Eq, PartialEq
+gainmap::GainMapOrientation: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+gainmap::GainMapResample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+gainmap::GainMapRowExtractor: Clone, Debug
+gainmap::GainMapTarget: Clone, Copy, Debug, PartialEq
+gainmap::LinearInputChannels: Clone, Copy, Debug, Eq, Hash, PartialEq
+gamut::GamutMatrix: Clone, Copy, Debug, PartialEq
+icc_profiles::SynthesizedIcc: Clone, Debug, Eq, PartialEq
+measure::LightLevelHistogram: Clone, Debug
+measure::LightLevelMethod: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+negotiate::FormatCost: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+negotiate::LossKind: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+negotiate::NegotiatedFormat: Clone, Debug, Eq, PartialEq
+oklab::OklabSpace: Clone, Copy, Debug, PartialEq
+output::EncodeReady<'a>: Clone, Debug
+output::OutputPlan: Clone, Debug
+output::OutputSignaling: Clone, Debug, Default, Eq, PartialEq
+output::ResolvedSignaling: Clone, Debug, Default, Eq, PartialEq
+plan::PixelPlan: Clone, Debug
+plan::RowPlan: Clone, Debug
+planar::ChromaUpsample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+planar::PlanarReconstructionOptions: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+planar_capture::CaptureScratch<'a>: Debug
 planar_capture::CaptureScratch<'static>: Default
-planar_capture::ChromaDownsample: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-planar_capture::PlanarCaptureOptions: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-planar_capture::PlanarCapturePlan: Clone, Debug, Forget, Move
-planar_capture::PlanarCaptureSpec: Clone, Debug, Eq, Forget, Hash, Move, PartialEq
-policy::AlphaPolicy: Clone, Copy, Debug, Default, Forget, Move, PartialEq
-policy::ConvertPolicy: Clone, Debug, Default, Forget, Move
-policy::DepthPolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-policy::GamutPolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-policy::LumaCoefficients: Clone, Copy, Debug, Default, Forget, Move, PartialEq
-policy::LumaDomain: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-policy::RangePolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-tonemap::gamut_compress::SoftCompress: Clone, Debug, Forget, Move, PartialEq
-tonemap::tone_mapper::PreparedMapper: Debug, Forget, Move
-tonemap::tone_mapper::Requirements: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-tonemap::tone_mapper::ToneMapContext: Debug, Forget, Move
-ycbcr::YcbcrMatrix: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+planar_capture::ChromaDownsample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+planar_capture::PlanarCaptureOptions: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+planar_capture::PlanarCapturePlan: Clone, Debug
+planar_capture::PlanarCaptureSpec: Clone, Debug, Eq, Hash, PartialEq
+policy::AlphaPolicy: Clone, Copy, Debug, Default, PartialEq
+policy::ConvertPolicy: Clone, Debug, Default
+policy::DepthPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+policy::GamutPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+policy::LumaCoefficients: Clone, Copy, Debug, Default, PartialEq
+policy::LumaDomain: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+policy::RangePolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+tonemap::gamut_compress::SoftCompress: Clone, Debug, PartialEq
+tonemap::tone_mapper::PreparedMapper: Debug
+tonemap::tone_mapper::Requirements: Clone, Copy, Debug, Default, Eq, PartialEq
+tonemap::tone_mapper::ToneMapContext: Debug
+ycbcr::YcbcrMatrix: Clone, Copy, Debug, Eq, Hash, PartialEq
 zenpixels::cicp::MatrixCoefficients: From<ycbcr::YcbcrMatrix>
 zenpixels::groups::ImageBuf: plan::PixelConvertExt
 zenpixels::groups::ImageSignal: plan::PixelConvertExt

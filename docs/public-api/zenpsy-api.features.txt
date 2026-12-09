@@ -15,7 +15,7 @@
 #   inherent methods                            3
 #   struct fields                               3
 #   enum variants                               5
-#   trait roster entries (type × trait)        11
+#   trait roster entries (type × trait)         1
 #   auto-trait-complete types                   2
 #   auto-trait exceptions                       3
 #
@@ -48,13 +48,9 @@ pub fn helpers::reserved<T>(usize) -> MetricResult<alloc::vec::Vec<T>>
 pub fn helpers::validate_map_request<'a>(EvalOpts<'_>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> MetricResult<()>
 pub fn helpers::validate_rgb<'v, 'p>(&'v FrameView<'p>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::RgbInput<'v, 'p>>
 
-## trait impls (5 types)
+## trait impls (1 types)
 
-helpers::Assessment: Evaluation, Forget, Move
-helpers::ExtractedRgb: Forget, Move
-helpers::MapData: Forget, Move
-helpers::RgbData: Forget, Move
-helpers::RgbInput<'v, 'p>: Forget, Move
+helpers::Assessment: Evaluation
 
 ## auto traits
 

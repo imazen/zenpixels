@@ -1681,6 +1681,23 @@ impl ColorSpace {
         }
     }
 
+    /// Construct a full-range, alpha-free [`ColorSpace::Rgb`] variant with no custom diffuse-white
+    /// override (`SignalRange::Full`, `AlphaMode::None`, `diffuse_white: None`).
+    ///
+    /// Chain [`.with_alpha(...)`](Self::with_alpha), [`.with_range(...)`](Self::with_range), or
+    /// [`.with_diffuse_white(...)`](Self::with_diffuse_white) when overriding defaults.
+    #[inline]
+    #[must_use]
+    pub const fn rgb_full(primaries: Primaries, transfer: Transfer) -> Self {
+        Self::rgb(
+            primaries,
+            transfer,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        )
+    }
+
     /// Construct an achromatic [`ColorSpace::Gray`] variant.
     #[inline]
     #[must_use]
@@ -1696,6 +1713,17 @@ impl ColorSpace {
             alpha,
             diffuse_white,
         }
+    }
+
+    /// Construct a full-range, alpha-free [`ColorSpace::Gray`] variant with no custom diffuse-white
+    /// override (`SignalRange::Full`, `AlphaMode::None`, `diffuse_white: None`).
+    ///
+    /// Chain [`.with_alpha(...)`](Self::with_alpha), [`.with_range(...)`](Self::with_range), or
+    /// [`.with_diffuse_white(...)`](Self::with_diffuse_white) when overriding defaults.
+    #[inline]
+    #[must_use]
+    pub const fn gray_full(transfer: Transfer) -> Self {
+        Self::gray(transfer, SignalRange::Full, AlphaMode::None, None)
     }
 
     /// Construct a CIE 1931 linear [`ColorSpace::Xyz`] variant.

@@ -17,7 +17,7 @@
 #   struct fields                               8
 #   enum variants                              24
 #   re-exports                                  4
-#   trait roster entries (type × trait)       134
+#   trait roster entries (type × trait)        88
 #   conditional trait impls (verbatim)         17
 #   auto-trait-complete types                  11
 #   auto-trait exceptions                      12
@@ -300,32 +300,31 @@ pub type DynNoReferenceMetric<'a> = (dyn NoReferenceMetric<Output = ErasedEvalua
 pub type DynPatchSession<'a> = (dyn PatchSession<Output = ErasedEvaluation> + 'a)
 pub type MetricResult<T> = core::result::Result<T, whereat::at::At<MetricError>>
 
-## trait impls (27 types)
+## trait impls (26 types)
 
-Backend: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-Direction: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-Erased<M, C>: Forget, Move
-ErasedEvaluation: Evaluation, Forget, Move
-ErrorKind: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
+Backend: Clone, Copy, Debug, Eq, Hash, PartialEq
+Direction: Clone, Copy, Debug, Eq, PartialEq
+ErasedEvaluation: Evaluation
+ErrorKind: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
 EvalOpts<'_>: Debug, Default
-EvalOpts<'a>: Clone, Copy, Forget, Move
-EvaluationRef<'a>: Clone, Copy, Forget, Move
-FrameView<'a>: Clone, Debug, Forget, From<zenpixels::groups::ImageSignalView<'a>>, From<zenpixels::pixel::view::PixelView<'a>>, From<zenpixels::planar::PlanarView<'a>>, Move
-Implementation: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-MapGrid: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-MapRequest<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-MapView<'a>: Clone, Copy, Debug, Forget, Move
-MetricError: Debug, Display, Error, Forget, From<enough::reason::StopReason>, Move, enough::reason::AsStopReason
-MetricId: Clone, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-PairedEvaluation<T>: Evaluation, Forget, Move
-PairedNoReference<M>: Forget, Metric, Move
-PairedReference<M>: Forget, Move, WarmReference
-PatchDecision: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-PreparedPatchSession<S>: Forget, Move, PatchSession
-PreparedReference<P>: Forget, Move, PreparePatchSession, PrepareRegion, WarmReference
-ReferenceMemory: Clone, Copy, Debug, Forget, Move
-Score<'a>: Clone, Copy, Debug, Forget, Move
-ScoreSpec: Clone, Debug, Forget, Move, PartialEq
+EvalOpts<'a>: Clone, Copy
+EvaluationRef<'a>: Clone, Copy
+FrameView<'a>: Clone, Debug, From<zenpixels::groups::ImageSignalView<'a>>, From<zenpixels::pixel::view::PixelView<'a>>, From<zenpixels::planar::PlanarView<'a>>
+Implementation: Clone, Copy, Debug, Eq, Hash, PartialEq
+MapGrid: Clone, Copy, Debug, Eq, PartialEq
+MapRequest<'a>: Clone, Copy, Debug, Eq, PartialEq
+MapView<'a>: Clone, Copy, Debug
+MetricError: Debug, Display, Error, From<enough::reason::StopReason>, enough::reason::AsStopReason
+MetricId: Clone, Debug, Display, Eq, Hash, PartialEq
+PairedEvaluation<T>: Evaluation
+PairedNoReference<M>: Metric
+PairedReference<M>: WarmReference
+PatchDecision: Clone, Copy, Debug, Eq, PartialEq
+PreparedPatchSession<S>: PatchSession
+PreparedReference<P>: PreparePatchSession, PrepareRegion, WarmReference
+ReferenceMemory: Clone, Copy, Debug
+Score<'a>: Clone, Copy, Debug
+ScoreSpec: Clone, Debug, PartialEq
 alloc::boxed::Box<M>: Metric, NoReferenceMetric, PrepareReference
 alloc::boxed::Box<P>: PreparePatchSession, PrepareRegion, WarmReference
 alloc::boxed::Box<S>: PatchSession

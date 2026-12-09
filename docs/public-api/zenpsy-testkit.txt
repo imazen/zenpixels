@@ -15,7 +15,7 @@
 #   inherent methods                           22
 #   struct fields                               7
 #   enum variants                               7
-#   trait roster entries (type × trait)        35
+#   trait roster entries (type × trait)        21
 #   auto-trait-complete types                   7
 #
 # per-module pub lines:
@@ -103,10 +103,10 @@ pub type Conformance = core::result::Result<(), Failure>
 
 ## trait impls (7 types)
 
-Failure: Clone, Debug, Display, Error, Forget, Move
-MetricProfile: Clone, Debug, Default, Forget, Move
-fixtures::OwnedPackedFrame: Clone, Forget, Move
-fixtures::OwnedPlanarFrame: Clone, Forget, Move
-fixtures::PlanarColor: Clone, Copy, Debug, Forget, Move
-pulse::Case: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-pulse::Limits: Clone, Copy, Debug, Default, Forget, Move
+Failure: Clone, Debug, Display, Error
+MetricProfile: Clone, Debug, Default
+fixtures::OwnedPackedFrame: Clone
+fixtures::OwnedPlanarFrame: Clone
+fixtures::PlanarColor: Clone, Copy, Debug
+pulse::Case: Clone, Copy, Debug, Eq, PartialEq
+pulse::Limits: Clone, Copy, Debug, Default
