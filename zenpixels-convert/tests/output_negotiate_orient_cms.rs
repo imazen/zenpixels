@@ -78,7 +78,7 @@ fn negotiate_selects_lowest_loss_and_respects_policy() {
     let supported_with_id = [PixelFormat::BGRA8_SRGB, PixelFormat::RGBA8_SRGB];
     let best_id = Negotiate::select(&src, &supported_with_id, &ConvertPolicy::lossless()).unwrap();
     assert_eq!(best_id.format(), &PixelFormat::RGBA8_SRGB);
-    assert_eq!(best_id.cost().effort, 0);
+    assert_eq!(best_id.cost().effort(), 0);
 }
 
 #[test]
@@ -145,12 +145,12 @@ fn safe_icc_substitution_without_cms_matches_adobe_oracle() {
     let adobe_icc = Arc::<[u8]>::from(zenpixels_convert::icc_profiles::ADOBE_RGB);
     let icc_spec = PixelFormat::new(
         SampleLayout::RGBA8,
-        ColorSpace::Icc {
-            profile: Arc::clone(&adobe_icc),
-            color_channels: 3,
-            alpha: AlphaMode::Straight,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::clone(&adobe_icc),
+            3,
+            AlphaMode::Straight,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let sub_plan = zenpixels_convert::RowPlan::build(
@@ -172,13 +172,13 @@ fn safe_icc_substitution_without_cms_matches_adobe_oracle() {
     // Direct structured AdobeRgb -> sRGB oracle (no ICC path).
     let direct_spec = PixelFormat::new(
         SampleLayout::RGBA8,
-        ColorSpace::Rgb {
-            primaries: zenpixels_convert::Primaries::AdobeRgb,
-            transfer: zenpixels_convert::Transfer::AdobeRgb,
-            range: zenpixels_convert::SignalRange::Full,
-            alpha: AlphaMode::Straight,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            zenpixels_convert::Primaries::AdobeRgb,
+            zenpixels_convert::Transfer::AdobeRgb,
+            zenpixels_convert::SignalRange::Full,
+            AlphaMode::Straight,
+            None,
+        ),
     )
     .unwrap();
     let direct_plan = zenpixels_convert::RowPlan::build(
@@ -209,12 +209,12 @@ fn safe_icc_substitution_without_cms_matches_adobe_oracle() {
     // AbsoluteColorimetric must NOT use ICC substitution without a CMS!
     let abs_spec = PixelFormat::new(
         SampleLayout::RGBA8,
-        ColorSpace::Icc {
-            profile: adobe_icc,
-            color_channels: 3,
-            alpha: AlphaMode::Straight,
-            intent: RenderingIntent::AbsoluteColorimetric,
-        },
+        ColorSpace::icc(
+            adobe_icc,
+            3,
+            AlphaMode::Straight,
+            RenderingIntent::AbsoluteColorimetric,
+        ),
     )
     .unwrap();
     assert!(
@@ -241,12 +241,12 @@ fn moxcms_icc_transform_and_safe_substitution() {
     let adobe_icc = Arc::<[u8]>::from(zenpixels_convert::icc_profiles::ADOBE_RGB);
     let icc_spec = PixelFormat::new(
         SampleLayout::RGBA8,
-        ColorSpace::Icc {
-            profile: adobe_icc,
-            color_channels: 3,
-            alpha: AlphaMode::Straight,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            adobe_icc,
+            3,
+            AlphaMode::Straight,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let src_px: [u8; 16] = [

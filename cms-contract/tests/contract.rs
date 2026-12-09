@@ -102,26 +102,23 @@ impl ProfileKind {
             AlphaMode::None
         };
         let color = match self {
-            Self::Srgb => ColorSpace::Rgb {
-                primaries: Primaries::Bt709,
-                transfer: Transfer::Srgb,
-                range: SignalRange::Full,
+            Self::Srgb => ColorSpace::rgb(
+                Primaries::Bt709,
+                Transfer::Srgb,
+                SignalRange::Full,
                 alpha,
-                diffuse_white: None,
-            },
-            Self::Icc(profile) => ColorSpace::Icc {
-                profile: Arc::clone(profile),
-                color_channels: if matches!(
-                    layout.order(),
-                    ChannelOrder::Gray | ChannelOrder::GrayAlpha
-                ) {
+                None,
+            ),
+            Self::Icc(profile) => ColorSpace::icc(
+                Arc::clone(profile),
+                if matches!(layout.order(), ChannelOrder::Gray | ChannelOrder::GrayAlpha) {
                     1
                 } else {
                     3
                 },
                 alpha,
                 intent,
-            },
+            ),
         };
         PixelFormat::new(layout, color).unwrap()
     }
@@ -226,12 +223,12 @@ fn garbage_icc_is_never_accepted() {
     let format = |bytes: &[u8]| {
         PixelFormat::new(
             SampleLayout::RGB8,
-            ColorSpace::Icc {
-                profile: Arc::from(bytes),
-                color_channels: 3,
-                alpha: AlphaMode::None,
-                intent: RenderingIntent::RelativeColorimetric,
-            },
+            ColorSpace::icc(
+                Arc::from(bytes),
+                3,
+                AlphaMode::None,
+                RenderingIntent::RelativeColorimetric,
+            ),
         )
     };
 
@@ -406,22 +403,18 @@ fn relative_intent_maps_paper_white_to_destination_white() {
     let bytes: Arc<[u8]> = Arc::from(bytes);
     let src = PixelFormat::new(
         SampleLayout::CMYKF32,
-        ColorSpace::Cmyk {
-            icc: Some(bytes),
-            alpha: AlphaMode::None,
-            inverted: false,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(bytes)),
     )
     .unwrap();
     let dst = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let t = LcmsPort.build_transform(&src, &dst, None).unwrap();
@@ -444,13 +437,13 @@ fn relative_intent_maps_paper_white_to_destination_white() {
 fn rgbf32_srgb() -> PixelFormat {
     PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap()
 }
@@ -461,20 +454,12 @@ fn f32_cmyk_ink_polarity_and_limits() {
     let dst = rgbf32_srgb();
     let plain_spec = PixelFormat::new(
         SampleLayout::CMYKF32,
-        ColorSpace::Cmyk {
-            icc: Some(Arc::clone(&icc)),
-            alpha: AlphaMode::None,
-            inverted: false,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(Arc::clone(&icc))),
     )
     .unwrap();
     let flipped_spec = PixelFormat::new(
         SampleLayout::new(SampleType::F32, ChannelOrder::CmykInverted),
-        ColorSpace::Cmyk {
-            icc: Some(icc),
-            alpha: AlphaMode::None,
-            inverted: true,
-        },
+        ColorSpace::cmyk(true, AlphaMode::None, Some(icc)),
     )
     .unwrap();
     for (name, cms) in backends() {
@@ -538,11 +523,7 @@ fn f32_cmyk_backends_agree() {
     let icc: Arc<[u8]> = Arc::from(synthetic_cmyk_icc());
     let src = PixelFormat::new(
         SampleLayout::CMYKF32,
-        ColorSpace::Cmyk {
-            icc: Some(icc),
-            alpha: AlphaMode::None,
-            inverted: false,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(icc)),
     )
     .unwrap();
     let dst = rgbf32_srgb();
@@ -580,12 +561,12 @@ fn gray_round_trips_and_carries_alpha() {
     let icc: Arc<[u8]> = Arc::from(cms_contract::gray_gamma22_icc());
     let src_gray = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Icc {
-            profile: Arc::clone(&icc),
-            color_channels: 1,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::clone(&icc),
+            1,
+            AlphaMode::None,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let dst_rgb = PixelFormat::RGB8_SRGB;
@@ -610,12 +591,12 @@ fn gray_round_trips_and_carries_alpha() {
 
     let src_ga = PixelFormat::new(
         SampleLayout::GRAYA8,
-        ColorSpace::Icc {
-            profile: icc,
-            color_channels: 1,
-            alpha: AlphaMode::Straight,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            icc,
+            1,
+            AlphaMode::Straight,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let dst_rgba = PixelFormat::RGBA8_SRGB;
@@ -634,20 +615,12 @@ fn eight_bit_cmyk_and_inverted_polarity_agree() {
     let icc: Arc<[u8]> = Arc::from(synthetic_cmyk_icc());
     let src_std = PixelFormat::new(
         SampleLayout::CMYK8,
-        ColorSpace::Cmyk {
-            icc: Some(Arc::clone(&icc)),
-            alpha: AlphaMode::None,
-            inverted: false,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(Arc::clone(&icc))),
     )
     .unwrap();
     let src_inv = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::CmykInverted),
-        ColorSpace::Cmyk {
-            icc: Some(icc),
-            alpha: AlphaMode::None,
-            inverted: true,
-        },
+        ColorSpace::cmyk(true, AlphaMode::None, Some(icc)),
     )
     .unwrap();
     let dst = PixelFormat::RGB8_SRGB;
@@ -742,22 +715,22 @@ fn float_mpe_and_absolute_intent_guards_hold() {
 
     let src_rel = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(mpe.clone()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(mpe.clone()),
+            3,
+            AlphaMode::None,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let src_perc = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(mpe),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            Arc::from(mpe),
+            3,
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        ),
     )
     .unwrap();
     let dst = PixelFormat::RGB8_SRGB;

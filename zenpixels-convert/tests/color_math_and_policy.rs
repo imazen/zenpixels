@@ -214,7 +214,7 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
             px.copy_from_slice(&[100, 150, 200, 255]);
         }
     }
-    let err = zenpixels_convert::ImagePlan::convert(
+    let err = zenpixels_convert::PixelPlan::convert(
         &rgba_buf.as_view(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::working_linear().with_alpha(AlphaPolicy::DiscardIfOpaque),
@@ -225,7 +225,7 @@ fn policy_refusal_gates_and_sample_facts_unlock_lossless() {
     let scanned = rgba_buf.measure_claims();
     assert!(scanned.all_opaque);
     rgba_buf.assume_claims(scanned);
-    let out = zenpixels_convert::ImagePlan::convert(
+    let out = zenpixels_convert::PixelPlan::convert(
         &rgba_buf.as_view(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::working_linear().with_alpha(AlphaPolicy::DiscardIfOpaque),
@@ -427,11 +427,11 @@ fn pq_and_hlg_accuracy_bounds() {
     assert_eq!(back_u16[65_535 * 3], 65_535);
 
     // HLG BT.2100-3 with black lift Lb=0.05: code 0.0 decodes to exact 0.05 / 203.0!
-    let hlg_lift = HlgRendering::new(zenpixels_convert::HlgRenderingParams {
-        peak: Nits::new_positive(1000.0).unwrap(),
-        black_nits: 0.05,
-        system_gamma: 1.2,
-    })
+    let hlg_lift = HlgRendering::new(zenpixels_convert::HlgRenderingParams::new(
+        Nits::new_positive(1000.0).unwrap(),
+        0.05,
+        1.2,
+    ))
     .unwrap();
     let hlg_spec = PixelFormat::new(
         SampleLayout::RGBF32,
@@ -473,10 +473,7 @@ fn perceptual_spaces_roundtrip_accurately() {
     ] {
         let p_spec = PixelFormat::new(
             SampleLayout::new(SampleType::F32, ChannelOrder::Perceptual3),
-            ColorSpace::Perceptual {
-                space,
-                alpha: AlphaMode::None,
-            },
+            ColorSpace::perceptual(space, AlphaMode::None),
         )
         .unwrap();
         let fwd = RowPlan::build(

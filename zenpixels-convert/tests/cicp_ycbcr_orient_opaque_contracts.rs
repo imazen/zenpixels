@@ -11,13 +11,13 @@ use zenpixels_convert::gainmap::{
     apply_gain_map_oriented,
 };
 use zenpixels_convert::{
-    Accelerators, AlphaMode, BandSizing, BandedBuf, ChromaSiting, Cicp, ColorOrigin, ColorSpace,
+    Accelerators, AlphaMode, BandSizing, ChromaSiting, Cicp, ColorOrigin, ColorSpace,
     ContentLightLevel, ConvertError, ConvertPolicy, DiffuseWhite, GamutPolicy, HdrMetadata,
-    HlgMode, HlgRendering, ImagePlan, Orientation, OutputPlan, OutputSignaling, PeakSource,
-    PixelBuf, PixelFormat, PixelRect, PlanarBuf, PlanarReconstructionOptions, PlaneFormat,
-    PlaneRole, PlaneView, Primaries, RowPlan, SampleLayout, SampleType, SignalRange, Transfer,
-    YcbcrMatrix, bake_orientation_owned, compact_in_place, compact_to_buf, reconstruct_planar_f32,
-    reconstruct_planar_into, reconstruct_planar_to_buf,
+    HlgMode, HlgRendering, Orientation, OutputPlan, OutputSignaling, PeakSource, PixelBuf,
+    PixelFormat, PixelPlan, PixelRect, PlanarBuf, PlanarReconstructionOptions, PlaneFormat,
+    PlaneRole, PlaneView, Primaries, RowAlign, RowPlan, SampleLayout, SampleType, SignalRange,
+    Transfer, YcbcrMatrix, bake_orientation_owned, compact_in_place, compact_to_buf,
+    reconstruct_planar_f32, reconstruct_planar_into, reconstruct_planar_to_buf,
 };
 #[cfg(feature = "gainmap")]
 use zenpixels_convert::{
@@ -49,35 +49,35 @@ fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
         let lin_for_tc = linear_spec.clone().with_primaries(prim).unwrap();
         let enc_spec = PixelFormat::new(
             SampleLayout::RGBF32,
-            ColorSpace::Rgb {
-                primaries: prim,
-                transfer: tf,
-                range: SignalRange::Full,
-                alpha: AlphaMode::None,
-                diffuse_white: Some(DiffuseWhite::BT2408),
-            },
+            ColorSpace::rgb(
+                prim,
+                tf,
+                SignalRange::Full,
+                AlphaMode::None,
+                Some(DiffuseWhite::BT2408),
+            ),
         )
         .unwrap();
         let src_buf = PixelBuf::from_typed(ramp.clone(), 65, 1, enc_spec.clone()).unwrap();
 
-        let mut pol_scalar = ConvertPolicy::permissive()
+        let pol_scalar = ConvertPolicy::permissive()
             .with_gamut(GamutPolicy::PreserveExtended)
             .with_hlg_rendering(HlgRendering::REFERENCE_1000_NIT)
+            .with_tone_mapping(false)
             .with_accelerators(Accelerators::SCALAR);
-        pol_scalar.tone_map_hdr_to_sdr = false;
-        let mut pol_all = ConvertPolicy::permissive()
+        let pol_all = ConvertPolicy::permissive()
             .with_gamut(GamutPolicy::PreserveExtended)
             .with_hlg_rendering(HlgRendering::REFERENCE_1000_NIT)
+            .with_tone_mapping(false)
             .with_accelerators(Accelerators::ALL);
-        pol_all.tone_map_hdr_to_sdr = false;
 
         // EOTF: encoded -> linear
         let lin_scalar =
-            ImagePlan::build(&enc_spec, &lin_for_tc, &pol_scalar, PeakSource::Measured)
+            PixelPlan::build(&enc_spec, &lin_for_tc, &pol_scalar, PeakSource::Measured)
                 .unwrap()
                 .execute(&src_buf)
                 .unwrap();
-        let lin_all = ImagePlan::build(&enc_spec, &lin_for_tc, &pol_all, PeakSource::Measured)
+        let lin_all = PixelPlan::build(&enc_spec, &lin_for_tc, &pol_all, PeakSource::Measured)
             .unwrap()
             .execute(&src_buf)
             .unwrap();
@@ -88,11 +88,11 @@ fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
         );
 
         // OETF: linear -> encoded
-        let rt_scalar = ImagePlan::build(&lin_for_tc, &enc_spec, &pol_scalar, PeakSource::Measured)
+        let rt_scalar = PixelPlan::build(&lin_for_tc, &enc_spec, &pol_scalar, PeakSource::Measured)
             .unwrap()
             .execute(&lin_scalar)
             .unwrap();
-        let rt_all = ImagePlan::build(&lin_for_tc, &enc_spec, &pol_all, PeakSource::Measured)
+        let rt_all = PixelPlan::build(&lin_for_tc, &enc_spec, &pol_all, PeakSource::Measured)
             .unwrap()
             .execute(&lin_all)
             .unwrap();
@@ -120,7 +120,7 @@ fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
         let enc = PixelFormat::RGBF32_LINEAR.with_transfer(tf).unwrap();
         let neg = PixelBuf::from_typed(vec![-0.25_f32, -0.05, 0.5], 1, 1, enc.clone()).unwrap();
         let pol = ConvertPolicy::permissive().with_gamut(GamutPolicy::PreserveExtended);
-        let lin = ImagePlan::build(
+        let lin = PixelPlan::build(
             &enc,
             &PixelFormat::RGBF32_LINEAR,
             &pol,
@@ -131,7 +131,7 @@ fn all_16_h273_transfers_inverse_accuracy_and_simd_parity() {
         .unwrap();
         let lin_f: &[f32] = lin.as_view().row_as(0).unwrap();
         assert!(lin_f[0] < 0.0 && lin_f[1] < 0.0 && lin_f[2] > 0.0);
-        let back = ImagePlan::build(
+        let back = PixelPlan::build(
             &PixelFormat::RGBF32_LINEAR,
             &enc,
             &pol,
@@ -239,7 +239,7 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
         "unverified RGB10A2 Opaque must not use Memcpy"
     );
 
-    let out = ImagePlan::build(
+    let out = PixelPlan::build(
         &spec,
         &spec,
         &ConvertPolicy::permissive(),
@@ -257,9 +257,10 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
         .unwrap();
     assert_eq!(out_words, &[expected_word; 4]);
 
-    // 2. Orientation propagates through BandedBuf conversion and load_bearing compaction.
-    let mut dst_band = BandedBuf::new(4, 1, spec.clone(), BandSizing::MaxBandBytes(64)).unwrap();
-    ImagePlan::build(
+    // 2. Orientation propagates through banded PixelBuf conversion and load_bearing compaction.
+    let mut dst_band =
+        PixelBuf::new_banded(4, 1, spec.clone(), BandSizing::MaxBandBytes(64)).unwrap();
+    PixelPlan::build(
         &spec,
         &spec,
         &ConvertPolicy::permissive(),
@@ -294,9 +295,12 @@ fn rgb10a2_unverified_opaque_canonicalization_and_orientation_propagation() {
     // 3. `bake_orientation_owned` is zero-copy on Identity and bakes + resets to Identity otherwise.
     let id_buf =
         PixelBuf::from_typed(vec![1u8, 2, 3, 4, 5, 6], 2, 1, PixelFormat::RGB8_SRGB).unwrap();
-    let orig_ptr = id_buf.as_view().as_strided_bytes().as_ptr();
+    let orig_ptr = id_buf.as_view().as_strided().unwrap().0.as_ptr();
     let baked_id = bake_orientation_owned(id_buf).unwrap();
-    assert_eq!(baked_id.as_view().as_strided_bytes().as_ptr(), orig_ptr);
+    assert_eq!(
+        baked_id.as_view().as_strided().unwrap().0.as_ptr(),
+        orig_ptr
+    );
     assert_eq!(baked_id.orientation(), Orientation::Identity);
 
     let rot_buf =
@@ -427,7 +431,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
     let center_420 = unk_420
         .clone()
         .with_chroma_siting(ChromaSiting::Center)
-        .with_hdr(hdr)
+        .with_hdr(hdr.clone())
         .with_origin(&origin)
         .with_orientation(Orientation::Rotate90);
     let full_bi = reconstruct_planar_to_buf(
@@ -563,7 +567,7 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
     assert_eq!(gray8.as_view().row(0), &[128, 128, 128, 128]);
 
     // 6. Planar RGB (F32 R, G, B + Alpha) -> RGBAF32 and BGRA8!
-    let p_rgb = PlanarBuf::new(
+    let mut p_rgb = PlanarBuf::new_zeroed(
         2,
         1,
         &[
@@ -572,34 +576,29 @@ fn ycbcr_lossless_matrices_bilinear_siting_planar_rgb_and_multi_targets() {
             PlaneFormat::new(PlaneRole::B, SampleType::F32),
             PlaneFormat::new(PlaneRole::Alpha, SampleType::F32),
         ],
+        RowAlign::Tight,
     )
     .unwrap()
     .with_color(ColorSpace::LINEAR_SRGB_ALPHA);
-    let mut p_rgb = p_rgb;
-    p_rgb
-        .plane_view_mut_by_role(PlaneRole::R)
-        .unwrap()
-        .row_as_mut::<f32>(0)
-        .unwrap()
-        .copy_from_slice(&[1.0, 0.25]);
-    p_rgb
-        .plane_view_mut_by_role(PlaneRole::G)
-        .unwrap()
-        .row_as_mut::<f32>(0)
-        .unwrap()
-        .copy_from_slice(&[0.5, 0.75]);
-    p_rgb
-        .plane_view_mut_by_role(PlaneRole::B)
-        .unwrap()
-        .row_as_mut::<f32>(0)
-        .unwrap()
-        .copy_from_slice(&[0.0, 1.0]);
-    p_rgb
-        .plane_view_mut_by_role(PlaneRole::Alpha)
-        .unwrap()
-        .row_as_mut::<f32>(0)
-        .unwrap()
-        .copy_from_slice(&[1.0, 0.5]);
+    {
+        let mut pvm = p_rgb.try_as_view_mut().unwrap();
+        pvm.planes_mut()[0]
+            .row_as_mut::<f32>(0)
+            .unwrap()
+            .copy_from_slice(&[1.0, 0.25]);
+        pvm.planes_mut()[1]
+            .row_as_mut::<f32>(0)
+            .unwrap()
+            .copy_from_slice(&[0.5, 0.75]);
+        pvm.planes_mut()[2]
+            .row_as_mut::<f32>(0)
+            .unwrap()
+            .copy_from_slice(&[0.0, 1.0]);
+        pvm.planes_mut()[3]
+            .row_as_mut::<f32>(0)
+            .unwrap()
+            .copy_from_slice(&[1.0, 0.5]);
+    }
 
     let out_f32 = reconstruct_planar_to_buf(
         &p_rgb.as_view(),
@@ -676,7 +675,7 @@ fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
     .unwrap();
 
     // 3-channel gain map with 1-record `Shared` metadata must succeed!
-    let mut ext_shared = GainMapRowExtractor::new(shared_meta, Primaries::Bt709).unwrap();
+    let mut ext_shared = GainMapRowExtractor::new(shared_meta.clone(), Primaries::Bt709).unwrap();
     let base = [0.5_f32, 0.5, 0.5, 0.25, 0.5, 1.0];
     let alt = [2.0_f32, 1.0, 0.5, 1.0, 1.0, 2.0];
     let mut dst_3ch = [0u8; 6];
@@ -712,15 +711,12 @@ fn gainmap_decoupled_3ch_shared_metadata_and_passthrough_orientation() {
     // `apply_gain_map_oriented` in `Passthrough` attaches `orient` onto the returned `PixelBuf`!
     let gm_spec = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Untagged {
-            total_channels: 1,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::untagged(1, AlphaMode::None),
     )
     .unwrap();
     let base_buf = PixelBuf::new_signal_white(4, 2, PixelFormat::RGB8_SRGB).unwrap();
     let gm_buf = PixelBuf::new(4, 2, gm_spec).unwrap();
-    let dual = zenpixels_convert::DualLayerHdrBuf::new(base_buf, gm_buf, shared_meta)
+    let dual = zenpixels_convert::ImageBuf::with_gain_map(base_buf, gm_buf, shared_meta, None)
         .unwrap()
         .with_orientation(Orientation::Rotate90);
     let cfg = GainMapApplyConfig::from_headroom_stops(2.0)
@@ -863,12 +859,12 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
     //    - ACEScg D60 neutral RGB ICC -> suppressed (stays RGB ICC, never shifts D60 to D65 Gray)!
     let d65_spec = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(d65_icc.clone()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(d65_icc.clone()),
+            3,
+            AlphaMode::None,
+            zenpixels_convert::RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let d65_gray_buf = PixelBuf::from_typed(vec![128u8; 4 * 3], 2, 2, d65_spec).unwrap();
@@ -879,12 +875,12 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
 
     let acescg_spec_u8 = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(acescg_icc.clone()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(acescg_icc.clone()),
+            3,
+            AlphaMode::None,
+            zenpixels_convert::RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let acescg_gray_buf = PixelBuf::from_typed(vec![128u8; 4 * 3], 2, 2, acescg_spec_u8).unwrap();
@@ -910,12 +906,12 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
     .unwrap();
     let icc_acescg_spec = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Icc {
-            profile: Arc::from(acescg_icc),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(acescg_icc),
+            3,
+            AlphaMode::None,
+            zenpixels_convert::RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let sample_pixels: Vec<f32> = vec![
@@ -931,7 +927,7 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
     )]
     let icc_src = PixelBuf::from_typed(sample_pixels, 3, 1, icc_acescg_spec).unwrap();
 
-    let native_out = ImagePlan::build(
+    let native_out = PixelPlan::build(
         &native_acescg_spec,
         &PixelFormat::RGBF32_LINEAR,
         &ConvertPolicy::permissive(),
@@ -949,7 +945,7 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
     #[cfg(feature = "cms-moxcms")]
     {
         let mox_pol = ConvertPolicy::permissive().with_cms(Arc::new(zenpixels_convert::MoxCms));
-        let mox_out = ImagePlan::build(
+        let mox_out = PixelPlan::build(
             icc_src.format(),
             &PixelFormat::RGBF32_LINEAR,
             &mox_pol,
@@ -970,7 +966,7 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
     #[cfg(feature = "cms-lcms")]
     {
         let lcms_pol = ConvertPolicy::permissive().with_cms(Arc::new(zenpixels_convert::Lcms));
-        let lcms_out = ImagePlan::build(
+        let lcms_out = PixelPlan::build(
             icc_src.format(),
             &PixelFormat::RGBF32_LINEAR,
             &lcms_pol,
@@ -989,7 +985,7 @@ fn icc_44byte_cicptype_interop_with_cms_load_bearing_and_gainmap() {
 
         // Also verify Lcms converting directly from `ColorSpace::Icc` -> `Primaries::Custom(ACES_CG)`
         // preserves true D60 white point (non-D65 white-point regression test!).
-        let lcms_back = ImagePlan::build(
+        let lcms_back = PixelPlan::build(
             icc_src.format(),
             &native_acescg_spec,
             &lcms_pol,
@@ -1058,10 +1054,13 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
 
     // M1: ConvertPolicy::default() is lossless (forbids depth, alpha, and range loss, preserves extended gamut).
     let def = ConvertPolicy::default();
-    assert_eq!(def.depth, zenpixels_convert::DepthPolicy::Forbid);
-    assert_eq!(def.alpha, zenpixels_convert::AlphaPolicy::Forbid);
-    assert_eq!(def.gamut, zenpixels_convert::GamutPolicy::PreserveExtended);
-    assert_eq!(def.range, zenpixels_convert::RangePolicy::Forbid);
+    assert_eq!(def.depth(), zenpixels_convert::DepthPolicy::Forbid);
+    assert_eq!(def.alpha(), zenpixels_convert::AlphaPolicy::Forbid);
+    assert_eq!(
+        def.gamut(),
+        zenpixels_convert::GamutPolicy::PreserveExtended
+    );
+    assert_eq!(def.range(), zenpixels_convert::RangePolicy::Forbid);
     assert_eq!(
         *RowPlan::build(
             &PixelFormat::RGB16_SRGB,
@@ -1127,13 +1126,13 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
     let semi =
         PixelBuf::from_typed(vec![10u8, 20, 30, 128], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
     assert_eq!(
-        *ImagePlan::to_rgb8_if_opaque(&semi.as_view())
+        *PixelPlan::to_rgb8_if_opaque(&semi.as_view())
             .unwrap_err()
             .error(),
         ConvertError::AlphaLossForbidden
     );
     assert_eq!(
-        *ImagePlan::to_gray8_if_opaque(&semi.as_view())
+        *PixelPlan::to_gray8_if_opaque(&semi.as_view())
             .unwrap_err()
             .error(),
         ConvertError::AlphaLossForbidden
@@ -1141,7 +1140,7 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
     let mut opaque_rgba =
         PixelBuf::from_typed(vec![10u8, 20, 30, 255], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
     assert_eq!(
-        *ImagePlan::to_rgb8_if_opaque(&opaque_rgba.as_view())
+        *PixelPlan::to_rgb8_if_opaque(&opaque_rgba.as_view())
             .unwrap_err()
             .error(),
         ConvertError::AlphaLossForbidden
@@ -1149,13 +1148,13 @@ fn bundle_1_and_2_policy_default_to_rgb8_orient_owned_and_alpha_compaction() {
     let facts = opaque_rgba.measure_claims();
     opaque_rgba.assume_claims(facts);
     assert_eq!(
-        ImagePlan::to_rgb8_if_opaque(&opaque_rgba.as_view())
+        PixelPlan::to_rgb8_if_opaque(&opaque_rgba.as_view())
             .unwrap()
             .as_view()
             .row(0),
         &[10, 20, 30]
     );
-    assert!(ImagePlan::to_gray8_if_opaque(&opaque_rgba.as_view()).is_ok());
+    assert!(PixelPlan::to_gray8_if_opaque(&opaque_rgba.as_view()).is_ok());
 
     // M7: apply_orientation_owned(rot90_buf, Identity) clears pending orientation to Identity
     // zero-copy, matching borrowed apply_orientation(&view, Identity).

@@ -1,14 +1,14 @@
 //! Core 0.5 tests covering algebraic `ColorSpace`, `PixelFormat` validation,
 //! `Primaries::gamut_matrix_to`, `Cicp`, `BitPacking` (P010 / U10_LSB / RGB565 / RGB10A2),
 //! `PixelView<'a>` chained lifetimes, `SampleClaims` invalidation, `BandedBuf`,
-//! `PlanarBuf`, and `DualLayerHdrBuf`.
+//! `PlanarBuf`, and `ImageBuf`.
 
 use zenpixels::{
-    AlphaMode, BandSizing, BandedBuf, BitPacking, ChannelOrder, Cicp, CicpError, ColorError,
-    ColorSpace, DiffuseWhite, DualLayerHdrBuf, FloatClaims, GainMapMetadata, HlgMode, HlgRendering,
-    HlgRenderingParams, InteropTarget, Nits, PixelBuf, PixelFormat, PixelRect, PixelSink,
-    PixelSource, PlanarBuf, PlaneFormat, PlaneRole, Primaries, SampleClaims, SampleLayout,
-    SampleType, SignalRange, Transfer,
+    AlphaMode, BandSizing, BitPacking, ChannelOrder, Cicp, CicpError, ColorError, ColorSpace,
+    DiffuseWhite, FloatClaims, GainMapMetadata, HlgMode, HlgRendering, HlgRenderingParams,
+    ImageBuf, InteropTarget, Nits, PixelBuf, PixelFormat, PixelRect, PixelSink, PixelSource,
+    PlanarBuf, PlaneFormat, PlaneRole, Primaries, RowAlign, SampleClaims, SampleLayout, SampleType,
+    SignalRange, Transfer,
 };
 
 #[test]
@@ -224,9 +224,9 @@ fn view_chained_lifetimes_and_sample_claims_invalidation() {
 
 #[test]
 fn banded_buf_planar_buf_and_dual_layer_hdr() {
-    // BandedBuf with tiny 64-byte band cap forces multiple bands and shares PixelSource/PixelSink.
+    // PixelBuf::new_banded with tiny 64-byte band cap forces multiple bands and shares PixelSource/PixelSink.
     let mut banded =
-        BandedBuf::new(8, 10, PixelFormat::RGBA8_SRGB, BandSizing::MaxBandBytes(64)).unwrap();
+        PixelBuf::new_banded(8, 10, PixelFormat::RGBA8_SRGB, BandSizing::MaxBandBytes(64)).unwrap();
     assert!(banded.band_count() >= 5);
     assert_eq!(banded.source_width(), 8);
     assert_eq!(banded.source_height(), 10);
@@ -243,36 +243,50 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
             .unwrap()
             .with_subsampling(2, 2),
     ];
-    let mut planar = PlanarBuf::new(16, 12, &p010).unwrap();
+    let mut planar = PlanarBuf::new_zeroed(16, 12, &p010, RowAlign::Tight).unwrap();
     assert_eq!(planar.planes()[0].width(), 16);
     assert_eq!(planar.planes()[0].height(), 12);
     assert_eq!(planar.planes()[1].width(), 8);
     assert_eq!(planar.planes()[1].height(), 6);
 
     let y_val = BitPacking::P010.pack_code(SampleType::U16, 0, 940) as u16;
-    planar.plane_view_mut(0).unwrap().row_mut(2)[6..8].copy_from_slice(&y_val.to_ne_bytes());
-    assert_eq!(planar.planes()[0].code_u32(3, 2, 0), Some(940));
+    planar.as_view_mut().planes_mut()[0].row_mut(2)[6..8].copy_from_slice(&y_val.to_ne_bytes());
+    assert_eq!(
+        planar.planes()[0]
+            .as_view()
+            .as_code_plane(0)
+            .unwrap()
+            .code(3, 2),
+        Some(940)
+    );
 
-    // DualLayerHdrBuf (ISO 21496-1 / UltraHDR)
+    // ImageBuf (ISO 21496-1 / UltraHDR)
     let base = PixelBuf::new(16, 16, PixelFormat::RGB8_SRGB).unwrap();
     let gain = PixelBuf::new(
         8,
         8,
         PixelFormat::new(
             SampleLayout::GRAY8,
-            ColorSpace::Untagged {
-                total_channels: 1,
-                alpha: AlphaMode::None,
-            },
+            ColorSpace::untagged(1, AlphaMode::None),
         )
         .unwrap(),
     )
     .unwrap();
     let meta = GainMapMetadata::sdr_to_hdr_stops(2.3).unwrap();
-    let dual = DualLayerHdrBuf::new(base, gain, meta).unwrap();
-    assert_eq!(dual.base().width(), 16);
-    assert_eq!(dual.gain_map().width(), 8);
-    assert!((dual.metadata().alternate_hdr_headroom().to_f64() - 2.3).abs() < 1e-4);
+    let dual = ImageBuf::with_gain_map(base, gain, meta, None).unwrap();
+    assert_eq!(dual.primary().width(), 16);
+    assert_eq!(dual.groups()[0].signal().width(), 8);
+    assert!(
+        (dual
+            .gain_map()
+            .unwrap()
+            .metadata()
+            .alternate_hdr_headroom()
+            .to_f64()
+            - 2.3)
+            .abs()
+            < 1e-4
+    );
 
     // InteropTarget checks
     assert!(PixelFormat::RGB8_SRGB.supports_interop(InteropTarget::DynamicImage));
@@ -286,11 +300,11 @@ fn banded_buf_planar_buf_and_dual_layer_hdr() {
 
     // DiffuseWhite + HlgRendering invariants
     assert_eq!(DiffuseWhite::default(), DiffuseWhite::BT2408);
-    let hlg_disp = HlgRendering::new(HlgRenderingParams {
-        peak: Nits::new_positive(2000.0).unwrap(),
-        black_nits: 0.01,
-        system_gamma: 1.32,
-    })
+    let hlg_disp = HlgRendering::new(HlgRenderingParams::new(
+        Nits::new_positive(2000.0).unwrap(),
+        0.01,
+        1.32,
+    ))
     .unwrap();
     let cs = ColorSpace::BT2100_HLG_SCENE.with_transfer(Transfer::Hlg(HlgMode::Display(hlg_disp)));
     assert!(cs.is_hdr());

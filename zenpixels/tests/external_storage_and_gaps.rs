@@ -2,19 +2,23 @@
 //! recoverable parts, in-place swizzle, banded helpers, planar color/mutability, `CodePlaneMut`,
 //! symmetric `imgref`/`image` interop, and portable XXH3 pixel hashing.
 
+#[cfg(feature = "image-025")]
+use image_025 as image;
+#[cfg(feature = "imgref-1")]
+use imgref_1 as imgref;
+#[cfg(feature = "rgb-08")]
+use rgb_08 as rgb;
 use std::sync::Arc;
 
 #[cfg(feature = "hash")]
 use zenpixels::BitPacking;
-#[cfg(any(feature = "imgref", feature = "hash"))]
-use zenpixels::RowAlign;
 use zenpixels::{
-    AlphaMode, BandRowLocation, BandSizing, BandedBuf, BufferError, ByteStorage, ByteStorageMut,
-    ChannelOrder, ChromaSiting, CodePlaneError, CodePlaneMut, ColorSpace, PixelBuf, PixelFormat,
-    PixelRect, PixelSink, PlanarBuf, PlanarViewMut, PlaneBuf, PlaneFormat, PlaneRole, PlaneViewMut,
-    Primaries, SampleClaims, SampleEncoding, SampleLayout, SampleType, SignalRange, Transfer,
+    AlphaMode, BandSizing, BufferError, ByteStorage, ByteStorageMut, ChannelOrder, ChromaSiting,
+    CodePlaneError, CodePlaneMut, ColorSpace, PixelBuf, PixelFormat, PixelRect, PixelSink,
+    PlanarBuf, PlanarViewMut, PlaneBuf, PlaneFormat, PlaneRole, PlaneViewMut, Primaries, RowAlign,
+    SampleClaims, SampleEncoding, SampleLayout, SampleType, SignalRange, Transfer,
 };
-#[cfg(any(feature = "imgref", feature = "image"))]
+#[cfg(any(feature = "imgref-1", feature = "image-025"))]
 use zenpixels::{PixelView, PixelViewMut};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,18 +64,18 @@ fn external_immutable_zero_copy_cow_and_recovery() {
     let buf = PixelBuf::from_external(handle, 4, 3, 12, spec.clone()).unwrap();
     assert!(buf.is_external());
     assert!(!buf.is_mutable_in_place());
-    assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
+    assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr);
     assert_eq!(buf.external_ref::<ReadOnlyPoolHandle>().unwrap().id, 42);
     assert!(buf.external_ref::<Arc<[u8]>>().is_none());
 
     // Already-tight external buffer stays external zero-copy through `into_tight_rows`.
     let buf = buf.into_tight_rows().unwrap();
     assert!(buf.is_external());
-    assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
+    assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr);
 
     // Wrong downcast returns `Err(buf)` completely untouched.
     let buf = buf.into_external::<Arc<[u8]>>().unwrap_err();
-    assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
+    assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr);
 
     // Clone copies into independent aligned storage.
     let mut cow_buf = buf.try_clone().unwrap();
@@ -86,7 +90,7 @@ fn external_immutable_zero_copy_cow_and_recovery() {
 
     // Direct `Arc<[u8]>` with copy-on-write on mutation leaves `raw` untouched.
     let mut arc_buf = PixelBuf::from_external(Arc::clone(&raw), 4, 3, 12, spec.clone()).unwrap();
-    assert_eq!(arc_buf.as_view().as_strided_bytes().as_ptr(), ptr);
+    assert_eq!(arc_buf.as_view().as_strided().unwrap().0.as_ptr(), ptr);
     {
         let mut vm = arc_buf.try_cow_view_mut().unwrap();
         vm.row_mut(1)[2] = 99;
@@ -139,7 +143,7 @@ fn external_immutable_validation_failure_returns_owner_untouched() {
     let static_buf =
         PixelBuf::from_external(&STATIC_RGB[..], 2, 2, 6, PixelFormat::RGB8_SRGB).unwrap();
     assert_eq!(
-        static_buf.as_view().as_strided_bytes().as_ptr(),
+        static_buf.as_view().as_strided().unwrap().0.as_ptr(),
         STATIC_RGB.as_ptr()
     );
     let back: &'static [u8] = static_buf.into_external().unwrap();
@@ -157,12 +161,12 @@ fn external_mutable_zero_copy_in_place_write_and_recovery() {
     let mut buf = PixelBuf::from_external_mut(lease, 4, 3, 16, PixelFormat::RGBA8_SRGB).unwrap();
     assert!(buf.is_external());
     assert!(buf.is_mutable_in_place());
-    assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
+    assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr);
 
     // In-place write via `as_view_mut` AND `PixelSink` writes directly into the pool lease!
     {
         let mut vm = buf.try_cow_view_mut().unwrap();
-        assert_eq!(vm.as_strided_bytes_mut().as_ptr(), ptr);
+        assert_eq!(vm.as_strided_mut().unwrap().0.as_ptr(), ptr);
         vm.row_mut(0)[0..4].copy_from_slice(&[10, 20, 30, 255]);
     }
     buf.sink_row_mut(2).unwrap()[0..4].copy_from_slice(&[90, 80, 70, 128]);
@@ -179,7 +183,7 @@ fn external_mutable_zero_copy_in_place_write_and_recovery() {
     assert!(buf.attached_claims().all_opaque);
     buf.try_cow_view_mut().unwrap().row_mut(1)[0] = 55;
     assert!(!buf.attached_claims().all_opaque);
-    assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
+    assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr);
 
     // Recover exact original lease zero-copy and verify in-place mutations persisted!
     let lease_out = buf.into_external_mut::<MutablePoolLease>().unwrap();
@@ -200,7 +204,7 @@ fn external_mutable_zero_copy_in_place_write_and_recovery() {
         PixelFormat::new(SampleLayout::RGBF32, ColorSpace::LINEAR_SRGB).unwrap(),
     )
     .unwrap();
-    assert_eq!(f32_buf.as_view().as_strided_bytes().as_ptr(), f32_ptr);
+    assert_eq!(f32_buf.as_view().as_strided().unwrap().0.as_ptr(), f32_ptr);
     f32_buf.as_view_mut().row_as_mut::<f32>(1).unwrap()[0] = 0.75;
     let recovered_box = f32_buf.into_external_mut::<Box<[f32]>>().unwrap();
     assert_eq!(recovered_box[6], 0.75);
@@ -218,7 +222,7 @@ fn external_owned_plane_and_try_from_parts_recover() {
         PlaneFormat::new(PlaneRole::Y, SampleType::U8),
     )
     .unwrap();
-    assert_eq!(y_plane.as_view().data().as_ptr(), y_ptr);
+    assert_eq!(y_plane.as_view().as_strided().unwrap().0.as_ptr(), y_ptr);
     let back = y_plane.into_external::<Arc<[u8]>>().unwrap();
     assert_eq!(back.as_ptr(), y_ptr);
 
@@ -230,13 +234,13 @@ fn external_owned_plane_and_try_from_parts_recover() {
         PlaneFormat::new(PlaneRole::Cb, SampleType::U16),
     )
     .unwrap();
-    uv_plane.try_cow_view_mut().unwrap().row_mut(0)[0..2].copy_from_slice(&1023u16.to_ne_bytes());
+    uv_plane.try_as_view_mut().unwrap().row_mut(0)[0..2].copy_from_slice(&1023u16.to_ne_bytes());
     let uv_back = uv_plane.into_external_mut::<Box<[u16]>>().unwrap();
     assert_eq!(uv_back[0], 1023);
 
     // `try_from_parts_recover` preserves storage allocation on geometry rejection.
     let buf = PixelBuf::new(4, 3, PixelFormat::RGB8_SRGB).unwrap();
-    let orig_ptr = buf.as_view().as_strided_bytes().as_ptr();
+    let orig_ptr = buf.as_view().as_strided().unwrap().0.as_ptr();
     let mut parts = buf.into_parts();
     parts.stride_bytes = 2; // invalid (< row_bytes=12)
     let (err, mut parts) = PixelBuf::from_parts_recover(parts).unwrap_err();
@@ -244,7 +248,10 @@ fn external_owned_plane_and_try_from_parts_recover() {
     assert_eq!(parts.storage.as_bytes().as_ptr(), orig_ptr);
     parts.stride_bytes = 12;
     let restored = PixelBuf::from_parts_recover(parts).unwrap();
-    assert_eq!(restored.as_view().as_strided_bytes().as_ptr(), orig_ptr);
+    assert_eq!(
+        restored.as_view().as_strided().unwrap().0.as_ptr(),
+        orig_ptr
+    );
 }
 
 #[test]
@@ -260,12 +267,12 @@ fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
         .unwrap(),
     )
     .unwrap();
-    let ptr = buf.as_view().as_strided_bytes().as_ptr();
+    let ptr = buf.as_view().as_strided().unwrap().0.as_ptr();
     buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
 
     buf.swizzle_in_place(ChannelOrder::Bgra).unwrap();
     assert_eq!(buf.format().layout().order(), ChannelOrder::Bgra);
-    assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
+    assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr);
     assert_eq!(buf.as_view().row(0), &[30, 20, 10, 255, 60, 50, 40, 255]);
     assert!(buf.attached_claims().all_opaque);
 
@@ -279,7 +286,7 @@ fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
     buf.drop_unused_lane_in_place(ChannelOrder::Rgb).unwrap();
     assert_eq!(buf.format().layout().order(), ChannelOrder::Rgb);
     assert_eq!(buf.format().color().alpha(), AlphaMode::None);
-    assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr);
+    assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr);
     assert_eq!(buf.as_view().row(0), &[10, 20, 30, 40, 50, 60]);
 
     // Straight alpha refuses lossy 4->3 drop.
@@ -300,9 +307,9 @@ fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
         PixelFormat::new(SampleLayout::RGB16, ColorSpace::SRGB).unwrap(),
     )
     .unwrap();
-    let ptr16 = u16_buf.as_view().as_strided_bytes().as_ptr();
+    let ptr16 = u16_buf.as_view().as_strided().unwrap().0.as_ptr();
     u16_buf.swizzle_in_place(ChannelOrder::Bgr).unwrap();
-    assert_eq!(u16_buf.as_view().as_strided_bytes().as_ptr(), ptr16);
+    assert_eq!(u16_buf.as_view().as_strided().unwrap().0.as_ptr(), ptr16);
     assert_eq!(
         u16_buf.as_view().row_as::<u16>(0).unwrap(),
         &[3000, 2000, 1000, 6000, 5000, 4000]
@@ -323,50 +330,33 @@ fn banded_buf_helpers_and_planar_color_and_mut_views() {
             }
         }
     }
-    let banded =
-        BandedBuf::from_buf(src.try_clone().unwrap(), BandSizing::MaxBandBytes(30)).unwrap();
-    assert_eq!(banded.rows_per_band(), 2);
+    let mut banded =
+        PixelBuf::new_banded(5, 7, PixelFormat::RGB8_SRGB, BandSizing::MaxBandBytes(30)).unwrap();
     assert_eq!(banded.band_count(), 4);
-    assert_eq!(
-        banded.locate_row(5),
-        Some(BandRowLocation {
-            band_index: 2,
-            local_y: 1
-        })
-    );
-    assert_eq!(banded.locate_row(7), None);
-    let views = banded.sub_row_views(1, 5).unwrap();
-    assert_eq!(views.len(), 3); // band 0 row 1, band 1 rows 0..2, band 2 rows 0..2
-    let gathered = banded.into_buf().unwrap();
+    for (dst_r, src_r) in banded.rows_mut().zip(src.rows()) {
+        dst_r.copy_from_slice(src_r);
+    }
+    let sub = banded.sub_rows(1, 5).unwrap();
+    assert_eq!(sub.bands().count(), 3); // band 0 row 1, band 1 rows 0..2, band 2 rows 0..2
+    let gathered = banded.into_tight_rows().unwrap();
     for y in 0..7 {
         assert_eq!(gathered.as_view().row(y), src.as_view().row(y));
     }
-
-    // Single-band zero-copy round-trip.
-    let ptr = src.as_view().as_strided_bytes().as_ptr();
-    let single = BandedBuf::from_buf(src, BandSizing::MaxBandBytes(1024 * 1024)).unwrap();
-    assert_eq!(single.band_count(), 1);
-    assert_eq!(
-        single.band_view(0).unwrap().as_strided_bytes().as_ptr(),
-        ptr
-    );
-    let back = single.into_buf().unwrap();
-    assert_eq!(back.as_view().as_strided_bytes().as_ptr(), ptr);
 
     // PlanarBuf + PlanarView + PlanarViewMut with full color metadata.
     let y_spec = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
     let cb_spec = PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2);
     let cr_spec = PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2);
-    let mut planar = PlanarBuf::new(4, 4, &[y_spec, cb_spec, cr_spec])
+    let mut planar = PlanarBuf::new_zeroed(4, 4, &[y_spec, cb_spec, cr_spec], RowAlign::Tight)
         .unwrap()
         .with_chroma_siting(ChromaSiting::Left)
-        .with_color(ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Bt709,
-            range: SignalRange::Narrow,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        })
+        .with_color(ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Bt709,
+            SignalRange::Narrow,
+            AlphaMode::None,
+            None,
+        ))
         .with_matrix_coefficients(zenpixels::MatrixCoefficients::BT709)
         .with_range_override(SignalRange::Narrow);
 
@@ -377,9 +367,9 @@ fn banded_buf_helpers_and_planar_color_and_mut_views() {
             Some(zenpixels::MatrixCoefficients::BT709)
         );
         assert_eq!(pvm.effective_range(), Some(SignalRange::Narrow));
-        pvm.plane_mut(0).unwrap().row_mut(0).fill(235);
-        pvm.plane_mut(1).unwrap().row_mut(0).fill(128);
-        pvm.plane_mut(2).unwrap().row_mut(0).fill(128);
+        pvm.planes_mut()[0].row_mut(0).fill(235);
+        pvm.planes_mut()[1].row_mut(0).fill(128);
+        pvm.planes_mut()[2].row_mut(0).fill(128);
     }
     let pv = planar.as_view();
     assert_eq!(
@@ -412,7 +402,7 @@ fn banded_buf_helpers_and_planar_color_and_mut_views() {
     .with_matrix_coefficients(zenpixels::MatrixCoefficients::BT601);
     let mut pvm = pvm;
     pvm.planes_mut()[0].row_mut(2)[3] = 42;
-    let imm = pvm.into_view().unwrap();
+    let imm = pvm.into_view();
     assert_eq!(
         imm.matrix_coefficients(),
         Some(zenpixels::MatrixCoefficients::BT601)
@@ -443,7 +433,7 @@ fn code_plane_mut_read_write_and_preserve_bits() {
     assert_eq!(words[3], 0x003F);
 }
 
-#[cfg(feature = "imgref")]
+#[cfg(feature = "imgref-1")]
 #[test]
 fn imgref_mutable_borrowed_and_sample_interop() {
     use rgb::Rgb;
@@ -454,8 +444,8 @@ fn imgref_mutable_borrowed_and_sample_interop() {
     let mut vm = PixelViewMut::from_imgref_mut(img_mut, ColorSpace::SRGB).unwrap();
     assert_eq!(vm.width(), 3);
     assert_eq!(vm.height(), 3);
-    assert_eq!(vm.stride_bytes(), 12);
-    assert_eq!(vm.as_strided_bytes_mut().as_ptr(), ptr);
+    assert_eq!(vm.as_strided_mut().unwrap().1, 12);
+    assert_eq!(vm.as_strided_mut().unwrap().0.as_ptr(), ptr);
     {
         let mut s_img = vm.as_sample_imgref_mut::<u8>().unwrap();
         assert_eq!(s_img.width(), 9);
@@ -471,17 +461,17 @@ fn imgref_mutable_borrowed_and_sample_interop() {
 
     // `into_imgvec_zero_copy` succeeds on tight Vec<u8> and returns Err(buf) untouched on Aligned64.
     let tight = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
-    let ptr = tight.as_view().as_strided_bytes().as_ptr();
+    let ptr = tight.as_view().as_strided().unwrap().0.as_ptr();
     let iv = tight.into_imgvec_zero_copy::<Rgb<u8>>().unwrap();
     assert_eq!(iv.buf().as_ptr() as *const u8, ptr);
 
     let aligned = PixelBuf::new_aligned(2, 2, PixelFormat::RGB8_SRGB, RowAlign::Cache64).unwrap();
-    let aptr = aligned.as_view().as_strided_bytes().as_ptr();
+    let aptr = aligned.as_view().as_strided().unwrap().0.as_ptr();
     let back = aligned.into_imgvec_zero_copy::<Rgb<u8>>().unwrap_err();
-    assert_eq!(back.as_view().as_strided_bytes().as_ptr(), aptr);
+    assert_eq!(back.as_view().as_strided().unwrap().0.as_ptr(), aptr);
 }
 
-#[cfg(feature = "image")]
+#[cfg(feature = "image-025")]
 #[test]
 fn image_crate_symmetric_10_formats_borrowed_and_metadata() {
     use zenpixels::{Cicp, Orientation};
@@ -522,8 +512,14 @@ fn image_crate_symmetric_10_formats_borrowed_and_metadata() {
     let dyn_img = image::DynamicImage::ImageRgb16(rgb16);
     let zp = PixelBuf::try_from(dyn_img).unwrap();
     assert_eq!(zp.format().color(), &ColorSpace::DISPLAY_P3);
-    let dyn_back = zp.into_dynamic_image().unwrap();
+    let dyn_back: image::DynamicImage = zp.into_dynamic_image().unwrap();
     assert!(matches!(dyn_back, image::DynamicImage::ImageRgb16(_)));
+    let zp_roundtrip = PixelBuf::try_from(dyn_back).unwrap();
+    let dyn_via_try_from = image::DynamicImage::try_from(zp_roundtrip).unwrap();
+    assert!(matches!(
+        dyn_via_try_from,
+        image::DynamicImage::ImageRgb16(_)
+    ));
 
     let luma16 = image::DynamicImage::ImageLuma16(image::ImageBuffer::from_pixel(
         2,
@@ -580,8 +576,12 @@ fn portable_xxh3_hash_invariance_and_padding_exclusion() {
     let ext = PixelBuf::from_external(ext_arc, 5, 4, 15, PixelFormat::RGB8_SRGB).unwrap();
     assert_eq!(ext.hash_with(HashInclusions::PixelsColorAndClaims), h_tight);
 
-    // BandedBuf hashes IDENTICALLY across band sizes!
-    let banded = BandedBuf::from_view(&tight.as_view(), BandSizing::MaxBandBytes(15)).unwrap();
+    // Banded PixelBuf hashes IDENTICALLY across band sizes!
+    let mut banded =
+        PixelBuf::new_banded(5, 4, PixelFormat::RGB8_SRGB, BandSizing::MaxBandBytes(15)).unwrap();
+    for (d, s) in banded.rows_mut().zip(tight.rows()) {
+        d.copy_from_slice(s);
+    }
     assert_eq!(banded.band_count(), 4);
     assert_eq!(
         banded.hash_with(HashInclusions::PixelsColorAndClaims),

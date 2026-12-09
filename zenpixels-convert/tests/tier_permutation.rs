@@ -287,13 +287,13 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
         ));
         let hlg = PixelFormat::new(
             SampleLayout::RGB16,
-            ColorSpace::Rgb {
-                primaries: Primaries::Bt2020,
-                transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
-                range: SignalRange::Full,
-                alpha: AlphaMode::None,
-                diffuse_white: Some(DiffuseWhite::BT2408),
-            },
+            ColorSpace::rgb(
+                Primaries::Bt2020,
+                Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
+                SignalRange::Full,
+                AlphaMode::None,
+                Some(DiffuseWhite::BT2408),
+            ),
         )
         .unwrap();
         routes.push((

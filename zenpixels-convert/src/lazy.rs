@@ -1431,3 +1431,7 @@ mod allocation_geometry {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "lazy_parity_tests.rs"]
+mod lazy_parity_tests;

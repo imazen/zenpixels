@@ -1,6 +1,6 @@
 //! Targeted 0.5 pre-shipping review repair regressions:
 //! - Detached `PixelBufParts` claim reset prevents `to_rgb8_if_opaque` from dropping edited transparency.
-//! - Identical logical `AlphaMode::Opaque` canonicalization across `RowPlan`, `ImagePlan`, `OutputPlan`
+//! - Identical logical `AlphaMode::Opaque` canonicalization across `RowPlan`, `PixelPlan`, `OutputPlan`
 //!   (including `F64`, `CMYKA`, `Icc`, `Untagged`, `U32`, `I16`, `RGB10A2`, `P010`), verified bypass,
 //!   and bit-exact color/padding preservation.
 //! - Active ICC `Lab`/`XYZ`/`YCbr` identity passthrough, `RgbCustom` conflicting CICP+TRC rejection and
@@ -17,8 +17,8 @@ use zenpixels::{
     RenderingIntent, RowAlign, SampleClaims, SampleLayout, SampleType, SignalRange, Transfer,
 };
 use zenpixels_convert::{
-    CaptureScratch, ConvertError, ConvertPolicy, ImagePlan, OutputPlan, OutputSignaling,
-    PixelConvertExt, PixelScanExt, PlanarCapturePlan, PlanarCaptureSpec, RowPlan,
+    CaptureScratch, ConvertError, ConvertPolicy, OutputPlan, OutputSignaling, PixelConvertExt,
+    PixelPlan, PixelScanExt, PlanarCapturePlan, PlanarCaptureSpec, RowPlan,
 };
 
 fn build_minimal_icc(
@@ -146,8 +146,8 @@ fn opaque_f64_and_wide_layouts_canonicalize_alpha_across_row_image_and_output_pl
     assert_eq!(got_f64[7].to_bits(), 1.0_f64.to_bits());
     assert!(dst_padded[64..].iter().all(|&b| b == 0xA5));
 
-    // 2. ImagePlan: execute & execute_into canonicalize unverified Opaque F64, preserving padded stride slack.
-    let img_plan = ImagePlan::build(
+    // 2. PixelPlan: execute & execute_into canonicalize unverified Opaque F64, preserving padded stride slack.
+    let img_plan = PixelPlan::build(
         &op_rgba_f64,
         &op_rgba_f64,
         &ConvertPolicy::lossless(),
@@ -220,11 +220,7 @@ fn opaque_f64_and_wide_layouts_canonicalize_alpha_across_row_image_and_output_pl
     // CMYKA U8
     let cmyka_u8 = PixelFormat::new(
         SampleLayout::new(SampleType::U8, ChannelOrder::Cmyka),
-        ColorSpace::Cmyk {
-            icc: None,
-            inverted: false,
-            alpha: AlphaMode::Opaque,
-        },
+        ColorSpace::cmyk(false, AlphaMode::Opaque, None),
     )
     .unwrap();
     let cmyka_src = PixelBuf::from_bytes(vec![11, 22, 33, 44, 0], 1, 1, cmyka_u8.clone()).unwrap();
@@ -237,11 +233,7 @@ fn opaque_f64_and_wide_layouts_canonicalize_alpha_across_row_image_and_output_pl
     // CMYKA F32
     let cmyka_f32 = PixelFormat::new(
         SampleLayout::new(SampleType::F32, ChannelOrder::Cmyka),
-        ColorSpace::Cmyk {
-            icc: None,
-            inverted: false,
-            alpha: AlphaMode::Opaque,
-        },
+        ColorSpace::cmyk(false, AlphaMode::Opaque, None),
     )
     .unwrap();
     let cmyka_f32_src =
@@ -257,11 +249,7 @@ fn opaque_f64_and_wide_layouts_canonicalize_alpha_across_row_image_and_output_pl
     // CmykaInverted U16
     let cmyka_inv_u16 = PixelFormat::new(
         SampleLayout::new(SampleType::U16, ChannelOrder::CmykaInverted),
-        ColorSpace::Cmyk {
-            icc: None,
-            inverted: true,
-            alpha: AlphaMode::Opaque,
-        },
+        ColorSpace::cmyk(true, AlphaMode::Opaque, None),
     )
     .unwrap();
     let cmyka_inv_src =
@@ -292,10 +280,7 @@ fn opaque_f64_and_wide_layouts_canonicalize_alpha_across_row_image_and_output_pl
     // Untagged RGBA8
     let untagged_rgba8 = PixelFormat::new(
         SampleLayout::RGBA8,
-        ColorSpace::Untagged {
-            total_channels: 4,
-            alpha: AlphaMode::Opaque,
-        },
+        ColorSpace::untagged(4, AlphaMode::Opaque),
     )
     .unwrap();
     let untagged_src =
@@ -308,10 +293,7 @@ fn opaque_f64_and_wide_layouts_canonicalize_alpha_across_row_image_and_output_pl
     // Untagged I16 RGBA
     let untagged_i16 = PixelFormat::new(
         SampleLayout::new(SampleType::I16, ChannelOrder::Rgba),
-        ColorSpace::Untagged {
-            total_channels: 4,
-            alpha: AlphaMode::Opaque,
-        },
+        ColorSpace::untagged(4, AlphaMode::Opaque),
     )
     .unwrap();
     let i16_src =
@@ -603,13 +585,13 @@ fn output_signaling_exact_modes_icc_only_cicp_and_icc_and_auto() {
     // Adobe RGB has ICC but no CICP: IccOnly succeeds (None, Some), CicpAndIcc refuses!
     let adobe = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Rgb {
-            primaries: Primaries::AdobeRgb,
-            transfer: Transfer::AdobeRgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::AdobeRgb,
+            Transfer::AdobeRgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let adobe_icc = OutputPlan::build(

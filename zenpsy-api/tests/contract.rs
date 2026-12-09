@@ -30,12 +30,12 @@ impl Metric for Scorer {
     }
     fn evaluate(
         &mut self,
-        r: &PixelView<'_>,
-        d: &PixelView<'_>,
+        r: &FrameView<'_>,
+        d: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Native> {
         opts.checkpoint()?;
-        assert_eq!(r.format(), d.format());
+        assert_eq!(packed(r).format(), packed(d).format());
         assert!(!opts.diagnostics());
         Ok(Native {
             values: self.values,
@@ -54,8 +54,8 @@ struct Prepared {
     values: [f64; 2],
 }
 impl PrepareReference for Scorer {
-    type Prepared<'a> = Prepared;
-    fn warm_reference(&mut self, _: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Prepared> {
+    type Prepared = Prepared;
+    fn warm_reference(&self, _: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<Prepared> {
         opts.checkpoint()?;
         Ok(Prepared {
             values: self.values,
@@ -64,7 +64,7 @@ impl PrepareReference for Scorer {
 }
 impl WarmReference for Prepared {
     type Output = Native;
-    fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Native> {
+    fn evaluate(&mut self, d: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<Native> {
         Scorer {
             values: self.values,
             duplicate: false,
@@ -72,8 +72,8 @@ impl WarmReference for Prepared {
         .evaluate(d, d, opts)
     }
 }
-fn image(rows: u32) -> PixelView<'static> {
-    PixelView::new(&[0; 12], 2, rows, 6, &formats::RGB8_SRGB).unwrap()
+fn image(rows: u32) -> FrameView<'static> {
+    FrameView::Packed(PixelView::new(&[0; 12], 2, rows, 6, &formats::RGB8_SRGB).unwrap())
 }
 #[test]
 fn preserves_multiple_outputs_native_data_and_prepared_geometry() {
@@ -89,7 +89,7 @@ fn preserves_multiple_outputs_native_data_and_prepared_geometry() {
             .collect::<Vec<_>>(),
         [("max", 1.25), ("pnorm", 0.375)]
     );
-    let mut warm = prepare_reference(&mut m, &image(2), EvalOpts::new()).unwrap();
+    let mut warm = prepare_reference(&m, &image(2), EvalOpts::new()).unwrap();
     assert_eq!(
         warm.score(&image(1), EvalOpts::new())
             .unwrap_err()
@@ -178,4 +178,11 @@ fn descriptors_support_owned_keys_and_infinity_without_identity_defaults() {
             .kind(),
         ErrorKind::InvalidConfig
     );
+}
+
+fn packed<'a, 'b>(f: &'b FrameView<'a>) -> &'b PixelView<'a> {
+    let FrameView::Packed(p) = f else {
+        panic!("packed test fixture")
+    };
+    p
 }

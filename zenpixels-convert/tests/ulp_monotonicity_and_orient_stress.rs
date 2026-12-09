@@ -26,12 +26,7 @@ fn transfer_spec_u16(tf: Transfer) -> PixelFormat {
     };
     PixelFormat::new(
         SampleLayout::GRAY16,
-        ColorSpace::Gray {
-            transfer: tf,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: white,
-        },
+        ColorSpace::gray(tf, SignalRange::Full, AlphaMode::None, white),
     )
     .unwrap()
 }
@@ -39,12 +34,12 @@ fn transfer_spec_u16(tf: Transfer) -> PixelFormat {
 fn linear_gray_f32() -> PixelFormat {
     PixelFormat::new(
         SampleLayout::GRAYF32,
-        ColorSpace::Gray {
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: Some(DiffuseWhite::BT2408),
-        },
+        ColorSpace::gray(
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::None,
+            Some(DiffuseWhite::BT2408),
+        ),
     )
     .unwrap()
 }
@@ -147,24 +142,24 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
     {
         let hlg_rgb16 = PixelFormat::new(
             SampleLayout::RGB16,
-            ColorSpace::Rgb {
-                primaries: zenpixels::Primaries::Bt2020,
-                transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
-                range: SignalRange::Full,
-                alpha: AlphaMode::None,
-                diffuse_white: Some(DiffuseWhite::BT2408),
-            },
+            ColorSpace::rgb(
+                zenpixels::Primaries::Bt2020,
+                Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
+                SignalRange::Full,
+                AlphaMode::None,
+                Some(DiffuseWhite::BT2408),
+            ),
         )
         .unwrap();
         let lin_rgb = PixelFormat::new(
             SampleLayout::RGBF32,
-            ColorSpace::Rgb {
-                primaries: zenpixels::Primaries::Bt2020,
-                transfer: Transfer::Linear,
-                range: SignalRange::Full,
-                alpha: AlphaMode::None,
-                diffuse_white: Some(DiffuseWhite::BT2408),
-            },
+            ColorSpace::rgb(
+                zenpixels::Primaries::Bt2020,
+                Transfer::Linear,
+                SignalRange::Full,
+                AlphaMode::None,
+                Some(DiffuseWhite::BT2408),
+            ),
         )
         .unwrap();
         let hlg_up = RowPlan::build(hlg_rgb16.clone(), lin_rgb.clone(), &pol, None).unwrap();
@@ -213,24 +208,24 @@ fn transfer_monotonicity_endpoints_and_roundtrips_exhaustive() {
     //    pre-OETF ClampUnit doesn't truncate projector white 52.37/48.0 before INV_SCALE).
     let dci_rgb16 = PixelFormat::new(
         SampleLayout::RGB16,
-        ColorSpace::Rgb {
-            primaries: zenpixels::Primaries::DciP3,
-            transfer: Transfer::DciCinema,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: Some(DiffuseWhite::BT2408),
-        },
+        ColorSpace::rgb(
+            zenpixels::Primaries::DciP3,
+            Transfer::DciCinema,
+            SignalRange::Full,
+            AlphaMode::None,
+            Some(DiffuseWhite::BT2408),
+        ),
     )
     .unwrap();
     let dci_lin = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: zenpixels::Primaries::DciP3,
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: Some(DiffuseWhite::BT2408),
-        },
+        ColorSpace::rgb(
+            zenpixels::Primaries::DciP3,
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::None,
+            Some(DiffuseWhite::BT2408),
+        ),
     )
     .unwrap();
     let clip_pol = ConvertPolicy::permissive().with_accelerators(Accelerators::ALL);
@@ -386,13 +381,13 @@ fn orientation_dense_dimensions_misaligned_strides_and_group_closure() {
     let src_premul = PixelFormat::RGBA8_SRGB;
     let dst_premul = PixelFormat::new(
         SampleLayout::RGBA8,
-        ColorSpace::Rgb {
-            primaries: zenpixels::Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::Premultiplied,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            zenpixels::Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::Premultiplied,
+            None,
+        ),
     )
     .unwrap();
     for round in [true, false] {

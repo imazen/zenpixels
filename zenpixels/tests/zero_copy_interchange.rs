@@ -2,7 +2,13 @@
 //! `PixelStorage`, `rgb`, `imgref`, and `image` 0.25 under Rust's `GlobalAlloc::dealloc`
 //! alignment-matching and `bytemuck::allocation::try_cast_vec` rules.
 
-#[cfg(feature = "imgref")]
+#[cfg(feature = "image-025")]
+use image_025 as image;
+#[cfg(feature = "imgref-1")]
+use imgref_1 as imgref;
+#[cfg(feature = "rgb-08")]
+use rgb_08 as rgb;
+#[cfg(feature = "imgref-1")]
 use zenpixels::RowAlign;
 use zenpixels::{ColorSpace, F16Sample, GrayAlphaF16, PixelBuf, PixelFormat, SampleLayout};
 
@@ -47,7 +53,7 @@ fn vec_sample_and_pixel_zero_copy_roundtrips_preserve_pointer_identity() {
     assert_eq!(back.as_ptr(), ga_ptr);
 }
 
-#[cfg(feature = "rgb")]
+#[cfg(feature = "rgb-08")]
 #[test]
 fn rgb_crate_zero_copy_moves_and_capacity_slop_guards() {
     use rgb::{Rgb, Rgba};
@@ -105,22 +111,22 @@ fn rgb_crate_zero_copy_moves_and_capacity_slop_guards() {
     }
     let bytes_ptr = bytes_rgb16.as_ptr();
     let buf = PixelBuf::from_bytes(bytes_rgb16, 2, 1, PixelFormat::RGB16_SRGB).unwrap();
-    assert_eq!(buf.storage().allocation_alignment(), 1);
+    assert_eq!(buf.storage().unwrap().allocation_alignment(), 1);
     let buf = buf.into_vec_zero_copy::<Rgb<u16>>().unwrap_err();
     let copied = buf.into_vec::<Rgb<u16>>().unwrap();
     assert_ne!(copied.as_ptr() as usize, bytes_ptr as usize);
     assert_eq!(copied, vec![Rgb::new(11, 22, 33), Rgb::new(44, 55, 66)]);
 }
 
-#[cfg(feature = "rgb")]
+#[cfg(feature = "rgb-08")]
 #[test]
 fn aligned64_borrows_zero_copy_as_typed_slice_but_copies_for_vec() {
     use rgb::Rgba;
 
     let mut buf =
         PixelBuf::new_aligned(4, 2, PixelFormat::RGBAF32_LINEAR, RowAlign::Cache64).unwrap();
-    assert_eq!(buf.storage().allocation_alignment(), 64);
-    assert_eq!(buf.stride_bytes(), 64); // 4 * 16 = 64 bytes -> contiguous AND 64-byte aligned!
+    assert_eq!(buf.storage().unwrap().allocation_alignment(), 64);
+    assert_eq!(buf.as_view().as_strided().unwrap().1, 64); // 4 * 16 = 64 bytes -> contiguous AND 64-byte aligned!
 
     buf.as_view_mut().row_as_mut::<Rgba<f32>>(0).unwrap()[1] = Rgba::new(0.5, 0.25, 0.75, 1.0);
     let slice = buf.as_view().as_contiguous_typed::<Rgba<f32>>().unwrap();
@@ -136,7 +142,7 @@ fn aligned64_borrows_zero_copy_as_typed_slice_but_copies_for_vec() {
     assert_eq!(vec[1], Rgba::new(0.5, 0.25, 0.75, 1.0));
 }
 
-#[cfg(feature = "imgref")]
+#[cfg(feature = "imgref-1")]
 #[test]
 fn imgref_zero_copy_roundtrip_and_strided_view() {
     use rgb::Rgb;
@@ -154,7 +160,7 @@ fn imgref_zero_copy_roundtrip_and_strided_view() {
     assert_eq!(out.buf().as_ptr(), ptr);
 }
 
-#[cfg(feature = "image")]
+#[cfg(feature = "image-025")]
 #[test]
 fn image_crate_zero_copy_roundtrip() {
     let raw = vec![10u8, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];

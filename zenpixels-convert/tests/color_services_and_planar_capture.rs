@@ -616,13 +616,13 @@ fn subsampled_420_nv12_p010_odd_crop_and_padded_strides_zero_alloc_borrowed_scra
 
     let tagged = dst
         .as_view()
-        .with_color(ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Narrow,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        })
+        .with_color(ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Narrow,
+            AlphaMode::None,
+            None,
+        ))
         .with_matrix_coefficients(Cicp::new(1, 13, 1, false).matrix())
         .with_range_override(SignalRange::Narrow);
     let mut out_bytes = vec![0u8; (vis.width * vis.height * 3) as usize];
@@ -912,13 +912,13 @@ fn gamut_widening_allowed_under_forbid_and_narrow_f32_refused() {
     // BT.2020 -> BT.709 (narrowing) MUST fail under GamutPolicy::Forbid!
     let src_bt2020 = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt2020,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt2020,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let spec_bt709 = PlanarCaptureSpec::full_frame(
@@ -1122,7 +1122,7 @@ fn monochrome_planar_rgb_f32_hdr_pq_hlg_and_hdr_metadata_clearing() {
             formats::RGBF32_LINEAR.clone(),
         )
         .unwrap()
-        .with_hdr(hdr_meta);
+        .with_hdr(hdr_meta.clone());
         let pq_plan = PlanarCapturePlan::build(
             lin_white.format(),
             pq_spec,
@@ -1214,56 +1214,56 @@ fn color_services_strict_no_icc_and_provider_swaps() {
     let p3_icc = Arc::<[u8]>::from(zenpixels_convert::icc_profiles::DISPLAY_P3_V4);
     let src_icc_fmt = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::clone(&adobe_icc),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::clone(&adobe_icc),
+            3,
+            AlphaMode::None,
+            zenpixels_convert::RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let dst_icc_same_bgr = PixelFormat::new(
         SampleLayout::BGR8,
-        ColorSpace::Icc {
-            profile: Arc::clone(&adobe_icc),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::clone(&adobe_icc),
+            3,
+            AlphaMode::None,
+            zenpixels_convert::RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let dst_icc_diff = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::clone(&p3_icc),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::clone(&p3_icc),
+            3,
+            AlphaMode::None,
+            zenpixels_convert::RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
 
     let strict = ColorServices::strict_no_icc();
     assert!(strict.is_frozen());
     let policy_strict = ConvertPolicy::permissive().with_color_services(&strict);
-    assert!(!policy_strict.allow_icc_substitution);
-    assert!(policy_strict.cms.is_none());
+    assert!(!policy_strict.allow_icc_substitution());
+    assert!(policy_strict.cms().is_none());
 
     // 1a. Known-space math works under StrictNoIcc.
     let dst_p3_fmt = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Rgb {
-            primaries: Primaries::DisplayP3,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::DisplayP3,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let src_srgb = make_rgb8_pattern(4, 2);
     let out_p3 =
-        zenpixels_convert::ImagePlan::convert(&src_srgb.as_view(), &dst_p3_fmt, &policy_strict)
+        zenpixels_convert::PixelPlan::convert(&src_srgb.as_view(), &dst_p3_fmt, &policy_strict)
             .unwrap();
     assert_eq!(out_p3.format(), &dst_p3_fmt);
 
@@ -1279,12 +1279,12 @@ fn color_services_strict_no_icc_and_provider_swaps() {
     // 1c. Refuse malformed active ICC before it can reach the planner.
     let bad_icc = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(&b"not-a-valid-icc-profile"[..]),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: zenpixels_convert::RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(&b"not-a-valid-icc-profile"[..]),
+            3,
+            AlphaMode::None,
+            zenpixels_convert::RenderingIntent::RelativeColorimetric,
+        ),
     );
     assert_eq!(
         *bad_icc.unwrap_err().error(),

@@ -17,23 +17,24 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use zenpixels_convert::{
     AlphaMode, At, Cicp, ColorOrigin, ColorSpace, ContentLightLevel, ConvertError, ConvertPolicy,
-    DiffuseWhite, HdrMetadata, ImagePlan, LightLevelHistogram, LightLevelMethod, MasteringDisplay,
-    Nits, Orientation, PeakSource, PixelBuf, PixelFormat, PixelRect, PlanarReconstructionOptions,
-    PlanarView, PlaneFormat, PlaneRole, PlaneView, PreparedMapper, Primaries, Requirements,
-    SampleLayout, SampleType, SignalRange, StripMapper, ToneMapContext, ToneMapper, Transfer,
-    YcbcrMatrix, apply_orientation, apply_orientation_into, measure_content_light_level,
-    measure_histogram, measure_peak, reconstruct_planar_f32, reconstruct_planar_into,
+    DiffuseWhite, HdrMetadata, LightLevelHistogram, LightLevelMethod, MasteringDisplay, Nits,
+    Orientation, PeakSource, PixelBuf, PixelFormat, PixelPlan, PixelRect,
+    PlanarReconstructionOptions, PlanarView, PlaneFormat, PlaneRole, PlaneView, PreparedMapper,
+    Primaries, Requirements, SampleLayout, SampleType, SignalRange, StripMapper, ToneMapContext,
+    ToneMapper, Transfer, YcbcrMatrix, apply_orientation, apply_orientation_into,
+    measure_content_light_level, measure_histogram, measure_peak, reconstruct_planar_f32,
+    reconstruct_planar_into,
 };
 
 #[cfg(feature = "hdr-transfers")]
 #[test]
 fn b16_hlg_white_anchor_no_double_scale_and_relative_white_epsilon() {
     use zenpixels_convert::{ChannelOrder, HlgMode, HlgRendering, HlgRenderingParams, RowPlan};
-    let hlg_1000 = HlgRendering::new(HlgRenderingParams {
-        peak: Nits::new_positive(1000.0).unwrap(),
-        black_nits: 0.0,
-        system_gamma: 1.2,
-    })
+    let hlg_1000 = HlgRendering::new(HlgRenderingParams::new(
+        Nits::new_positive(1000.0).unwrap(),
+        0.0,
+        1.2,
+    ))
     .unwrap();
     let src_lin = PixelFormat::RGBF32_LINEAR
         .with_primaries(Primaries::Bt2020)
@@ -189,14 +190,14 @@ fn b17_scene_linear_hdr_triggers_tone_mapper_and_identity_retains_hdr_metadata()
     );
     let src_buf = PixelBuf::from_typed(vec![4.0f32, 1.0, 0.0], 1, 1, src_hdr_lin.clone())
         .unwrap()
-        .with_hdr(hdr_meta);
+        .with_hdr(hdr_meta.clone());
 
     // 1. Scene-linear HDR [4,1,0] @ 203 nits with Declared CLL 812 -> sRGB8 MUST invoke tone mapper!
     let pol = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(203.0).unwrap())
         .with_tone_mapper(Arc::new(SpyMapper {
             calls: Arc::clone(&calls),
         }));
-    let out = ImagePlan::convert_with_peak(
+    let out = PixelPlan::convert_with_peak(
         &src_buf.as_view(),
         PixelFormat::RGB8_SRGB,
         &pol,
@@ -217,8 +218,8 @@ fn b17_scene_linear_hdr_triggers_tone_mapper_and_identity_retains_hdr_metadata()
     assert_eq!(px[2], 0);
     assert!(out.hdr().content_light_level.is_none());
 
-    // 2. Identity ImagePlan on HDR linear F32 MUST preserve CLL & MDCV metadata!
-    let id_plan = ImagePlan::build(
+    // 2. Identity PixelPlan on HDR linear F32 MUST preserve CLL & MDCV metadata!
+    let id_plan = PixelPlan::build(
         src_hdr_lin.clone(),
         src_hdr_lin,
         &ConvertPolicy::lossless(),
@@ -237,7 +238,7 @@ fn b17_scene_linear_hdr_triggers_tone_mapper_and_identity_retains_hdr_metadata()
             }));
     let sdr_buf =
         PixelBuf::from_typed(vec![0.5f32, 0.25, 0.0], 1, 1, PixelFormat::RGBF32_LINEAR).unwrap();
-    let _ = ImagePlan::convert(&sdr_buf.as_view(), PixelFormat::RGB8_SRGB, &sdr_pol).unwrap();
+    let _ = PixelPlan::convert(&sdr_buf.as_view(), PixelFormat::RGB8_SRGB, &sdr_pol).unwrap();
     assert_eq!(
         sdr_calls.load(Ordering::Relaxed),
         0,
@@ -358,20 +359,20 @@ fn b24_b39_ycbcr_odd_crop_phase_nv12_nv21_i420_gbr_monochrome_and_exact_white() 
         255, 200, 150, 100, 50, 0xCC, 240, 190, 140, 90, 40, 0xCC, 230, 180, 130, 80, 30, 0xCC,
     ];
 
-    let bt709_narrow_alpha = ColorSpace::Rgb {
-        primaries: Primaries::Bt709,
-        transfer: Transfer::Bt709,
-        range: SignalRange::Narrow,
-        alpha: AlphaMode::Straight,
-        diffuse_white: None,
-    };
-    let bt709_narrow = ColorSpace::Rgb {
-        primaries: Primaries::Bt709,
-        transfer: Transfer::Bt709,
-        range: SignalRange::Narrow,
-        alpha: AlphaMode::None,
-        diffuse_white: None,
-    };
+    let bt709_narrow_alpha = ColorSpace::rgb(
+        Primaries::Bt709,
+        Transfer::Bt709,
+        SignalRange::Narrow,
+        AlphaMode::Straight,
+        None,
+    );
+    let bt709_narrow = ColorSpace::rgb(
+        Primaries::Bt709,
+        Transfer::Bt709,
+        SignalRange::Narrow,
+        AlphaMode::None,
+        None,
+    );
 
     let full = PlanarView::new(
         5,
@@ -492,13 +493,13 @@ fn b24_b39_ycbcr_odd_crop_phase_nv12_nv21_i420_gbr_monochrome_and_exact_white() 
         1,
         PixelFormat::new(
             SampleLayout::RGBF32,
-            ColorSpace::Rgb {
-                primaries: Primaries::Bt709,
-                transfer: Transfer::Bt709,
-                range: SignalRange::Full,
-                alpha: AlphaMode::None,
-                diffuse_white: None,
-            },
+            ColorSpace::rgb(
+                Primaries::Bt709,
+                Transfer::Bt709,
+                SignalRange::Full,
+                AlphaMode::None,
+                None,
+            ),
         )
         .unwrap(),
     )
@@ -569,7 +570,6 @@ fn b25_d06_independent_8_orientation_coordinate_oracle_with_canaries_and_origin(
                 Orientation::Rotate90 => (h, w, h - 1 - y, x),
                 Orientation::Transverse => (h, w, h - 1 - y, w - 1 - x),
                 Orientation::Rotate270 => (h, w, y, w - 1 - x),
-                _ => unreachable!(),
             }
         };
 
@@ -580,7 +580,7 @@ fn b25_d06_independent_8_orientation_coordinate_oracle_with_canaries_and_origin(
         let mut src = PixelBuf::new(w, h, PixelFormat::RGBA8_SRGB)
             .unwrap()
             .with_origin(origin.clone())
-            .with_hdr(hdr);
+            .with_hdr(hdr.clone());
         {
             let mut vm = src.as_view_mut();
             for y in 0..h {
@@ -654,17 +654,14 @@ fn b25_d06_independent_8_orientation_coordinate_oracle_with_canaries_and_origin(
 #[test]
 fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_simd_parity() {
     use core::num::NonZeroU32;
-    use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapResample, apply_gain_map_with};
+    use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapResample};
     use zenpixels_convert::{
-        Accelerators, DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent,
-        GainMapMetadata, SignedFraction, UnsignedFraction,
+        Accelerators, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata,
+        SignedFraction, UnsignedFraction,
     };
     let gm_spec = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Untagged {
-            total_channels: 1,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::untagged(1, AlphaMode::None),
     )
     .unwrap();
 
@@ -689,16 +686,15 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         GainMapColorSpace::Base,
     )
     .unwrap();
-    let dv = DualLayerHdrView::new(
-        base1.as_view(),
-        gm128.as_view(),
-        meta2,
+    let dv =
+        zenpixels_convert::GainMapView::new(base1.as_view(), gm128.as_view(), meta2.clone(), None)
+            .unwrap();
+    let out = zenpixels_convert::gainmap::apply_gain_map_view_with(
+        &dv,
+        &GainMapApplyConfig::from_headroom_stops(2.0),
         None,
-        Orientation::Identity,
     )
     .unwrap();
-    let out =
-        apply_gain_map_with(&dv, &GainMapApplyConfig::from_headroom_stops(2.0), None).unwrap();
     let expected_val = (2.0_f64).powf(2.0 * 128.0 / 255.0) as f32;
     let got_px = out.as_view().row_as::<f32>(0).unwrap();
     for (c, &val) in got_px.iter().enumerate().take(3) {
@@ -727,22 +723,16 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     )
     .unwrap();
     let gm255 = PixelBuf::from_typed(vec![255u8], 1, 1, gm_spec.clone()).unwrap();
-    let dv31 = DualLayerHdrView::new(
-        base1.as_view(),
-        gm255.as_view(),
-        meta31,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
-    let out31_scalar = apply_gain_map_with(
+    let dv31 = zenpixels_convert::GainMapView::new(base1.as_view(), gm255.as_view(), meta31, None)
+        .unwrap();
+    let out31_scalar = zenpixels_convert::gainmap::apply_gain_map_view_with(
         &dv31,
         &GainMapApplyConfig::from_headroom_stops(31.0)
             .with_policy(ConvertPolicy::permissive().with_accelerators(Accelerators::SCALAR)),
         None,
     )
     .unwrap();
-    let out31_simd = apply_gain_map_with(
+    let out31_simd = zenpixels_convert::gainmap::apply_gain_map_view_with(
         &dv31,
         &GainMapApplyConfig::from_headroom_stops(31.0)
             .with_policy(ConvertPolicy::permissive().with_accelerators(Accelerators::ALL)),
@@ -767,17 +757,13 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
     let base4 =
         PixelBuf::from_typed(vec![1.0f32; 4 * 3], 4, 1, PixelFormat::RGBF32_LINEAR).unwrap();
     let gm128w = PixelBuf::from_typed(vec![128u8; 128], 128, 1, gm_spec.clone()).unwrap();
-    let dv128 = DualLayerHdrView::new(
-        base4.as_view(),
-        gm128w.as_view(),
-        meta2,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dv128 =
+        zenpixels_convert::GainMapView::new(base4.as_view(), gm128w.as_view(), meta2.clone(), None)
+            .unwrap();
     let cfg_bi =
         GainMapApplyConfig::from_headroom_stops(2.0).with_resample(GainMapResample::Bilinear);
-    let out128 = apply_gain_map_with(&dv128, &cfg_bi, None).unwrap();
+    let out128 =
+        zenpixels_convert::gainmap::apply_gain_map_view_with(&dv128, &cfg_bi, None).unwrap();
     for px in out128
         .as_view()
         .row_as::<f32>(0)
@@ -792,16 +778,10 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         );
     }
     let gm132w = PixelBuf::from_typed(vec![128u8; 132], 132, 1, gm_spec.clone()).unwrap();
-    let dv132 = DualLayerHdrView::new(
-        base4.as_view(),
-        gm132w.as_view(),
-        meta2,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
+    let dv132 = zenpixels_convert::GainMapView::new(base4.as_view(), gm132w.as_view(), meta2, None)
+        .unwrap();
     assert_eq!(
-        *apply_gain_map_with(&dv132, &cfg_bi, None)
+        *zenpixels_convert::gainmap::apply_gain_map_view_with(&dv132, &cfg_bi, None)
             .unwrap_err()
             .error(),
         ConvertError::UnsupportedRoute
@@ -839,15 +819,10 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         gm_spec,
     )
     .unwrap();
-    let dv_g15 = DualLayerHdrView::new(
-        base67.as_view(),
-        gm34.as_view(),
-        meta_g15,
-        None,
-        Orientation::Identity,
-    )
-    .unwrap();
-    let o_g15_scalar = apply_gain_map_with(
+    let dv_g15 =
+        zenpixels_convert::GainMapView::new(base67.as_view(), gm34.as_view(), meta_g15, None)
+            .unwrap();
+    let o_g15_scalar = zenpixels_convert::gainmap::apply_gain_map_view_with(
         &dv_g15,
         &GainMapApplyConfig::from_headroom_stops(2.0)
             .with_resample(GainMapResample::Bilinear)
@@ -855,7 +830,7 @@ fn b28_b29_b30_b40_gainmap_analytic_oracle_31stops_64tap_inclusive_and_gamma_sim
         None,
     )
     .unwrap();
-    let o_g15_simd = apply_gain_map_with(
+    let o_g15_simd = zenpixels_convert::gainmap::apply_gain_map_view_with(
         &dv_g15,
         &GainMapApplyConfig::from_headroom_stops(2.0)
             .with_resample(GainMapResample::Bilinear)

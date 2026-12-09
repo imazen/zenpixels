@@ -13,18 +13,18 @@
 use alloc::sync::Arc;
 use zenpixels::icc::{IccIdentification, IdentificationUse};
 use zenpixels::{
-    AlphaMode, BandSizing, BandedBuf, ChannelOrder, ColorOrigin, ColorSpace, DiffuseWhite,
-    FloatClaims, Orientation, PeakSource, PixelBuf, PixelCow, PixelFormat, PlanarBuf, PlaneBuf,
-    PlaneFormat, PlaneRole, Primaries, RenderingIntent, SampleClaims, SampleLayout, SampleType,
-    SignalRange, Transfer,
+    AlphaMode, BandSizing, ChannelOrder, ColorOrigin, ColorSpace, DiffuseWhite, FloatClaims,
+    Orientation, PeakSource, PixelBuf, PixelCow, PixelFormat, PlanarBuf, PlaneBuf, PlaneFormat,
+    PlaneRole, Primaries, RenderingIntent, SampleClaims, SampleLayout, SampleType, SignalRange,
+    Transfer,
 };
 use zenpixels_convert::PixelScanExt as _;
 use zenpixels_convert::{
     Accelerators, ConvertError, ConvertPolicy, DepthPolicy, LightLevelHistogram, LightLevelMethod,
     LumaCoefficients, LumaDomain, Negotiate, OutputPlan, OutputSignaling,
-    PlanarReconstructionOptions, RowPlan, YcbcrMatrix, apply_orientation, apply_orientation_banded,
-    apply_orientation_banded_into, measure_content_light_level, measure_histogram,
-    measure_max_smoothed, reconstruct_planar_f32, reconstruct_planar_to_buf,
+    PlanarReconstructionOptions, RowPlan, YcbcrMatrix, apply_orientation, apply_orientation_into,
+    measure_content_light_level, measure_histogram, measure_max_smoothed, reconstruct_planar_f32,
+    reconstruct_planar_to_buf,
 };
 
 extern crate alloc;
@@ -36,7 +36,7 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
 
     // Default policy uses LumaDomain::Encoded (0.2/0.4 JPEG/video Y' semantic).
     let def_pol = ConvertPolicy::permissive();
-    assert_eq!(def_pol.luma_domain, LumaDomain::Encoded);
+    assert_eq!(def_pol.luma_domain(), LumaDomain::Encoded);
 
     let plan_enc = RowPlan::build(rgb_srgb.clone(), gray_srgb.clone(), &def_pol, None).unwrap();
     let plan_lin = RowPlan::build(
@@ -84,13 +84,13 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
         let bpp = order.channels();
         let source_format = PixelFormat::new(
             SampleLayout::new(SampleType::U8, order),
-            ColorSpace::Rgb {
-                primaries: Primaries::Bt709,
-                transfer: Transfer::Srgb,
-                range: SignalRange::Full,
+            ColorSpace::rgb(
+                Primaries::Bt709,
+                Transfer::Srgb,
+                SignalRange::Full,
                 alpha,
-                diffuse_white: None,
-            },
+                None,
+            ),
         )
         .unwrap();
         for coeff in coeffs {
@@ -131,23 +131,18 @@ fn c1_luma_domain_encoded_default_vs_linear_light_and_simd_parity() {
     // Matching Transfer::Unknown succeeds in Encoded mode, fails in LinearLight mode.
     let unk_rgb = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Unknown,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Unknown,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let unk_gray = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Gray {
-            transfer: Transfer::Unknown,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::gray(Transfer::Unknown, SignalRange::Full, AlphaMode::None, None),
     )
     .unwrap();
     assert!(
@@ -317,12 +312,12 @@ fn g04_output_plan_rejects_metadata_only_icc_for_structured_dst() {
     // But when destination IS ColorSpace::Icc with that exact profile, it succeeds!
     let icc_gray = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Icc {
-            profile: Arc::from(c_white_icc.as_slice()),
-            color_channels: 1,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(c_white_icc.as_slice()),
+            1,
+            AlphaMode::None,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     assert!(
@@ -403,22 +398,22 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
     let with_d2b1 = append_dummy_tag(&base_srgb, b"D2B1");
     let src_rel = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(with_d2b1.as_slice()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(with_d2b1.as_slice()),
+            3,
+            AlphaMode::None,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let src_perc = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(with_d2b1.as_slice()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            Arc::from(with_d2b1.as_slice()),
+            3,
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        ),
     )
     .unwrap();
     let dst_srgb = PixelFormat::RGB8_SRGB;
@@ -437,12 +432,12 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
     let with_b2d0 = append_dummy_tag(&base_srgb, b"B2D0");
     let dst_perc = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(with_b2d0.as_slice()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            Arc::from(with_b2d0.as_slice()),
+            3,
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        ),
     )
     .unwrap();
     assert!(!MoxCms.supports_formats(&dst_srgb, &dst_perc));
@@ -461,12 +456,12 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
     let unequal_bytes = unequal.encode().unwrap();
     let src_unequal = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(unequal_bytes.as_slice()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(unequal_bytes.as_slice()),
+            3,
+            AlphaMode::None,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     assert!(!MoxCms.supports_formats(&src_unequal, &dst_srgb));
@@ -488,12 +483,12 @@ fn g02_moxcms_float_mpe_and_unequal_trc_refusal_and_extended_f32() {
     let lin_p3_bytes = lin_p3.encode().unwrap();
     let src_f32 = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Icc {
-            profile: Arc::from(lin_p3_bytes.as_slice()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(lin_p3_bytes.as_slice()),
+            3,
+            AlphaMode::None,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let dst_f32 = PixelFormat::RGBF32_LINEAR;
@@ -545,9 +540,15 @@ fn t2_3_banded_orientation_matches_contiguous_bit_exact_all_8_orientations() {
         }
         // Force uneven source bands (~7 rows/band -> 5 bands for h=29).
         let src_band_bytes = (w as usize) * bpp * 7;
-        let banded_src =
-            BandedBuf::from_view(&contig.as_view(), BandSizing::MaxBandBytes(src_band_bytes))
-                .unwrap();
+        let banded_src = {
+            let mut b =
+                PixelBuf::new_banded(w, h, spec.clone(), BandSizing::MaxBandBytes(src_band_bytes))
+                    .unwrap();
+            for (dst, src) in b.rows_mut().zip(contig.rows()) {
+                dst.copy_from_slice(src);
+            }
+            b
+        };
         assert!(banded_src.band_count() >= 4);
 
         for orient in orientations {
@@ -555,41 +556,40 @@ fn t2_3_banded_orientation_matches_contiguous_bit_exact_all_8_orientations() {
             // Use a DIFFERENT destination band height (~5 rows/band) to stress band seams!
             let (ow, oh) = orient.output_dimensions(w, h);
             let dst_band_bytes = (ow as usize) * bpp * 5;
-            let got = apply_orientation_banded(
-                &banded_src,
-                orient,
-                BandSizing::MaxBandBytes(dst_band_bytes),
-            )
-            .unwrap();
+            let got = apply_orientation(&banded_src.as_view(), orient).unwrap();
             assert_eq!(got.width(), ow);
             assert_eq!(got.height(), oh);
-            let got_contig = got.into_buf().unwrap();
             assert_eq!(
-                got_contig.as_view().as_contiguous_bytes().unwrap(),
-                expected.as_view().as_contiguous_bytes().unwrap(),
-                "apply_orientation_banded mismatch for spec={:?} orient={:?}",
-                spec.layout(),
-                orient
-            );
-
-            // Also verify zero-alloc `apply_orientation_banded_into` with 3-row dst bands.
-            let mut dst_pre = BandedBuf::new(
-                ow,
-                oh,
-                spec.clone(),
-                BandSizing::MaxBandBytes((ow as usize) * bpp * 3),
-            )
-            .unwrap();
-            apply_orientation_banded_into(&banded_src, orient, &mut dst_pre).unwrap();
-            assert_eq!(
-                dst_pre
-                    .into_buf()
+                got.into_tight_rows()
                     .unwrap()
                     .as_view()
                     .as_contiguous_bytes()
                     .unwrap(),
                 expected.as_view().as_contiguous_bytes().unwrap(),
-                "apply_orientation_banded_into mismatch for {:?}/{:?}",
+                "apply_orientation banded mismatch for spec={:?} orient={:?}",
+                spec.layout(),
+                orient
+            );
+
+            // Also verify zero-alloc `apply_orientation_into` with 3-row and 5-row dst bands.
+            let mut dst_pre = PixelBuf::new_banded(
+                ow,
+                oh,
+                spec.clone(),
+                BandSizing::MaxBandBytes(dst_band_bytes.min((ow as usize) * bpp * 3)),
+            )
+            .unwrap();
+            apply_orientation_into(&banded_src.as_view(), orient, &mut dst_pre.as_view_mut())
+                .unwrap();
+            assert_eq!(
+                dst_pre
+                    .into_tight_rows()
+                    .unwrap()
+                    .as_view()
+                    .as_contiguous_bytes()
+                    .unwrap(),
+                expected.as_view().as_contiguous_bytes().unwrap(),
+                "apply_orientation_into banded mismatch for {:?}/{:?}",
                 spec.layout(),
                 orient
             );
@@ -682,28 +682,28 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
     // 2. to_rgb8_if_opaque / to_rgba8 / to_gray8_if_opaque / to_bgra8 convenience wrappers.
     // Unproven straight-alpha RGBA8 is refused by alpha-dropping helpers (DiscardIfOpaque):
     assert_eq!(
-        *zenpixels_convert::ImagePlan::to_rgb8_if_opaque(&buf.as_view())
+        *zenpixels_convert::PixelPlan::to_rgb8_if_opaque(&buf.as_view())
             .unwrap_err()
             .error(),
         ConvertError::AlphaLossForbidden
     );
     assert_eq!(
-        *zenpixels_convert::ImagePlan::to_gray8_if_opaque(&buf.as_view())
+        *zenpixels_convert::PixelPlan::to_gray8_if_opaque(&buf.as_view())
             .unwrap_err()
             .error(),
         ConvertError::AlphaLossForbidden
     );
-    let ra = zenpixels_convert::ImagePlan::to_rgba8(&buf.as_view()).unwrap();
+    let ra = zenpixels_convert::PixelPlan::to_rgba8(&buf.as_view()).unwrap();
     assert_eq!(ra.as_view().row(0), &[10, 20, 30, 255]);
-    let bg = zenpixels_convert::ImagePlan::to_bgra8(&buf.as_view()).unwrap();
+    let bg = zenpixels_convert::PixelPlan::to_bgra8(&buf.as_view()).unwrap();
     assert_eq!(bg.as_view().row(0), &[30, 20, 10, 255]);
     // Once opacity is proven (scan_facts or into_opaque_verified), to_rgb8_if_opaque and to_gray8_if_opaque succeed:
     let mut proven_buf = buf.clone();
     let facts = proven_buf.measure_claims();
     proven_buf.assume_claims(facts);
-    let r = zenpixels_convert::ImagePlan::to_rgb8_if_opaque(&proven_buf.as_view()).unwrap();
+    let r = zenpixels_convert::PixelPlan::to_rgb8_if_opaque(&proven_buf.as_view()).unwrap();
     assert_eq!(r.as_view().row(0), &[10, 20, 30]);
-    let gr = zenpixels_convert::ImagePlan::to_gray8_if_opaque(&proven_buf.as_view()).unwrap();
+    let gr = zenpixels_convert::PixelPlan::to_gray8_if_opaque(&proven_buf.as_view()).unwrap();
     assert_eq!(
         gr.as_view().row(0),
         &[((10u16 * 54 + 20 * 183 + 30 * 19 + 128) >> 8) as u8]
@@ -744,7 +744,7 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
         PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
     )
     .unwrap();
-    let untagged_planar = PlanarBuf::from_planes(2, 2, vec![y_p, cb_p, cr_p]).unwrap();
+    let untagged_planar = PlanarBuf::new(2, 2, vec![y_p, cb_p, cr_p]).unwrap();
     // Missing color/range/matrix metadata must refuse rather than guess!
     assert_eq!(
         *reconstruct_planar_f32(
@@ -757,13 +757,13 @@ fn t2_4_t2_5_adapt_for_encode_convenience_helpers_and_ycbcr_from_planar() {
     );
 
     let tagged = untagged_planar
-        .with_color(ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Bt709,
-            range: SignalRange::Narrow,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        })
+        .with_color(ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Bt709,
+            SignalRange::Narrow,
+            AlphaMode::None,
+            None,
+        ))
         .with_matrix_coefficients(zenpixels_convert::MatrixCoefficients::BT709);
     let from_meta =
         reconstruct_planar_f32(&tagged.as_view(), &PlanarReconstructionOptions::nearest()).unwrap();

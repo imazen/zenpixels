@@ -43,7 +43,7 @@ wasm-check:
     cargo test --manifest-path site/converter-wasm/Cargo.toml
 
 # Keep the public API snapshot runner available (pinned nightly)
-apidoc_toolchain := "nightly-2026-07-13"
+apidoc_toolchain := "nightly-2026-10-06"
 
 api-doc:
     ZEN_API_DOC_TOOLCHAIN={{apidoc_toolchain}} cargo test --manifest-path apidoc/Cargo.toml

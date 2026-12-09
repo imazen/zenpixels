@@ -6,7 +6,7 @@
 //! - `PixelView` / `PixelBuf` origin carriage across borrow, crop, sub_rows, tight copy [B21]
 //! - `imgref` active-extent trim (trailing bytes) + consuming `into_crop`/`into_sub_rows` [B22]
 //! - `PlaneFormat` role arity, `PlanarView::crop` odd-origin phase, alignment checks [B23, B24]
-//! - `DualLayerHdrBuf::new_with_alternate`, `into_parts` roundtrip, `GainMapMetadata::try_symmetric` [B26, B27]
+//! - `ImageBuf::new_with_alternate`, `into_parts` roundtrip, `GainMapMetadata::try_symmetric` [B26, B27]
 //! - `Cicp::try_from_bytes` range validation [B38]
 //! - `PixelBuf::new` `AlphaMode::Opaque` stored max alpha + `image` interop canonicalization [A09, B07, D06]
 //! - `CustomPrimaries::ACES_AP0` + singularity refusal [B09]
@@ -14,16 +14,22 @@
 
 extern crate alloc;
 use core::num::NonZeroU32;
+#[cfg(feature = "image-025")]
+use image_025 as image;
+#[cfg(feature = "imgref-1")]
+use imgref_1 as imgref;
+#[cfg(feature = "rgb-08")]
+use rgb_08 as rgb;
 
 use zenpixels::{
     AlphaMode, BitPacking, BufferError, ChannelOrder, ChromaSiting, ChromaSubsampling,
     Chromaticity, Cicp, CodePlane, ColorOrigin, ColorSpace, ContentLightLevel, CustomPrimaries,
-    DualLayerHdrBuf, DualLayerHdrView, ExactDepth, ExactDepthError, F16Sample, GainMapChannels,
-    GainMapColorSpace, GainMapComponent, GainMapMetadata, Gamma, HdrMetadata, MasteringDisplay,
-    Orientation, PixelBuf, PixelFormat, PixelRect, PixelStorage, PixelView, PlanarBuf, PlanarView,
-    PlaneFormat, PlaneRole, PlaneView, Primaries, RenderingIntent, SampleClaims, SampleEncoding,
-    SampleLayout, SampleType, SignalRange, SignedFraction, Transfer, UnsignedFraction,
-    full_range_grid_nests, narrow_range_grid_nests,
+    ExactDepth, ExactDepthError, F16Sample, GainMapChannels, GainMapColorSpace, GainMapComponent,
+    GainMapMetadata, Gamma, HdrMetadata, ImageBuf, MasteringDisplay, Orientation, PixelBuf,
+    PixelFormat, PixelRect, PixelStorage, PixelView, PlanarBuf, PlanarView, PlaneFormat, PlaneRole,
+    PlaneView, Primaries, RenderingIntent, SampleClaims, SampleEncoding, SampleLayout, SampleType,
+    SignalRange, SignedFraction, Transfer, UnsignedFraction, full_range_grid_nests,
+    narrow_range_grid_nests,
 };
 
 #[test]
@@ -271,10 +277,7 @@ fn with_spec_with_color_reinterpret_and_origin_preservation_contracts() {
         .with_origin(p3_origin.clone());
     let i8_spec = PixelFormat::new(
         SampleLayout::new(SampleType::I8, ChannelOrder::Rgb),
-        ColorSpace::Untagged {
-            total_channels: 3,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::untagged(3, AlphaMode::None),
     )
     .unwrap();
     let err = buf.clone().relabel_format(i8_spec.clone()).unwrap_err();
@@ -310,7 +313,7 @@ fn with_spec_with_color_reinterpret_and_origin_preservation_contracts() {
     let mut owned = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB)
         .unwrap()
         .with_origin(p3_origin.clone())
-        .with_hdr(hdr);
+        .with_hdr(hdr.clone());
     let v = owned.as_view();
     assert_eq!(v.origin(), Some(&p3_origin));
     assert_eq!(v.hdr(), hdr);
@@ -331,7 +334,7 @@ fn with_spec_with_color_reinterpret_and_origin_preservation_contracts() {
     assert_eq!(owned.as_view().row(1)[3], 77);
 }
 
-#[cfg(feature = "imgref")]
+#[cfg(feature = "imgref-1")]
 #[test]
 fn imgref_bridge_trims_trailing_bytes_and_rejects_misaligned_stride() {
     // B22: Direct PixelView with extra trailing storage byte `[1,2,3,99]` MUST borrow as 1x1
@@ -367,10 +370,7 @@ fn planar_role_arity_odd_crop_origin_and_alignment() {
     assert_eq!(y_fmt.components(), 1);
     let cbcr_fmt = PlaneFormat::new(PlaneRole::CbCr, SampleType::U8);
     assert_eq!(cbcr_fmt.components(), 2);
-    let ok_extra = PlaneFormat::new(
-        PlaneRole::extra_multi(0, zenpixels::PlaneComponents::Two),
-        SampleType::U8,
-    );
+    let ok_extra = PlaneFormat::new(PlaneRole::CbCr, SampleType::U8);
     assert_eq!(ok_extra.components(), 2);
     assert!(ok_extra.validate().is_ok());
 
@@ -392,15 +392,15 @@ fn planar_role_arity_odd_crop_origin_and_alignment() {
     assert_eq!(cropped.height(), 2);
 
     // Alignment check uses target `SampleType::min_alignment()` (`align_of::<u64>()`).
-    let u64_spec = PlaneFormat::new(PlaneRole::extra(1), SampleType::U64);
+    let u64_spec = PlaneFormat::new(PlaneRole::Y, SampleType::U64);
     let mut aligned = vec![0u64; 4];
     let bytes = bytemuck::cast_slice_mut::<u64, u8>(&mut aligned);
     assert!(PlaneView::new(&bytes[0..8], 1, 1, 8, u64_spec).is_ok());
     assert!(PlaneView::new(&bytes[1..9], 1, 1, 8, u64_spec).is_err());
 
     let _ = (
-        PlanarBuf::new(4, 2, &[y_spec]).unwrap(),
-        PixelStorage::U8(vec![0u8; 4]),
+        PlanarBuf::new_zeroed(4, 2, &[y_spec], zenpixels::RowAlign::Tight).unwrap(),
+        PixelStorage::adopt_vec(vec![0u8; 4], 1).unwrap(),
     );
 }
 
@@ -416,7 +416,7 @@ fn dual_layer_hdr_strict_alternate_into_parts_and_try_symmetric() {
     assert!(pos_meta.is_valid());
     assert!((pos_meta.alternate_hdr_headroom().to_f32() - 2.5).abs() < 1e-4);
 
-    // B26 + B27: `DualLayerHdrBuf::new` refuses `Alternate` without alternate_color_space;
+    // B26 + B27: `ImageBuf::new` refuses `Alternate` without alternate_color_space;
     // `new_with_alternate` succeeds and `into_parts()` round-trips every single field!
     let alt_meta = GainMapMetadata::new(
         GainMapChannels::Shared(
@@ -436,38 +436,31 @@ fn dual_layer_hdr_strict_alternate_into_parts_and_try_symmetric() {
     .unwrap();
     let gm_spec = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Untagged {
-            total_channels: 1,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::untagged(1, AlphaMode::None),
     )
     .unwrap();
     let base = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
     let gm = PixelBuf::new(2, 2, gm_spec).unwrap();
-    assert!(DualLayerHdrBuf::new(base.clone(), gm.clone(), alt_meta).is_err());
+    assert!(ImageBuf::with_gain_map(base.clone(), gm.clone(), alt_meta.clone(), None).is_err());
     assert!(
-        DualLayerHdrView::new(
-            base.as_view(),
-            gm.as_view(),
-            alt_meta,
-            None,
-            Orientation::Identity
-        )
-        .is_err()
+        zenpixels::GainMapView::new(base.as_view(), gm.as_view(), alt_meta.clone(), None).is_err()
     );
 
-    let dual =
-        DualLayerHdrBuf::new_with_alternate_color(base, gm, alt_meta, ColorSpace::DISPLAY_P3)
-            .unwrap()
-            .with_orientation(Orientation::Rotate270);
+    let dual = ImageBuf::with_gain_map(base, gm, alt_meta.clone(), Some(ColorSpace::DISPLAY_P3))
+        .unwrap()
+        .with_orientation(Orientation::Rotate270);
     let parts = dual.into_parts();
-    assert_eq!(parts.orientation, Orientation::Rotate270);
-    assert_eq!(parts.alternate_color_space, Some(ColorSpace::DISPLAY_P3));
-    assert_eq!(parts.metadata, alt_meta);
-    let rebuilt = DualLayerHdrBuf::from_parts(parts).unwrap();
+    assert_eq!(parts.0.orientation(), Orientation::Rotate270);
+    assert!(
+        matches!(parts.1.as_slice()[0].role(), zenpixels::GroupRole::GainMap { alternate_color: Some(c), .. } if *c == ColorSpace::DISPLAY_P3)
+    );
+    assert!(
+        matches!(parts.1.as_slice()[0].role(), zenpixels::GroupRole::GainMap { metadata, .. } if *metadata == alt_meta)
+    );
+    let rebuilt = ImageBuf::from_parts(parts.0, parts.1).unwrap();
     assert_eq!(rebuilt.orientation(), Orientation::Rotate270);
     assert_eq!(
-        rebuilt.alternate_color_space(),
+        rebuilt.gain_map().unwrap().alternate_color(),
         Some(&ColorSpace::DISPLAY_P3)
     );
 }
@@ -552,7 +545,7 @@ fn cicp_wire_range_aces_ap0_opaque_init_and_transfer_distinctness() {
     );
 
     // `image` crate interop canonicalizes poisoned AlphaMode::Opaque alpha=0 to 255 on export!
-    #[cfg(feature = "image")]
+    #[cfg(feature = "image-025")]
     {
         let poisoned = PixelBuf::from_typed(
             vec![10u8, 20, 30, 0, 40, 50, 60, 17],
@@ -647,23 +640,13 @@ fn exact_depth_union_disjoint_strips_and_icc_can_represent_hdr() {
     let icc: std::sync::Arc<[u8]> = std::sync::Arc::from(icc_header);
     let icc_f32 = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Icc {
-            profile: icc.clone(),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(icc.clone(), 3, AlphaMode::None, RenderingIntent::Perceptual),
     )
     .unwrap();
     assert!(icc_f32.can_represent_hdr());
     let icc_u16 = PixelFormat::new(
         SampleLayout::RGB16,
-        ColorSpace::Icc {
-            profile: icc,
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(icc, 3, AlphaMode::None, RenderingIntent::Perceptual),
     )
     .unwrap();
     assert!(!icc_u16.can_represent_hdr());
@@ -695,7 +678,7 @@ fn opus_review_p1_5_p2_4_p2_12_gainmap_direction_shifted_and_banded_propagation(
         rev_meta.direction(),
         Some(zenpixels::GainMapDirection::Reverse)
     );
-    let ok_flag = rev_meta.with_backward_direction(true).unwrap();
+    let ok_flag = rev_meta.clone().with_backward_direction(true).unwrap();
     assert_eq!(ok_flag.backward_direction(), Some(true));
     assert!(ok_flag.is_valid());
     assert_eq!(
@@ -706,7 +689,7 @@ fn opus_review_p1_5_p2_4_p2_12_gainmap_direction_shifted_and_banded_propagation(
     assert!(ok_flag.with_headrooms(alt_sdr, base_hdr).is_none());
 
     let forward = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
-    assert!(forward.with_backward_direction(true).is_none());
+    assert!(forward.clone().with_backward_direction(true).is_none());
     assert_eq!(
         forward
             .with_backward_direction(false)
@@ -715,42 +698,40 @@ fn opus_review_p1_5_p2_4_p2_12_gainmap_direction_shifted_and_banded_propagation(
         Some(false)
     );
 
-    // P2-4: DualLayerHdrBuf rejects BitPacking::Shifted gain map (consistent with gainmap applier).
+    // P2-4: ImageBuf rejects BitPacking::Shifted gain map (consistent with gainmap applier).
     let base = PixelBuf::new(2, 2, PixelFormat::RGB8_SRGB).unwrap();
     let shifted_gm_spec = PixelFormat::new(
         SampleLayout::new(SampleType::U16, ChannelOrder::Gray)
             .try_with_packing(zenpixels::BitPacking::shifted(10, 2).unwrap())
             .unwrap(),
-        ColorSpace::Untagged {
-            total_channels: 1,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::untagged(1, AlphaMode::None),
     )
     .unwrap();
     let shifted_gm = PixelBuf::new(2, 2, shifted_gm_spec).unwrap();
     assert!(
-        DualLayerHdrBuf::new(
+        ImageBuf::with_gain_map(
             base,
             shifted_gm,
-            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap()
+            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+            None
         )
         .is_err()
     );
 
-    // P2-12: BandedBuf::with_hdr and with_origin propagate to child bands.
+    // P2-12: Banded PixelBuf::with_hdr and with_origin propagate to child bands.
     let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1200, 350)), None);
     let orig = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
-    let banded = zenpixels::BandedBuf::new(
+    let banded = zenpixels::PixelBuf::new_banded(
         4,
         4,
         PixelFormat::RGB8_SRGB,
         zenpixels::BandSizing::MaxBandBytes(24),
     )
     .unwrap()
-    .with_hdr(hdr)
+    .with_hdr(hdr.clone())
     .with_origin(orig.clone());
     assert_eq!(banded.band_count(), 2);
-    for band in banded.band_views() {
+    for band in banded.bands() {
         assert_eq!(band.hdr(), hdr);
         assert_eq!(band.origin(), Some(&orig));
     }

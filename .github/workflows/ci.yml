@@ -203,6 +203,13 @@ jobs:
           cargo clippy --locked --manifest-path zenpsy-api/Cargo.toml --all-targets --all-features -- -D warnings
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path zenpsy-api/Cargo.toml --all-features --no-deps
 
+      - name: Format, Test, Clippy, Docs (zenpsy-testkit)
+        run: |
+          cargo fmt --manifest-path zenpsy-testkit/Cargo.toml --check
+          cargo test --locked --manifest-path zenpsy-testkit/Cargo.toml
+          cargo clippy --locked --manifest-path zenpsy-testkit/Cargo.toml --all-targets --all-features -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path zenpsy-testkit/Cargo.toml --all-features --no-deps
+
   # ==========================================================================
   # WASM check & WASI test
   # ==========================================================================
@@ -311,6 +318,7 @@ jobs:
           rustup toolchain install 1.85.0 --no-self-update --profile minimal
           rustup toolchain install 1.88.0 --no-self-update --profile minimal
           rustup toolchain install 1.89.0 --no-self-update --profile minimal
+          rustup toolchain install 1.100.0 --no-self-update --profile minimal
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -318,11 +326,17 @@ jobs:
       - name: Check MSRV (zenpixels @ 1.85)
         run: cargo +1.85.0 check -p zenpixels
 
-      - name: Check MSRV (zenpixels image @ 1.88)
-        run: cargo +1.88.0 check -p zenpixels --features image
+      - name: Check MSRV (zenpixels image-025 @ 1.88)
+        run: cargo +1.88.0 check -p zenpixels --features image-025
+
+      - name: Check MSRV (zenpixels allocator-api @ 1.100)
+        run: cargo +1.100.0 check -p zenpixels --features allocator-api
 
       - name: Check MSRV (zenpsy-api @ 1.88)
         run: cargo +1.88.0 check --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
+
+      - name: Check MSRV (zenpsy-testkit @ 1.88)
+        run: cargo +1.88.0 check --locked --manifest-path zenpsy-testkit/Cargo.toml
 
       - name: Check MSRV (zenpixels-convert @ 1.89)
         run: cargo +1.89.0 check -p zenpixels-convert
@@ -347,4 +361,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Check all feature combinations
-        run: cargo hack check --workspace --feature-powerset --depth 3 --group-features imgref,rgb --exclude-features default
+        run: |
+          cargo check --workspace --features rgb,imgref
+          cargo hack check --workspace --feature-powerset --depth 3 --group-features imgref-1,rgb-08 --exclude-features default,rgb,imgref

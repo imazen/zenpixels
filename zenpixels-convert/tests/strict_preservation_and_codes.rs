@@ -7,7 +7,7 @@
 //! - B03 (non-opaque Straight<->Premul lossless refusal + opaque positive)
 //! - B04 (cross-profile ICC lossless refusal + D01 same-profile opaque ICC without CMS)
 //! - B05 (Negotiate feasibility parity)
-//! - B06 / B07 / B08 (scan_facts + ImagePlan swizzle opaque reuse + CompactionReport in-place)
+//! - B06 / B07 / B08 (scan_facts + PixelPlan swizzle opaque reuse + CompactionReport in-place)
 //! - B09 (Unknown primaries luma refusal vs explicit BT.709 / P3 red)
 //! - B10 / B11 / B12 / B13 (OutputSignaling strict ICC validation, Gray Auto ICC, SameAsOrigin dual P3 & untagged, Gray CP=2/TC=8)
 //! - B33 (narrow 12b->10b & U8->U16 BT.2100 Table 9)
@@ -23,11 +23,11 @@ use zenpixels_convert::PixelScanExt as _;
 use zenpixels_convert::{
     AlphaCompaction, AlphaMode, AlphaPolicy, BitPacking, ChannelOrder, Cicp, CodeMap, CodePlane,
     CodeRole, ColorOrigin, ColorSpace, CompactionReport, ContentLightLevel, ConvertError,
-    ConvertPolicy, DepthPolicy, DiffuseWhite, FloatClaims, Gamma, HdrMetadata, ImagePlan, LossKind,
+    ConvertPolicy, DepthPolicy, DiffuseWhite, FloatClaims, Gamma, HdrMetadata, LossKind,
     MasteringDisplay, Negotiate, Nits, OutputPlan, OutputSignaling, PeakSource, PixelBuf,
-    PixelFormat, Primaries, RangePolicy, RenderingIntent, RowPlan, SampleClaims, SampleEncoding,
-    SampleLayout, SampleType, SignalRange, Transfer, compact_in_place, compact_to_buf,
-    unpack_code_planes_into,
+    PixelFormat, PixelPlan, Primaries, RangePolicy, RenderingIntent, RowPlan, SampleClaims,
+    SampleEncoding, SampleLayout, SampleType, SignalRange, Transfer, compact_in_place,
+    compact_to_buf, unpack_code_planes_into,
 };
 
 #[test]
@@ -73,7 +73,7 @@ fn b01_b02_b03_strict_lossless_refuses_non_injective_transfers_grids_and_reassoc
         &ConvertPolicy::permissive(),
     )
     .unwrap();
-    assert_ne!(perm_neg.cost().loss_rank, 0);
+    assert_ne!(perm_neg.cost().loss_rank(), 0);
     let _ = LossKind::None;
 
     // Permissive witness actually transforms sRGB8 [1,2,3] -> Linear8 [0,0,0] (proving collision!).
@@ -209,32 +209,27 @@ fn b04_d01_opaque_same_profile_icc_without_cms_and_cross_profile_lossless_refusa
 
     let src_rgb8 = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: icc_arc.clone(),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            icc_arc.clone(),
+            3,
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        ),
     )
     .unwrap();
     let dst_rgba8 = PixelFormat::new(
         SampleLayout::RGBA8,
-        ColorSpace::Icc {
-            profile: icc_arc.clone(),
-            color_channels: 3,
-            alpha: AlphaMode::Opaque,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            icc_arc.clone(),
+            3,
+            AlphaMode::Opaque,
+            RenderingIntent::Perceptual,
+        ),
     )
     .unwrap();
     let dst_rgb16 = PixelFormat::new(
         SampleLayout::RGB16,
-        ColorSpace::Icc {
-            profile: icc_arc,
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(icc_arc, 3, AlphaMode::None, RenderingIntent::Perceptual),
     )
     .unwrap();
     let p_add_a = RowPlan::build(
@@ -260,12 +255,12 @@ fn b04_d01_opaque_same_profile_icc_without_cms_and_cross_profile_lossless_refusa
     {
         let p3_spec = PixelFormat::new(
             SampleLayout::RGB8,
-            ColorSpace::Icc {
-                profile: Arc::from(zenpixels_convert::icc_profiles::DISPLAY_P3_V4),
-                color_channels: 3,
-                alpha: AlphaMode::None,
-                intent: RenderingIntent::RelativeColorimetric,
-            },
+            ColorSpace::icc(
+                Arc::from(zenpixels_convert::icc_profiles::DISPLAY_P3_V4),
+                3,
+                AlphaMode::None,
+                RenderingIntent::RelativeColorimetric,
+            ),
         )
         .unwrap();
         let pol = ConvertPolicy::lossless()
@@ -282,9 +277,9 @@ fn b04_d01_opaque_same_profile_icc_without_cms_and_cross_profile_lossless_refusa
 
 #[test]
 fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
-    // B08: Cached ImagePlan RGBA8 -> BGRA8 swizzle preserves proven-opaque facts on image #1,
+    // B08: Cached PixelPlan RGBA8 -> BGRA8 swizzle preserves proven-opaque facts on image #1,
     // and MUST NOT lie `all_opaque=true` when reused on image #2 containing alpha=254!
-    let plan = ImagePlan::build(
+    let plan = PixelPlan::build(
         PixelFormat::RGBA8_SRGB,
         PixelFormat::BGRA8_SRGB,
         &ConvertPolicy::lossless(),
@@ -307,7 +302,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
     assert_eq!(out1.as_view().row(0), &[3, 2, 1, 255, 6, 5, 4, 255]);
     assert!(
         out1.attached_claims().all_opaque,
-        "ImagePlan swizzle must propagate proven all_opaque!"
+        "PixelPlan swizzle must propagate proven all_opaque!"
     );
 
     let img2 = PixelBuf::from_typed(
@@ -321,7 +316,7 @@ fn b06_b07_b08_d02_scan_facts_image_plan_reuse_and_load_bearing_reduction() {
     assert_eq!(out2.as_view().row(0), &[3, 2, 1, 254, 6, 5, 4, 255]);
     assert!(
         !out2.attached_claims().all_opaque,
-        "reused ImagePlan must NOT falsely assert all_opaque on alpha=254!"
+        "reused PixelPlan must NOT falsely assert all_opaque on alpha=254!"
     );
 
     // B07: Poisoned `AlphaMode::Opaque` buffer with stored alpha=0 MUST scan as `all_opaque=false`!
@@ -393,13 +388,13 @@ fn b09_unknown_primaries_luma_refusal_and_explicit_primaries() {
     // B09: Unknown primaries RGB -> Gray MUST refuse instead of silently assuming BT.709!
     let unknown_rgb = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: Primaries::Unknown,
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Unknown,
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let gray_lin = PixelFormat::GRAYF32_LINEAR;
@@ -475,12 +470,12 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
     for bad_icc in [vec![], vec![0u8; 64], devicelink] {
         let spec = PixelFormat::new(
             SampleLayout::RGB8,
-            ColorSpace::Icc {
-                profile: Arc::from(bad_icc.as_slice()),
-                color_channels: 3,
-                alpha: AlphaMode::None,
-                intent: RenderingIntent::Perceptual,
-            },
+            ColorSpace::icc(
+                Arc::from(bad_icc.as_slice()),
+                3,
+                AlphaMode::None,
+                RenderingIntent::Perceptual,
+            ),
         );
         assert!(
             spec.is_err(),
@@ -538,12 +533,12 @@ fn b10_b11_b12_b13_b42_signaling_authority_strict_icc_and_owned_borrowed_pixels(
     let p3_icc: Arc<[u8]> = Arc::from(zenpixels_convert::icc_profiles::DISPLAY_P3_V4);
     let p3_icc_spec = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: p3_icc.clone(),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            p3_icc.clone(),
+            3,
+            AlphaMode::None,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let p3_same = OutputPlan::build(
@@ -841,7 +836,7 @@ fn d03_codemap_and_to_canonical_exhaustive() {
         RangePolicy::Convert,
         Nits::new_positive(100.0).unwrap(),
         |v: &zenpixels::PixelView<'_>, s: &PixelFormat, p, pk| {
-            ImagePlan::convert_with_peak(v, s, p, pk)
+            PixelPlan::convert_with_peak(v, s, p, pk)
         },
     );
 }
@@ -852,12 +847,12 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
     let p3_icc: Arc<[u8]> = Arc::from(zenpixels_convert::icc_profiles::DISPLAY_P3_V4);
     let icc_spec = PixelFormat::new(
         SampleLayout::RGB16,
-        ColorSpace::Icc {
-            profile: Arc::clone(&p3_icc),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            Arc::clone(&p3_icc),
+            3,
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        ),
     )
     .unwrap();
     let hdr = HdrMetadata::new(
@@ -874,8 +869,8 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
     let src_buf = PixelBuf::from_typed(vec![1000u16, 2000, 3000], 1, 1, icc_spec.clone())
         .unwrap()
         .with_origin(orig.clone())
-        .with_hdr(hdr);
-    let copied = ImagePlan::convert_with_peak(
+        .with_hdr(hdr.clone());
+    let copied = PixelPlan::convert_with_peak(
         &src_buf.as_view(),
         icc_spec.clone(),
         &ConvertPolicy::permissive(),
@@ -903,7 +898,7 @@ fn phase4a_icc_hdr_identity_load_bearing_origin_and_cicp_alias() {
     let mut neutral_p3 = PixelBuf::from_typed(vec![128u8, 128, 128, 64, 64, 64], 2, 1, p3_rgb_spec)
         .unwrap()
         .with_origin(orig.clone())
-        .with_hdr(hdr);
+        .with_hdr(hdr.clone());
     let reduced_alloc = compact_to_buf(&neutral_p3.as_view())
         .unwrap()
         .expect("neutral Display P3 RGB reduces to Gray");
@@ -965,14 +960,14 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         .unwrap();
     let premul_buf =
         PixelBuf::from_typed(vec![64u8, 0, 0, 128], 1, 1, premul_spec.clone()).unwrap();
-    let out_rgb8 = ImagePlan::convert_with_peak(
+    let out_rgb8 = PixelPlan::convert_with_peak(
         &premul_buf.as_view(),
         PixelFormat::RGB8_SRGB,
         &ConvertPolicy::permissive(),
         PeakSource::Declared,
     )
     .unwrap();
-    let out_rgb16 = ImagePlan::convert_with_peak(
+    let out_rgb16 = PixelPlan::convert_with_peak(
         &premul_buf.as_view(),
         PixelFormat::RGB16_SRGB,
         &ConvertPolicy::permissive(),
@@ -989,7 +984,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         ((r16 as i32) - (r8 as i32 * 257)).abs() <= 257,
         "RGB8 ({r8}) and RGB16 ({r16}) must agree on unpremultiplied red"
     );
-    let out_opaque = ImagePlan::convert_with_peak(
+    let out_opaque = PixelPlan::convert_with_peak(
         &premul_buf.as_view(),
         PixelFormat::RGBA8_SRGB
             .with_alpha(AlphaMode::Opaque)
@@ -1012,7 +1007,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     let measured = logo.measure_claims();
     assert_eq!(measured.depth.unwrap().color_bits(), 1);
     logo.assume_claims(measured);
-    let premul_out = ImagePlan::convert_with_peak(
+    let premul_out = PixelPlan::convert_with_peak(
         &logo.as_view(),
         PixelFormat::RGBA8_SRGB
             .with_alpha(AlphaMode::Premultiplied)
@@ -1041,7 +1036,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
         .with_alpha(AlphaMode::Opaque)
         .unwrap();
     let poisoned = PixelBuf::from_typed(vec![10u8, 20, 30, 0], 1, 1, op_rgba_spec.clone()).unwrap();
-    let canon = ImagePlan::convert_with_peak(
+    let canon = PixelPlan::convert_with_peak(
         &poisoned.as_view(),
         op_rgba_spec.clone(),
         &ConvertPolicy::permissive(),
@@ -1057,7 +1052,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     )
     .unwrap();
     let poisoned_ga = PixelBuf::from_typed(vec![77u8, 0], 1, 1, op_ga_spec.clone()).unwrap();
-    let canon_ga = ImagePlan::convert_with_peak(
+    let canon_ga = PixelPlan::convert_with_peak(
         &poisoned_ga.as_view(),
         op_ga_spec,
         &ConvertPolicy::permissive(),
@@ -1091,7 +1086,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     let f3 = u8_3bit.measure_claims();
     assert_eq!(f3.depth.unwrap().color_bits(), 3);
     u8_3bit.assume_claims(f3);
-    let u16_from_3 = ImagePlan::convert_with_peak(
+    let u16_from_3 = PixelPlan::convert_with_peak(
         &u8_3bit.as_view(),
         PixelFormat::GRAY16_SRGB,
         &ConvertPolicy::permissive(),
@@ -1112,7 +1107,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     let f4 = u8_4bit.measure_claims();
     assert_eq!(f4.depth.unwrap().color_bits(), 4);
     u8_4bit.assume_claims(f4);
-    let u16_from_4 = ImagePlan::convert_with_peak(
+    let u16_from_4 = PixelPlan::convert_with_peak(
         &u8_4bit.as_view(),
         PixelFormat::GRAY16_SRGB,
         &ConvertPolicy::permissive(),
@@ -1131,7 +1126,7 @@ fn opus_review_p0_1_p0_2_p1_1_p1_2_p2_1_regressions() {
     let src_p3 = PixelBuf::from_typed(vec![200u8, 50, 50], 1, 1, PixelFormat::RGB8_DISPLAY_P3)
         .unwrap()
         .with_origin(p3_origin);
-    let plan_p3_to_srgb = ImagePlan::build(
+    let plan_p3_to_srgb = PixelPlan::build(
         src_p3.format().clone(),
         reused_sink.format().clone(),
         &ConvertPolicy::permissive(),

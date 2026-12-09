@@ -17,10 +17,9 @@ use zenpixels_convert::gainmap::{
 };
 use zenpixels_convert::{
     Accelerators, AlphaMode, AlphaPolicy, BitPacking, ChannelOrder, Color, ColorSpace,
-    ConvertPolicy, DepthPolicy, DiffuseWhite, DualLayerHdrView, GainMapMetadata, GamutPolicy,
-    HlgMode, HlgRendering, LumaCoefficients, Nits, Orientation, PerceptualSpace, PixelBuf,
-    PixelFormat, Primaries, RowPlan, SampleLayout, SampleType, SignalRange, Transfer,
-    apply_orientation_into,
+    ConvertPolicy, DepthPolicy, DiffuseWhite, GainMapMetadata, GamutPolicy, HlgMode, HlgRendering,
+    LumaCoefficients, Nits, Orientation, PerceptualSpace, PixelBuf, PixelFormat, Primaries,
+    RowPlan, SampleLayout, SampleType, SignalRange, Transfer, apply_orientation_into,
 };
 
 const W: u32 = 3840;
@@ -100,13 +99,7 @@ fn rgb(
 ) -> PixelFormat {
     PixelFormat::new(
         layout,
-        ColorSpace::Rgb {
-            primaries,
-            transfer,
-            range: SignalRange::Full,
-            alpha,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(primaries, transfer, SignalRange::Full, alpha, None),
     )
     .unwrap()
 }
@@ -166,24 +159,24 @@ fn cases() -> Vec<Case> {
     let rgb16_pq = PixelFormat::RGB16_BT2100_PQ;
     let rgb16_hlg = PixelFormat::new(
         SampleLayout::RGB16,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt2020,
-            transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: Some(DiffuseWhite::BT2408),
-        },
+        ColorSpace::rgb(
+            Primaries::Bt2020,
+            Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
+            SignalRange::Full,
+            AlphaMode::None,
+            Some(DiffuseWhite::BT2408),
+        ),
     )
     .unwrap();
     let rgbf32_bt2020_lin = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt2020,
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: Some(DiffuseWhite::BT2408),
-        },
+        ColorSpace::rgb(
+            Primaries::Bt2020,
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::None,
+            Some(DiffuseWhite::BT2408),
+        ),
     )
     .unwrap();
     let rgba8_premul = rgb(
@@ -195,45 +188,42 @@ fn cases() -> Vec<Case> {
     let oklab_f32 = PixelFormat::OKLAB_F32;
     let jzazbz_f32 = PixelFormat::new(
         SampleLayout::new(SampleType::F32, ChannelOrder::Perceptual3),
-        ColorSpace::Perceptual {
-            space: PerceptualSpace::Jzazbz,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::perceptual(PerceptualSpace::Jzazbz, AlphaMode::None),
     )
     .unwrap();
     let rgb8_narrow = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Narrow,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Narrow,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let rgb_p010 = PixelFormat::new(
         SampleLayout::RGB16
             .try_with_packing(BitPacking::P010)
             .unwrap(),
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let rgb565 = PixelFormat::new(
         SampleLayout::RGB565,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
 
@@ -649,10 +639,7 @@ fn main() {
         {
             let gm_spec = PixelFormat::new(
                 SampleLayout::GRAY8,
-                ColorSpace::Untagged {
-                    total_channels: 1,
-                    alpha: AlphaMode::None,
-                },
+                ColorSpace::untagged(1, AlphaMode::None),
             )
             .unwrap();
             let mut base_rgb8 = PixelBuf::new(W, H, PixelFormat::RGB8_SRGB).unwrap();
@@ -732,6 +719,7 @@ fn main() {
                     + (gm_ref.width() as usize) * (gm_ref.height() as usize))
                     as u64;
 
+                let meta = meta.clone();
                 suite.compare(name, move |g| {
                     g.throughput(Throughput::Bytes(total_bytes));
                     g.config()
@@ -746,13 +734,13 @@ fn main() {
                         let base_ref = Arc::clone(&base_ref);
                         let gm_ref = Arc::clone(&gm_ref);
                         let destination_format = destination_format.clone();
+                        let meta = meta.clone();
                         g.bench(tier, move |b| {
-                            let dual = DualLayerHdrView::new(
+                            let dual = zenpixels_convert::GainMapView::new(
                                 base_ref.as_view(),
                                 gm_ref.as_view(),
-                                meta,
+                                meta.clone(),
                                 None,
-                                Orientation::Identity,
                             )
                             .unwrap();
                             let mut cfg = GainMapApplyConfig::from_headroom_stops(2.0)
@@ -763,7 +751,8 @@ fn main() {
                             if let Some(ds) = &destination_format {
                                 cfg = cfg.with_destination_format(ds.clone());
                             }
-                            let mut applier = GainMapApplier::for_view(&dual, &cfg).unwrap();
+                            let mut applier =
+                                GainMapApplier::for_gain_map_view(&dual, &cfg).unwrap();
                             let mut out =
                                 PixelBuf::new(W, H, applier.destination_format().clone()).unwrap();
                             // Pre-fault destination pages once
