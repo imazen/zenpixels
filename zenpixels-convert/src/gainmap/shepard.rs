@@ -139,8 +139,11 @@ fn corner_weights(x: f32, y: f32, right: bool, bottom: bool) -> [f32; 4] {
     normalize([y + x, dy + x, y + dx, dy + dx].map(libm::sqrtf))
 }
 
-#[inline(never)]
+#[inline]
 fn fractional_weights([x, dx]: [f32; 2], [y, dy]: [f32; 2]) -> [f32; 4] {
+    if x == 0.0 && y == 0.0 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
     // libultrahdr's fractional sampler uses wider squared distances and
     // converts the square root to f32 before normalizing.
     let [x, dx, y, dy] = [x, dx, y, dy].map(|v| f64::from(v) * f64::from(v));
@@ -149,9 +152,6 @@ fn fractional_weights([x, dx]: [f32; 2], [y, dy]: [f32; 2]) -> [f32; 4] {
 
 #[inline]
 fn normalize([a, b, c, d]: [f32; 4]) -> [f32; 4] {
-    if a == 0.0 {
-        return [1.0, 0.0, 0.0, 0.0];
-    }
     let [a, b, c, d] = [a, b, c, d].map(|distance| 1.0 / distance);
     let sum = a + b + c + d;
     [a / sum, b / sum, c / sum, d / sum]
