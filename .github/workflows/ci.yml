@@ -126,18 +126,21 @@ jobs:
           # The cross image's QEMU 5.1 miscomputes a fused-arithmetic tie
           # in the scalar sRGB encoder. Keep the image's compiler and sysroot.
           pkg="$RUNNER_TEMP/qemu-user.deb"
-          package_path="pool/universe/q/qemu/qemu-user_10.2.1+ds-1ubuntu3.3_amd64.deb"
-          checksum="a00c7fdf34c913b799f8d1cc556d3fdd9f9fd695167a17baf86123a9cfaefb22"
           download_qemu() {
-            local archive
-            for archive in \
-              https://archive.ubuntu.com/ubuntu \
-              https://mirrors.edge.kernel.org/ubuntu \
-              https://snapshot.ubuntu.com/ubuntu/20261130T000000Z; do
-              if curl -fsSL --retry 2 --connect-timeout 10 --max-time 90 "$archive/$package_path" -o "$pkg" &&
-                sha256sum -c <<< "$checksum  $pkg"; then
-                return 0
-              fi
+            local entry package_path checksum archive
+            for entry in \
+              "pool/universe/q/qemu/qemu-user_10.2.1+ds-1ubuntu3.4_amd64.deb:9205611f2873513ac528f87a5acbcd3b47bd51b22f6a76126b2a1d10962cdda4" \
+              "pool/universe/q/qemu/qemu-user_10.2.1+ds-1ubuntu3_amd64.deb:e6bdaac070232a44b8657cad84ac0853d84b7167b55af82370af040291f55bd8"; do
+              package_path="${entry%%:*}"
+              checksum="${entry##*:}"
+              for archive in \
+                https://mirrors.edge.kernel.org/ubuntu \
+                https://archive.ubuntu.com/ubuntu; do
+                if curl -fsSL --retry 2 --connect-timeout 10 --max-time 90 "$archive/$package_path" -o "$pkg" &&
+                  sha256sum -c <<< "$checksum  $pkg"; then
+                  return 0
+                fi
+              done
             done
             echo "::error::Could not download the pinned QEMU package from any Ubuntu archive"
             return 1
