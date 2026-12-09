@@ -18,22 +18,47 @@
   </picture>
 </a>
 
-Pixel types for Rust image pipelines. Keep samples, dimensions, stride, bit
-packing, orientation, and color meaning together — `#![forbid(unsafe_code)]`,
-supporting `no_std + alloc` (disable default `std` feature).
+`zenpixels` is a zero-cost, comprehensive, color-accurate, HDR-first pixel
+interchange and conversion library (`zenpixels` + `zenpixels-convert`) designed
+to support every image and video format across the Zen ecosystem — **JPEG,
+JPEG XL (JXL), AVIF, AV1, WebP, HEIC/HEIF, PNG, GIF, TIFF, Ultra HDR (ISO
+21496-1 gain maps), OpenEXR, Camera RAW/DNG, JPEG 2000, PDF, SVG, BMP, QOI,
+TGA, PNM/PAM/PFM, Farbfeld, Radiance HDR, CCITT Fax, and IMI** — keeping
+samples, dimensions, stride, subsampling, bit packing, orientation, and color
+meaning together under `#![forbid(unsafe_code)]` and `no_std + alloc` (disable
+default `std` feature).
 
-- **Start by struct/enum name?** Browse the [Type Atlas & Visual Drilldown](docs/types-and-relationships.md) (`PixelFormat`, `PixelBuf`, `PixelView`, `PlanarBuf`, `ConvertPolicy`, …).
-- **New to `zenpixels`?** Read the task-oriented [User Guide & Cookbook](docs/guide.md).
-- **Upgrading from 0.2 / 0.4?** See [docs/migration-0.2-to-0.5.md](docs/migration-0.2-to-0.5.md).
-- **Need color conversion, HDR, orientation, or planar reconstruction?** See [zenpixels-convert/README.md](zenpixels-convert/README.md).
+- **Start by struct/enum name?** Browse the [Type Atlas & Visual Drilldown](https://github.com/imazen/zenpixels/blob/main/docs/types-and-relationships.md) (`PixelFormat`, `PixelBuf`, `PixelView`, `PlanarBuf`, `ConvertPolicy`, …).
+- **New to `zenpixels`?** Read the task-oriented [User Guide & Cookbook](https://github.com/imazen/zenpixels/blob/main/docs/guide.md).
+- **Upgrading from 0.2 / 0.4?** See [docs/migration-0.2-to-0.5.md](https://github.com/imazen/zenpixels/blob/main/docs/migration-0.2-to-0.5.md).
+- **Need color conversion, HDR, orientation, or planar reconstruction?** See [zenpixels-convert/README.md](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md).
 
-## The 4 types you need on day one
+## Which Type & Entry Point Should I Use?
 
-| Type | Role |
+| Caller task | Carrier and entry point |
 |---|---|
-| `PixelFormat` | Pairs physical `SampleLayout` + algebraic `ColorSpace` (RGB, Gray, Oklab, XYZ, CMYK, ICC, Untagged). Use `PixelFormat::RGB8_SRGB` for owned specs and `&formats::RGB8_SRGB` for `'static` borrowed views. |
-| `PixelBuf` | Owned, stride-preserving, alignment-exact 2D buffer (can adopt `Vec<T>`, `Arc<[u8]>`, `Box<[T]>`, or custom FFI storage zero-copy). Exposes direct `row(y)` / `row_mut(y)` access and carries `Orientation`, `HdrMetadata`, `ColorOrigin`, and `SampleClaims`. |
-| `PixelView<'a>` / `PixelViewMut<'a>` | Zero-copy borrowed strided views and rectangular crops. Primary constructors take `&'a PixelFormat` for guaranteed zero heap allocation. |
+| Ordinary packed color pixels (1-band or N-band) | `PixelBuf` / `PixelView` → `ConvertExt` / `PixelPlan` in `zenpixels-convert` |
+| Typed numerical kernel, without color metadata | `TypedGridView<T>`; `try_typed_grid` once at the boundary, then `row(y)` / `try_as_imgref` |
+| Mixed packed-or-planar primary carrier | `ImageSignal` / `ImageSignalView` → `ConvertExt` / `ConvertPlan::convert_signal` |
+| Subsampled YCbCr or planar RGB | `PlanarView` / `PlanarBuf` → `ConvertExt` (`.convert_to` / `.to_rgba8`) or `PlanarConvertExt` |
+| GainMap, Depth, Matte or Data groups | `ImageBuf` / `ImageView` / `GainMapImage`; `ConvertPlan::convert_image_with_gain_map` / `apply_gain_map_with` for gain maps, `view.groups()` + `try_typed_grid` for raw Depth/Data |
+
+`PixelPlan` accepts packed `PixelSource`; `ConvertExt` and `ConvertPlan` accept
+packed, planar, `ImageSignal`, and `Image` carriers uniformly. Selecting
+`primary()` never silently applies a gain map. `ImageBuf::as_view()` is O(1),
+infallible, and zero-allocation.
+
+## The 5 Concrete Carrier Families
+
+| Family | Role |
+|---|---|
+| `PixelFormat` | Pairs physical `SampleLayout` + algebraic `ColorSpace` (RGB, Gray, Oklab, XYZ, Perceptual, CMYK, ICC, Untagged). Use `PixelFormat::RGB8_SRGB` for owned specs and `&formats::RGB8_SRGB` for `'static` borrowed views. |
+| `PixelBuf` / `PixelView<'a>` / `PixelViewMut<'a>` | Owned and zero-copy borrowed strided packed buffers (adopt `Vec<T>`, `Arc<[u8]>`, `Box<[T]>`, custom FFI storage, or 16 MiB bands via `PixelBuf::new_banded`), carrying `Orientation`, `HdrMetadata`, `ColorOrigin`, and `SampleClaims`. |
+| `PlaneBuf` / `PlaneView<'a>` / `PlanarBuf` / `PlanarView<'a>` | Single-plane and multi-plane YCbCr/RGB/alpha/depth carriers (`56 B` `PlanarLayout`, `1..=3` stack-inline planes with 0 alloc, `4..=255` heap-spilled, single-slab `BufferPool::checkout_planar_with`, and `carve_from_bytes`). |
+| `ImageSignal` / `ImageBuf` / `GainMapImage` | Polymorphic packed-or-planar signals and multi-layer images carrying ISO 21496-1 gain maps, depth, matte, or data planes with O(1) zero-alloc `.as_view()`. |
+| `TypedGridView<'a, T>` / `TypedGridBuf<T>` | 32-byte `Copy` typed 2D grid for SIMD & numerical kernels checking `align_of::<T>()` so `RowAlign::Cache64` 3-channel RGB views succeed for 100% of widths. |
+
+See the [0.6 guide](https://github.com/imazen/zenpixels/blob/main/docs/guide.md) for full carrier and streaming recipes.
 
 ## Quick start
 
@@ -46,7 +71,7 @@ let image = PixelBuf::from_typed(decoded, 2, 2, PixelFormat::RGB8_SRGB)?;
 let right_col = image.crop_view(PixelRect::new(1, 0, 1, 2))?;
 
 assert_eq!((right_col.width(), right_col.height()), (1, 2));
-assert_eq!(right_col.stride_bytes(), image.stride_bytes()); // Parent stride: 6 bytes.
+assert_eq!(right_col.as_strided().unwrap().1, image.as_strided().unwrap().1); // Parent stride: 6 bytes.
 assert_eq!(right_col.row(0), &[0, 255, 0]);                 // Only the cropped pixel.
 
 // Borrow raw bytes with zero heap allocation using a static preset:
@@ -57,34 +82,36 @@ assert_eq!(view.row(0), &[10, 20, 30, 40, 50, 60]);
 ```
 
 > **Quick tips:**
-> - `PixelBuf::from_typed` checks the Rust element type against `spec.layout()` (annotate literals like `vec![255u8, ...]`, or use `PixelBuf::from_bytes` for raw byte buffers).
+> - `PixelBuf::from_typed` checks the Rust element type against `format.layout()` (annotate literals like `vec![255u8, ...]`, or use `PixelBuf::from_bytes` for raw byte buffers).
 > - Carrier/pipeline errors return `whereat::At<E>` — inspect the inner enum with `*err.error()` (or `err.decompose()` / `err.map_error(...)`). Const-capable layout/storage/code/CICP-projection primitives return bare `E`.
 > - Need your buffer back on error? Use `from_bytes_recover`, `from_typed_recover`, `from_parts_recover`, or `from_external*` (`Err((err, original))`).
 
-## Two crates
+## Crates in this repository
 
 ```toml
-# Storage, views, color spaces, CICP, HDR metadata, planes (lightweight — use in codecs)
-zenpixels = "0.5.0"
+# Storage, views, color spaces, CICP, HDR metadata, planes (lightweight — OK to expose in public APIs)
+zenpixels = "0.6.0"
 
 # Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (re-exports zenpixels::*)
-zenpixels-convert = "0.5.0"
+zenpixels-convert = "0.6.0"
 ```
+
+This repository also hosts unpublished companion contract crates [`zenpsy-api`](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md) (perceptual quality metric & RDO patch-session traits over `zenpixels 0.6`) and [`zenpsy-testkit`](https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md) (conformance harness).
 
 ## What else is included?
 
-See [docs/guide.md](docs/guide.md) for copy-pasteable recipes covering every area:
+See [docs/guide.md](https://github.com/imazen/zenpixels/blob/main/docs/guide.md) for copy-pasteable recipes covering every area:
 
-- **External zero-copy ownership, cropping & fallible tightening:** `PixelBuf::from_external` / `from_external_mut` (`Arc<[u8]>`, `Box<[T]>`, FFI), O(1) zero-copy `PixelBuf::into_crop`, symmetric `crop_view` / `crop_view_mut` / `sub_rows` / `sub_rows_mut` across carriers, fallible copy-on-write `try_cow_view_mut` / `into_tight_rows`, `into_vec_zero_copy`, and explicit metadata relabeling (`relabel_color`, `relabel_format`, `reinterpret_bytes`).
+- **External zero-copy ownership, cropping & fallible tightening:** `PixelBuf::from_external` / `from_external_mut` (`Arc<[u8]>`, `Box<[T]>`, FFI), opt-in Rust 1.100+ `allocator-api` (`Vec<T, A>`, `Box<[T], A>`, `*_in`), O(1) zero-copy `PixelBuf::into_crop`, symmetric `crop_view` / `crop_view_mut` / `sub_rows` / `sub_rows_mut` across carriers, fallible copy-on-write `try_cow_view_mut` / `into_tight_rows`, `into_vec_zero_copy`, and explicit metadata relabeling (`relabel_color`, `relabel_format`, `reinterpret_bytes`).
 - **Sound `AlphaMode::Opaque` & fast fill-then-retag:** `PixelBuf::new` (black + max alpha), `new_signal_white`, and `new_raw_zeroed` (refuses unverified `Opaque`) paired with `into_opaque_verified` / `into_opaque_filled` / `assume_opaque`.
-- **Planar, banded & dual-layer HDR:** `PlanarBuf` / `PlanarView` / `PlaneBuf` / `PlaneView` (tight typed `from_samples(samples, w, h, spec)`, strided `from_samples_strided(..., SampleStride(n), spec)`, typed 1-byte `MatrixCoefficients`, `CodePlane` bit-packed inspection), `BandedBuf` for gigapixel images, and `DualLayerHdrBuf` for ISO 21496-1 / UltraHDR gain maps.
+- **Planar, banded & dual-layer HDR:** `PlanarBuf` / `PlanarView` / `PlaneBuf` / `PlaneView` (4-arg `PlaneView::from_samples(samples, width, height, format)`, strided `from_samples_strided(..., SampleStride(n), format)`, typed 1-byte `MatrixCoefficients`, `CodePlane` bit-packed inspection), `StripSource::{windowed, map_err}`, banded gigapixel storage (`PixelBuf::new_banded`), and `ImageBuf` / `GainMapImage` for ISO 21496-1 / UltraHDR gain maps.
 - **Lossless CICP & ICC.1 `cicpType`:** all H.273 codes plus 44-byte signed `s15Fixed16` custom primaries (`CicpTag`, `CustomPrimaries::ACES_AP0` / `ACES_CG` / `PROPHOTO_RGB`, Annex 1 D50 matrices) and ISO 15076-1 structural ICC validation (`validate_icc_structure`).
 - **Orientation on every carrier:** O(1) `with_orientation` / `compose_orientation` / `display_dimensions()`.
 
 ## Conversion
 
 ```rust
-use zenpixels_convert::{PixelFormat, PixelBuf, PixelConvertExt};
+use zenpixels_convert::{ConvertExt, PixelBuf, PixelFormat};
 
 let src = PixelBuf::from_typed(vec![128u8, 128, 128], 1, 1, PixelFormat::RGB8_SRGB)?;
 let rgba = src.to_rgba8()?;
@@ -92,9 +119,11 @@ assert_eq!(rgba.row(0), &[128, 128, 128, 255]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-For custom destinations, linear-light working spaces, HDR tone mapping, or ICC
-profiles, use `PixelConvertExt::convert_to`, `ImagePlan`, `RowPlan`, or `OutputPlan` — see
-[docs/guide.md](docs/guide.md) and [zenpixels-convert/README.md](zenpixels-convert/README.md).
+For custom destinations, linear-light working spaces, HDR tone mapping, planar
+reconstruction, or ICC profiles, use `ConvertExt::convert_to`, `ConvertPlan`,
+`PixelPlan`, `RowPlan`, or `OutputPlan` — see
+[docs/guide.md](https://github.com/imazen/zenpixels/blob/main/docs/guide.md) and
+[zenpixels-convert/README.md](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md).
 
 ## Features (`zenpixels`)
 
@@ -102,15 +131,16 @@ profiles, use `PixelConvertExt::convert_to`, `ImagePlan`, `RowPlan`, or `OutputP
 |---|---|
 | `std` | Default; disable default features for `no_std + alloc` |
 | `icc` | Default; paired-fingerprint ICC recognition with intent-scoped substitution |
-| `rgb` | `PixelType` trait & typed `rgb` crate interop |
-| `imgref` | `imgref` adapters; enables `rgb` |
-| `image` | `image` 0.25 interop with CICP color-space propagation; requires Rust 1.88 |
+| `rgb-08` (`rgb`) | `PixelElement` / `TypedElement` impls for `rgb` 0.8 (`rgb` aliases `rgb-08` in 0.6; future `rgb-09` can coexist additively) |
+| `imgref-1` (`imgref`) | Zero-copy `imgref` 1.x interchange (`imgref` aliases `imgref-1` + `rgb` in 0.6; sealed input traits) |
+| `image-025` | Zero-copy `image` 0.25 interop with CICP color-space propagation via sealed `interop::*` traits (future `image-026` coexists additively); requires Rust 1.88 |
 | `hash` | Portable endian/stride-independent XXH3-64 pixel hashing |
+| `allocator-api` | Opt-in Rust 1.100+ `core::alloc::Allocator` support (`Vec<T, A>`, `Box<[T], A>`, `*_in` constructors) |
 
 ## MSRV
 
-`zenpixels` requires Rust 1.85 (`image` feature: 1.88). `zenpixels-convert`
-requires Rust 1.89. Both crates use edition 2024.
+`zenpixels` requires Rust 1.85 (`image-025`: 1.88; `allocator-api`: 1.100+).
+`zenpixels-convert` requires Rust 1.89. Both crates use edition 2024.
 
 ## License & Support
 **Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving

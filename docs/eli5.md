@@ -1,6 +1,6 @@
 # Plain-English Mental Model (ELI5)
 
-New to the `zenpixels` 0.5 stack? This page explains how **`garb`**,
+New to the `zenpixels` 0.6 stack? This page explains how **`garb`**,
 **`linear-srgb`**, **`zenpixels`**, and **`zenpixels-convert`** fit together,
 what every type actually means, and the real-world gotchas to avoid on day one.
 
@@ -21,22 +21,55 @@ what every type actually means, and the real-world gotchas to avoid on day one.
 | Carry images, row stride, and color meaning (`PixelBuf`, `PixelView`, `PlanarBuf`, `PixelFormat`, `ColorOrigin`) | **`zenpixels`** | Lightweight interchange types (`no_std + alloc`, `#![forbid(unsafe_code)]`) for codecs and image pipelines |
 | Convert images, rows, planar YCbCr, gain maps, orientation, HDR, or ICC profiles | **`zenpixels-convert`** | Full planner + executor (re-exports `zenpixels::*` flat at the crate root) |
 
-## 2. The 5 nouns in `zenpixels` 0.5
+## 2. Start with the everyday names
 
-Think of a shipping box:
+A `PixelBuf` owns packed image pixels. A `PixelView` borrows them, including a
+strided crop. A `PlanarView` borrows separate Y/Cb/Cr or R/G/B planes. A
+`RasterView` handles either primary shape; an `ImageView` adds auxiliary groups.
+You can use these names without writing generic parameters.
 
-1. **`SampleLayout`** = **the box shape** (`sample: SampleType`, `order: ChannelOrder`, `packing: BitPacking` — e.g. `SampleLayout::RGB8`, `RGBAF32`, or 10-bit `U10_LSB` / `P010`). It describes bytes in memory only; it cannot authorize a color conversion by itself.
-2. **`ColorSpace`** = **what the numbers mean *right now*** (`Rgb`, `Gray`, `Oklab`, `Xyz`, `Perceptual`, `Cmyk`, `Icc`, or `Untagged`). Primaries (`Primaries`), transfer curve (`Transfer`), signal range (`SignalRange`), alpha mode (`AlphaMode`), and optional diffuse-white anchor (`Option<DiffuseWhite>`) live inside the variant that actually uses them — impossible states don't exist.
-3. **`PixelFormat`** = **the complete shipping label** (`layout: SampleLayout` + `color: ColorSpace`).
-   - Use owned presets like `PixelFormat::RGB8_SRGB` when constructing buffers, `&formats::RGB8_SRGB` (`&'static PixelFormat`) for zero-allocation views and plans, and `const SUPPORTED: &[PixelFormat]` for static codec capability tables.
-   - **Gotcha:** `buf.relabel_color(...)` or `buf.relabel_format(...)` **only replaces the sticker on the box** — it never converts a single pixel byte. To change sample values, use `zenpixels-convert`.
-4. **`ColorOrigin`** = **what the original file claimed on disk** (for example a PNG or AVIF carrying both an ICC chunk and a CICP chunk). It is history for encoder provenance (`OutputSignaling::PreserveOrigin` / `Auto`) and never overrides the active `ColorSpace`.
-5. **Carriers (`PixelBuf`, `PixelView`, `BandedBuf`, `PlanarBuf`, `DualLayerHdrBuf`)**:
-   - `PixelBuf` owns one alignment-exact, stride-preserving 2D image allocation (or adopts zero-copy external `Arc<[u8]>` / FFI memory with fallible copy-on-write via `try_cow_view_mut()`), carrying `Orientation`, `HdrMetadata`, `ColorOrigin`, and `SampleClaims`.
-   - `PixelView<'a>` / `PixelViewMut<'a>` is a zero-copy borrowed strided view or rectangular crop (`PixelRect`). **Width and height count pixels; `stride_bytes()` counts bytes.** Crops preserve the parent stride, so read active pixels with `row(y)`.
-   - `BandedBuf` owns a gigapixel-safe image split into capped-size horizontal `PixelBuf` bands (`BandSizing`).
-   - `PlanarBuf` / `PlanarView<'a>` carries multi-plane YCbCr / GBR / planar RGB (`PlaneFormat`, `MatrixCoefficients`, `ChromaSiting`) plus zero-copy `CodePlane` access.
-   - `DualLayerHdrBuf` / `DualLayerHdrView<'a>` pairs a base rendition with an ISO 21496-1 / UltraHDR gain map and `GainMapMetadata`.
+Under these aliases are two distinct responsibilities:
+
+- **Grid is memory:** `Grid<B, L>` knows dimensions, stride, backing storage and
+  element layout. It carries no color meaning. `Slab` owns allocation words.
+- **Raster is interpretation:** `Raster<B, S, G>` attaches a current signal,
+  metadata, and optional registered auxiliary groups. A raw depth grid stays raw;
+  it does not need an invented grayscale color space.
+
+`B` selects borrowed, owned or banded storage; `S` selects packed or planar
+interpretation; `G` selects no groups or image groups. Most callers keep those
+choices behind the everyday aliases. `SampleLayout` describes physical samples;
+`ColorSpace` says what their values mean; `PixelFormat` pairs them. `ColorOrigin`
+records the original file declarations and never overrides current color meaning.
+Relabeling changes metadata; conversion changes sample values.
+
+The layout dial can be dynamic (`SampleLayout`) or checked once (`Typed<P>`);
+use the short `TypedGridView<P>` alias and `.try_typed_grid::<P>()` in kernels.
+A typed **Grid** view is Copy and exactly four machine words (32 bytes on a
+64-bit target); `row(y)` returns `&[P]` without repeating layout checks. A typed
+Raster still carries its color/metadata, so it is not the same 32-byte object.
+
+`ImageBuf` attaches `GroupRole::GainMap`, `Depth`, `Matte`, or `Data` to separate
+rasters with explicit spatial registration. Borrowed planar descriptors stay
+inline for 1–3 planes; owned planar descriptors use heap storage. Borrowing
+`ImageBuf::as_view()` borrows pixels while allocating group descriptors;
+`try_as_view()` reports reservation failure instead of panicking. Pixel data stays zero-copy.
+
+### Streaming without a full-frame intermediate
+
+A `StripSource` supplies one lending pass. `IntoStripSource` consumes a source
+handle into a cursor. `OpenStripSource` borrows a replayable source to open a new
+pass, which measured HDR peak selection needs. These are three different jobs;
+ordinary use calls `.strips(rows)` and chains lazy adapters.
+
+`ConvertExt` (`.convert_to`, `.convert_into`, `.to_rgba8`) and `ConvertPlan` handle packed,
+planar, and gain-map images uniformly using 1-pass SIMD or bounded 16-row streaming under the hood.
+`pipe_into` writes directly into caller-owned output rows. Resident factories
+choose about 64 KiB of strip pixels; external producers may supply 8/16/64-row
+strips and scratch grows fallibly to fit. Memory follows the largest supplied
+strip and required lookahead, not an automatic frame allocation. A producer
+that supplies an entire frame in one strip can therefore require frame-sized
+scratch. Prefer bounded producer strips for bounded memory.
 
 ## 3. Policy → Plan → Execute
 
@@ -57,7 +90,7 @@ Converting pixels separates **policy** (what lossy changes are allowed) from **p
 
 In Rust, Cargo features unify globally across the dependency tree. If every codec crate turned on every SIMD conversion table (sRGB, BT.709, Gamma 2.2, PQ, HLG, Oklab, GainMap, gamut matrices), tiny decoders and Wasm apps would pay hundreds of kilobytes of dead code and slow builds.
 
-Instead, `zenpixels-convert` 0.5 separates **correctness** from **SIMD codegen**:
+Instead, `zenpixels-convert` 0.6 separates **correctness** from **SIMD codegen**:
 
 - **Zero config (default):** Every valid native pair runs on a compact, zero-heap-scratch **64-pixel L1 strip engine** (`Accelerators::SCALAR`) that produces **0-bit identical output** to the x86-64/AArch64/WASM128 SIMD kernels. Libraries never fail for missing SIMD knobs, and unused SIMD kernels dead-strip to `0 B`.
 - **Opt in at your exact boundary:**
@@ -151,7 +184,7 @@ assert_eq!(buf.attached_claims(), SampleClaims::NONE);
 - **Features & `ConvertError::FeatureRequired`:**
   - Default-on in `zenpixels-convert`: `std`, `fast-transpose`, `oklab`, `hdr-transfers`, `gainmap`.
   - Default-off: `perceptual` (`Oklch`, `CieLab`, `CieLch`, `Jzazbz`, `Jzczhz`, `Hsl`, `Hsv`), `bt2446a`, `icc-db`, `cms-moxcms`, `cms-lcms`, `rgb`, `imgref`, `avx512`, `precise-portable`, `fast`.
-  - Planar carriers (`PlanarBuf`, `PlanarView`, `reconstruct_planar_*`, `PlanarCapturePlan`) are **always compiled in** (no `planar` feature needed in 0.5).
+  - Planar carriers (`PlanarBuf`, `PlanarView`, `reconstruct_planar_*`, `PlanarCapturePlan`) are **always compiled in** (no `planar` feature needed in 0.6).
   - `ConvertError::FeatureRequired(name)` fires when a conversion route needs an optional feature (`"oklab"`, `"hdr-transfers"`, `"perceptual"`).
 - **Located errors:** Carrier and conversion errors are wrapped in `whereat::At<E>`, so `{err:?}` prints the exact raising source location alongside the variant.
 

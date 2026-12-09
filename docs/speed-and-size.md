@@ -1,10 +1,9 @@
 # Balancing speed and light compilation
 
-Most Rust image libraries force a bad trade-off: either every small decoder
-links hundreds of kilobytes of SIMD tables you never call, or turning SIMD on
-breaks `no_std` and Wasm builds.
+A converter can support many SIMD families while letting applications choose
+which kernels they reference. That choice affects binary size and build cost.
 
-`zenpixels-convert` 0.5 separates **correctness** from **SIMD codegen**. Every
+`zenpixels-convert` 0.6 separates **correctness** from **SIMD codegen**. Every
 valid native pixel pair works out of the box through a compact, zero-heap-scratch
 **64-pixel L1 stack strip engine** (`Accelerators::SCALAR`) that produces the
 **exact same bytes (0-bit diff)** as the x86-64, AArch64, and WASM128 SIMD
@@ -51,8 +50,8 @@ assert_eq!(dst.row(0).len(), 12);
 ```
 
 Every native format pair succeeds with zero heap scratch and matches the SIMD
-kernels bit-for-bit (`0-bit` parity). Unused SIMD kernels are never referenced,
-so LTO dead-strips them to `0 B`.
+kernels bit-for-bit (`0-bit` parity). Unused accelerator slots remain unreferenced; final linked size depends on
+the enabled features and the application. See the measured scope below.
 
 ### Level 2: One-line startup opt-in
 
@@ -155,7 +154,7 @@ If you have a top-level binary and don't want to touch `main()`, enable the
 
 ```toml
 [dependencies]
-zenpixels-convert = { version = "0.5.0", features = ["fast"] }
+zenpixels-convert = { version = "0.6.0", features = ["fast"] }
 ```
 
 This makes `Accelerators::default()` resolve to `Accelerators::ROW_PIPELINE`
@@ -229,7 +228,7 @@ Minimal SDR web / Wasm dependency in `Cargo.toml`:
 
 ```toml
 # Smallest Wasm/embedded build with full SDR sRGB + gamut + layout support:
-zenpixels-convert = { version = "0.5.0", default-features = false, features = ["std"] }
+zenpixels-convert = { version = "0.6.0", default-features = false, features = ["std"] }
 ```
 
 ## Extra speed & safety at zero code-size cost: `SampleClaims`
@@ -281,3 +280,73 @@ planning, the two lower-level crates in the stack keep builds even smaller:
 [Plain-English ELI5](eli5.md) ·
 [Explore one pixel](explorer.html) ·
 [Quick starts](index.html)
+
+
+## 0.6 specialization and streaming costs
+
+Use the everyday Raster aliases at pipeline boundaries. A checked
+`view.into_grid().try_typed::<P>()` is a four-word Copy physical view with infallible
+`row(y) -> &[P]` access (32 B on 64-bit, 16 B on 32-bit). Metadata-bearing typed
+Rasters are larger. Runtime `SampleLayout` and `AnyRef` keep dynamic boundaries
+compact in code; row algorithms erase those choices into concrete shared drivers.
+
+`ConvertPlan` and `ConvertExt` reuse the planar SIMD, gain-map, and `RowPlan` kernels
+(taking 1-pass planar SIMD when bit-exact, or internal 16-row bounded streaming otherwise).
+Sink-writing `convert_into` / `convert_*_into` bypass output strip scratch
+and writes directly into the sink. External 8/16/64-row producers are accepted;
+scratch grows fallibly to their strip size. Resident factories choose about 64 KiB
+of strip pixels. Lookahead and gain resampling need additional row/tap storage;
+64 KiB is a strip target, not a universal total-memory ceiling.
+
+`Slab::W1/W2/W4/W8` preserve exact allocation size/alignment classes; W8 uses
+`Word8` with size and alignment 8 on every target. Native i686 f64/u64 vectors
+use W4 because their native alignment is 4. A strict `into_vec_zero_copy` also
+requires divisible byte length and slack capacity; incidental pointer alignment
+is insufficient to change deallocation alignment. Explicit Align64 storage may
+therefore require copying into a native Vec.
+
+The 0.5/0.6 release rlib comparison measures all `.text*` sections in the archive's
+object members with identical compiler flags and default features. It includes
+code awaiting link-time dead stripping and excludes dependency archives; it is
+not a final application size or throughput benchmark. See the current local
+measurement report for exact values rather than extrapolating historical tables.
+
+
+### Measured 0.5 → 0.6 archive comparison
+
+Baseline: `06a44260` (0.5.0). The 0.6 row is the measured Stage 4 commit `d163242d`; subsequent audit fixes have not been remeasured.
+Both use rustc 1.99.1, x86_64 Linux, default features, `cargo build --release`,
+opt-level 3, debug info off, and empty RUSTFLAGS. Values are bytes, not KiB.
+
+| Crate | Measurement | 0.5 | 0.6 | Change |
+|---|---|---:|---:|---:|
+| zenpixels | physical source lines | 24,399 | 28,328 | +16.1% |
+| zenpixels | production SLOC | 17,712 | 21,961 | +24.0% |
+| zenpixels | default API snapshot bytes | 218,695 | 309,899 | +41.7% |
+| zenpixels | public declaration lines | 2,592 | 3,257 | +25.7% |
+| zenpixels | release rlib .text* bytes | 225,928 | 363,952 | +61.1% |
+| zenpixels-convert | physical source lines | 39,177 | 40,464 | +3.3% |
+| zenpixels-convert | production SLOC | 30,707 | 31,914 | +3.9% |
+| zenpixels-convert | default API snapshot bytes | 100,940 | 114,337 | +13.3% |
+| zenpixels-convert | public declaration lines | 991 | 1,036 | +4.5% |
+| zenpixels-convert | release rlib .text* bytes | 858,333 | 901,593 | +5.0% |
+
+Production SLOC uses tokei after excluding cfg(test) items and their external
+module files; physical lines include tests/comments/blanks. API items count
+public declaration lines in the default supported snapshot, excluding headers
+and trait rosters. Archive text sums every ELF object member’s `.text*` sections;
+it excludes dependency archives, metadata and link-time stripping.
+
+The core archive grows substantially. The physical/signal algebra and streaming
+contracts add functionality and surface; shared numerical drivers do not imply
+a smaller overall library. These archive measurements establish that growth,
+not its per-component cause, final executable impact, or throughput.
+
+
+Stage 4 replaces the repeated 15-way inline-plane mapping expansion with one
+loop and shared out-of-line packing/unpacking, and factors concrete Raster
+operations and format validation. Against Stage 3 (`ed45f089`), core archive
+`.text*` falls from **440,544 to 363,952 bytes**: **76,592 bytes (17.4%)** saved,
+even with the added carrier/typed-grid ergonomics. Converter archive `.text*`
+is unchanged at **901,593 bytes**. The core remains larger than 0.5; no runtime
+throughput improvement or final linked-binary reduction was measured here.

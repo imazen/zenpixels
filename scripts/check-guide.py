@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile and run the Markdown examples against this checkout's real 0.5 crates."""
+"""Compile and run the Markdown examples against this checkout's real 0.6 crates."""
 import argparse
 import json
 import os
@@ -18,20 +18,23 @@ def main():
     build = subprocess.run(
         [
             "cargo", "build", "--locked", "--workspace", "--lib",
-            "--features", "zenpixels/image,zenpixels/imgref,zenpixels/hash,zenpixels-convert/rgb,zenpixels-convert/imgref,zenpixels-convert/bt2446a,zenpixels-convert/oklab,zenpixels-convert/hdr-transfers,zenpixels-convert/gainmap,zenpixels-convert/perceptual,zenpixels-convert/cms-moxcms,zenpixels-convert/cms-lcms,zenpixels-convert/icc-db",
+            "--features", "zenpixels/image-025,zenpixels/imgref-1,zenpixels/hash,zenpixels-convert/rgb-08,zenpixels-convert/imgref-1,zenpixels-convert/bt2446a,zenpixels-convert/oklab,zenpixels-convert/hdr-transfers,zenpixels-convert/gainmap,zenpixels-convert/perceptual,zenpixels-convert/cms-moxcms,zenpixels-convert/cms-lcms,zenpixels-convert/icc-db",
             "--message-format=json-render-diagnostics",
         ],
         cwd=root, env=env, text=True, stdout=subprocess.PIPE, check=True,
     )
     libraries = {}
+    dep_dirs = set()
     for line in build.stdout.splitlines():
         message = json.loads(line)
         if message.get("reason") == "compiler-message":
             print(message["message"].get("rendered", ""), end="", flush=True)
         if message.get("reason") == "compiler-artifact":
             for filename in message["filenames"]:
+                path = Path(filename)
+                dep_dirs.add(path.parent)
                 if filename.endswith(".rlib"):
-                    libraries[message["target"]["name"]] = Path(filename)
+                    libraries[message["target"]["name"]] = path
     names = ("zenpixels", "zenpixels_convert", "rgb", "imgref", "image")
     missing = set(names) - libraries.keys()
     if missing:
@@ -39,7 +42,9 @@ def main():
     externs = []
     for name in names:
         externs.extend(["--extern", f"{name}={libraries[name]}"])
-    dep_dir = libraries["rgb"].parent
+    dep_flags = []
+    for dep_dir in sorted(dep_dirs):
+        dep_flags.extend(["-L", f"dependency={dep_dir}"])
     documents = [
         root / "docs/guide.md",
         root / "docs/types-and-relationships.md",
@@ -56,7 +61,7 @@ def main():
             [
                 "rustdoc", "--edition=2024", "--test", str(document),
                 "--test-args=--test-threads=2",
-                "-L", f"dependency={dep_dir}",
+                *dep_flags,
                 *externs,
             ],
             cwd=root, env=env, check=True,
