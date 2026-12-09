@@ -133,12 +133,12 @@ reconstruction, or ICC profiles, use `ConvertExt::convert_to`, `ConvertPlan`,
 | `rgb-08` (`rgb`) | `PixelElement` / `TypedElement` impls for `rgb` 0.8 (`rgb` aliases `rgb-08` in 0.6; future `rgb-09` can coexist additively) |
 | `imgref-1` (`imgref`) | Zero-copy `imgref` 1.x interchange (`imgref` aliases `imgref-1` + `rgb` in 0.6; sealed input traits) |
 | `image-025` | Zero-copy `image` 0.25 interop with CICP color-space propagation via sealed `interop::*` traits (future `image-026` coexists additively); requires Rust 1.88 |
-| `hash` | Portable endian/stride-independent XXH3-64 pixel hashing |
+| `hash` | Portable endian/stride-independent XXH3-64 pixel hashing via `zenhash` (`#![forbid(unsafe_code)]`, runtime SIMD; requires Rust 1.89) |
 | `allocator-api` | Opt-in Rust 1.100+ `core::alloc::Allocator` support (`Vec<T, A>`, `Box<[T], A>`, `*_in` constructors) |
 
 ## MSRV
 
-`zenpixels` requires Rust 1.85 (`image-025`: 1.88; `allocator-api`: 1.100+).
+`zenpixels` requires Rust 1.85 (`image-025`: 1.88; `hash`: 1.89; `allocator-api`: 1.100+).
 `zenpixels-convert` requires Rust 1.89. `zenpsy-api` and `zenpsy-testkit`
 require Rust 1.88. All crates use edition 2024.
 
