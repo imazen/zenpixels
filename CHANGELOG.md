@@ -8,6 +8,13 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-09
+
+#### zenpixels-convert 0.6.1
+
+- Updated `linear-srgb` dependency from `0.6.13` to `0.7.1` (`default-features = false, features = ["transfer"]`) and `garb` from `0.2.9` to `0.3.0` (`default-features = false`, dropping the transitive `pastey` dependency) with zero public API changes.
+- `zenpixels` remains at `0.6.0`; `zenpsy-api` and `zenpsy-testkit` remain at `0.1.0`.
+
 ## [0.6.0] - 2026-12-09
 
 #### zenpixels 0.6.0

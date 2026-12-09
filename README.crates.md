@@ -18,8 +18,7 @@ JPEG XL (JXL), JPEG XS, AVIF, AV1, WebP, HEIC/HEIF, PNG, GIF, TIFF, Ultra HDR (I
 21496-1 gain maps), OpenEXR, Camera RAW/DNG, JPEG 2000, PDF, SVG, BMP, QOI,
 TGA, PNM/PAM/PFM, Farbfeld, Radiance HDR, CCITT Fax, and IMI** — keeping
 samples, dimensions, stride, subsampling, bit packing, orientation, and color
-meaning together under `#![forbid(unsafe_code)]` and `no_std + alloc` (disable
-default `std` feature).
+meaning together.
 
 - **Start by struct/enum name?** Browse the [Type Atlas & Visual Drilldown](https://github.com/imazen/zenpixels/blob/main/docs/types-and-relationships.md) (`PixelFormat`, `PixelBuf`, `PixelView`, `PlanarBuf`, `ConvertPolicy`, …).
 - **New to `zenpixels`?** Read the task-oriented [User Guide & Cookbook](https://github.com/imazen/zenpixels/blob/main/docs/guide.md).

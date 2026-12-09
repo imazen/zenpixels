@@ -16,15 +16,11 @@
   </picture>
 </a>
 
-Transfer-function-aware pixel conversion, HDR tone mapping, gamut compression,
-ICC/CMS routing, ISO 21496-1 gain-map reconstruction & extraction, EXIF
-orientation, 1-pass SIMD planar YCbCr/RGB/monochrome reconstruction & capture,
-and codec format negotiation for [`zenpixels`](https://github.com/imazen/zenpixels) —
-the zero-cost, color-accurate, HDR-first pixel engine backing all Zen image and
-video codecs (**JPEG, JXL, JPEG XS, AVIF, AV1, WebP, HEIC/HEIF, PNG, GIF, TIFF, Ultra HDR,
-OpenEXR, Camera RAW/DNG, JPEG 2000, PDF, SVG, BMP, QOI, TGA, PNM/PAM/PFM,
-Farbfeld, Radiance HDR, CCITT Fax, and IMI**). Re-exports the curated `zenpixels` 0.6 core surface at the
-crate root.
+`zenpixels-convert` provides pixel format conversion, HDR tone mapping,
+ISO 21496-1 gain-map handling, color/ICC routing, and planar reconstruction for
+[`zenpixels`](https://github.com/imazen/zenpixels). It re-exports the core
+`zenpixels` types at the crate root so callers can convert between packed,
+planar, and multi-layer image buffers in one crate.
 
 Start with the [Type Atlas & Visual Drilldown](https://github.com/imazen/zenpixels/blob/main/docs/types-and-relationships.md)
 or [User Guide & Cookbook](https://github.com/imazen/zenpixels/blob/main/docs/guide.md).
