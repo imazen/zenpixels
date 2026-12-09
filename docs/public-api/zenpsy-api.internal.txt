@@ -1,0 +1,59 @@
+# zenpsy-api public API — doc(hidden) items and excluded-feature surface
+# excluded features: (none)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+
+## summary
+#
+#   inherent methods                           22
+#   trait roster entries (type × trait)        12
+#   conditional trait impls (verbatim)          2
+#
+# per-module pub lines:
+#   (root)                           22
+
+## items (22 lines)
+
+pub fn Backend::assert_fields_are_eq(&self)
+pub fn Erased<M, erased::Caps<S, R, K>>::reference_memory_erased(&self, u32, u32) -> core::option::Option<ReferenceMemory>
+pub fn Erased<M, erased::Caps<S, R, K>>::supports_patch_sessions(&self) -> bool
+pub fn Erased<M, erased::Caps<S, R, K>>::supports_regions(&self) -> bool
+pub fn Erased<M, erased::Caps<S, R, K>>::supports_sync_prepare(&self) -> bool
+pub fn Erased<M, erased::Caps<S, R, K>>::warm_reference_erased(&self, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<alloc::boxed::Box<dyn DynWarmReference>>
+pub fn Erased<M, erased::Caps<S, R, K>>::warm_reference_erased_sync(&self, &FrameView<'_>, EvalOpts<'_>) -> core::option::Option<MetricResult<alloc::boxed::Box<(dyn DynWarmReference + core::marker::Send + core::marker::Sync)>>>
+pub fn Erased<M, erased::Caps<S, R, P>>::enable_patch(self) -> Erased<M, erased::Caps<S, R, erased::Enabled>>
+pub fn Erased<M, erased::Caps<S, R, P>>::enable_region(self) -> Erased<M, erased::Caps<S, erased::Enabled, P>>
+pub fn Erased<M, erased::Caps<S, R, P>>::enable_sync(self) -> Erased<M, erased::Caps<erased::Enabled, R, P>>
+pub fn Erased<P, erased::Caps<S, R, K>>::patch_halo_pixels(&self) -> core::option::Option<u32>
+pub fn Erased<P, erased::Caps<S, R, K>>::patch_session_memory(&self) -> core::option::Option<ReferenceMemory>
+pub fn Erased<P, erased::Caps<S, R, K>>::region_memory(&self, u32, u32) -> core::option::Option<ReferenceMemory>
+pub fn Erased<P, erased::Caps<S, R, K>>::supports_patch_sessions(&self) -> bool
+pub fn Erased<P, erased::Caps<S, R, K>>::supports_regions(&self) -> bool
+pub fn Erased<P, erased::Caps<S, R, K>>::warm_patch_session_erased<'a>(&'a self, &FrameView<'_>, EvalOpts<'_>) -> core::option::Option<MetricResult<alloc::boxed::Box<DynPatchSession<'a>>>>
+pub fn Erased<P, erased::Caps<S, R, K>>::warm_region_erased<'a>(&'a self, zenpixels::layout::PixelRect, EvalOpts<'_>) -> core::option::Option<MetricResult<alloc::boxed::Box<(dyn DynWarmReference + 'a)>>>
+pub fn ErrorKind::assert_fields_are_eq(&self)
+pub fn Implementation::assert_fields_are_eq(&self)
+pub fn MapGrid::assert_fields_are_eq(&self)
+pub fn MapRequest<'a>::assert_fields_are_eq(&self)
+pub fn MetricId::assert_fields_are_eq(&self)
+
+## trait impls (12 types)
+
+Backend: TrivialClone
+Direction: TrivialClone
+ErrorKind: TrivialClone
+EvalOpts<'a>: TrivialClone
+EvaluationRef<'a>: TrivialClone
+Implementation: TrivialClone
+MapGrid: TrivialClone
+MapRequest<'a>: TrivialClone
+MapView<'a>: TrivialClone
+PatchDecision: TrivialClone
+ReferenceMemory: TrivialClone
+Score<'a>: TrivialClone
+impl<M: PrepareReference, S: SyncFactory<M, R, K>, R: Regions<PreparedReference<<M as PrepareReference>::Prepared>> + 'static, K: PatchSessions<PreparedReference<<M as PrepareReference>::Prepared>> + 'static> DynPrepareReference for Erased<M, erased::Caps<S, R, K>> where <M as Metric>::Output: 'static
+impl<P: WarmReference, S, R: Regions<P>, K: PatchSessions<P>> DynWarmReference for Erased<P, erased::Caps<S, R, K>> where <P as WarmReference>::Output: 'static

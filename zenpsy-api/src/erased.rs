@@ -1,11 +1,10 @@
-//! Optional erasure at collection boundaries, preserving native results.
-use crate::{
-    EvalOpts, Evaluation, MapView, Metric, MetricId, MetricResult, NoReferenceMetric,
-    PrepareReference, PreparedReference, Score, WarmReference,
-};
+//! Optional erasure at collection boundaries, preserving native assessments.
+use crate::*;
 use alloc::boxed::Box;
-use core::any::{Any, TypeId};
-use zenpixels::PixelView;
+use core::{
+    any::{Any, TypeId},
+    marker::PhantomData,
+};
 
 trait NativeEvaluation: crate::eval::EvaluationAccess {
     fn scores(&self) -> Box<dyn Iterator<Item = Score<'_>> + '_>;
@@ -66,161 +65,771 @@ impl Evaluation for ErasedEvaluation {
     }
 }
 
-/// A heterogeneous metric object with a common structured result. The lifetime
-/// permits a scorer to borrow configuration; only its owned result must be
-/// static for native downcasting. Use [`crate::score`] for checked evaluation.
-///
-/// ```
-/// use zenpsy_api::{DynMetric, ErasedEvaluation, EvalOpts, MetricResult, score};
-/// use zenpsy_api::zenpixels::PixelView;
-/// fn run_all(metrics: &mut [Box<DynMetric<'_>>], r: &PixelView<'_>, d: &PixelView<'_>)
-///     -> MetricResult<Vec<ErasedEvaluation>>
-/// {
-///     metrics.iter_mut().map(|m| score(m, r, d, EvalOpts::new())).collect()
-/// }
-/// ```
+/// Heterogeneous full-reference scorer. Only the owned assessment is static;
+/// the factory may borrow configuration. Checked calls use [`score`].
 pub type DynMetric<'a> = dyn Metric<Output = ErasedEvaluation> + 'a;
+/// Heterogeneous one-image scorer with the same assessment/error contracts.
+pub type DynNoReferenceMetric<'a> = dyn NoReferenceMetric<Output = ErasedEvaluation> + 'a;
+/// Heterogeneous stateful incremental full-frame patch evaluator.
+pub type DynPatchSession<'a> = dyn PatchSession<Output = ErasedEvaluation> + 'a;
 
-/// Stackable wrapper normalizing only the result type. It forwards identity,
-/// actual pixel views and operation controls. Typed callers keep their native
-/// result by omitting this wrapper. No Send/Sync bounds are added.
-pub struct Erased<M>(M);
-impl<M> Erased<M> {
-    /// Wrap a typed metric or native prepared reference.
-    pub const fn new(inner: M) -> Self {
-        Self(inner)
+/// Object-safe factory for owned, checked erased references.
+pub trait DynPrepareReference: Metric<Output = ErasedEvaluation> {
+    /// Whether [`Self::warm_reference_erased_sync`] is enabled on this factory.
+    fn supports_sync_prepare(&self) -> bool {
+        false
+    }
+    /// Whether prepared references produced by this factory expose parent-cache
+    /// regions via [`DynWarmReference::warm_region_erased`].
+    fn supports_regions(&self) -> bool {
+        false
+    }
+    /// Whether prepared references produced by this factory expose incremental
+    /// patch sessions via [`DynWarmReference::warm_patch_session_erased`].
+    fn supports_patch_sessions(&self) -> bool {
+        false
+    }
+    /// Full retained-reference/candidate-scratch estimate, or unknown.
+    fn reference_memory_erased(&self, width: u32, height: u32) -> Option<ReferenceMemory>;
+    /// Prepare an owned cache that outlives the factory and input.
+    fn warm_reference_erased(
+        &self,
+        reference: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn DynWarmReference>>;
+    /// Available only after explicit sync selection and when the actual native
+    /// prepared type is Send + Sync. Factory thread safety alone is insufficient.
+    fn warm_reference_erased_sync(
+        &self,
+        _reference: &FrameView<'_>,
+        _opts: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<dyn DynWarmReference + Send + Sync>>> {
+        None
     }
 }
-impl<M: Metric> Metric for Erased<M>
+
+/// Erased candidate evaluator with optional borrowed parent-cache regions and
+/// optional incremental full-frame patch sessions.
+pub trait DynWarmReference: WarmReference<Output = ErasedEvaluation> {
+    /// Whether [`Self::warm_region_erased`] is enabled on this reference.
+    fn supports_regions(&self) -> bool {
+        false
+    }
+    /// Whether [`Self::warm_patch_session_erased`] is enabled on this reference.
+    fn supports_patch_sessions(&self) -> bool {
+        false
+    }
+    /// Region memory estimate, or unknown/unsupported.
+    fn region_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
+        None
+    }
+    /// Borrow a checked native parent-cache slice; `None` means the capability
+    /// was not selected. Invalid requests return `Some(Err(..))` when supported.
+    fn warm_region_erased<'a>(
+        &'a self,
+        _region: zenpixels::PixelRect,
+        _opts: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<dyn DynWarmReference + 'a>>> {
+        None
+    }
+    /// Incremental patch-session memory estimate, or unknown/unsupported.
+    fn patch_session_memory(&self) -> Option<ReferenceMemory> {
+        None
+    }
+    /// Advisory spatial influence radius around a modified patch, if known.
+    fn patch_halo_pixels(&self) -> Option<u32> {
+        None
+    }
+    /// Start a checked incremental patch session borrowing this reference;
+    /// `None` means the capability was not selected. Invalid requests return
+    /// `Some(Err(..))` when supported.
+    fn warm_patch_session_erased<'a>(
+        &'a self,
+        _baseline: &FrameView<'_>,
+        _opts: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<DynPatchSession<'a>>>> {
+        None
+    }
+}
+
+/// Internal capability state; use the [`Erased`] builders.
+#[doc(hidden)]
+pub struct Disabled;
+/// Internal capability state; use the [`Erased`] builders.
+#[doc(hidden)]
+pub struct Enabled;
+/// Internal capability tuple; use the [`Erased`] builders.
+#[doc(hidden)]
+pub struct Caps<S = Disabled, R = Disabled, P = Disabled>(PhantomData<(S, R, P)>);
+
+/// Stackable result erasure with explicit, independent capability selection
+/// (sync prepared output, parent-cache regions, incremental patch sessions).
+/// Builders take a union: repetition and ordering never remove a flag.
+pub struct Erased<M, C = Caps> {
+    inner: M,
+    caps: PhantomData<C>,
+}
+impl<M> Erased<M> {
+    /// Wrap a typed metric/cache without imposing Send/Sync, region, or patch
+    /// capabilities.
+    pub const fn new(inner: M) -> Self {
+        Self {
+            inner,
+            caps: PhantomData,
+        }
+    }
+}
+impl<M, S, R, P> Erased<M, Caps<S, R, P>> {
+    /// Enable sync factory output. Object conversion requires the prepared
+    /// native type itself to be Send + Sync; other selected flags are retained.
+    ///
+    /// A thread-safe factory with a non-Send prepared cache cannot expose sync output:
+    /// ```compile_fail,E0277
+    /// use zenpsy_api::*;
+    /// struct Output;
+    /// impl Evaluation for Output {
+    ///     fn scores(&self) -> impl Iterator<Item=Score<'_>> { core::iter::empty() }
+    /// }
+    /// struct Factory;
+    /// struct Cache(std::rc::Rc<()>);
+    /// impl Metric for Factory {
+    ///     type Output=Output;
+    ///     fn id(&self)->MetricId { MetricId::new("control",implementation!(1)) }
+    ///     fn evaluate(&mut self,_:&FrameView<'_>,_:&FrameView<'_>,_:EvalOpts<'_>)->MetricResult<Output> { Ok(Output) }
+    /// }
+    /// impl WarmReference for Cache {
+    ///     type Output=Output;
+    ///     fn evaluate(&mut self,_:&FrameView<'_>,_:EvalOpts<'_>)->MetricResult<Output> { Ok(Output) }
+    /// }
+    /// impl PrepareReference for Factory {
+    ///     type Prepared=Cache;
+    ///     fn warm_reference(&self,_:&FrameView<'_>,_:EvalOpts<'_>)->MetricResult<Cache> { Ok(Cache(std::rc::Rc::new(()))) }
+    /// }
+    /// let _: Box<dyn DynPrepareReference> = Box::new(Erased::new(Factory).enable_sync());
+    /// ```
+    pub fn enable_sync(self) -> Erased<M, Caps<Enabled, R, P>> {
+        Erased {
+            inner: self.inner,
+            caps: PhantomData,
+        }
+    }
+    /// Enable actual parent-cache regions. Object conversion requires native
+    /// [`PrepareRegion`] support; other selected flags are retained.
+    pub fn enable_region(self) -> Erased<M, Caps<S, Enabled, P>> {
+        Erased {
+            inner: self.inner,
+            caps: PhantomData,
+        }
+    }
+    /// Enable incremental full-frame patch sessions. Object conversion requires
+    /// native [`PreparePatchSession`] support; other selected flags are retained.
+    ///
+    /// A metric without [`PreparePatchSession`] cannot enable patch sessions:
+    /// ```compile_fail,E0277
+    /// use zenpsy_api::*;
+    /// struct Output;
+    /// impl Evaluation for Output {
+    ///     fn scores(&self) -> impl Iterator<Item=Score<'_>> { core::iter::empty() }
+    /// }
+    /// struct Factory;
+    /// struct Cache;
+    /// impl Metric for Factory {
+    ///     type Output=Output;
+    ///     fn id(&self)->MetricId { MetricId::new("control",implementation!(1)) }
+    ///     fn evaluate(&mut self,_:&FrameView<'_>,_:&FrameView<'_>,_:EvalOpts<'_>)->MetricResult<Output> { Ok(Output) }
+    /// }
+    /// impl WarmReference for Cache {
+    ///     type Output=Output;
+    ///     fn evaluate(&mut self,_:&FrameView<'_>,_:EvalOpts<'_>)->MetricResult<Output> { Ok(Output) }
+    /// }
+    /// impl PrepareReference for Factory {
+    ///     type Prepared=Cache;
+    ///     fn warm_reference(&self,_:&FrameView<'_>,_:EvalOpts<'_>)->MetricResult<Cache> { Ok(Cache) }
+    /// }
+    /// let _: Box<dyn DynPrepareReference> = Box::new(Erased::new(Factory).enable_patch());
+    /// ```
+    pub fn enable_patch(self) -> Erased<M, Caps<S, R, Enabled>> {
+        Erased {
+            inner: self.inner,
+            caps: PhantomData,
+        }
+    }
+}
+
+impl<M: Metric, C> Metric for Erased<M, C>
 where
     M::Output: 'static,
 {
     type Output = ErasedEvaluation;
     fn id(&self) -> MetricId {
-        self.0.id()
+        self.inner.id()
+    }
+    fn score_specs(&self) -> &[ScoreSpec] {
+        self.inner.score_specs()
+    }
+    fn map_specs(&self) -> &[ScoreSpec] {
+        self.inner.map_specs()
+    }
+    fn primary_map_key(&self) -> Option<&str> {
+        self.inner.primary_map_key()
+    }
+    fn min_size(&self) -> Option<(u32, u32)> {
+        self.inner.min_size()
     }
     fn evaluate(
         &mut self,
-        r: &PixelView<'_>,
-        d: &PixelView<'_>,
-        opts: EvalOpts<'_>,
+        r: &FrameView<'_>,
+        d: &FrameView<'_>,
+        o: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
-        self.0.evaluate(r, d, opts).map(ErasedEvaluation::new)
+        self.inner.evaluate(r, d, o).map(ErasedEvaluation::new)
     }
 }
-impl<P: WarmReference> WarmReference for Erased<P>
+impl<P: WarmReference, C> WarmReference for Erased<P, C>
 where
     P::Output: 'static,
 {
     type Output = ErasedEvaluation;
-    fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
-        self.0.evaluate(d, opts).map(ErasedEvaluation::new)
+    fn is_deterministic(&self) -> bool {
+        self.inner.is_deterministic()
+    }
+    fn release_scratch(&mut self) {
+        self.inner.release_scratch()
+    }
+    fn evaluate(&mut self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        self.inner.evaluate(d, o).map(ErasedEvaluation::new)
+    }
+    fn with_evaluation(
+        &mut self,
+        d: &FrameView<'_>,
+        o: EvalOpts<'_>,
+        c: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        self.inner.with_evaluation(d, o, c)
+    }
+    fn evaluate_shared(&self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        self.inner.evaluate_shared(d, o).map(ErasedEvaluation::new)
+    }
+    fn with_evaluation_shared(
+        &self,
+        d: &FrameView<'_>,
+        o: EvalOpts<'_>,
+        c: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        self.inner.with_evaluation_shared(d, o, c)
     }
 }
-impl<M: PrepareReference> PrepareReference for Erased<M>
+impl<S: PatchSession, C> PatchSession for Erased<S, C>
+where
+    S::Output: 'static,
+{
+    type Output = ErasedEvaluation;
+    fn is_deterministic(&self) -> bool {
+        self.inner.is_deterministic()
+    }
+    fn release_scratch(&mut self) {
+        self.inner.release_scratch()
+    }
+    fn with_current(
+        &self,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        self.inner.with_current(consumer)
+    }
+    fn reset_candidate(
+        &mut self,
+        baseline: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        self.inner
+            .reset_candidate(baseline, opts)
+            .map(ErasedEvaluation::new)
+    }
+    fn probe_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        self.inner
+            .probe_patch(region, patch, opts)
+            .map(ErasedEvaluation::new)
+    }
+    fn with_probe_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        self.inner.with_probe_patch(region, patch, opts, consumer)
+    }
+    fn apply_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        self.inner
+            .apply_patch(region, patch, opts)
+            .map(ErasedEvaluation::new)
+    }
+    fn with_apply_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        self.inner.with_apply_patch(region, patch, opts, consumer)
+    }
+    fn try_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        decide: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<PatchDecision>,
+    ) -> MetricResult<PatchDecision> {
+        self.inner.try_patch(region, patch, opts, decide)
+    }
+}
+impl<M: PrepareReference, C: 'static> PrepareReference for Erased<M, C>
 where
     M::Output: 'static,
 {
-    type Prepared<'a>
-        = Erased<M::Prepared<'a>>
+    type Prepared = Erased<M::Prepared, C>;
+    fn reference_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
+        self.inner.reference_memory(w, h)
+    }
+    fn warm_reference(&self, r: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Prepared> {
+        self.inner.warm_reference(r, o).map(|inner| Erased {
+            inner,
+            caps: PhantomData,
+        })
+    }
+}
+impl<P: PrepareRegion, C> PrepareRegion for Erased<P, C>
+where
+    P::Output: 'static,
+{
+    type Region<'a>
+        = Erased<P::Region<'a>>
     where
         Self: 'a;
-    fn warm_reference(
-        &mut self,
-        r: &PixelView<'_>,
+    fn region_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
+        self.inner.region_memory(w, h)
+    }
+    fn warm_region<'a>(
+        &'a self,
+        r: zenpixels::PixelRect,
+        o: EvalOpts<'_>,
+    ) -> MetricResult<Self::Region<'a>> {
+        self.inner.warm_region(r, o).map(Erased::new)
+    }
+}
+impl<P: PreparePatchSession, C> PreparePatchSession for Erased<P, C>
+where
+    P::Output: 'static,
+{
+    type Session<'a>
+        = Erased<P::Session<'a>>
+    where
+        Self: 'a;
+    fn patch_session_memory(&self) -> Option<ReferenceMemory> {
+        self.inner.patch_session_memory()
+    }
+    fn patch_halo_pixels(&self) -> Option<u32> {
+        self.inner.patch_halo_pixels()
+    }
+    fn warm_patch_session<'a>(
+        &'a self,
+        baseline: &FrameView<'_>,
         opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Prepared<'_>> {
-        self.0.warm_reference(r, opts).map(Erased::new)
+    ) -> MetricResult<Self::Session<'a>> {
+        self.inner
+            .warm_patch_session(baseline, opts)
+            .map(Erased::new)
     }
 }
 
-/// Object-safe optional preparation. Only metrics with native prepared work
-/// implement this extension; a cold metric is not given a replay fallback.
-pub trait DynPrepareReference: Metric<Output = ErasedEvaluation> {
-    /// Prepare checked reference work. Returned objects retain dimensions and
-    /// use fresh candidate controls, without retaining the preparation pulse.
-    fn prepare(
-        &mut self,
-        reference: &PixelView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Box<dyn WarmReference<Output = ErasedEvaluation> + '_>>;
-}
-struct Checked<P>(PreparedReference<P>);
-impl<P: WarmReference> WarmReference for Checked<P> {
-    type Output = P::Output;
-    fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
-        self.0.score(d, opts)
+#[diagnostic::on_unimplemented(
+    message = "cannot enable erased region support for `{P}` because it does not implement `PrepareRegion`",
+    label = "implement `PrepareRegion` on `{P}` before calling `.enable_regions()`"
+)]
+trait Regions<P: WarmReference> {
+    const SUPPORTED: bool = false;
+    fn memory(_p: &P, _w: u32, _h: u32) -> Option<ReferenceMemory> {
+        None
+    }
+    fn region<'a>(
+        _p: &'a P,
+        _r: zenpixels::PixelRect,
+        _o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<dyn DynWarmReference + 'a>>> {
+        None
     }
 }
-impl<M: PrepareReference> DynPrepareReference for Erased<M>
+impl<P: WarmReference> Regions<P> for Disabled {}
+impl<P: PrepareRegion> Regions<P> for Enabled
+where
+    P::Output: 'static,
+{
+    const SUPPORTED: bool = true;
+    fn memory(p: &P, w: u32, h: u32) -> Option<ReferenceMemory> {
+        p.region_memory(w, h)
+    }
+    fn region<'a>(
+        p: &'a P,
+        r: zenpixels::PixelRect,
+        o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<dyn DynWarmReference + 'a>>> {
+        Some(
+            p.warm_region(r, o)
+                .map(|v| Box::new(Erased::new(v)) as Box<dyn DynWarmReference + 'a>),
+        )
+    }
+}
+
+#[diagnostic::on_unimplemented(
+    message = "cannot enable erased patch sessions for `{P}` because it does not implement `PreparePatchSession`",
+    label = "implement `PreparePatchSession` on `{P}` before calling `.enable_patch()`"
+)]
+trait PatchSessions<P: WarmReference> {
+    const SUPPORTED: bool = false;
+    fn memory(_p: &P) -> Option<ReferenceMemory> {
+        None
+    }
+    fn halo(_p: &P) -> Option<u32> {
+        None
+    }
+    fn session<'a>(
+        _p: &'a P,
+        _baseline: &FrameView<'_>,
+        _o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<DynPatchSession<'a>>>> {
+        None
+    }
+}
+impl<P: WarmReference> PatchSessions<P> for Disabled {}
+impl<P: PreparePatchSession> PatchSessions<P> for Enabled
+where
+    P::Output: 'static,
+{
+    const SUPPORTED: bool = true;
+    fn memory(p: &P) -> Option<ReferenceMemory> {
+        p.patch_session_memory()
+    }
+    fn halo(p: &P) -> Option<u32> {
+        p.patch_halo_pixels()
+    }
+    fn session<'a>(
+        p: &'a P,
+        baseline: &FrameView<'_>,
+        o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<DynPatchSession<'a>>>> {
+        Some(
+            p.warm_patch_session(baseline, o)
+                .map(|v| Box::new(Erased::new(v)) as Box<DynPatchSession<'a>>),
+        )
+    }
+}
+
+impl<P: WarmReference, S, R: Regions<P>, K: PatchSessions<P>> DynWarmReference
+    for Erased<P, Caps<S, R, K>>
+where
+    P::Output: 'static,
+{
+    fn supports_regions(&self) -> bool {
+        R::SUPPORTED
+    }
+    fn supports_patch_sessions(&self) -> bool {
+        K::SUPPORTED
+    }
+    fn region_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
+        R::memory(&self.inner, w, h)
+    }
+    fn warm_region_erased<'a>(
+        &'a self,
+        r: zenpixels::PixelRect,
+        o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<dyn DynWarmReference + 'a>>> {
+        R::region(&self.inner, r, o)
+    }
+    fn patch_session_memory(&self) -> Option<ReferenceMemory> {
+        K::memory(&self.inner)
+    }
+    fn patch_halo_pixels(&self) -> Option<u32> {
+        K::halo(&self.inner)
+    }
+    fn warm_patch_session_erased<'a>(
+        &'a self,
+        baseline: &FrameView<'_>,
+        o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<DynPatchSession<'a>>>> {
+        K::session(&self.inner, baseline, o)
+    }
+}
+
+#[diagnostic::on_unimplemented(
+    message = "cannot enable sync erased preparation for `{M}` because its prepared reference is not `Send + Sync`",
+    label = "ensure `<{M} as PrepareReference>::Prepared: Send + Sync` before calling `.enable_sync()`"
+)]
+trait SyncFactory<M: PrepareReference, R, K> {
+    const SUPPORTED: bool = false;
+    fn prepare(
+        _m: &M,
+        _r: &FrameView<'_>,
+        _o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<dyn DynWarmReference + Send + Sync>>> {
+        None
+    }
+}
+impl<M: PrepareReference, R, K> SyncFactory<M, R, K> for Disabled {}
+impl<
+    M: PrepareReference,
+    R: Regions<PreparedReference<M::Prepared>> + Send + Sync + 'static,
+    K: PatchSessions<PreparedReference<M::Prepared>> + Send + Sync + 'static,
+> SyncFactory<M, R, K> for Enabled
+where
+    M::Output: 'static,
+    M::Prepared: Send + Sync,
+{
+    const SUPPORTED: bool = true;
+    fn prepare(
+        m: &M,
+        r: &FrameView<'_>,
+        o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<dyn DynWarmReference + Send + Sync>>> {
+        Some(prepare_reference(m, r, o).map(|inner| {
+            Box::new(Erased::<_, Caps<Enabled, R, K>> {
+                inner,
+                caps: PhantomData,
+            }) as Box<dyn DynWarmReference + Send + Sync>
+        }))
+    }
+}
+
+impl<
+    M: PrepareReference,
+    S: SyncFactory<M, R, K>,
+    R: Regions<PreparedReference<M::Prepared>> + 'static,
+    K: PatchSessions<PreparedReference<M::Prepared>> + 'static,
+> DynPrepareReference for Erased<M, Caps<S, R, K>>
 where
     M::Output: 'static,
 {
-    fn prepare(
-        &mut self,
-        r: &PixelView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Box<dyn WarmReference<Output = ErasedEvaluation> + '_>> {
-        crate::prepare_reference(self, r, opts)
-            .map(|p| Box::new(Checked(p)) as Box<dyn WarmReference<Output = ErasedEvaluation> + '_>)
+    fn supports_sync_prepare(&self) -> bool {
+        S::SUPPORTED
+    }
+    fn supports_regions(&self) -> bool {
+        R::SUPPORTED
+    }
+    fn supports_patch_sessions(&self) -> bool {
+        K::SUPPORTED
+    }
+    fn reference_memory_erased(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
+        self.inner.reference_memory(w, h)
+    }
+    fn warm_reference_erased(
+        &self,
+        r: &FrameView<'_>,
+        o: EvalOpts<'_>,
+    ) -> MetricResult<Box<dyn DynWarmReference>> {
+        prepare_reference(&self.inner, r, o).map(|inner| {
+            Box::new(Erased::<_, Caps<Disabled, R, K>> {
+                inner,
+                caps: PhantomData,
+            }) as Box<dyn DynWarmReference>
+        })
+    }
+    fn warm_reference_erased_sync(
+        &self,
+        r: &FrameView<'_>,
+        o: EvalOpts<'_>,
+    ) -> Option<MetricResult<Box<dyn DynWarmReference + Send + Sync>>> {
+        S::prepare(&self.inner, r, o)
     }
 }
 
-// Forwarding lets boxes participate in generic wrapper stacks without adding
-// observation phases, copying pixels or reconstructing native assessments.
+impl<M: NoReferenceMetric, C> NoReferenceMetric for Erased<M, C>
+where
+    M::Output: 'static,
+{
+    type Output = ErasedEvaluation;
+    fn id(&self) -> MetricId {
+        self.inner.id()
+    }
+    fn score_specs(&self) -> &[ScoreSpec] {
+        self.inner.score_specs()
+    }
+    fn map_specs(&self) -> &[ScoreSpec] {
+        self.inner.map_specs()
+    }
+    fn primary_map_key(&self) -> Option<&str> {
+        self.inner.primary_map_key()
+    }
+    fn min_size(&self) -> Option<(u32, u32)> {
+        self.inner.min_size()
+    }
+    fn evaluate_image(&mut self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        self.inner.evaluate_image(d, o).map(ErasedEvaluation::new)
+    }
+}
+
+// Boxes participate in typed wrapper stacks without extra observation phases.
 impl<M: Metric + ?Sized> Metric for Box<M> {
     type Output = M::Output;
     fn id(&self) -> MetricId {
         (**self).id()
     }
+    fn score_specs(&self) -> &[ScoreSpec] {
+        (**self).score_specs()
+    }
+    fn map_specs(&self) -> &[ScoreSpec] {
+        (**self).map_specs()
+    }
+    fn primary_map_key(&self) -> Option<&str> {
+        (**self).primary_map_key()
+    }
+    fn min_size(&self) -> Option<(u32, u32)> {
+        (**self).min_size()
+    }
     fn evaluate(
         &mut self,
-        r: &PixelView<'_>,
-        d: &PixelView<'_>,
-        opts: EvalOpts<'_>,
+        r: &FrameView<'_>,
+        d: &FrameView<'_>,
+        o: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
-        (**self).evaluate(r, d, opts)
+        (**self).evaluate(r, d, o)
     }
 }
 impl<P: WarmReference + ?Sized> WarmReference for Box<P> {
     type Output = P::Output;
-    fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
-        (**self).evaluate(d, opts)
+    fn is_deterministic(&self) -> bool {
+        (**self).is_deterministic()
+    }
+    fn release_scratch(&mut self) {
+        (**self).release_scratch()
+    }
+    fn evaluate(&mut self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        (**self).evaluate(d, o)
+    }
+    fn with_evaluation(
+        &mut self,
+        d: &FrameView<'_>,
+        o: EvalOpts<'_>,
+        c: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        (**self).with_evaluation(d, o, c)
+    }
+}
+impl<S: PatchSession + ?Sized> PatchSession for Box<S> {
+    type Output = S::Output;
+    fn is_deterministic(&self) -> bool {
+        (**self).is_deterministic()
+    }
+    fn release_scratch(&mut self) {
+        (**self).release_scratch()
+    }
+    fn with_current(
+        &self,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        (**self).with_current(consumer)
+    }
+    fn reset_candidate(
+        &mut self,
+        baseline: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        (**self).reset_candidate(baseline, opts)
+    }
+    fn probe_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        (**self).probe_patch(region, patch, opts)
+    }
+    fn with_probe_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        (**self).with_probe_patch(region, patch, opts, consumer)
+    }
+    fn apply_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        (**self).apply_patch(region, patch, opts)
+    }
+    fn with_apply_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        (**self).with_apply_patch(region, patch, opts, consumer)
+    }
+    fn try_patch(
+        &mut self,
+        region: zenpixels::PixelRect,
+        patch: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+        decide: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<PatchDecision>,
+    ) -> MetricResult<PatchDecision> {
+        (**self).try_patch(region, patch, opts, decide)
     }
 }
 impl<M: PrepareReference + ?Sized> PrepareReference for Box<M> {
-    type Prepared<'a>
-        = M::Prepared<'a>
-    where
-        Self: 'a;
-    fn warm_reference(
-        &mut self,
-        r: &PixelView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Prepared<'_>> {
-        (**self).warm_reference(r, opts)
+    type Prepared = M::Prepared;
+    fn reference_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
+        (**self).reference_memory(w, h)
+    }
+    fn warm_reference(&self, r: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Prepared> {
+        (**self).warm_reference(r, o)
     }
 }
-
-/// A heterogeneous one-image metric object. Scorer configuration may be borrowed;
-/// the erased owned native assessment must be static for downcasting.
-pub type DynNoReferenceMetric<'a> = dyn NoReferenceMetric<Output = ErasedEvaluation> + 'a;
-impl<M: NoReferenceMetric> NoReferenceMetric for Erased<M>
-where
-    M::Output: 'static,
-{
-    type Output = ErasedEvaluation;
-    fn id(&self) -> MetricId {
-        self.0.id()
+impl<P: PrepareRegion + ?Sized> PrepareRegion for Box<P> {
+    type Region<'a>
+        = P::Region<'a>
+    where
+        Self: 'a;
+    fn region_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
+        (**self).region_memory(w, h)
     }
-    fn evaluate_image(
-        &mut self,
-        image: &PixelView<'_>,
+    fn warm_region<'a>(
+        &'a self,
+        region: zenpixels::PixelRect,
         opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        self.0
-            .evaluate_image(image, opts)
-            .map(ErasedEvaluation::new)
+    ) -> MetricResult<Self::Region<'a>> {
+        (**self).warm_region(region, opts)
+    }
+}
+impl<P: PreparePatchSession + ?Sized> PreparePatchSession for Box<P> {
+    type Session<'a>
+        = P::Session<'a>
+    where
+        Self: 'a;
+    fn patch_session_memory(&self) -> Option<ReferenceMemory> {
+        (**self).patch_session_memory()
+    }
+    fn patch_halo_pixels(&self) -> Option<u32> {
+        (**self).patch_halo_pixels()
+    }
+    fn warm_patch_session<'a>(
+        &'a self,
+        baseline: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Session<'a>> {
+        (**self).warm_patch_session(baseline, opts)
     }
 }
 impl<M: NoReferenceMetric + ?Sized> NoReferenceMetric for Box<M> {
@@ -228,124 +837,19 @@ impl<M: NoReferenceMetric + ?Sized> NoReferenceMetric for Box<M> {
     fn id(&self) -> MetricId {
         (**self).id()
     }
-    fn evaluate_image(
-        &mut self,
-        image: &PixelView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        (**self).evaluate_image(image, opts)
+    fn score_specs(&self) -> &[ScoreSpec] {
+        (**self).score_specs()
     }
-}
-
-impl<M: crate::PlanarMetric> crate::PlanarMetric for Erased<M>
-where
-    M::Output: 'static,
-{
-    fn evaluate_planar(
-        &mut self,
-        r: &zenpixels::PlanarView<'_>,
-        d: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        self.0
-            .evaluate_planar(r, d, opts)
-            .map(ErasedEvaluation::new)
+    fn map_specs(&self) -> &[ScoreSpec] {
+        (**self).map_specs()
     }
-}
-impl<P: crate::PlanarWarmReference> crate::PlanarWarmReference for Erased<P>
-where
-    P::Output: 'static,
-{
-    type Output = ErasedEvaluation;
-    fn evaluate_planar(
-        &mut self,
-        d: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        self.0.evaluate_planar(d, opts).map(ErasedEvaluation::new)
+    fn primary_map_key(&self) -> Option<&str> {
+        (**self).primary_map_key()
     }
-    fn with_evaluation(
-        &mut self,
-        d: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-        consumer: &mut dyn FnMut(crate::EvaluationRef<'_>),
-    ) -> MetricResult<()> {
-        self.0.with_evaluation(d, opts, consumer)
+    fn min_size(&self) -> Option<(u32, u32)> {
+        (**self).min_size()
     }
-}
-impl<M: crate::PreparePlanarReference> crate::PreparePlanarReference for Erased<M>
-where
-    M::Output: 'static,
-{
-    type PlanarPrepared = Erased<M::PlanarPrepared>;
-    fn warm_planar_reference(
-        &mut self,
-        r: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::PlanarPrepared> {
-        self.0.warm_planar_reference(r, opts).map(Erased::new)
-    }
-}
-impl<M: crate::PlanarMetric + ?Sized> crate::PlanarMetric for Box<M> {
-    fn evaluate_planar(
-        &mut self,
-        r: &zenpixels::PlanarView<'_>,
-        d: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        (**self).evaluate_planar(r, d, opts)
-    }
-}
-impl<P: crate::PlanarWarmReference + ?Sized> crate::PlanarWarmReference for Box<P> {
-    type Output = P::Output;
-    fn evaluate_planar(
-        &mut self,
-        d: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        (**self).evaluate_planar(d, opts)
-    }
-    fn with_evaluation(
-        &mut self,
-        d: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-        consumer: &mut dyn FnMut(crate::EvaluationRef<'_>),
-    ) -> MetricResult<()> {
-        (**self).with_evaluation(d, opts, consumer)
-    }
-}
-impl<M: crate::PreparePlanarReference + ?Sized> crate::PreparePlanarReference for Box<M> {
-    type PlanarPrepared = M::PlanarPrepared;
-    fn warm_planar_reference(
-        &mut self,
-        r: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::PlanarPrepared> {
-        (**self).warm_planar_reference(r, opts)
-    }
-}
-
-/// Object-safe owned planar preparation for heterogeneous metric collections.
-/// The returned object retains checked geometry and interpretation. Native
-/// prepared state can still lend its map without boxing an assessment.
-pub trait DynPreparePlanarReference: crate::PlanarMetric<Output = ErasedEvaluation> {
-    /// Prepare actual owned native work, with fresh per-candidate controls.
-    fn prepare_planar(
-        &mut self,
-        reference: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + '_>>;
-}
-impl<M: crate::PreparePlanarReference> DynPreparePlanarReference for Erased<M>
-where
-    M::Output: 'static,
-{
-    fn prepare_planar(
-        &mut self,
-        reference: &zenpixels::PlanarView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation> + '_>> {
-        crate::prepare_planar_reference(self, reference, opts)
-            .map(|p| Box::new(p) as Box<dyn crate::PlanarWarmReference<Output = ErasedEvaluation>>)
+    fn evaluate_image(&mut self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        (**self).evaluate_image(d, o)
     }
 }

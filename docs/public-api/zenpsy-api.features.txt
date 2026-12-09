@@ -1,0 +1,63 @@
+# zenpsy-api public API — additions from non-default features
+# features: implementer-helpers,std
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+
+## summary
+#
+#   pub modules                                 1
+#   pub types (struct/enum/trait/alias)         5
+#   free functions                              5
+#   inherent methods                            3
+#   struct fields                               3
+#   enum variants                               5
+#   trait roster entries (type × trait)        11
+#   auto-trait-complete types                   2
+#   auto-trait exceptions                       3
+#
+# per-module pub lines:
+#   (root)                            1
+#   helpers                          21
+
+## items (22 lines)
+
+pub mod helpers
+#[non_exhaustive] pub enum helpers::RgbData
+pub helpers::RgbData::Linear(alloc::vec::Vec<f32>)
+pub helpers::RgbData::Srgb(alloc::vec::Vec<u8>)
+#[non_exhaustive] pub enum helpers::RgbInput<'v, 'p>
+pub helpers::RgbInput::LinearPacked(&'v zenpixels::pixel::view::PixelView<'p>)
+pub helpers::RgbInput::LinearPlanar(&'v zenpixels::planar::PlanarView<'p>)
+pub helpers::RgbInput::Srgb(&'v zenpixels::pixel::view::PixelView<'p>)
+pub struct helpers::Assessment
+pub fn helpers::Assessment::new(&[ScoreSpec], alloc::vec::Vec<f64>, alloc::vec::Vec<helpers::MapData>) -> MetricResult<Self>
+#[non_exhaustive] pub struct helpers::ExtractedRgb
+pub helpers::ExtractedRgb::data: helpers::RgbData
+pub helpers::ExtractedRgb::h: usize
+pub helpers::ExtractedRgb::w: usize
+pub struct helpers::MapData
+pub fn helpers::MapData::new(ScoreSpec, alloc::vec::Vec<f32>, (usize, usize), usize, MapGrid) -> MetricResult<Self>
+pub fn helpers::MapData::view(&self) -> MapView<'_>
+pub fn helpers::context(whereat::at::At<MetricError>, &'static str) -> whereat::at::At<MetricError>
+pub fn helpers::extract_rgb(&FrameView<'_>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::ExtractedRgb>
+pub fn helpers::reserved<T>(usize) -> MetricResult<alloc::vec::Vec<T>>
+pub fn helpers::validate_map_request<'a>(EvalOpts<'_>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> MetricResult<()>
+pub fn helpers::validate_rgb<'v, 'p>(&'v FrameView<'p>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::RgbInput<'v, 'p>>
+
+## trait impls (5 types)
+
+helpers::Assessment: Evaluation, Forget, Move
+helpers::ExtractedRgb: Forget, Move
+helpers::MapData: Forget, Move
+helpers::RgbData: Forget, Move
+helpers::RgbInput<'v, 'p>: Forget, Move
+
+## auto traits
+
+helpers::Assessment: !RefUnwindSafe !UnwindSafe
+helpers::MapData: !RefUnwindSafe !UnwindSafe
+helpers::RgbInput<'v, 'p>: !RefUnwindSafe !UnwindSafe
