@@ -693,6 +693,13 @@ fn main() {
                     Some(PixelFormat::RGBAF16_LINEAR),
                 ),
                 (
+                    "gainmap_4k/apply_qres_shepard_u8_to_rgbaf16",
+                    true,
+                    false,
+                    GainMapResample::Shepard,
+                    Some(PixelFormat::RGBAF16_LINEAR),
+                ),
+                (
                     "gainmap_4k/apply_1to1_lut_u8_to_rgbf32",
                     false,
                     true,
