@@ -1,7 +1,7 @@
 # <img src="https://raw.githubusercontent.com/imazen/zenpixels/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> zenpixels
 
 <!-- crates.io:skip-start -->
-[![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/zenpixels?style=flat-square)](https://crates.io/crates/zenpixels)
 [![docs.rs](https://img.shields.io/docsrs/zenpixels/latest?style=flat-square)](https://docs.rs/zenpixels/latest/zenpixels/)
 [![deps.rs](https://deps.rs/crate/zenpixels/latest/status.svg?style=flat-square)](https://deps.rs/crate/zenpixels)
@@ -30,7 +30,6 @@ default `std` feature).
 
 - **Start by struct/enum name?** Browse the [Type Atlas & Visual Drilldown](https://github.com/imazen/zenpixels/blob/main/docs/types-and-relationships.md) (`PixelFormat`, `PixelBuf`, `PixelView`, `PlanarBuf`, `ConvertPolicy`, …).
 - **New to `zenpixels`?** Read the task-oriented [User Guide & Cookbook](https://github.com/imazen/zenpixels/blob/main/docs/guide.md).
-- **Upgrading from 0.2 / 0.4?** See [docs/migration-0.2-to-0.5.md](https://github.com/imazen/zenpixels/blob/main/docs/migration-0.2-to-0.5.md).
 - **Need color conversion, HDR, orientation, or planar reconstruction?** See [zenpixels-convert/README.md](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md).
 
 ## Which Type & Entry Point Should I Use?

@@ -2,7 +2,7 @@
 //!
 //! Distinct namespace from [`zenpixels::hdr`] (which holds pure HDR metadata
 //! carriers `DiffuseWhite`, `Nits`, `PeakSource`, `ContentLightLevel`,
-//! `MasteringDisplay`, `HlgRendering`), eliminating the 0.4 module collision.
+//! `MasteringDisplay`, `HlgRendering`).
 
 #[cfg(feature = "bt2446a")]
 pub mod bt2446a;

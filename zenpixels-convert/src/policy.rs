@@ -87,7 +87,7 @@ pub enum LumaCoefficients {
 pub enum LumaDomain {
     /// Evaluate luma weights directly on transfer-encoded RGB samples (`Y' = w_r·R' + w_g·G' + w_b·B'`).
     ///
-    /// Matches the JPEG/video Y' convention and `zenpixels 0.2/0.4` defaults, preserves
+    /// Matches the JPEG/video Y' convention and `zenpixels 0.2` defaults, preserves
     /// neutral gray (`R' = G' = B' → Y' = R'`) bit-for-bit, and enables SIMD integer
     /// `U8` fast paths.
     #[default]
