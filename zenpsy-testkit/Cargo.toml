@@ -3,10 +3,21 @@ name = "zenpsy-testkit"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0 OR MIT"
+readme = "README.crates.md"
 repository = "https://github.com/imazen/zenpixels"
-description = "Conformance test harness for zenpsy-api still-image quality metrics"
-publish = false
+categories = ["multimedia::images", "development-tools::testing"]
+keywords = ["image", "quality", "metric", "testing", "conformance"]
+description = "Ready-made conformance test suite for crates implementing zenpsy-api image quality metrics"
+include = [
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+    "/src/**",
+    "/README.crates.md",
+]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [workspace]
 

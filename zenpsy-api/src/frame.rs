@@ -1,12 +1,19 @@
-//! Unified, interpretation-preserving metric input and private prepared bindings.
+//! Borrowed image input views ([`FrameView`]) for packed and planar pixels.
 use crate::{ErrorKind, EvalOpts, MetricError, MetricResult, fail};
 use alloc::vec::Vec;
 use zenpixels::{
     HdrMetadata, PixelFormat, PixelRect, PixelView, PlanarView, PlaneFormat, PlaneRole, SampleType,
 };
 
-/// A borrowed packed or native planar image. No conversion, orientation
-/// normalization, white anchor, or display rendering is inferred.
+/// Borrowed image input for quality metrics, wrapping either packed pixels
+/// ([`PixelView`]) or separate planes ([`PlanarView`]).
+///
+/// Construct with `FrameView::from(pixel_view)`, `FrameView::from(planar_view)`,
+/// or `FrameView::from(image_signal_view)`.
+///
+/// `FrameView` preserves exact pixel layout, row strides, and color space.
+/// Metrics never silently convert color spaces or apply pending EXIF rotations;
+/// normalize orientation first (for example via `zenpixels-convert`) if needed.
 #[derive(Clone, Debug)]
 // Borrowed planar descriptors intentionally stay inline; boxing would make
 // simple frame admission allocate.
@@ -39,7 +46,8 @@ impl<'a> FrameView<'a> {
         self.size().1
     }
 
-    /// Attached HDR display metadata (mastering display and CLLI), if any.
+    /// Attached HDR display metadata (mastering display and content light
+    /// levels), or an empty `HdrMetadata::default()` when none is attached.
     pub fn hdr(&self) -> HdrMetadata {
         match self {
             Self::Packed(p) => p.hdr(),
@@ -47,7 +55,7 @@ impl<'a> FrameView<'a> {
         }
     }
 
-    /// Borrow attached HDR display metadata when present.
+    /// Borrow attached HDR display metadata, or `None` when none is attached.
     pub fn hdr_ref(&self) -> Option<&HdrMetadata> {
         match self {
             Self::Packed(p) => p.hdr_ref(),

@@ -1,17 +1,13 @@
-//! The unified metric error: one concrete envelope, located with whereat.
+//! Unified metric error type ([`MetricError`]), coarse categories ([`ErrorKind`]),
+//! and cancellation helpers.
 //!
-//! Metrics return [`MetricResult<T>`] = `Result<T, At<MetricError>>`, the
-//! same shape zencodec uses for `At<CodecError>`. The `At` carries the
-//! location trace; [`MetricError`] carries a coarse [`ErrorKind`] fixed at
-//! construction, the originating metric family, an optional static
-//! message, and the metric's own error boxed as [`MetricError::detail`]
-//! (reachable through `source()`).
+//! Fallible calls return [`MetricResult<T>`] (`Result<T, whereat::At<MetricError>>`).
+//! Inspect `err.error().kind()` to branch on why a call failed without parsing
+//! strings, or inspect `err.error().detail()` / `source()` for the underlying
+//! metric crate's concrete error.
 //!
-//! Cancellation interop: `MetricError` implements `From<StopReason>` and
-//! [`how_far::AsStopReason`], so how-far / enough code classifies it.
-//! Rust's orphan rules forbid implementing `AsStopReason` for the located
-//! `At<MetricError>` here; pass [`stop_reason`] to how-far's
-//! `*_classified` entry points, or call `.error().as_stop_reason()`.
+//! For cancellation with `how-far`, pass [`is_stopped`] or [`stop_reason`] to
+//! `*_classified` helpers, or call `err.error().as_stop_reason()`.
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
@@ -20,8 +16,10 @@ use core::fmt;
 use how_far::{AsStopReason, StopReason};
 use whereat::At;
 
-/// `Result<T, At<MetricError>>` — the return type of every fallible
-/// generic-surface call.
+/// `Result<T, At<MetricError>>` — return type of fallible `zenpsy-api` calls.
+///
+/// Access the inner [`MetricError`] via `err.error()`, and its [`ErrorKind`]
+/// via `err.error().kind()`.
 pub type MetricResult<T> = Result<T, At<MetricError>>;
 
 /// Coarse, metric-agnostic classification of a failure. Fixed when the
@@ -103,12 +101,15 @@ impl fmt::Display for ErrorKind {
     }
 }
 
-/// The error every generic-surface call returns, inside `At<…>`.
+/// Error returned by `zenpsy-api` operations, wrapped in [`whereat::At`] for
+/// lightweight file/line traces.
 ///
-/// The coarse [`ErrorKind`] is stored inline so constructing bare errors (such
-/// as [`ErrorKind::Resource`] under OOM or [`ErrorKind::Stopped`]) performs
-/// **zero heap allocations**; optional metric family, message, and boxed source
-/// detail live behind a lazily allocated `Option<Box<Extra>>`.
+/// Check [`Self::kind`] to handle failure categories programmatically,
+/// [`Self::metric`] for the originating metric family, [`Self::message`] for an
+/// optional message, and [`Self::detail`] for the metric crate's own error.
+///
+/// Bare errors (such as [`ErrorKind::Resource`] or [`ErrorKind::Stopped`])
+/// store only the inline [`ErrorKind`] with zero heap allocation.
 #[non_exhaustive]
 pub struct MetricError {
     kind: ErrorKind,

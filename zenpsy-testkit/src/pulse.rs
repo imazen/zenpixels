@@ -1,4 +1,10 @@
-//! Reusable synchronous Pulse checkpoint conformance with retained diagnostics.
+//! Exhaustive cancellation and progress checkpoint tests for metrics using
+//! `how_far::Pulse` / `EvalOpts::checkpoint`.
+//!
+//! Each check runs one uninterrupted discovery pass to count all cancellation
+//! checkpoints, then replays the operation stopping at each checkpoint in turn
+//! with both `Cancelled` and `TimedOut` stop reasons to verify nothing is
+//! swallowed or left hanging.
 use crate::fixtures::domains;
 use crate::{Conformance, fail};
 use crate::{MetricProfile, profile};
@@ -29,7 +35,12 @@ pub enum Case {
     },
 }
 
-/// Explicit bounds on repeated executions and retained diagnostic evidence.
+/// Bounds on checkpoint sweeps and retained profiler traces.
+///
+/// [`Limits::default()`] allows up to 512 checkpoints and 4096 trace events
+/// per run, and requires progress reporting (`require_progress = true`). Use
+/// `Limits::default().with_require_progress(false)` if your metric only checks
+/// cancellation without reporting progress.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// Maximum checkpoints in the discovery run; excess refuses, never samples.
@@ -95,22 +106,19 @@ impl Stop for StopAt {
     }
 }
 
-/// Exercise every observed cancellation checkpoint with both stop reasons.
+/// Exercise every cancellation checkpoint in a synchronous operation with both
+/// `StopReason::Cancelled` and `StopReason::TimedOut`.
 ///
-/// `run` must construct a fresh synchronous operation on the same successful
-/// fixture every time, and join its workers before returning. It can verify
-/// pixels itself before returning success. `classify` must extract the original
-/// typed stop reason, not infer it from display text. `inspect` receives every
-/// completed trace, including failed conformance cases, before built-in checks;
-/// use it to retain artifacts and assert metric-specific work units and phases.
+/// - `run`: executes a fresh call on the same deterministic test image using
+///   the provided `&dyn Pulse` (must join any worker threads before returning).
+/// - `classify`: extracts `Option<StopReason>` from your typed error (for
+///   `zenpsy-api`, pass `zenpsy_api::stop_reason`).
+/// - `inspect`: called with every completed [`Case`] and profiler [`Trace`] so
+///   you can assert custom progress units or keep diagnostic output.
 ///
-/// This checks one-shot stop preservation, optional genuine leaf progress, bounded diagnostic retention and
-/// reporting-protocol integrity. It does not require a particular phase shape,
-/// measure latency, cover report-triggered stops, or
-/// bound a native call's runtime. Put the test command under an external timeout.
-/// A nondeterministic path that does not reach an injected checkpoint fails;
-/// choose deterministic fixtures or qualify its different schedules separately.
-/// No failed checkpoint is silently skipped.
+/// Runs one uninterrupted discovery pass to count checkpoints, then replays
+/// stopping at each checkpoint in turn. Wrap the test in an external timeout
+/// because `Limits` caps checkpoint count and trace memory, not wall-clock time.
 pub fn check_checkpoints<E: core::fmt::Debug>(
     limits: Limits,
     mut run: impl FnMut(&dyn Pulse) -> Result<(), E>,
@@ -237,8 +245,9 @@ pub fn check_checkpoints<E: core::fmt::Debug>(
     Ok(())
 }
 
-/// Sweep every checkpoint of a fresh one-shot metric for each supported domain.
-/// `fresh` must return the same effective configuration on every invocation.
+/// Test every cancellation checkpoint of a one-shot [`Metric`] across each
+/// supported input format. `fresh` should return an identically configured
+/// metric on each call.
 pub fn check_metric_pulse<M: Metric>(
     mut fresh: impl FnMut() -> M,
     p: &MetricProfile,
@@ -266,8 +275,8 @@ pub fn check_metric_pulse<M: Metric>(
     }
     Ok(())
 }
-/// Sweep preparation AND subsequent scoring in a fresh operation per run.
-/// This catches checkpoints in either phase without reusing a cancelled cache.
+/// Test every cancellation checkpoint across both reference preparation and
+/// candidate scoring, using a fresh metric instance on each replay.
 pub fn check_prepare_and_score_pulse<M: PrepareReference>(
     mut fresh: impl FnMut() -> M,
     p: &MetricProfile,
@@ -307,8 +316,9 @@ pub fn check_prepare_and_score_pulse<M: PrepareReference>(
     }
     Ok(())
 }
-/// Sweep reference preparation, borrowed region construction AND region scoring.
-/// Valid aligned rectangles come from the profile (default: full frame).
+/// Test every cancellation checkpoint across reference preparation, region
+/// construction, and region scoring using rectangles from `profile` (default:
+/// full frame).
 pub fn check_region_pulse<M: PrepareReference>(
     mut fresh: impl FnMut() -> M,
     p: &MetricProfile,

@@ -2,7 +2,7 @@
 
 [![commits since latest release](https://img.shields.io/github/commits-since/imazen/zenpixels/latest?style=flat-square)](https://github.com/imazen/zenpixels/releases)
 
-All notable changes to `zenpixels` and `zenpixels-convert` are documented in this file.
+All notable changes to `zenpixels`, `zenpixels-convert`, `zenpsy-api`, and `zenpsy-testkit` are documented in this file.
 Versions `0.2.17`, `0.3.x`, and `0.4.x` were internal development milestones that were never
 published to crates.io; their surviving changes are consolidated below under `0.5.0`.
 
@@ -65,14 +65,15 @@ published to crates.io; their surviving changes are consolidated below under `0.
   `RowPlan::build` so failed negotiation returns the best rejected candidate's specific error;
   replaced `pub use zenpixels::*;` with curated explicit `zenpixels` root re-exports.
 
+#### zenpsy-api 0.1.0 & zenpsy-testkit 0.1.0
+
+- Initial public release of `zenpsy-api 0.1.0` (`no_std + alloc`, `#![forbid(unsafe_code)]`, MSRV 1.88) and `zenpsy-testkit 0.1.0` (`std`, `#![forbid(unsafe_code)]`, MSRV 1.88) over `zenpixels 0.6.0`.
+- Shared still-image quality metric traits (`Metric`, `NoReferenceMetric`, `PrepareReference`, `WarmReference`, `PrepareRegion`, `PreparePatchSession`, `PatchSession`, `Evaluation`, `Erased` / `DynPrepareReference`), checked caller entry points (`score`, `prepare_reference`, `score_image`), zero-alloc `const fn MetricError::new`, direct `enough::StopReason` re-export, object-safe `WarmReference::evaluate_shared` / `PreparedReference::score_shared`, chroma-aligned subsampled `PatchSession` validation, and optional `implementer-helpers`.
+- Conformance test suite (`zenpsy-testkit`) verifying identity/scores, input validation, heatmaps, prepared-reference caching, concurrent regions, incremental patch sessions (with 5-geometry full-frame splice oracle), and exhaustive `how-far` cancellation checkpoint sweeps.
+
 #### Workspace and documentation
 
-- Ported the verified zenpsy-api improvements to 0.6 views; synchronized standalone
-  consumer and docs-WASM lockfiles for locked CI builds.
-- Hardened `zenpsy-api` / `zenpsy-testkit` (unpublished): zero-alloc `const fn MetricError::new`,
-  direct `enough::StopReason` re-export, object-safe `WarmReference::evaluate_shared` /
-  `PreparedReference::score_shared`, chroma-aligned subsampled `PatchSession` admission, and
-  5-geometry full-frame splice oracle in `check_patch_session`.
+- Synchronized standalone consumer and docs-WASM lockfiles for locked CI builds.
 - Regenerated supported, feature, and internal API snapshots with the pinned
   nightly; updated the interactive type atlas, guide, migration map, and examples.
 - Added `LazyConvertExt::windowed` and a color-free raw Raster borrowing method

@@ -3,10 +3,21 @@ name = "zenpsy-api"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0 OR MIT"
+readme = "README.crates.md"
 repository = "https://github.com/imazen/zenpixels"
-description = "Typed still-image quality results and optional prepared references"
-publish = false
+categories = ["multimedia::images", "graphics", "no-std"]
+keywords = ["image", "quality", "metric", "perceptual", "ssim"]
+description = "Shared traits for still-image quality metrics (SSIMULACRA2, Butteraugli, PSNR, Zensim, and custom scorers) over zenpixels"
+include = [
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+    "/src/**",
+    "/README.crates.md",
+]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [workspace]
 

@@ -144,8 +144,9 @@ pub(crate) fn same(
     }
     Ok(())
 }
-/// Check stable identity, valid native scalar sets, declared perfect values on
-/// identical pairs, and deterministic repeat bits at ordinary/odd/minimum sizes.
+/// Verify stable metric identity, valid unique score keys, declared perfect
+/// values on identical image pairs, and bit-identical repeat results at normal,
+/// odd, and minimum sizes. (Called automatically by [`check_metric`].)
 pub fn check_identity_and_scores<M: Metric>(metric: &mut M, p: &MetricProfile) -> Conformance {
     profile(p)?;
     const C: &str = "identity_and_scores";
@@ -217,8 +218,11 @@ pub fn check_identity_and_scores<M: Metric>(metric: &mut M, p: &MetricProfile) -
     }
     Ok(())
 }
-/// Check declared support/refusal, direct native orientation admission, native
-/// minima/nonfinite handling, checked geometry/resources, and poison-padding parity.
+/// Verify supported formats succeed, unsupported formats fail with
+/// `UnsupportedInput`, unapplied EXIF rotations and `NaN`/Inf pixels fail,
+/// below-minimum sizes fail with `TooSmall`, and filling unused row stride
+/// padding with junk (`0xA5` / `NaN`) does not change the score. (Called
+/// automatically by [`check_metric`].)
 pub fn check_input_admission<M: Metric>(metric: &mut M, p: &MetricProfile) -> Conformance {
     profile(p)?;
     const C: &str = "input_admission";
@@ -333,8 +337,10 @@ pub fn check_input_admission<M: Metric>(metric: &mut M, p: &MetricProfile) -> Co
     }
     Ok(())
 }
-/// Require no common maps under score-only controls, exact requested headline
-/// maps and valid unique all-map grids. `with_native_map()` is this API's all-map request.
+/// Verify that score-only calls emit no heatmaps, requesting the declared
+/// primary map returns it with valid geometry, requesting an unknown map fails
+/// with `NoMap`, and `EvalOpts::with_native_map()` returns valid unique maps.
+/// (Called automatically by [`check_metric`].)
 pub fn check_maps_and_score_only<M: Metric>(metric: &mut M, p: &MetricProfile) -> Conformance {
     profile(p)?;
     const C: &str = "maps_and_score_only";
@@ -426,7 +432,9 @@ pub fn check_maps_and_score_only<M: Metric>(metric: &mut M, p: &MetricProfile) -
     }
     Ok(())
 }
-/// Run the full-reference scalar, input-admission and common-map checks.
+/// Run the standard full-reference conformance suite on a [`Metric`]:
+/// identity, scores, identical-pair perfection, input admission, rotations,
+/// `NaN`/Inf handling, row padding, and heatmaps.
 pub fn check_metric<M: Metric>(metric: &mut M, p: &MetricProfile) -> Conformance {
     check_identity_and_scores(metric, p)?;
     check_input_admission(metric, p)?;
@@ -460,8 +468,9 @@ impl<M: NoReferenceMetric> Metric for OneImage<'_, M> {
         self.0.evaluate_image(d, o)
     }
 }
-/// Run one-image scoring plus domain, direct orientation, nonfinite, padding,
-/// resource and map checks. No full-reference perfect-score assumption is made.
+/// Run the standard conformance suite on a single-image [`NoReferenceMetric`]:
+/// identity, scores, input admission, rotations, `NaN`/Inf handling, row
+/// padding, and heatmaps.
 pub fn check_no_reference<M: NoReferenceMetric>(metric: &mut M, p: &MetricProfile) -> Conformance {
     profile(p)?;
     const C: &str = "no_reference";

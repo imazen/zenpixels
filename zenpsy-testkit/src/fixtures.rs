@@ -1,5 +1,7 @@
-//! Deterministic bounded witnesses. Padding is poisoned; active samples are finite
-//! unless explicitly corrupted. These fixtures qualify contracts, not IQA accuracy.
+//! Deterministic synthetic test images (packed RGB8, linear RGB f32, planar
+//! RGB/HDR) with optional poisoned row padding to catch out-of-bounds reads.
+//!
+//! These fixtures test API contracts and edge cases, not perceptual accuracy.
 use crate::{Failure, fail};
 use zenpixels::*;
 use zenpsy_api::FrameView;

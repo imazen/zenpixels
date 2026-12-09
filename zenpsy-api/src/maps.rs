@@ -1,9 +1,11 @@
-//! Borrowed native maps; placement does not imply local causal attribution.
+//! Borrowed spatial error maps (heatmaps) and their coordinate grids.
 use crate::{ErrorKind, MetricError, MetricResult, ScoreSpec, fail};
 use zenpixels::{F16Sample, PlaneFormat, PlaneRole, PlaneView, SampleStride, SampleType};
 
-/// Placement of a regular native map grid in input-pixel coordinates.
-/// Cells may cover only a cropped interior or extend beyond the image.
+/// Maps each cell of a [`MapView`] back to pixel coordinates in the input image.
+///
+/// Use [`MapGrid::new`] for 1:1 per-pixel maps, or chain [`Self::with_cells`]
+/// for downsampled/block-grid or cropped-interior maps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MapGrid {
@@ -92,9 +94,17 @@ impl MapGrid {
     }
 }
 
-/// A borrowed native numeric map, including reduced grids and strided rows.
-/// The assessment owns its storage and descriptors. Undefined native samples
-/// (including NaN) are preserved; scalar validity rules do not apply to samples.
+/// Borrowed 2D spatial error map (heatmap) returned alongside scalar scores
+/// when requested via [`crate::EvalOpts::with_native_map`] or
+/// [`crate::EvalOpts::with_map`].
+///
+/// Read individual values with [`Self::sample_f64`] or [`Self::loss_at`], or
+/// borrow zero-copy `f32` rows/grids with [`Self::f32_row`] / [`Self::f32_grid`].
+/// Implementers can construct one from an `f32` slice via [`Self::from_f32`] or
+/// [`Self::from_f32_strided`].
+///
+/// Unlike scalar scores, map cells preserve undefined native samples (such as
+/// `NaN`) verbatim.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct MapView<'a> {

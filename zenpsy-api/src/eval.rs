@@ -1,6 +1,9 @@
-//! Borrowed score views without prescribing native result storage.
+//! Score descriptors, quality direction, and borrowed evaluation results.
 use alloc::borrow::Cow;
-/// Quality ordering; diagnostic features need not have one.
+/// Whether higher or lower values mean better visual quality.
+///
+/// Diagnostic features (such as mean luminance or texture complexity) can use
+/// [`Direction::Unordered`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Direction {
@@ -11,8 +14,12 @@ pub enum Direction {
     /// No quality ordering is defined.
     Unordered,
 }
-/// Native output semantics, shared by scalars and maps. No universal range
-/// or normalization is imposed.
+/// Describes the meaning of a score or heatmap: its key, direction, unit, and
+/// identical-pair value.
+///
+/// `zenpsy-api` does not force metrics onto a shared 0–100 scale. Instead,
+/// callers inspect `ScoreSpec` (or call [`ScoreSpec::loss`] / [`Score::loss`])
+/// to interpret values consistently.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ScoreSpec {
@@ -94,11 +101,16 @@ impl ScoreSpec {
         self.positive_infinity = value == f64::INFINITY;
         self
     }
-    /// Convert a native scalar or map sample into non-negative lower-is-better
-    /// distortion loss (`0.0` = identical to reference).
+    /// Convert a native score into a non-negative, lower-is-better distance
+    /// from [`Self::perfect`] (`0.0` = matches the perfect score).
+    ///
+    /// Computes `(value - perfect).max(0.0)` for [`Direction::Lower`] and
+    /// `(perfect - value).max(0.0)` for [`Direction::Higher`]. Not bounded to
+    /// `[0, 1]` and not comparable across different metrics.
     ///
     /// Returns `None` for [`Direction::Unordered`], metrics without a finite
-    /// [`Self::perfect`] value, or non-finite inputs.
+    /// [`Self::perfect`] value (such as PSNR where identical is `∞`), or
+    /// non-finite values.
     pub fn loss(&self, value: f64) -> Option<f64> {
         if !value.is_finite() {
             return None;
@@ -118,7 +130,10 @@ impl ScoreSpec {
         Some(raw.max(0.0))
     }
 }
-/// Unmodified scalar with borrowed semantics.
+/// One scalar score paired with its [`ScoreSpec`] descriptor.
+///
+/// Read `score.value` for the metric's native number, or call [`Score::loss`]
+/// to convert it into a `0.0`-is-identical, lower-is-better distortion value.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct Score<'a> {
@@ -132,16 +147,22 @@ impl<'a> Score<'a> {
     pub const fn new(spec: &'a ScoreSpec, value: f64) -> Self {
         Self { spec, value }
     }
-    /// Convert this scalar into non-negative lower-is-better distortion loss.
+    /// Convert this score into a non-negative, lower-is-better distance from
+    /// its perfect value (see [`ScoreSpec::loss`] for the exact formula and
+    /// `None` cases).
     pub fn loss(&self) -> Option<f64> {
         self.spec.loss(self.value)
     }
 }
-/// Common access to a concrete assessment. Additional native fields remain
-/// accessible on its concrete type. Iteration need not allocate. A successful
-/// assessment has at least one uniquely named score, in stable output order.
-/// Scores, maps and descriptors remain stable across visits during a borrow;
-/// checked validation may revisit them without retaining a separate key set.
+/// Result of a quality metric evaluation: one or more named scalar scores plus
+/// optional spatial error maps (heatmaps).
+///
+/// **Callers** normally read [`Self::primary_score`], [`Self::score`], and
+/// [`Self::primary_map`] / [`Self::map`]. Concrete metric outputs may also
+/// expose extra metric-specific methods directly.
+///
+/// **Implementers** must emit at least one uniquely named score in stable
+/// order, with the headline score first.
 pub trait Evaluation {
     /// All scalar outputs and their semantics, headline first when applicable.
     fn scores(&self) -> impl Iterator<Item = Score<'_>>;
@@ -203,9 +224,12 @@ pub trait Evaluation {
     }
 }
 
-/// A temporary assessment borrowed during a lending comparison. The view
-/// cannot outlive the callback or retain metric scratch. Native typed results
-/// remain available from the ordinary owned scoring interface.
+/// Short-lived borrowed view of an [`Evaluation`], passed to callbacks in
+/// lending methods like [`crate::PreparedReference::with_evaluation`] and
+/// [`crate::PatchSession::try_patch`].
+///
+/// Cannot outlive the callback, letting metrics reuse internal buffers without
+/// cloning heatmaps on every candidate.
 #[derive(Clone, Copy)]
 pub struct EvaluationRef<'a> {
     inner: &'a dyn EvaluationAccess,

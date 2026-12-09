@@ -1,4 +1,10 @@
-//! Optional erasure at collection boundaries, preserving native assessments.
+//! Type erasure for storing different metric types behind `dyn` trait objects.
+//!
+//! Wrap any concrete metric with [`Erased::new`] to coerce it into
+//! [`DynMetric`], [`DynNoReferenceMetric`], or [`DynPrepareReference`]. Opt into
+//! extra capabilities only when needed using [`.enable_sync()`](Erased::enable_sync),
+//! [`.enable_region()`](Erased::enable_region), and
+//! [`.enable_patch()`](Erased::enable_patch).
 use crate::*;
 use alloc::boxed::Box;
 use core::{
@@ -23,9 +29,12 @@ impl<T: Evaluation + 'static> NativeEvaluation for T {
     }
 }
 
-/// An owned native assessment with common borrowed score access. The native
-/// result is moved into a box; scalar descriptors and diagnostic arrays are not
-/// copied. Score iteration uses a short-lived erased iterator allocation.
+/// Type-erased [`Evaluation`] returned by [`Erased`] metrics and `dyn` trait
+/// objects.
+///
+/// Implements [`Evaluation`] so you can read scores and maps normally, and
+/// preserves the concrete output type so callers can still downcast via
+/// [`Self::native`] when needed.
 pub struct ErasedEvaluation {
     inner: Box<dyn NativeEvaluation>,
 }
@@ -65,15 +74,23 @@ impl Evaluation for ErasedEvaluation {
     }
 }
 
-/// Heterogeneous full-reference scorer. Only the owned assessment is static;
-/// the factory may borrow configuration. Checked calls use [`score`].
+/// Trait object for any full-reference metric whose output is erased to
+/// [`ErasedEvaluation`]. Wrap concrete metrics with [`Erased::new`] and call
+/// [`score`].
 pub type DynMetric<'a> = dyn Metric<Output = ErasedEvaluation> + 'a;
-/// Heterogeneous one-image scorer with the same assessment/error contracts.
+/// Trait object for any single-image (no-reference) metric. Wrap concrete
+/// metrics with [`Erased::new`] and call [`score_image`].
 pub type DynNoReferenceMetric<'a> = dyn NoReferenceMetric<Output = ErasedEvaluation> + 'a;
-/// Heterogeneous stateful incremental full-frame patch evaluator.
+/// Trait object for an incremental full-frame [`PatchSession`].
 pub type DynPatchSession<'a> = dyn PatchSession<Output = ErasedEvaluation> + 'a;
 
-/// Object-safe factory for owned, checked erased references.
+/// Trait object for a metric that supports [`PrepareReference`].
+///
+/// Create one with `Erased::new(metric)` (plus `.enable_sync()`,
+/// `.enable_region()`, or `.enable_patch()` if you need those capabilities
+/// behind `dyn`). Query what was enabled at runtime via
+/// `supports_sync_prepare()`, `supports_regions()`, and
+/// `supports_patch_sessions()`.
 pub trait DynPrepareReference: Metric<Output = ErasedEvaluation> {
     /// Whether [`Self::warm_reference_erased_sync`] is enabled on this factory.
     fn supports_sync_prepare(&self) -> bool {
@@ -162,9 +179,13 @@ pub struct Enabled;
 #[doc(hidden)]
 pub struct Caps<S = Disabled, R = Disabled, P = Disabled>(PhantomData<(S, R, P)>);
 
-/// Stackable result erasure with explicit, independent capability selection
-/// (sync prepared output, parent-cache regions, incremental patch sessions).
-/// Builders take a union: repetition and ordering never remove a flag.
+/// Wrapper that erases a concrete metric's `Output` type to
+/// [`ErasedEvaluation`] so heterogeneous metrics can live in the same `Vec` or
+/// behind `Box<dyn ...>`.
+///
+/// Start with [`Erased::new(metric)`](Self::new), then optionally chain
+/// [`Self::enable_sync`], [`Self::enable_region`], and [`Self::enable_patch`]
+/// in any order before coercing to `dyn DynPrepareReference`.
 pub struct Erased<M, C = Caps> {
     inner: M,
     caps: PhantomData<C>,

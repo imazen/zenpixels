@@ -1,9 +1,13 @@
-//! Stateful incremental full-frame patch sessions for rate-distortion loops.
+//! Stateful incremental full-frame patch sessions for encoder optimization loops.
 //!
-//! Unlike [`crate::PrepareRegion`], which evaluates an independent local crop,
-//! [`PatchSession`] tracks a live full-frame candidate against a prepared
-//! reference and evaluates dirty-rectangle updates against the **entire bound
-//! frame** (including cross-boundary filter halos and global pooling).
+//! When an encoder tests small block-level changes on a full image,
+//! [`PatchSession`] keeps a live full-frame candidate against a prepared
+//! reference and lets you probe, commit, or roll back rectangular patches
+//! without recomputing unchanged parts of the image — while still scoring the
+//! **entire frame** (including filter borders around the patch).
+//!
+//! For independent local tile scoring without full-frame state, see
+//! [`crate::PrepareRegion`].
 use crate::frame::FrameBinding;
 use crate::metric::{admit, operation, validate};
 use crate::{
@@ -22,13 +26,13 @@ pub enum PatchDecision {
     Rollback,
 }
 
-/// Optional stateful incremental full-frame candidate session borrowing a
-/// prepared reference.
+/// Optional extension on a prepared reference for creating incremental
+/// full-frame [`PatchSession`]s.
 ///
-/// Because this trait extends [`WarmReference`] and [`PreparedReference`]
-/// forwards it, a parent-sliced region from [`PreparedReference::prepare_region`]
-/// automatically supports region-scoped patch sessions when its region type
-/// implements `PreparePatchSession`.
+/// **Callers** start a session via [`PreparedReference::prepare_patch_session`].
+/// If a region returned by [`PreparedReference::prepare_region`] also
+/// implements `PreparePatchSession`, region-scoped patch sessions work the same
+/// way.
 pub trait PreparePatchSession: WarmReference {
     /// Mutable incremental session borrowing immutable parent reference state.
     type Session<'a>: PatchSession<Output = Self::Output>
@@ -57,22 +61,26 @@ pub trait PreparePatchSession: WarmReference {
     ) -> MetricResult<Self::Session<'a>>;
 }
 
-/// Live full-frame candidate evaluator supporting speculative read-only probes,
-/// commits, and transactional accept/reject without rebuilding unchanged areas.
+/// Live full-frame candidate evaluator for testing and applying rectangular
+/// patches incrementally.
 ///
-/// Errors from `probe_patch` / `with_probe_patch`, or a [`PatchDecision::Rollback`]
-/// or error from `try_patch`, must leave the committed candidate state intact
-/// (or cause later explicit refusal), never silently advance to an uncommitted
-/// patch.
+/// **Callers** normally use [`PreparedPatchSession`], which checks patch
+/// rectangles, formats, and outputs on every call:
+/// - [`Self::probe_patch`] / [`Self::with_probe_patch`] — test a patch without
+///   changing committed state.
+/// - [`Self::apply_patch`] / [`Self::with_apply_patch`] — commit a patch.
+/// - [`Self::try_patch`] — evaluate a patch and return [`PatchDecision::Commit`]
+///   or [`PatchDecision::Rollback`] in one step.
+/// - [`Self::reset_candidate`] — replace the whole candidate while reusing buffers.
 ///
-/// # Precision & RDO Performance Guidance
+/// Errors or [`PatchDecision::Rollback`] must leave committed state intact.
 ///
-/// - Incremental engines SHOULD accumulate running statistics in `f64` so
-///   single-block `probe - current` differences preserve precision on large
-///   frames, and MAY expose raw additive/pooled scalar keys alongside nonlinear
-///   headline scores.
-/// - In-place RDO engines SHOULD override [`Self::try_patch`] to avoid the 2×
-///   probe-then-apply cost of the default implementation on `Commit`.
+/// # Guidance for implementers
+///
+/// - Accumulate running full-frame totals in `f64` so single-block
+///   `probe - current` deltas stay accurate on large images.
+/// - Override [`Self::try_patch`] if your engine updates in place with undo,
+///   avoiding the 2× probe-then-apply work of the default implementation.
 pub trait PatchSession {
     /// Same native assessment as the corresponding metric.
     type Output: Evaluation;
@@ -175,9 +183,12 @@ pub trait PatchSession {
     }
 }
 
-/// Checked incremental patch session binding full-frame geometry, format, and
-/// subsampling phase while performing zero wrapper heap allocations on hot
-/// patch probes, commits, and transactions.
+/// Checked incremental patch session returned by
+/// [`PreparedReference::prepare_patch_session`].
+///
+/// Validates patch bounds, pixel format, subsampling alignment, and returned
+/// full-frame evaluations with zero wrapper heap allocations on hot probe,
+/// commit, and `try_patch` calls.
 pub struct PreparedPatchSession<S> {
     binding: FrameBinding,
     inner: S,

@@ -1,5 +1,8 @@
-//! Configured scoring identity and actual implementation provenance.
-//! Hashing, persistence columns and cache keys belong to consumers.
+//! Metric identity and implementation provenance ([`MetricId`], [`Implementation`],
+//! [`Backend`]).
+//!
+//! Lets benchmarks, logs, and caches record exactly which metric, variant,
+//! configuration knobs, crate version, and compute backend produced a score.
 
 use alloc::borrow::Cow;
 use alloc::string::ToString;
@@ -117,8 +120,13 @@ macro_rules! implementation {
     };
 }
 
-/// Full identity of one configured metric instance. See the
-/// crate documentation.
+/// Identifies a configured metric instance: family name, optional variant,
+/// reference implementation, crate/version/revision provenance, and sorted
+/// configuration knobs.
+///
+/// Build with `MetricId::new("my-metric", implementation!(1))` and optional
+/// `.with_variant(...)`, `.with_reference(...)`, `.with_backend(...)`, and
+/// `.with_config(key, value)` builders.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct MetricId {

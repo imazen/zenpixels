@@ -87,9 +87,15 @@ zenpixels = "0.6.0"
 
 # Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (curated re-exports of zenpixels core types)
 zenpixels-convert = "0.6.0"
+
+# Shared traits for still-image quality metrics (SSIMULACRA2, Butteraugli, PSNR, Zensim, custom scorers)
+zenpsy-api = "0.1.0"
+
+# Conformance test suite for crates implementing zenpsy-api (dev-dependency)
+zenpsy-testkit = "0.1.0"
 ```
 
-This repository also hosts unpublished companion contract crates [`zenpsy-api`](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md) (perceptual quality metric & RDO patch-session traits over `zenpixels 0.6`) and [`zenpsy-testkit`](https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md) (conformance harness).
+See [`zenpsy-api/README.md`](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md) and [`zenpsy-testkit/README.md`](https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md) for quick-start guides and conformance testing.
 
 ## What else is included?
 
@@ -133,7 +139,8 @@ reconstruction, or ICC profiles, use `ConvertExt::convert_to`, `ConvertPlan`,
 ## MSRV
 
 `zenpixels` requires Rust 1.85 (`image-025`: 1.88; `allocator-api`: 1.100+).
-`zenpixels-convert` requires Rust 1.89. Both crates use edition 2024.
+`zenpixels-convert` requires Rust 1.89. `zenpsy-api` and `zenpsy-testkit`
+require Rust 1.88. All crates use edition 2024.
 
 ## License & Support
 **Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving
@@ -149,7 +156,7 @@ Apache-2.0 OR MIT
 | **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · [ultrahdr] |
 | Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
 | Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · **zenpixels** · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
-| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zenpsy-api] · [zenpsy-testkit] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
 | Rust foundations | [archmage] · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
 | Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
 
@@ -181,7 +188,9 @@ Apache-2.0 OR MIT
 [zenfilters]: https://github.com/imazen/zenpipe
 [zensally]: https://github.com/imazen/zensally
 [zentone]: https://github.com/imazen/zentone
-[zenpixels-convert]: https://github.com/imazen/zenpixels
+[zenpixels-convert]: https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md
+[zenpsy-api]: https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md
+[zenpsy-testkit]: https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
 [zenyuv]: https://github.com/imazen/zenjpeg

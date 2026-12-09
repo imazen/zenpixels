@@ -4,9 +4,13 @@ use crate::{Conformance, Failure, MetricProfile, fail, profile};
 use zenpixels::PixelRect;
 use zenpsy_api::*;
 
-/// Check owned source-poison resilience, native/wrapped warm parity, exactly-once
-/// lending, original consumer errors/traces and scratch release. No Send, Sync or
-/// Clone bound is imposed. [`check_prepared`] additionally compares one-shot scores.
+/// Test a [`PrepareReference`] implementation without requiring `&mut self`:
+/// verifies the prepared cache survives dropping the reference buffer, matches
+/// direct warm scoring, invokes `with_evaluation` callbacks exactly once while
+/// preserving callback errors, and works after `release_scratch`.
+///
+/// Use [`check_prepared`] instead if you have `&mut metric` and also want to
+/// verify parity against one-shot [`zenpsy_api::score`].
 pub fn check_prepared_reference<M: PrepareReference>(metric: &M, p: &MetricProfile) -> Conformance {
     profile(p)?;
     const C: &str = "prepared_reference";
@@ -102,8 +106,8 @@ pub fn check_prepared_reference<M: PrepareReference>(metric: &M, p: &MetricProfi
     }
     Ok(())
 }
-/// Run typed preparation checks and compare each prepared result with an actual
-/// one-shot operation. A mutable borrow permits cold scoring without Clone/Send.
+/// Test a [`PrepareReference`] implementation and verify that prepared scoring
+/// matches one-shot [`zenpsy_api::score`] on every supported input format.
 pub fn check_prepared<M: PrepareReference>(metric: &mut M, p: &MetricProfile) -> Conformance {
     check_prepared_reference(metric, p)?;
     const C: &str = "prepared_cold_parity";
@@ -127,8 +131,9 @@ pub fn check_prepared<M: PrepareReference>(metric: &mut M, p: &MetricProfile) ->
     }
     Ok(())
 }
-/// Check opt-in erased preparation, including actual sync output, without
-/// requiring the factory itself to be Send/Sync. Select `.enable_sync()` first.
+/// Test a type-erased [`DynPrepareReference`] (wrapped with
+/// `Erased::new(metric).enable_sync()`), verifying both regular and `Send + Sync`
+/// prepared references survive dropping the reference buffer and agree.
 pub fn check_prepared_erased(metric: &dyn DynPrepareReference, p: &MetricProfile) -> Conformance {
     profile(p)?;
     const C: &str = "prepared_erased";
@@ -161,10 +166,12 @@ fn rects(p: &MetricProfile) -> Vec<PixelRect> {
         PixelRect::new(w - mw, h - mh, mw, mh),
     ]
 }
-/// Check borrowed regions after source poison/drop, concurrent shared-parent
-/// evaluation, edge rectangles, invalid bounds/overflow/subminimum requests,
-/// native map grids and strictly smaller declared region-cache memory.
-/// Region scores are not assumed equal to freshly recomputed crop scores.
+/// Test a [`PrepareRegion`] implementation: concurrent tile scoring across
+/// threads after dropping the reference buffer, edge/overflow/too-small region
+/// rejections, map grids, and smaller region memory estimates.
+///
+/// Region scores are not required to match cropping both images and cold-scoring
+/// them.
 pub fn check_prepare_region<M: PrepareReference>(metric: &M, p: &MetricProfile) -> Conformance
 where
     M::Prepared: PrepareRegion + Sync,
@@ -330,11 +337,11 @@ pub fn check_prepared_reference_with_cold<M: PrepareReference>(
     Ok(())
 }
 
-/// Check stateful incremental [`PreparePatchSession`] / [`PatchSession`] contracts:
-/// `with_current` == baseline, `probe_patch` is read-only, `try_patch` rollback
-/// and consumer-error rollback preserve committed state, `apply_patch` / commit
-/// matches full-frame warm scoring within `max_abs_delta`, `reset_candidate`
-/// restores baseline, and out-of-bounds/empty patches fail before mutating state.
+/// Test a [`PreparePatchSession`] / [`PatchSession`] implementation:
+/// `with_current` matches the baseline, `probe_patch` leaves committed state
+/// unchanged, `try_patch` rollback and callback errors preserve committed state,
+/// `apply_patch` / commit matches full-frame scoring within `max_abs_delta`,
+/// `reset_candidate` restores the baseline, and invalid patches fail cleanly.
 pub fn check_patch_session<M>(metric: &M, p: &MetricProfile, max_abs_delta: f64) -> Conformance
 where
     M: PrepareReference,

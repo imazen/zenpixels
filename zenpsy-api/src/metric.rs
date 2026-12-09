@@ -1,4 +1,4 @@
-//! Typed comparisons and optional reusable reference work.
+//! Scoring entry points, per-call options, and reusable reference traits.
 use crate::{ErrorKind, Evaluation, MetricError, MetricId, MetricResult, ScoreSpec, fail};
 use core::fmt;
 use how_far::{Complete, NoPulse, Pulse, Stop};
@@ -7,8 +7,11 @@ use whereat::ResultAtExt as _;
 use crate::frame::FrameBinding;
 use crate::{EvaluationRef, FrameView};
 use zenpixels::PixelRect;
-/// Explicit native diagnostic request. A named request requires a common map
-/// with this exact key; absence is an error, never successful empty output.
+/// Controls whether a scoring call computes spatial error maps (heatmaps).
+///
+/// By default ([`MapRequest::None`]), metrics compute only scalar scores.
+/// Requesting a specific map key via [`MapRequest::Named`] requires that exact
+/// map to be emitted; missing keys return [`ErrorKind::NoMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MapRequest<'a> {
@@ -20,7 +23,12 @@ pub enum MapRequest<'a> {
     Named(&'a str),
 }
 
-/// Operation-local controls. Diagnostic arrays are off by default.
+/// Per-call controls for scoring, reference preparation, and patch sessions.
+///
+/// Use [`EvalOpts::new`] for fast score-only calls, then chain builders to
+/// opt into error heatmaps ([`Self::with_native_map`], [`Self::with_map`]),
+/// cancellation/progress ([`Self::with_pulse`]), or resource caps
+/// ([`Self::with_max_pixels`], [`Self::with_max_threads`]).
 #[non_exhaustive]
 #[derive(Clone, Copy)]
 pub struct EvalOpts<'a> {
@@ -86,7 +94,9 @@ impl<'a> EvalOpts<'a> {
     pub const fn diagnostics(&self) -> bool {
         !matches!(self.maps, MapRequest::None)
     }
-    /// Replace operation-local observation; never complete its parent.
+    /// Attach a [`how_far::Pulse`] for per-call cancellation and progress
+    /// reporting (for example `how_far::StopOnly::new(&stop)` or a `PulseTree`).
+    /// Never retained after the call returns.
     pub fn with_pulse<'b>(self, pulse: &'b dyn Pulse) -> EvalOpts<'b>
     where
         'a: 'b,
@@ -111,7 +121,9 @@ impl<'a> EvalOpts<'a> {
     pub const fn max_pixels(&self) -> Option<u64> {
         self.max_pixels
     }
-    /// Advisory worker ceiling; implementations must honor or refuse this limit.
+    /// Set an advisory upper bound on worker threads for this call.
+    /// Metrics that do not support limiting threads must refuse with
+    /// [`ErrorKind::UnsupportedRequest`].
     pub const fn with_max_threads(mut self, n: core::num::NonZeroUsize) -> Self {
         self.max_threads = Some(n);
         self
@@ -155,8 +167,16 @@ impl ReferenceMemory {
             .map(|s| self.persistent_bytes.saturating_add(s))
     }
 }
-/// A configured full-reference metric over native packed or planar samples.
-/// Implementations explicitly refuse unsupported colour, alpha, HDR or precision.
+/// Full-reference image quality metric comparing a reference image to a
+/// candidate image.
+///
+/// **Callers** should use [`score`] (or [`prepare_reference`]) rather than
+/// calling [`Self::evaluate`] directly, so dimensions, rotations, caps, and
+/// outputs are validated automatically.
+///
+/// **Implementers** return their own concrete result type implementing
+/// [`Evaluation`], and explicitly reject unsupported pixel formats, color
+/// spaces, alpha modes, or HDR transfers rather than silently converting.
 pub trait Metric {
     /// Original native assessment; erasure is optional.
     type Output: Evaluation;
@@ -192,7 +212,12 @@ pub trait Metric {
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output>;
 }
-/// Optional owned, reusable reference preparation. Input and controls are never retained.
+/// Optional extension for metrics that can precompute reusable work on a
+/// reference image once and reuse it across many candidates.
+///
+/// **Callers** use [`prepare_reference`] to get a checked [`PreparedReference`].
+/// Dropping the factory or reference buffer after preparation never invalidates
+/// the prepared cache.
 pub trait PrepareReference: Metric {
     /// Owned cache, independent of the factory and preparation input lifetimes.
     type Prepared: WarmReference<Output = Self::Output> + 'static;
@@ -207,8 +232,13 @@ pub trait PrepareReference: Metric {
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Prepared>;
 }
-/// Mutable candidate evaluator with fresh controls on every call. Errors leave
-/// reusable state or cause later explicit refusal, never a stale assessment.
+/// Reusable candidate scorer produced by [`PrepareReference`].
+///
+/// **Callers** normally interact with this through [`PreparedReference`], which
+/// validates candidate dimensions, format, and outputs on every call.
+///
+/// Errors must leave the cache reusable (or refuse subsequent calls explicitly),
+/// never return stale scores.
 pub trait WarmReference {
     /// Same native assessment as the corresponding cold metric.
     type Output: Evaluation;
@@ -259,23 +289,16 @@ pub trait WarmReference {
         consumer(&EvaluationRef::new(&output))
     }
 }
-/// Optional region preparation borrowing actual parent reference-cache state.
+/// Optional extension for scoring rectangular sub-regions (tiles) against an
+/// already-prepared reference without recopying the reference crop.
 ///
-/// Promises:
-/// - Borrows immutable parent reference state (`&'a self`) with strictly smaller
-///   persistent memory than a fresh full-frame preparation, allowing concurrent
-///   worker threads to score regions against one `Sync` parent.
-/// - Binds candidate dimensions `(rect.width, rect.height)` and composed planar
-///   subsampling phase, producing valid native scores and maps over
-///   `(rect.width, rect.height)`.
-/// - Deterministic repeat agreement when [`WarmReference::is_deterministic`] is
-///   true, and identical-pair perfection on `reference.crop(rect)` (metric-defined).
+/// **Callers** use [`PreparedReference::prepare_region`]. Multiple worker
+/// threads can prepare and score regions concurrently from one `Sync` parent.
 ///
-/// There are no caller crop pixels: fresh preparation belongs to the factory.
-/// Does **not** promise bit-equality with cropping both frames and cold-scoring
-/// them (implementations may leverage parent-cached reference context/halos
-/// across `rect` borders). For exact full-frame incremental delta scoring across
-/// patch boundaries, use [`crate::PreparePatchSession`] / [`crate::PatchSession`].
+/// Note that region scores are **not** required to match cropping both images
+/// and cold-scoring them, because implementations may reuse parent filter
+/// context across tile borders. For exact full-frame incremental updates across
+/// patch borders, see [`crate::PreparePatchSession`].
 pub trait PrepareRegion: WarmReference {
     /// Evaluator borrowing parent cached reference data for the requested rectangle.
     type Region<'a>: WarmReference<Output = Self::Output>
@@ -397,8 +420,13 @@ pub(crate) fn operation<T>(
     let result = stages.run_classified(crate::is_stopped, |pulse| work(opts.with_pulse(pulse)));
     stages.complete_classified(result, crate::is_stopped).at()
 }
-/// Checked native cache binding domain, dimensions and interpretation while
-/// permitting independent candidate strides. Construct with [`prepare_reference`].
+/// Checked prepared reference cache for scoring multiple candidates against one
+/// reference image.
+///
+/// Construct with [`prepare_reference`], then call [`Self::score`] (single
+/// thread) or [`Self::score_shared`] (parallel threads when `P: Sync`).
+/// Candidates must match the reference's dimensions, pixel format, and color
+/// space, while row strides may vary freely.
 pub struct PreparedReference<P> {
     binding: FrameBinding,
     inner: P,
@@ -416,7 +444,11 @@ impl<P: WarmReference> PreparedReference<P> {
     pub fn size(&self) -> (u32, u32) {
         self.binding.size()
     }
-    /// Admit candidate interpretation and validate the native assessment.
+    /// Score `candidate` against this prepared reference.
+    ///
+    /// Validates candidate dimensions, format, orientation, limits, and
+    /// returned outputs before returning. Row strides may differ from the
+    /// reference.
     #[track_caller]
     pub fn score(
         &mut self,
@@ -525,9 +557,13 @@ impl<P: WarmReference> PreparedReference<P> {
     }
 }
 impl<P: PrepareRegion> PreparedReference<P> {
-    /// Borrow a region from parent cached state after nonzero bounds, resource,
-    /// coordinate-overflow and planar subsampling/extent checks. Candidate phase
-    /// is subsequently checked against the derived reference-region binding.
+    /// Create a region scorer for `region` that borrows this prepared reference
+    /// without recopying the reference pixels.
+    ///
+    /// Checks non-empty bounds, coordinate overflow, pixel limits, and planar
+    /// subsampling alignment. Candidates passed to the returned region scorer
+    /// must match `(region.width, region.height)` and the derived subsampling
+    /// phase.
     #[track_caller]
     pub fn prepare_region(
         &self,
@@ -597,8 +633,13 @@ impl<P: PrepareRegion> PrepareRegion for PreparedReference<P> {
         self.prepare_region(region, opts)
     }
 }
-/// Prepare owned native reference work with checked input interpretation and a
-/// child observation phase. Dropping the factory/input never invalidates the cache.
+/// Precompute reusable work for `reference` so you can score many candidates
+/// against it quickly.
+///
+/// Checks geometry, orientation, pixel caps, and cancellation, and binds the
+/// reference's format and dimensions into the returned [`PreparedReference`].
+/// Dropping `metric` or the `reference` buffer afterward does not invalidate
+/// the prepared cache.
 #[track_caller]
 pub fn prepare_reference<M: PrepareReference + ?Sized>(
     metric: &M,
@@ -613,8 +654,12 @@ pub fn prepare_reference<M: PrepareReference + ?Sized>(
         Ok(PreparedReference { binding, inner })
     })
 }
-/// Check pair geometry, cancellation and output keys/values without heap
-/// allocation in validation. Native failures precede later cancellation.
+/// Compare a `candidate` image against a `reference` image using `metric`.
+///
+/// This is the standard entry point for one-shot full-reference scoring. It
+/// validates that both images have matching non-zero dimensions and identity
+/// orientation, enforces [`EvalOpts`] limits and cancellation, and checks that
+/// the returned [`Evaluation`] has valid unique score keys and map geometry.
 #[track_caller]
 pub fn score<M: Metric + ?Sized>(
     metric: &mut M,
@@ -633,7 +678,10 @@ pub fn score<M: Metric + ?Sized>(
         Ok(out)
     })
 }
-/// Admit one native image and validate all returned score/map keys and geometry.
+/// Score a single `image` with a [`crate::NoReferenceMetric`].
+///
+/// Validates non-zero dimensions, identity orientation, [`EvalOpts`] limits
+/// and cancellation, and returned score/map keys and geometry.
 #[track_caller]
 pub fn score_image<M: crate::NoReferenceMetric + ?Sized>(
     metric: &mut M,

@@ -1,4 +1,4 @@
-//! One-image scoring and explicit reference/candidate pairing.
+//! Single-image (no-reference) quality metrics and pair adapter.
 use crate::FrameView;
 use crate::{
     EvalOpts, Evaluation, Metric, MetricId, MetricResult, PrepareReference, Score, ScoreSpec,
@@ -6,8 +6,12 @@ use crate::{
 };
 use alloc::{format, sync::Arc, vec::Vec};
 
-/// A configured one-image quality metric. Uses the same native assessments,
-/// optional maps and operation controls as full-reference scoring.
+/// Single-image (no-reference) quality metric that scores one image without a
+/// reference original.
+///
+/// **Callers** should use [`crate::score_image`] rather than calling
+/// [`Self::evaluate_image`] directly. To use a no-reference metric where a
+/// full-reference [`Metric`] is expected, wrap it in [`PairedNoReference`].
 pub trait NoReferenceMetric {
     /// Complete native result, without mandatory boxing.
     type Output: Evaluation;
@@ -43,9 +47,12 @@ pub trait NoReferenceMetric {
     ) -> MetricResult<Self::Output>;
 }
 
-/// Explicitly run a one-image metric on both inputs. Candidate outputs keep
-/// their keys; reference outputs append `_ref`. Only candidate maps are
-/// requested. Preparation caches the actual reference assessment once.
+/// Adapter that runs a [`NoReferenceMetric`] on both a reference and candidate
+/// image so it can be used anywhere a full-reference [`Metric`] is expected.
+///
+/// Candidate scores keep their original keys; reference scores are exposed
+/// alongside them with a `_ref` suffix. Only candidate heatmaps are requested,
+/// and [`PrepareReference`] caches the reference score once across candidates.
 pub struct PairedNoReference<M>(M);
 impl<M> PairedNoReference<M> {
     /// Wrap a one-image metric for pair consumers.

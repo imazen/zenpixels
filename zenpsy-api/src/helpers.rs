@@ -1,4 +1,10 @@
-//! Opt-in implementer helpers; no metric naming or score-normalization policy.
+//! Optional utilities for **metric implementers** (enabled via the
+//! `implementer-helpers` Cargo feature).
+//!
+//! Provides ready-made RGB input validation ([`validate_rgb`], [`extract_rgb`]),
+//! map-request validation ([`validate_map_request`]), and checked owned output
+//! containers ([`Assessment`], [`MapData`]) so metric crates don't have to
+//! re-implement boilerplate admission and result validation.
 use crate::metric::admit;
 use crate::zenpixels::{ColorSpace, PlaneBuf, PlaneFormat, PlaneRole, SampleType, formats};
 use crate::*;

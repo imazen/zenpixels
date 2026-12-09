@@ -1,5 +1,37 @@
-//! Opt-in, profile-driven still-image metric conformance. Fixtures and checks
-//! verify API contracts, not algorithm accuracy, throughput or production certification.
+//! Ready-made conformance test suite for crates implementing [`zenpsy_api`]
+//! image quality metrics.
+//!
+//! Add `zenpsy-testkit` as a dev-dependency to test that your metric handles
+//! image dimensions, unapplied EXIF rotations, `NaN`/infinite pixels, unused
+//! row padding, heatmaps, reference caching, regions, patch sessions, and
+//! cancellation properly.
+//!
+//! These checks verify **API contracts and edge cases**, not perceptual
+//! accuracy, runtime speed, or memory-allocation budgets.
+//!
+//! # Quick start
+//!
+//! ```no_run
+//! use zenpsy_testkit::{MetricProfile, assert_conformance, check_metric};
+//!
+//! # fn run(mut metric: impl zenpsy_api::Metric) {
+//! let profile = MetricProfile::new()
+//!     .with_min_size((1, 1))
+//!     .with_inputs(
+//!         /* srgb_packed */ true,
+//!         /* linear_packed */ false,
+//!         /* linear_planar */ false,
+//!     )
+//!     .with_scalar_keys(&["mad"]);
+//!
+//! assert_conformance(check_metric(&mut metric, &profile));
+//! # }
+//! ```
+//!
+//! Start with [`check_metric`] (or [`check_no_reference`] for single-image
+//! metrics), then add [`check_prepared`], [`check_regions`],
+//! [`check_patch_session`], or [`pulse::check_metric_pulse`] for any optional
+//! traits your metric implements.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 mod checks;
@@ -15,12 +47,13 @@ pub use prepared::{
     check_prepared_reference, check_prepared_reference_with_cold, check_regions,
 };
 use zenpixels::PixelRect;
-/// A named conformance failure with enough context to reproduce the witness.
+/// A named conformance failure describing which check failed and which test
+/// case triggered it.
 #[derive(Debug, Clone)]
 pub struct Failure {
-    /// Stable check identifier.
+    /// Stable check identifier (for example `"input_admission"`).
     pub check: &'static str,
-    /// Fixture, operation and observed/expected details.
+    /// Test image, operation, and observed vs. expected details.
     pub detail: String,
 }
 impl core::fmt::Display for Failure {
@@ -44,8 +77,15 @@ pub fn assert_conformance(r: Conformance) {
         panic!("{e}")
     }
 }
-/// Explicit native capabilities and witness bounds. Defaults cover all three SDR
-/// RGB domains at 64×64, minimum 8×8, deterministic scores and no declared map.
+/// Describes what your metric supports so `zenpsy-testkit` knows which inputs
+/// and outputs to expect.
+///
+/// `MetricProfile::new()` defaults to:
+/// - sRGB RGB8 packed, linear RGB f32 packed, and linear RGB f32 planar inputs
+/// - `8×8` minimum image size and `64×64` test fixtures
+/// - deterministic scores, any valid scalar keys, and no declared heatmap
+///
+/// Use the `.with_*` builder methods to match your metric.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct MetricProfile {
@@ -88,46 +128,58 @@ impl MetricProfile {
         self.min_size = size;
         self
     }
-    /// Declare native encoded packed, linear packed and linear planar support.
+    /// Set which RGB formats your metric natively accepts:
+    /// `(srgb_packed, linear_packed, linear_planar)`.
+    ///
+    /// Formats set to `false` are tested to ensure your metric rejects them
+    /// cleanly with [`zenpsy_api::ErrorKind::UnsupportedInput`].
     pub fn with_inputs(mut self, srgb: bool, linear: bool, planar: bool) -> Self {
         self.supports_srgb_packed = srgb;
         self.supports_linear_packed = linear;
         self.supports_linear_planar = planar;
         self
     }
-    /// Declare the exact common headline map key, or no map capability.
+    /// Set the primary heatmap key your metric emits when maps are requested,
+    /// or `None` if your metric is score-only.
     pub fn with_primary_map(mut self, key: Option<&'static str>) -> Self {
         self.expected_primary_map = key;
         self
     }
-    /// Exact scalar keys in native order; an empty slice allows any valid set.
+    /// Assert the exact scalar score keys in emission order. An empty slice
+    /// (the default) accepts any valid non-empty set of unique keys.
     pub fn with_scalar_keys(mut self, keys: &'static [&'static str]) -> Self {
         self.expected_scalar_keys = keys;
         self
     }
-    /// Some(true): one worker must succeed; Some(false): UnsupportedRequest;
-    /// None: caller explicitly leaves this optional check disabled.
+    /// Control whether `EvalOpts::with_max_threads` is tested:
+    /// - `Some(true)`: passing 1 worker thread must succeed.
+    /// - `Some(false)`: passing a thread limit must fail with `UnsupportedRequest`.
+    /// - `None` (default): skip this optional check.
     pub fn with_max_threads(mut self, support: Option<bool>) -> Self {
         self.supports_max_threads = support;
         self
     }
-    /// Require bit-identical repeat/stride/prepared results when true. False
-    /// retains structural/value checks without asserting numerical determinism.
+    /// When `true` (default), repeated calls, padded rows, and prepared caches
+    /// must return bit-identical scores. Set `false` for intentionally
+    /// nondeterministic metrics to keep structural checks only.
     pub fn with_deterministic(mut self, value: bool) -> Self {
         self.is_deterministic = value;
         self
     }
-    /// Primary sample dimensions, at least the declared minimum.
+    /// Dimensions of the synthetic test images (must be at least `min_size`).
     pub fn with_sample_size(mut self, size: (u32, u32)) -> Self {
         self.sample_size = size;
         self
     }
-    /// Replace default corner/full-frame regions with native aligned witnesses.
+    /// Custom valid rectangles to test in [`check_regions`] (replaces the
+    /// default full-frame and corner tiles). Useful if your metric requires
+    /// block-aligned regions (for example multiples of 8 pixels).
     pub fn with_regions(mut self, rects: Vec<PixelRect>) -> Self {
         self.region_rects = rects;
         self
     }
-    /// Extra invalid native region requests beyond bounds/overflow/subminimum cases.
+    /// Extra rectangles that your metric should reject in [`check_regions`]
+    /// (in addition to out-of-bounds, overflow, and below-minimum rectangles).
     pub fn with_invalid_regions(mut self, rects: Vec<PixelRect>) -> Self {
         self.invalid_region_rects = rects;
         self
