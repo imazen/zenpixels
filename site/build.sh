@@ -22,7 +22,6 @@ cp -R site/wasm site/dist/
 if [ "${SKIP_RUSTDOC:-0}" != "1" ]; then
   RUSTDOC_TARGET="${CARGO_TARGET_DIR:-target}"
   RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --target-dir "$RUSTDOC_TARGET"
-  RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path zenpsy-api/Cargo.toml --all-features --no-deps --target-dir "$RUSTDOC_TARGET"
   rm -rf site/dist/rustdoc
   cp -R "$RUSTDOC_TARGET/doc" site/dist/rustdoc
 fi

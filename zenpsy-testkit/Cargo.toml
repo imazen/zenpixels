@@ -19,8 +19,6 @@ include = [
 [package.metadata.docs.rs]
 all-features = true
 
-[workspace]
-
 [dependencies]
 zenpsy-api = { path = "../zenpsy-api", version = "0.1.0", features = ["std"] }
 zenpixels = { path = "../zenpixels", version = "0.6.0", features = ["std"] }

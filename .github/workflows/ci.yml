@@ -181,11 +181,11 @@ jobs:
           cargo clippy --manifest-path tools/icc-collapse-no-db/Cargo.toml --all-targets -- -D warnings
 
   # ==========================================================================
-  # Standalone zenpsy-api gate (excluded from root workspace)
+  # Isolated zenpsy-api & zenpsy-testkit no_std / feature gate
   # ==========================================================================
   zenpsy-api:
     if: github.repository_owner == 'imazen'
-    name: Standalone zenpsy-api
+    name: Isolated zenpsy-api
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -304,7 +304,7 @@ jobs:
           components: rustfmt
 
       - name: Format check
-        run: cargo fmt -p zenpixels -p zenpixels-convert -- --check
+        run: cargo fmt -p zenpixels -p zenpixels-convert -p zenpsy-api -p zenpsy-testkit -- --check
 
   # ==========================================================================
   # MSRV check

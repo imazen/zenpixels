@@ -16,19 +16,4 @@ fn public_api_surface_docs_are_current() {
         .no_file_meta_header()
         .no_autotraits_summary()
         .run();
-
-    for standalone in ["zenpsy-api", "zenpsy-testkit"] {
-        let manifest = format!("../{standalone}/Cargo.toml");
-        if !std::path::Path::new(&manifest).exists() {
-            continue;
-        }
-        zenutils_apidoc::ApiDoc::new()
-            .workspace_dir(&format!("../{standalone}"))
-            .out_dir("../docs/public-api")
-            .crates([standalone])
-            .skip_packaging_check(standalone)
-            .no_file_meta_header()
-            .no_autotraits_summary()
-            .run();
-    }
 }
