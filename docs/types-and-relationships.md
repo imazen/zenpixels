@@ -264,5 +264,4 @@ optional measured-peak passes through erased PixelSource/PixelSink drivers.
 function-pointer bundles select existing SIMD kernels without cloning numerical
 loops per source carrier. Dynamic pipeline wrappers terminate at concrete drivers.
 
-[Guide](guide.md) · [ELI5](eli5.md) · [Speed and size](speed-and-size.md) ·
-[0.5 → 0.6 migration](migration-0.2-to-0.5.md#05--06-migration)
+[Guide](guide.md) · [ELI5](eli5.md) · [Speed and size](speed-and-size.md)

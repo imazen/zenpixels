@@ -78,7 +78,7 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 - Synchronized standalone consumer and docs-WASM lockfiles for locked CI builds.
 - Regenerated supported, feature, and internal API snapshots with the pinned
-  nightly; updated the interactive type atlas, guide, migration map, and examples.
+  nightly; updated the interactive type atlas, guide, and examples.
 - Added `LazyConvertExt::windowed` and a color-free raw Raster borrowing method
   so the documented physical/semantic boundary uses the same borrowing idiom.
 

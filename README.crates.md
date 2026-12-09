@@ -23,7 +23,6 @@ default `std` feature).
 
 - **Start by struct/enum name?** Browse the [Type Atlas & Visual Drilldown](https://github.com/imazen/zenpixels/blob/main/docs/types-and-relationships.md) (`PixelFormat`, `PixelBuf`, `PixelView`, `PlanarBuf`, `ConvertPolicy`, …).
 - **New to `zenpixels`?** Read the task-oriented [User Guide & Cookbook](https://github.com/imazen/zenpixels/blob/main/docs/guide.md).
-- **Upgrading from 0.2 / 0.4?** See [docs/migration-0.2-to-0.5.md](https://github.com/imazen/zenpixels/blob/main/docs/migration-0.2-to-0.5.md).
 - **Need color conversion, HDR, orientation, or planar reconstruction?** See [zenpixels-convert/README.md](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md).
 
 ## Which Type & Entry Point Should I Use?
