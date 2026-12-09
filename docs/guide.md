@@ -349,7 +349,7 @@ assert_eq!(back.as_ptr(), ptr);
 
 ## 4. Converting Pixels (`zenpixels-convert`)
 
-`zenpixels-convert` re-exports all of `zenpixels::*` at its root with zero module collisions.
+`zenpixels-convert` re-exports the curated `zenpixels` 0.6 core surface at its crate root.
 
 ### Which Conversion API Should I Pick?
 
@@ -359,7 +359,7 @@ assert_eq!(back.as_ptr(), ptr);
 | Quick straight-alpha sRGB 8-bit output | `view.to_rgba8()`, `view.to_bgra8()` | `permissive()` |
 | One-shot conversion into a new `PixelBuf` | `view.convert_to(destination_format, &policy)` | Defaults to `PeakSource::Measured` (measured **only when HDR tone mapping needs a peak**); use `convert_to_with_peak` for explicit `PeakSource` |
 | One-shot conversion into an existing sink | `src.convert_into(&mut dst, &policy)` | Works with `PixelBuf`, `PixelViewMut`, `BandedBuf`; use `convert_into_with_peak` for explicit `PeakSource` |
-| Reusable whole-image converter | `ImagePlan::build(src, dst, &policy, peak)` | `.execute(&src)` or `.execute_into(&src, &mut dst)` |
+| Reusable whole-image converter | `PixelPlan::build(src, dst, &policy, peak)` | `.execute(&src)` or `.execute_into(&src, &mut dst)` |
 | Streaming row-by-row converter (zero heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` | Takes `Option<Nits>` (cannot measure a whole image from one row); `plan.convert_row(src_row, dst_row, width_pixels)` (or `convert_row_at(row_index, ...)` for ordered dithering) |
 | Negotiate + convert + resolve CICP/ICC for an encoder | `OutputPlan::adapt_for_encode` | Returns `EncodeReady` with pixel and signaling accessors under `OutputSignaling` |
 

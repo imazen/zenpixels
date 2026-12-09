@@ -5,10 +5,10 @@ ICC/CMS routing, ISO 21496-1 gain-map reconstruction & extraction, EXIF
 orientation, 1-pass SIMD planar YCbCr/RGB/monochrome reconstruction & capture,
 and codec format negotiation for [`zenpixels`](https://github.com/imazen/zenpixels) —
 the zero-cost, color-accurate, HDR-first pixel engine backing all Zen image and
-video codecs (**JPEG, JXL, AVIF, AV1, WebP, HEIC/HEIF, PNG, GIF, TIFF, Ultra HDR,
+video codecs (**JPEG, JXL, JPEG XS, AVIF, AV1, WebP, HEIC/HEIF, PNG, GIF, TIFF, Ultra HDR,
 OpenEXR, Camera RAW/DNG, JPEG 2000, PDF, SVG, BMP, QOI, TGA, PNM/PAM/PFM,
-Farbfeld, Radiance HDR, CCITT Fax, and IMI**). Re-exports `zenpixels::*` at the
-crate root with zero module name collisions.
+Farbfeld, Radiance HDR, CCITT Fax, and IMI**). Re-exports the curated `zenpixels` 0.6 core surface at the
+crate root.
 
 Start with the [Type Atlas & Visual Drilldown](https://github.com/imazen/zenpixels/blob/main/docs/types-and-relationships.md),
 [docs/guide.md](https://github.com/imazen/zenpixels/blob/main/docs/guide.md), or
@@ -142,7 +142,7 @@ or per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
   plus pure-Rust `MoxCms` and `Lcms` CMS backends (`with_icc_substitution(false)`
   forces CMS execution).
 - **Content compaction (`compact`):** `CompactionReport::measure(&view)` returns
-  `CompactionReport { requires_alpha, requires_chroma, requires_u16_precision }`,
+  `CompactionReport` (`requires_alpha()`, `requires_chroma()`, `requires_u16_precision()`, `candidate_format()`),
   with `compact_to_buf(&view)` and fallible zero-reallocation
   `compact_in_place(&mut buf, AlphaCompaction::RetagOpaque | DropUnusedLanes)?`.
 - **Encoder signaling (`OutputPlan` & `EncodeReady`):** validates destination

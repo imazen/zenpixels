@@ -19,7 +19,7 @@ what every type actually means, and the real-world gotchas to avoid on day one.
 | Swap, expand, or strip raw `u8` channels (`RGBA↔BGRA`, `RGB→RGBA`, strided rows) with zero color math | **`garb`** (`garb::bytes`) | Tiny, `no_std`, zero-panic `Result<(), SizeError>`, pure byte layout |
 | Apply a transfer curve (`sRGB`, gamma, `PQ`, `HLG`, `BT.709`) to `f32`/`u8`/`u16` slices | **`linear-srgb`** (`linear_srgb::default`) | Pure transfer math, SIMD slices (`*_slice` / `*_slice_into`), no buffer types |
 | Carry images, row stride, and color meaning (`PixelBuf`, `PixelView`, `PlanarBuf`, `PixelFormat`, `ColorOrigin`) | **`zenpixels`** | Lightweight interchange types (`no_std + alloc`, `#![forbid(unsafe_code)]`) for codecs and image pipelines |
-| Convert images, rows, planar YCbCr, gain maps, orientation, HDR, or ICC profiles | **`zenpixels-convert`** | Full planner + executor (re-exports `zenpixels::*` flat at the crate root) |
+| Convert images, rows, planar YCbCr, gain maps, orientation, HDR, or ICC profiles | **`zenpixels-convert`** | Full planner + executor (curated re-exports of the `zenpixels` 0.6 core surface at crate root) |
 
 ## 2. Start with the everyday names
 
@@ -173,10 +173,10 @@ assert_eq!(buf.attached_claims(), SampleClaims::NONE);
   # Ok::<(), Box<dyn std::error::Error>>(())
   ```
 
-- **Flat single-crate re-export:** `zenpixels-convert` re-exports all of `zenpixels` flat (`pub use zenpixels::*;`) with zero shadowed module names — you can import `PixelBuf`, `PixelFormat`, `Nits`, `DiffuseWhite`, `HlgRendering`, `ConvertPolicy`, `ImagePlan`, `RowPlan`, and `ColorServices` straight from `zenpixels_convert`.
+- **Flat single-crate re-export:** `zenpixels-convert` re-exports the curated `zenpixels` 0.6 core surface flat at its crate root — you can import `PixelBuf`, `PixelFormat`, `Nits`, `DiffuseWhite`, `HlgRendering`, `ConvertPolicy`, `ConvertPlan`, `PixelPlan`, `RowPlan`, and `ColorServices` straight from `zenpixels_convert`.
 - **HDR→SDR needs `features = ["bt2446a"]` (or a custom `ToneMapper`) and explicit peaks:**
   - Under default features, enabling `tone_map_hdr_to_sdr` on PQ/HLG → SDR returns `ConvertError::HdrFeatureRequired` until you enable `bt2446a` or attach a custom `ToneMapper` (via `policy.with_tone_mapper(...)` or `ColorServices`).
-  - `ImagePlan::build` accepts `PeakSource::{Measured, Declared, Fixed(Nits)}` because it can inspect whole images; `RowPlan::build` sees rows one at a time and therefore takes a pre-resolved `Option<Nits>`.
+  - `PixelPlan::build` accepts `PeakSource::{Measured, Declared, Fixed(Nits)}` because it can inspect whole images; `RowPlan::build` sees rows one at a time and therefore takes a pre-resolved `Option<Nits>`.
   - `Transfer::Hlg(HlgMode::Scene)` vs `Transfer::Hlg(HlgMode::Display(HlgRendering))`: scene-referred HLG requires explicit `HlgRendering` (e.g. `HlgRendering::REFERENCE_1000_NIT`) before converting to display-referred SDR/PQ, or planning fails with `ConvertError::HlgRenderingRequired`.
 - **CMS backends are always explicit (`ColorServices` / `with_cms`):**
   - Enabling `cms-moxcms` or `cms-lcms` never silently routes pixels through a CMS. Configure `ColorServices::with_cms_binding(MoxCms::binding())` (or `Lcms::binding()` when you need `AbsoluteColorimetric` or ICC v4 float MPE) and apply `.with_color_services(&services)` on `ConvertPolicy`.

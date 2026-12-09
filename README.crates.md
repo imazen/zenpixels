@@ -14,7 +14,7 @@
 `zenpixels` is a zero-cost, comprehensive, color-accurate, HDR-first pixel
 interchange and conversion library (`zenpixels` + `zenpixels-convert`) designed
 to support every image and video format across the Zen ecosystem — **JPEG,
-JPEG XL (JXL), AVIF, AV1, WebP, HEIC/HEIF, PNG, GIF, TIFF, Ultra HDR (ISO
+JPEG XL (JXL), JPEG XS, AVIF, AV1, WebP, HEIC/HEIF, PNG, GIF, TIFF, Ultra HDR (ISO
 21496-1 gain maps), OpenEXR, Camera RAW/DNG, JPEG 2000, PDF, SVG, BMP, QOI,
 TGA, PNM/PAM/PFM, Farbfeld, Radiance HDR, CCITT Fax, and IMI** — keeping
 samples, dimensions, stride, subsampling, bit packing, orientation, and color
@@ -85,7 +85,7 @@ assert_eq!(view.row(0), &[10, 20, 30, 40, 50, 60]);
 # Storage, views, color spaces, CICP, HDR metadata, planes (lightweight — OK to expose in public APIs)
 zenpixels = "0.6.0"
 
-# Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (re-exports zenpixels::*)
+# Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (curated re-exports of zenpixels core types)
 zenpixels-convert = "0.6.0"
 ```
 

@@ -8,7 +8,7 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
-### QUEUED BREAKING CHANGES
+## [0.6.0] - 2026-12-09
 
 #### zenpixels 0.6.0
 
@@ -28,6 +28,12 @@ published to crates.io; their surviving changes are consolidated below under `0.
   (`image_025`, `rgb_08`, `imgref_1`) and sealed `zenpixels::interop` traits (plus bidirectional
   `TryFrom<PixelBuf> for DynamicImage` and `TryFrom<ImgRef/ImgRefMut> for TypedGridView*`) so
   future `rgb-09` / `image-026` can coexist additively under Cargo feature unification.
+- Pre-freeze API hardening: variant-level `#[non_exhaustive]` plus `pub const fn` constructors on
+  all `ColorSpace`, `GroupRole`, `LayoutError`, `CodeMapError`, `CodesError`, and
+  `ClaimVerificationError` struct variants (plus `ColorSpace::rgb_full` / `ColorSpace::gray_full`),
+  exhaustive D4 `Orientation`, 4-plane inline `PlanarView` (zero heap allocation for YUVA/CMYK),
+  `PlanarLayout::from_planes` single-source subsampling derivation, and `Arc::ptr_eq` fast path
+  on `ColorSpace` equality.
 
 #### zenpixels-convert 0.6.0
 
@@ -51,11 +57,22 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 - Audit fixes preserve identity-strip metadata and byte pitch, require shared gain-map
   orientation, retain conversion replay with resolved peaks, and canonicalize empty HDR declarations.
+- Pre-freeze hardening: narrow-range `DepthPolicy::OrderedDither` widening now takes the exact
+  `NarrowBitShift` path and `MicroOp::CompressNarrow` preserves footroom/headroom under
+  `GamutPolicy::PreserveExtended`; dropped `Copy` on `ConvertError`; made `ConvertPolicy`,
+  `FormatCost` (explicit `Ord`), and `CompactionReport` fields private with getters/builders;
+  switched global `Accelerators` install to lock-free additive merge; unified `Negotiate` with
+  `RowPlan::build` so failed negotiation returns the best rejected candidate's specific error;
+  replaced `pub use zenpixels::*;` with curated explicit `zenpixels` root re-exports.
 
 #### Workspace and documentation
 
 - Ported the verified zenpsy-api improvements to 0.6 views; synchronized standalone
   consumer and docs-WASM lockfiles for locked CI builds.
+- Hardened `zenpsy-api` / `zenpsy-testkit` (unpublished): zero-alloc `const fn MetricError::new`,
+  direct `enough::StopReason` re-export, object-safe `WarmReference::evaluate_shared` /
+  `PreparedReference::score_shared`, chroma-aligned subsampled `PatchSession` admission, and
+  5-geometry full-frame splice oracle in `check_patch_session`.
 - Regenerated supported, feature, and internal API snapshots with the pinned
   nightly; updated the interactive type atlas, guide, migration map, and examples.
 - Added `LazyConvertExt::windowed` and a color-free raw Raster borrowing method
