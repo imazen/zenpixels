@@ -1,83 +1,27 @@
-# Pixel Format Explorer and guide
+# zenpixels 0.6 Interactive Documentation Site
 
-The [published explorer](https://imazen.github.io/zenpixels/) lets you inspect
-samples, channels, byte order, row stride and actual conversion routes.
-The [pixel types guide](https://imazen.github.io/zenpixels/guide.html) starts with
-an owned image, a borrowed image/subimage view and a descriptor. It links to
-[interactive transfer-function charts & live Rust codegen](https://imazen.github.io/zenpixels/transfers.html),
-[primaries, HDR headroom, CLL & CICP vs ICC](https://imazen.github.io/zenpixels/color-hdr.html),
-[the live-extracted conversion kernel browser](https://imazen.github.io/zenpixels/kernels.html)
-(generated at build time by `scripts/gen-kernel-catalog.py`),
-[balancing speed and light compilation](https://imazen.github.io/zenpixels/speed-and-size.html),
-and the [plain-English ELI5 mental model](https://imazen.github.io/zenpixels/eli5.html).
-Their canonical sources are [docs/guide.md](../docs/guide.md),
-[docs/speed-and-size.md](../docs/speed-and-size.md), and
-[docs/eli5.md](../docs/eli5.md); rustdoc renders the HTML and
-`scripts/check-guide.py` compiles and runs their Rust examples (plus generated
-Rust snippets exported from the explorer, transfer page, and HDR page) against
-the local crates.
+Five visual-first interactive pages plus generated Rustdoc API docs:
 
-## Build
+1. **Overview & 3D (`index.html`)** — 4-scene WebGL/Canvas 3D memory & streaming stage (`viz-3d-video.js`), 8-slide interactive visual tour (`visual-tour.js`), filterable compiled Rust quick-start cards, and a 0.6 mental-model & migration cheat-sheet.
+2. **Types & Architecture (`types.html`)** — 28-node full-stack SVG Type Atlas with contracts/gotchas/examples, 6-tab Domain Architecture Diagrams (`spec-data.js`, supporting `#tab=<tab>&type=<Type>` routing), searchable Type Directory, and `public-api/*.txt` snapshots.
+3. **Pixel Bytes (WASM) (`explorer.html`)** — Live `zenpixels-convert` 0.6 WASM pixel/byte grid, stride padding, narrow range, `RowPlan` converter simulator, and `CodePlane` multi-plane/bitfield inspector (`P010`, `CrCb`, `RGBA10A1`, `RGB565`).
+4. **Color, Curves & HDR (`color-hdr.html`)** — EOTF/OETF transfer curve plotter, bit-allocation density chart, BT.2100-3 HLG display OOTF, CIE 1931 `xy` / 1976 `u'v'` gamut triangles, logarithmic HDR luminance ruler, BT.2446A tone-mapping curve, CICP vs ICC inspector, and live Rust codegen.
+5. **SIMD Kernels (`kernels.html`)** — Live-extracted 140+ `#[attune]` SIMD/scalar kernel browser, `const Accelerators` preset composition matrix, and dead-stripped WASM/native binary size & Cargo feature budgets.
+6. **Rustdoc API (`rustdoc/zenpixels_convert/index.html`)** — Zero-warning HTML docs for `zenpixels`, `zenpixels-convert`, and `zenpsy-api`.
 
-Use Rust **1.99.1** with `wasm32-unknown-unknown` and `wasm-bindgen-cli`
-**0.2.130**, then run `just site-build`. Serve `site/dist` over HTTP.
-The independent, unpublished WASM boundary uses this checkout's core/converter
-and the root's numerical dependency revisions. Generated bindings and WASM are
-ignored. No core public API is added.
+Legacy URLs (`architecture.html`, `transfers.html`, `guide.html`, `eli5.html`, `migration-0.2-to-0.5.html`, `speed-and-size.html`, `types-and-relationships.html`, `format_browser.html`, `review.html`, `color-explorer/`) are emitted as tiny hash-preserving redirect stubs by `site/build.sh`.
 
-The build stamp identifies source revision, local changes and build time.
-The browser compares its format facts with a catalog constructed through the
-actual Rust format APIs before enabling the converter. A mismatched model or
-stale binding fails the check rather than silently mixing versions.
+## Local Build & Verification
 
-## What is live, and what is illustrative
-
-The converter panel runs `RowConverter` on the current stored samples. The
-storage panel executes CodePlane readers for CbCr/CrCb, RGB10 + alpha1 and
-RGB565. RGB565 uses three bitfield views of shared U16 words and converts
-straight into canonical RGB8. Sample padding and final-row extents are visible.
-
-JavaScript color calculations are teaching illustrations. Exact byte agreement
-or differences are displayed without treating that model as a numerical oracle.
-CMYK has no supplied ICC; native signed/wide scaling is illustrative. General
-signed/wide conversion still refuses. HLG display rendering requires explicit
-conditions, and is not compared with the bare scene-transfer model as though
-they were the same operation. X padding is excluded from byte comparisons.
-
-The [color decision model](../docs/color-explorer/index.html) separates unresolved
-source claims from selected current color. The
-[historical recommendation browser](../docs/format_browser.html) is labeled as an
-illustration, not a current converter support table. Both are copied into the
-Pages artifact. The dated review page links current issue tracking.
-
-## Checks
-
-With Playwright **1.63.0** and Chromium installed:
+Requires `wasm-bindgen 0.2.130` (set `WASM_BINDGEN` if not on `PATH`), Playwright **1.63.0**, and Chromium:
 
 ```sh
-PLAYWRIGHT_MODULE=/path/to/node_modules/playwright just site-check URL
-just guide-check
+./site/build.sh
+python3 -m http.server 3116 --bind 127.0.0.1 --directory site/dist &
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright \
+  EXPLORER_RUST_EXAMPLES=~/tmp/explorer-examples.md \
+  node site/smoke.cjs http://127.0.0.1:3116
+TMPDIR=~/tmp python3 scripts/check-guide.py --examples ~/tmp/explorer-examples.md
 ```
 
-Set `EXPLORER_RUST_EXAMPLES` to an output Markdown path when running the browser
-check, then pass that path to `just guide-check PATH`. The latter compiles and
-runs the actual copied Rust snippets against the local crate artifacts, as
-well as the guide and both READMEs. `just readme-sync` regenerates the crates.io
-copies using the shared zenutils generator.
-
-The browser gate checks every displayed source/destination pair for a result
-or explicit refusal, plus concrete BGR swizzle and strided U16 controls.
-It checks source/catalog agreement, native extraction/padding, RGB565,
-explicit HDR conditions, missing-WASM fallback, Unknown declarations and generic
-alpha in copied code. Route availability is not proof of every route's pixels.
-
-Open panels and wide native words must not cause document overflow at
-320/360/390/768/1024/1440 pixels. Guide, color model, review and recommendation
-pages also have viewport checks. Wide tables/diagrams retain local scrolling.
-`EXPLORER_SCREENSHOTS` optionally names a fresh capture directory; five bounded
-screenshots are saved for visual review, not committed.
-
-`.github/workflows/pages.yml` builds and checks the WASM boundary, renders the
-guide, runs browser checks and compiles all exported Rust examples. Main builds
-deploy through GitHub Pages; PR builds validate without deployment. This is
-independent of crate publication or downstream codec qualification.
+`smoke.cjs` verifies all 5 consolidated pages, legacy redirect stubs, WASM conversion routes, offline fallback, responsive zero-overflow (`320..1440px`), and exports every interactive Rust snippet for `scripts/check-guide.py` to compile and run against the workspace crates.

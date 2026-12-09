@@ -1,6 +1,5 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const url = process.argv[2];
 if (!url) throw new Error('Pass the served site URL');
@@ -16,7 +15,7 @@ if (!url) throw new Error('Pass the served site URL');
     const screenshots = process.env.EXPLORER_SCREENSHOTS;
     if (screenshots) fs.mkdirSync(screenshots, { recursive: true });
 
-    // 1. Verify Quick-Start Home Page (index.html)
+    // 1. Verify Overview & 3D Page (index.html)
     const home = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const homeErrors = [];
     home.on('pageerror', e => homeErrors.push(e.message));
@@ -24,6 +23,12 @@ if (!url) throw new Error('Pass the served site URL');
       if (msg.type() === 'error') homeErrors.push('console.error: ' + msg.text());
     });
     await home.goto(baseUrl);
+    assert.equal(await home.locator('nav.site-nav a').count(), 6, 'index.html expected 6-item nav');
+    // Verify 3D WebGL/Canvas stage + 8-slide visual tour mounted cleanly
+    await home.waitForSelector('#zp-3d-mount canvas', { timeout: 5000 });
+    const canvasRect = await home.locator('#zp-3d-mount canvas').boundingBox();
+    assert(canvasRect && canvasRect.width >= 200 && canvasRect.height >= 120, 'index.html 3D stage canvas missing or collapsed');
+    assert((await home.locator('.zp-tour .zp-tour-dot').count()) >= 8, 'index.html 8-slide visual tour missing');
     const homeQuickstarts = await home.evaluate(() => window.HOME_QUICKSTARTS || []);
     assert(homeQuickstarts.length >= 8, `index.html expected >=8 quickstart recipes, got ${homeQuickstarts.length}`);
     assert((await home.locator('#recipe-grid .recipe').count()) >= 8, 'index.html recipe cards missing');
@@ -49,6 +54,7 @@ if (!url) throw new Error('Pass the served site URL');
       if (msg.type() === 'error') errors.push('console.error: ' + msg.text());
     });
     await page.goto(new URL('explorer.html', baseUrl).href);
+    assert.equal(await page.locator('nav.site-nav a').count(), 6, 'explorer.html expected 6-item nav');
     await page.waitForFunction(() => {
       const state = document.getElementById('wasm-status');
       return state.dataset.loaded === 'true' || state.dataset.state === 'unavailable';
@@ -71,16 +77,16 @@ if (!url) throw new Error('Pass the served site URL');
       rustExamples.push(await page.locator('#code').innerText());
       combinations++;
     }
-    // Unknown declarations must be explicit in the copied 0.5 code too.
+    // Unknown declarations must be explicit in the copied 0.6 code too.
     await select('format', 'Rgb8');
     await select('transfer', 'Unknown'); await select('primaries', 'Unknown');
     assert.match(await page.locator('#code').innerText(), /with_transfer\(Transfer::Unknown\)/);
     assert.match(await page.locator('#code').innerText(), /with_primaries\(Primaries::Unknown\)/);
     rustExamples.push(await page.locator('#code').innerText());
     await select('format', 'RgbaI16'); await select('alphamode', 'Opaque');
-    assert.match(await page.locator('#code').innerText(), /alpha: AlphaMode::Opaque/);
+    assert.match(await page.locator('#code').innerText(), /AlphaMode::Opaque/);
     rustExamples.push(await page.locator('#code').innerText());
-    // Exercise every source/destination route through the actual 0.5 WASM boundary.
+    // Exercise every source/destination route through the actual 0.6 WASM boundary.
     const matrix = await page.evaluate(() => {
       const counts = { converted: 0, refused: 0 };
       for (const from of FORMATS) for (const to of FORMATS) {
@@ -142,6 +148,9 @@ if (!url) throw new Error('Pass the served site URL');
     const rgb565 = await page.evaluate(() => window.lastStorageInspection);
     assert.deepEqual(rgb565.planeCodes[0], ['31','63','31']);
     assert.deepEqual(rgb565.canonicalBytes.slice(0, 3), [255,255,255]);
+    assert.equal(rgb565.typedGridWords, 5);
+    assert.equal(rgb565.typedGridBytes, 20); // wasm32: 3 usizes + 2 u32s = 20 bytes (5 words)
+    assert.deepEqual(rgb565.typedGridFirst, [0.25, 0.5, 0.75, 1]);
     assert(await page.locator('#storage-padding').isDisabled());
     assert(await page.locator('#storage-canonical').isVisible());
     await select('to-transfer', 'Srgb');
@@ -158,62 +167,51 @@ if (!url) throw new Error('Pass the served site URL');
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ homeQuickstarts: homeQuickstarts.length, combinations, formats: formats.length, matrix, pageErrors: errors.length }));
 
-    for (const asset of ['review.html', 'public-api/zenpixels.txt', 'public-api/zenpixels-convert.txt', 'public-api/zenpixels-convert.features.txt', 'rustdoc/zenpixels/index.html', 'rustdoc/zenpixels_convert/index.html', 'rustdoc/zenpsy_api/index.html']) {
+    for (const asset of [
+      'public-api/zenpixels.txt',
+      'public-api/zenpixels-convert.txt',
+      'public-api/zenpixels-convert.features.txt',
+      'rustdoc/zenpixels/index.html',
+      'rustdoc/zenpixels_convert/index.html',
+      'rustdoc/zenpsy_api/index.html',
+    ]) {
       const resp = await page.request.get(new URL(asset, baseUrl).href);
       assert(resp.ok(), `Missing exported asset: ${asset} (${resp.status()})`);
     }
     const build = await page.request.get(new URL('build-info.json', baseUrl).href);
     assert.match((await build.json()).revision, /^[a-f0-9]{40}$/);
 
-    // 3. Every linked teaching page must render cleanly with 0 console/page errors and 0 overflow.
+    // 3. Verify the remaining 3 consolidated interactive pages (types.html, color-hdr.html, kernels.html)
     const extraRustExamples = homeQuickstarts.map(x => x.code);
-    const teachingPages = [
-      'types.html',
-      'types-and-relationships.html',
-      'migration-0.2-to-0.5.html',
-      'guide.html',
-      'speed-and-size.html',
-      'eli5.html',
-      'transfers.html',
-      'color-hdr.html',
-      'kernels.html',
-      'color-explorer/',
-      'review.html',
-      'format_browser.html',
-    ];
-    for (const teachingPath of teachingPages) {
-      const teaching = await browser.newPage();
+    for (const teachingPath of ['types.html', 'color-hdr.html', 'kernels.html']) {
+      const teaching = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       const pageErrors = [];
       teaching.on('pageerror', e => pageErrors.push(e.message));
       teaching.on('console', msg => {
         if (msg.type() === 'error') pageErrors.push('console.error: ' + msg.text());
       });
       await teaching.goto(new URL(teachingPath, baseUrl).href);
+      assert.equal(await teaching.locator('nav.site-nav a').count(), 6, `${teachingPath} expected 6-item nav`);
 
       if (teachingPath === 'types.html') {
+        // View 1: Full-Stack Type Atlas (#atlas-svg)
         assert((await teaching.locator('#atlas-svg .node-g').count()) >= 18, 'types.html SVG nodes missing');
         assert((await teaching.locator('#atlas-svg .edge-path').count()) >= 25, 'types.html SVG edges missing');
 
-        // Verify PixelFormat exposes SampleLayout, ColorSpace, and new_const
         await teaching.locator('#atlas-svg .node-g[data-node="PixelFormat"]').click();
         const pfText = await teaching.locator('#inspector').innerText();
         assert.match(pfText, /ColorSpace/, 'PixelFormat inspector missing ColorSpace');
         assert.match(pfText, /SampleLayout/, 'PixelFormat inspector missing SampleLayout');
         assert.match(pfText, /new_const/, 'PixelFormat inspector missing new_const');
 
-        // Verify Contract(s) and Gotcha(s) are split into separate panels
-        assert((await teaching.locator('#inspector .callout.contracts').count()) === 1, 'types.html missing split Contracts panel');
-        assert((await teaching.locator('#inspector .callout.gotchas').count()) === 1, 'types.html missing split Gotchas panel');
-
-        // Verify Rust syntax highlighting tokens inside inspector snippet
+        assert.equal(await teaching.locator('#inspector .callout.contracts').count(), 1, 'types.html missing split Contracts panel');
+        assert.equal(await teaching.locator('#inspector .callout.gotchas').count(), 1, 'types.html missing split Gotchas panel');
         assert((await teaching.locator('#inspector pre .tok-kw').count()) >= 1, 'types.html missing Rust keyword highlighting');
         assert((await teaching.locator('#inspector pre .tok-ty').count()) >= 1, 'types.html missing Rust type highlighting');
 
-        // Verify clicking anatomy type link jumps to ColorSpace
         await teaching.locator('#inspector .anatomy .tref[data-jump="ColorSpace"]').first().click();
         assert.match(await teaching.locator('#inspector .insp-name').innerText(), /ColorSpace/, 'Clicking anatomy tref did not jump to ColorSpace');
 
-        // Verify role filter -> Show all completely clears node & edge dimming!
         await teaching.locator('.role-btn[data-role="cms"]').click();
         assert.match(await teaching.locator('#role-flow').innerText(), /ColorServices/);
         assert((await teaching.locator('#atlas-svg .node-g.dim').count()) > 0, 'Role filter should dim unrelated nodes');
@@ -228,50 +226,30 @@ if (!url) throw new Error('Pass the served site URL');
         const atlasExamples = await teaching.evaluate(() => window.TYPE_ATLAS_EXAMPLES.map(x => x.code));
         assert(atlasExamples.length >= 30, `types.html expected >=30 examples, got ${atlasExamples.length}`);
         extraRustExamples.push(...atlasExamples);
+
+        // View 2: 6-Tab Domain Architecture Diagrams (#spec-svg)
+        const specTabsCount = await teaching.locator('#spec-tabs .spec-tab').count();
+        assert.equal(specTabsCount, 6, `types.html expected 6 domain architecture tabs, got ${specTabsCount}`);
+        for (const tabId of ['planar', 'conversions', 'views', 'groups', 'interleaved', 'color']) {
+          await teaching.locator(`#tab-btn-${tabId}`).click();
+          assert.equal(await teaching.locator(`#tab-btn-${tabId}`).getAttribute('aria-selected'), 'true', `Failed to select spec tab ${tabId}`);
+          assert((await teaching.locator('#spec-svg .node-g').count()) >= 3, `#spec-svg missing nodes on tab ${tabId}`);
+          assert((await teaching.locator('#spec-svg .edge-path').count()) >= 1, `#spec-svg missing edges on tab ${tabId}`);
+          assert((await teaching.locator('#spec-inspector .insp-name').innerText()).length > 0, `#spec-inspector empty on tab ${tabId}`);
+        }
       }
-      if (teachingPath === 'types-and-relationships.html') {
-        assert.match(await teaching.locator('body').innerText(), /ColorServices/);
-        assert.match(await teaching.locator('body').innerText(), /PlanarCapturePlan/);
-        await teaching.waitForFunction(() => Boolean(document.documentElement.dataset.mermaidRendered), { timeout: 15000 });
-        const mode = await teaching.evaluate(() => document.documentElement.dataset.mermaidRendered);
-        assert.equal(mode, 'true', 'Mermaid diagrams did not render (mode=' + mode + ')');
-        const svgCount = await teaching.locator('figure.mermaid-diagram svg').count();
-        assert.equal(svgCount, 4, `types-and-relationships.html expected 4 rendered Mermaid SVGs, got ${svgCount}`);
-        const badSyntax = await teaching.evaluate(() =>
-          [...document.querySelectorAll('figure.mermaid-diagram svg')].some(s => {
-            const r = s.getBoundingClientRect();
-            return r.width < 80 || r.height < 30 || /Syntax error/i.test(s.textContent || '');
-          })
-        );
-        assert(!badSyntax, 'One or more Mermaid SVGs failed syntax/layout check');
-      }
-      if (teachingPath === 'migration-0.2-to-0.5.html') {
-        assert.match(await teaching.locator('body').innerText(), /PixelFormat/);
-        assert.match(await teaching.locator('body').innerText(), /ConvertPolicy/);
-      }
-      if (teachingPath === 'guide.html') {
-        assert.match(await teaching.locator('body').innerText(), /Your First 60 Seconds/);
-        assert.match(await teaching.locator('body').innerText(), /The 4-Type Mental Model/);
-        assert.match(await teaching.locator('body').innerText(), /parent stride/);
-      }
-      if (teachingPath === 'speed-and-size.html') {
-        assert.match(await teaching.locator('body').innerText(), /Accelerators::WEB_SDR/);
-        assert.match(await teaching.locator('body').innerText(), /enable_all/);
-      }
-      if (teachingPath === 'eli5.html') {
-        assert.match(await teaching.locator('body').innerText(), /Plain-English Mental Model/);
-        assert.match(await teaching.locator('body').innerText(), /SampleClaims/);
-      }
-      if (teachingPath === 'transfers.html') {
-        assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, 'transfers.html EOTF polylines missing');
-        assert((await teaching.locator('#svg-density polyline').count()) >= 5, 'transfers.html density polylines missing');
-        assert.equal(await teaching.locator('#hlg-coupled-grid .hlg-cell').count(), 4, 'transfers.html HLG coupled grid missing');
+
+      if (teachingPath === 'color-hdr.html') {
+        // Part A: Transfer curves, bit density, HLG OOTF & transfer Rust codegen
+        assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, 'color-hdr.html EOTF polylines missing');
+        assert((await teaching.locator('#svg-density polyline').count()) >= 5, 'color-hdr.html density polylines missing');
+        assert.equal(await teaching.locator('#hlg-coupled-grid .hlg-cell').count(), 4, 'color-hdr.html HLG coupled grid missing');
         await teaching.locator('#probe-x').fill('0.85');
         await teaching.locator('#probe-x').dispatchEvent('input');
         assert.match(await teaching.locator('#probe-readout').innerText(), /Linear:\s*[1-9]\d{2,3}\./, 'Linear should exceed SDR white (>1.0) when unclamped');
         for (const dir of ['oetf', 'eotf']) {
           await teaching.locator(`.dir-btn[data-dir="${dir}"]`).click();
-          assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, `transfers.html dir=${dir}`);
+          assert((await teaching.locator('#svg-eotf polyline').count()) >= 5, `color-hdr.html dir=${dir}`);
         }
         await teaching.locator('#rule-neg').check();
         await teaching.locator('#rule-narrow').check();
@@ -306,10 +284,10 @@ if (!url) throw new Error('Pass the served site URL');
         await teaching.selectOption('#gamut-pol', 'Clip');
         await teaching.selectOption('#depth-pol', 'Round');
         const hlgPqCode = await teaching.evaluate(() => window.getTransferRustCode());
-        assert.match(hlgPqCode, /HlgRendering::new\(HlgRenderingParams \{ peak: Nits::new_positive\(2000\.0\)/);
+        assert.match(hlgPqCode, /HlgRendering::new\(HlgRenderingParams::new\(Nits::new_positive\(2000\.0\)/);
         extraRustExamples.push(hlgPqCode);
-      }
-      if (teachingPath === 'color-hdr.html') {
+
+        // Part B: CIE chromaticity, HDR ruler, BT.2446A tone mapping, CICP & HDR scenarios
         assert((await teaching.locator('#svg-cie polygon').count()) >= 5, 'color-hdr.html CIE polygons missing');
         assert((await teaching.locator('#svg-ruler rect').count()) >= 1, 'color-hdr.html HDR ruler missing');
         assert((await teaching.locator('#svg-tm polyline').count()) >= 2, 'color-hdr.html BT.2446A curve missing');
@@ -321,9 +299,10 @@ if (!url) throw new Error('Pass the served site URL');
         assert(scenarios.length >= 6);
         extraRustExamples.push(...scenarios);
       }
+
       if (teachingPath === 'kernels.html') {
         const allCount = await teaching.locator('#klist details.kitem').count();
-        assert(allCount >= 140, `kernels.html expected >=140 extracted 0.5 kernels, got ${allCount}`);
+        assert(allCount >= 140, `kernels.html expected >=140 extracted 0.6 kernels, got ${allCount}`);
         const hasGamut = await teaching.evaluate(() => window.KERNEL_CATALOG.entries.some(e => e.name === 'simd_gamut_3x3_soa'));
         const hasPlanar = await teaching.evaluate(() => window.KERNEL_CATALOG.entries.some(e => e.name === 'planar_capture::PlanarCapturePlan::execute'));
         assert(hasGamut, 'kernels.html missing simd_gamut_3x3_soa');
@@ -336,13 +315,14 @@ if (!url) throw new Error('Pass the served site URL');
         assert(webHdrCount > webCount && webHdrCount < allCount, `WEB_HDR filter expected ${webCount} < ${webHdrCount} < ${allCount}`);
         await teaching.locator('.pbtn[data-preset="ROW_PIPELINE"]').click();
         const rowCount = await teaching.locator('#klist details.kitem').count();
-        assert(rowCount > webCount && rowCount < allCount, `ROW_PIPELINE expected > WEB_SDR`);
+        assert(rowCount > webCount && rowCount < allCount, 'ROW_PIPELINE expected > WEB_SDR');
         await teaching.locator('.pbtn[data-preset="ALL"]').click();
         const allPresetCount = await teaching.locator('#klist details.kitem').count();
-        assert(allPresetCount > rowCount, `ALL expected > ROW_PIPELINE (includes GainMap SIMD)`);
+        assert(allPresetCount > rowCount, 'ALL expected > ROW_PIPELINE (includes GainMap SIMD)');
         await teaching.locator('.pbtn[data-preset="GAINMAP"]').click();
         assert((await teaching.locator('#klist details.kitem').count()) >= 5, 'GAINMAP filter missing entries');
         await teaching.locator('.pbtn[data-preset="any"]').click();
+        assert.match(await teaching.locator('body').innerText(), /wasm32 -Oz \+simd128/);
       }
 
       assert.deepEqual(pageErrors, [], teachingPath + ' page errors: ' + pageErrors.join('; '));
@@ -354,13 +334,34 @@ if (!url) throw new Error('Pass the served site URL');
       await teaching.close();
     }
 
+    // 4. Verify hash-preserving redirect stubs for legacy bookmarks
+    const redirectChecks = [
+      { from: 'architecture.html#tab=planar', expectPath: '/types.html', expectHash: '#tab=planar', checkSelector: '#tab-btn-planar[aria-selected="true"]' },
+      { from: 'transfers.html', expectPath: '/color-hdr.html', expectHash: '#h-charts', checkSelector: '#svg-eotf' },
+      { from: 'color-explorer/', expectPath: '/color-hdr.html', expectHash: '#h-signaling', checkSelector: '#cicp-preset' },
+      { from: 'guide.html', expectPath: '/index.html', expectHash: '', checkSelector: '#recipe-grid' },
+      { from: 'speed-and-size.html', expectPath: '/kernels.html', expectHash: '', checkSelector: '#klist' },
+      { from: 'review.html', expectPath: '/explorer.html', expectHash: '', checkSelector: '#chips' },
+    ];
+    for (const r of redirectChecks) {
+      const rp = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      await rp.goto(new URL(r.from, baseUrl).href);
+      await rp.waitForURL(u => u.pathname.endsWith(r.expectPath), { timeout: 5000 });
+      const finalUrl = new URL(rp.url());
+      assert(finalUrl.pathname.endsWith(r.expectPath), `Redirect ${r.from} landed on ${finalUrl.href}, expected ${r.expectPath}`);
+      if (r.expectHash) assert.equal(finalUrl.hash, r.expectHash, `Redirect ${r.from} lost hash: got ${finalUrl.hash}`);
+      await rp.waitForSelector(r.checkSelector, { timeout: 5000 });
+      await rp.close();
+    }
+    console.log('Redirect stubs verified:', redirectChecks.length);
+
     if (process.env.EXPLORER_RUST_EXAMPLES) {
       const allExamples = [...rustExamples, ...extraRustExamples];
       fs.writeFileSync(process.env.EXPLORER_RUST_EXAMPLES,
         allExamples.map((s, i) => `## Explorer example ${i}\n\n\`\`\`rust\n# fn main() -> Result<(), Box<dyn std::error::Error>> {\n${s}\n# Ok(())\n# }\n\`\`\`\n`).join('\n'));
     }
 
-    // 4. Offline/asset-free operation remains functional on explorer.html.
+    // 5. Offline/asset-free operation remains functional on explorer.html.
     const offlineErrors = [];
     page.on('pageerror', e => offlineErrors.push(e.message));
     await page.route('**/wasm/**', route => route.fulfill({ status: 404, body: '' }));

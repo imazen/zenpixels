@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the live 0.5 conversion kernel catalog from zenpixels-convert/src into site/dist/kernels-data.js."""
+"""Extract the live 0.6 conversion kernel catalog from zenpixels-convert/src into site/dist/kernels-data.js."""
 import json
 import re
 import subprocess
@@ -273,6 +273,12 @@ def classify_simd_fn(rel: str, fn: str):
             "Scan Predicates", "Always (measure_claims())", P_ALWAYS, "always (measure_claims())",
             "default", "magetypes",
             "Read-only SIMD scan predicate (opaque / grayscale / binary alpha / float claims) powering measure_claims() and compaction.",
+        )
+    if rel == "planar_simd.rs":
+        return (
+            "Planar & Code Packing", "Always (planar reconstruction)", P_ALWAYS, "always (planar SIMD)",
+            "default", "archmage / magetypes",
+            "Native-width 0-bit-exact SIMD planar YCbCr/monochrome/RGB reconstruction with siting-exact chroma upsampling.",
         )
     if rel == "f16_scalar.rs":
         return (
@@ -550,6 +556,7 @@ def main():
         ("strip_simd.rs", re.compile(r"^pub\(crate\)\s+fn\s+(simd_\w+)"), "SIMD Kernel", "AVX2+FMA (v3), NEON, WASM128, scalar"),
         ("transfers.rs", re.compile(r"^\s*pub\(crate\)\s+fn\s+(\w+_simd_slice)"), "SIMD Kernel", "AVX-512 (opt-in), AVX2+FMA, NEON, WASM128, scalar"),
         ("gainmap_simd.rs", re.compile(r"^pub\(crate\)\s+fn\s+(simd_\w+)"), "SIMD Kernel", "AVX2+FMA, NEON, WASM128, scalar"),
+        ("planar_simd.rs", re.compile(r"^pub\(crate\)\s+fn\s+(simd_reconstruct_\w+)"), "SIMD Kernel", "AVX2+FMA (v3), NEON, WASM128, scalar"),
         ("hlg_render.rs", re.compile(r"^\s*pub\(crate\)\s+fn\s+(apply_soa_simd)"), "SIMD Kernel", "AVX2+FMA, NEON, WASM128, scalar"),
         ("accelerators.rs", re.compile(r"^fn\s+(simd_(?:gamut_3x3_soa|rgb_to_oklab_soa|oklab_to_rgb_soa|srgb_eotf_slice|srgb_oetf_slice|srgb_u8_to_lin_slice|f16_to_f32_slice|f32_to_f16_slice|soft_compress_strip|hlg_display_soa))\b"), "SIMD Kernel", "AVX-512 (opt-in), AVX2, NEON, WASM128, scalar"),
         ("tonemap/bt2446a.rs", re.compile(r"^pub\(crate\)\s+fn\s+(bt2446a_tier)\b"), "SIMD Kernel", "AVX-512 16-wide (opt-in), AVX2+FMA / NEON / WASM128 8-wide, scalar"),
@@ -618,7 +625,7 @@ def main():
                 else "Scan Predicate" if rel == "scan.rs"
                 else "SIMD Kernel"
             )
-            tiers = "AVX2 / NEON (explicit target_feature)" if "arcane" in stripped else "AVX2+FMA, NEON, WASM128, scalar"
+            tiers = "AVX2 / NEON (explicit target_feature)" if ("arcane" in stripped or "wrap" in stripped or rel.startswith("orient/pxn_") or rel == "orient/rgb3_x86.rs") else "AVX2+FMA, NEON, WASM128, scalar"
             entries.append({
                 "id": f"simd:{rel}:{fn_name}",
                 "name": fn_name,

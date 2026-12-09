@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Primaries, HDR, Signaling &amp; CICP vs ICC · zenpixels</title>
-<meta name="description" content="Interactive CIE 1931 xy / 1976 u'v' gamut primaries diagram, gamut rendering comparisons, HDR luminance ruler (DiffuseWhite, MaxCLL, MaxFALL, ST.2086, HlgRendering, BT.2446A), Narrow vs Full signaling, CICP vs ICC, and live Rust conversion code.">
+<title>Color, Curves &amp; HDR · zenpixels 0.6</title>
+<meta name="description" content="Interactive zenpixels 0.6 color &amp; HDR lab: EOTF/OETF transfer curves, bit-allocation density, CIE 1931/1976 gamut triangles, HDR luminance ruler, BT.2446A tone mapping, CICP vs ICC, and live Rust codegen.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;600&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
@@ -86,35 +86,187 @@ th { font-family: var(--font-mono); font-size: .68rem; text-transform: uppercase
 .btn { font: 600 .82rem var(--font-body); border: 1px solid var(--gold); color: var(--gold); background: transparent; padding: 7px 14px; border-radius: 999px; cursor: pointer; }
 .btn:hover { background: var(--gold); color: var(--gold-ink); }
 pre { margin: 0; padding: 16px; background: var(--night); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; line-height: 1.56; max-width: 100%; }
+
+/* Jump bar */
+.jump-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+.jump-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px;
+  font: 600 .82rem var(--font-body); text-decoration: none;
+  background: var(--panel); border: 1px solid var(--line); color: var(--text);
+}
+.jump-pill:hover { border-color: var(--gold); color: var(--gold); }
+.jump-pill.primary { background: var(--gold); border-color: var(--gold); color: var(--gold-ink); }
+.jump-pill.primary:hover { color: var(--gold-ink); filter: brightness(1.06); }
+
+/* Transfer curves & HLG controls (from transfers.html) */
+.toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; font: 500 .84rem var(--font-body); padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--night); color: var(--text); cursor: pointer; }
+.chip input { accent-color: var(--gold); margin: 0; }
+.sw { width: 10px; height: 10px; border-radius: 99px; display: inline-block; }
+.chartbox { background: var(--night); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.chartbox svg { width: 100%; height: auto; display: block; overflow: visible; touch-action: none; }
+.chart-title { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.chart-title small { font-family: var(--font-mono); font-size: .72rem; color: var(--muted); }
+.readout { display: flex; flex-wrap: wrap; gap: 8px; font-family: var(--font-mono); font-size: .74rem; padding: 10px 12px; background: var(--night-2); border: 1px solid var(--line); border-radius: 10px; }
+.readout span { padding: 2px 8px; border-radius: 6px; background: var(--night); border-left: 3px solid var(--c, var(--gold)); }
+.card .meta { font-family: var(--font-mono); font-size: .72rem; color: var(--muted); }
+.card .formula { font-family: var(--font-mono); font-size: .75rem; background: var(--night-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-x: auto; color: #c7e2ff; }
+.card b { color: var(--text); }
+.rules-panel { background: var(--night); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
+.rules-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr)); gap: 8px 12px; }
+.rule-chk { display: flex; align-items: center; gap: 7px; font-size: .84rem; color: var(--text); cursor: pointer; padding: 5px 9px; border-radius: 8px; background: var(--night-2); border: 1px solid var(--line); }
+.rule-chk input { accent-color: var(--gold); margin: 0; flex: none; }
+.rule-chk small { color: var(--muted); font-size: .73rem; margin-left: auto; }
+.rule-chk:has(input:checked) { border-color: rgba(246,200,95,.5); }
+.hlg-panel { background: color-mix(in srgb, #c27bff 8%, var(--night)); border: 1px solid rgba(194,123,255,.35); border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
+.hlg-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.hlg-pbtn { font: 500 .78rem var(--font-body); background: var(--night-2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; cursor: pointer; }
+.hlg-pbtn:hover { border-color: #c27bff; }
+.hlg-pbtn[aria-pressed="true"] { background: #c27bff; color: #160924; border-color: #c27bff; font-weight: 600; }
+.hlg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 10px; }
+.hlg-cell { background: var(--night); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; font-size: .82rem; }
+.hlg-cell b { color: var(--text); }
+.hlg-cell .mono { font-family: var(--font-mono); font-size: .74rem; color: #c7e2ff; }
+.bullet-list { margin: 0; padding-left: 18px; display: grid; gap: 7px; font-size: .88rem; color: var(--muted); }
+.bullet-list li { line-height: 1.46; overflow-wrap: anywhere; }
+.bullet-list strong { color: var(--text); }
+.ref-details { background: var(--night); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.ref-details summary { cursor: pointer; font-family: var(--font-mono); font-size: .76rem; color: var(--gold); letter-spacing: .06em; text-transform: uppercase; }
+.ref-details .cards { margin-top: 12px; }
+
 footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: grid; gap: 6px; }
 </style>
 </head>
 <body>
 <div class="wrap">
 <nav class="site-nav" aria-label="Documentation">
-  <a href="index.html">Quick starts</a>
-  <a href="types.html">Data structures</a>
-  <a href="explorer.html">Explore bytes</a>
-  <a href="guide.html">Guide</a>
-  <a href="types-and-relationships.html">Type drilldown</a>
-  <a href="transfers.html">Transfer functions</a>
-  <a href="color-hdr.html" aria-current="page">Primaries, HDR &amp; CICP/ICC</a>
-  <a href="kernels.html">Kernel browser</a>
-  <a href="speed-and-size.html">Speed &amp; light builds</a>
-  <a href="eli5.html">ELI5</a>
-  <a href="rustdoc/zenpixels/index.html">Rustdoc API</a>
+  <a href="index.html">Overview &amp; 3D</a>
+  <a href="types.html">Types &amp; Architecture</a>
+  <a href="explorer.html">Pixel Bytes (WASM)</a>
+  <a href="color-hdr.html" aria-current="page">Color, Curves &amp; HDR</a>
+  <a href="kernels.html">SIMD Kernels</a>
+  <a href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a>
 </nav>
 
-<p class="eyebrow">zenpixels 0.5 · primaries, hdr &amp; metadata signaling</p>
-<h1>Primaries, HDR headroom, CLL &amp; CICP vs ICC</h1>
-<p class="lede">Bytes only become a real color once you know <strong>which primaries</strong> they mix, <strong>how bright 1.0 is</strong>, whether values use <strong>full or narrow range</strong>, and whether <strong>CICP or ICC</strong> is the active authority. Explore each layer visually and copy exact 0.5 Rust code below.</p>
+<p class="eyebrow">zenpixels 0.6 · interactive color, curves &amp; hdr lab</p>
+<h1>Color, curves &amp; HDR</h1>
+<p class="lede">Five interactive visualizers for transfer curves, CIE gamuts, HDR headroom, BT.2446A tone mapping, and CICP vs ICC — with live compiled 0.6 Rust codegen.</p>
+
+<div class="jump-bar" aria-label="Jump to visualizer">
+  <a class="jump-pill primary" href="#h-charts">Transfer Curves</a>
+  <a class="jump-pill" href="#h-primaries">CIE Gamut</a>
+  <a class="jump-pill" href="#h-hdr">HDR &amp; Tone Map</a>
+  <a class="jump-pill" href="#h-signaling">CICP vs ICC</a>
+  <a class="jump-pill" href="#h-codegen">Live Rust Codegen</a>
+</div>
 
 <main class="story">
-  <!-- 01: PRIMARIES & GAMUT -->
-  <section class="sec" aria-labelledby="h-primaries">
-    <div class="sec-head"><span class="num">01</span><h2 id="h-primaries">Color primaries &amp; out-of-gamut renderings</h2></div>
-    <p class="sub">Click anywhere inside the CIE spectral horseshoe (or pick a test color) to compare how <strong>BT.709 / sRGB</strong>, <strong>Display P3</strong>, <strong>Adobe RGB</strong>, and <strong>BT.2020</strong> encode the exact same physical chromaticity — and what happens when wide-gamut colors clip vs soft-compress.</p>
+  <!-- 01: TRANSFER CURVES (EOTF/OETF + BIT DENSITY + HLG DISPLAY OOTF) -->
+  <section class="sec" aria-labelledby="h-charts">
+    <div class="sec-head"><span class="num">01</span><h2 id="h-charts">Transfer curves (EOTF / OETF), bit density &amp; HLG OOTF</h2></div>
+    <p class="sub">Toggle direction, unclamped <code>&gt;1.0</code> float headroom, negative out-of-gamut values, narrow range, log axes, and BT.2100-3 HLG display rendering.</p>
+    <div class="ctl-row">
+      <div class="field" style="flex:0 1 auto">
+        <label id="dir-lbl">Direction</label>
+        <div class="seg" role="group" aria-labelledby="dir-lbl">
+          <button type="button" class="dir-btn" data-dir="eotf" aria-pressed="true">EOTF (value → light)</button>
+          <button type="button" class="dir-btn" data-dir="oetf" aria-pressed="false">OETF (light → value)</button>
+        </div>
+      </div>
+      <div class="field" style="flex:1 1 170px">
+        <label for="pq-white">SDR white (<code>DiffuseWhite</code>): <b id="pq-white-val">203</b> nits</label>
+        <input type="range" id="pq-white" min="80" max="1000" step="1" value="203">
+      </div>
+      <div class="field" style="flex:0 1 140px">
+        <label for="bit-depth">Quantizer depth</label>
+        <select id="bit-depth">
+          <option value="8">8-bit (U8 · 256)</option>
+          <option value="10" selected>10-bit (U10 · 1024)</option>
+          <option value="12">12-bit (U12 · 4096)</option>
+          <option value="16">16-bit (U16 · 65536)</option>
+        </select>
+      </div>
+      <div class="field" style="flex:0 1 160px">
+        <label for="probe-x">Probe <span id="probe-kind">value</span>: <b id="probe-x-val">0.75</b></label>
+        <input type="range" id="probe-x" min="0" max="1" step="0.005" value="0.535">
+      </div>
+    </div>
 
+    <div class="rules-panel" aria-label="Transfer function & axis rules">
+      <div class="copyrow">
+        <strong style="font-size:.86rem;color:var(--gold)">Rules (toggle any assumption explicitly)</strong>
+        <small id="rules-summary" style="font-family:var(--font-mono);font-size:.72rem;color:var(--muted)"></small>
+      </div>
+      <div class="rules-grid">
+        <label class="rule-chk"><input type="checkbox" id="rule-over1" checked> Allow &gt; 1.0 <small>unclamped f32 HDR headroom</small></label>
+        <label class="rule-chk"><input type="checkbox" id="rule-neg"> Allow &lt; 0 <small>out-of-gamut negatives</small></label>
+        <label class="rule-chk"><input type="checkbox" id="rule-mirror" checked> Odd-mirror negatives <small>f(-x)=-f(x)</small></label>
+        <label class="rule-chk"><input type="checkbox" id="rule-narrow"> Narrow / TV range <small>16–235 / 64–940</small></label>
+        <label class="rule-chk"><input type="checkbox" id="rule-nits" checked> Light in nits <small>off = × SDR white</small></label>
+        <label class="rule-chk"><input type="checkbox" id="rule-log-light" checked> Log light axis</label>
+        <label class="rule-chk"><input type="checkbox" id="rule-log-val" checked> Log value axis</label>
+        <label class="rule-chk"><input type="checkbox" id="rule-hlg-ootf" checked> HLG display OOTF <small>off = scene γ=1</small></label>
+        <label class="rule-chk"><input type="checkbox" id="rule-dens-nits" checked> Chart 2 X = brightness <small>off = code [0,1]</small></label>
+      </div>
+    </div>
+
+    <div class="hlg-panel" aria-label="HLG BT.2100-3 display rendering controls">
+      <div class="copyrow">
+        <strong style="font-size:.9rem;color:#dfbeff">HLG Display Rendering (<code>HlgRendering</code> · BT.2100-3 Table 5)</strong>
+        <code id="hlg-summary" style="color:var(--muted)"></code>
+      </div>
+      <div class="hlg-presets" role="group" aria-label="HLG target display presets">
+        <button type="button" class="hlg-pbtn" data-lw="300" data-lb="0.05" data-g="0.98" aria-pressed="false">SDR laptop (300 nit, γ 0.98)</button>
+        <button type="button" class="hlg-pbtn" data-lw="1000" data-lb="0" data-g="1.20" aria-pressed="true">BT.2100 Ref (1000 nit, γ 1.20)</button>
+        <button type="button" class="hlg-pbtn" data-lw="2000" data-lb="0.02" data-g="1.33" aria-pressed="false">HDR TV (2000 nit, γ 1.33)</button>
+        <button type="button" class="hlg-pbtn" data-lw="4000" data-lb="0" data-g="1.45" aria-pressed="false">Mastering (4000 nit, γ 1.45)</button>
+        <label class="chip" style="padding:4px 10px;font-size:.78rem"><input type="checkbox" id="hlg-auto-g" checked> Auto BT.2100 γ(L<sub>w</sub>)</label>
+      </div>
+      <div class="ctl-row">
+        <div class="field"><label for="hlg-peak">Display peak L<sub>w</sub>: <b id="hlg-peak-val">1000</b> nits</label><input type="range" id="hlg-peak" min="200" max="4000" step="20" value="1000"></div>
+        <div class="field"><label for="hlg-gamma">System gamma γ: <b id="hlg-gamma-val">1.20</b></label><input type="range" id="hlg-gamma" min="0.85" max="1.60" step="0.01" value="1.20"></div>
+        <div class="field"><label for="hlg-black">Display black L<sub>b</sub>: <b id="hlg-black-val">0.00</b> nits (β=<span id="hlg-beta-val">0.000</span>)</label><input type="range" id="hlg-black" min="0" max="1" step="0.01" value="0"></div>
+      </div>
+    </div>
+
+    <div class="toggles" id="curve-toggles" aria-label="Toggle transfer curves"></div>
+
+    <div class="grid2">
+      <div class="chartbox">
+        <div class="chart-title">
+          <h3 id="eotf-title">EOTF: encoded signal → linear light</h3>
+          <small id="eotf-axis">x = signal, y = linear light</small>
+        </div>
+        <svg id="svg-eotf" viewBox="0 0 520 310" role="img" aria-label="Transfer function EOTF curve chart"></svg>
+      </div>
+      <div class="chartbox">
+        <div class="chart-title">
+          <h3 id="density-title">Perceptual bit allocation (stops per code step)</h3>
+          <small id="density-axis">lower = finer dark/midtone steps (less banding)</small>
+        </div>
+        <svg id="svg-density" viewBox="0 0 520 310" role="img" aria-label="Bit allocation stops per code chart"></svg>
+      </div>
+    </div>
+
+    <div class="readout" id="probe-readout" aria-live="polite"></div>
+    <div id="h-hlg-web" style="display:grid;gap:10px;margin-top:4px">
+      <h3 id="h-hlg-title">HLG display-adaptive OOTF (channel-coupled <code>Y<sub>s</sub><sup>γ−1</sup>·RGB<sub>s</sub></code>)</h3>
+      <div class="hlg-grid" id="hlg-coupled-grid"></div>
+      <ul class="bullet-list">
+        <li><strong>PQ vs HLG:</strong> PQ encodes absolute nits (0–10,000); HLG adapts to viewer display peak <code>L<sub>w</sub></code>, black <code>L<sub>b</sub></code>, and system <code>γ</code>.</li>
+        <li><strong>Why 1D ICC TRCs fail HLG:</strong> BT.2100-3 scales RGB by shared BT.2020 luminance <code>Y<sub>s</sub><sup>γ−1</sup></code>, so <code>zenpixels</code> requires explicit <code>HlgRendering</code> and refuses HLG ICC synthesis.</li>
+      </ul>
+    </div>
+    <details class="ref-details" id="h-explain">
+      <summary>Transfer function formulas &amp; properties (6 curves)</summary>
+      <div class="cards" id="tf-cards"></div>
+    </details>
+  </section>
+
+  <!-- 02: CIE CHROMATICITY GAMUT DIAGRAM -->
+  <section class="sec" aria-labelledby="h-primaries">
+    <div class="sec-head"><span class="num">02</span><h2 id="h-primaries">CIE 1931 xy / 1976 u′v′ gamut triangles</h2></div>
+    <p class="sub">Click inside the spectral horseshoe to compare BT.709, Display P3, Adobe RGB, and BT.2020 coordinates and out-of-gamut clip vs OKLch soft-compress.</p>
     <div class="ctl-row">
       <div class="field" style="flex:0 1 auto">
         <label id="diag-lbl">Chromaticity projection</label>
@@ -148,13 +300,13 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
         <div class="note" id="gamut-explain"></div>
       </div>
     </div>
+  
   </section>
 
-  <!-- 02: ALL THE HDR THINGS -->
+  <!-- 03: HDR LUMINANCE RULER & BT.2446A TONE MAPPING -->
   <section class="sec" aria-labelledby="h-hdr">
-    <div class="sec-head"><span class="num">02</span><h2 id="h-hdr">All the HDR things: DiffuseWhite, CLL, ST.2086, HLG &amp; BT.2446A</h2></div>
-    <p class="sub">HDR pipelines break when people confuse five different luminance numbers. Drag the sliders to see where each value sits on the log-luminance ruler and how <strong>BT.2446A</strong> rolls HDR highlights smoothly into SDR.</p>
-
+    <div class="sec-head"><span class="num">03</span><h2 id="h-hdr">HDR luminance ruler &amp; BT.2446A tone mapping</h2></div>
+    <p class="sub">Drag DiffuseWhite, MaxCLL, MaxFALL, and target SDR peak to inspect headroom stops and BT.2446A highlight roll-off.</p>
     <div class="ctl-row">
       <div class="field"><label for="sl-white">DiffuseWhite (SDR 1.0): <b id="v-white">203</b> nits</label><input type="range" id="sl-white" min="80" max="400" step="1" value="203"></div>
       <div class="field"><label for="sl-cll">MaxCLL (content peak): <b id="v-cll">1000</b> nits</label><input type="range" id="sl-cll" min="200" max="10000" step="50" value="1000"></div>
@@ -172,33 +324,23 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
         <div class="copyrow"><h3>BT.2446A HDR → SDR roll-off vs naive hard clip</h3><small style="color:var(--muted);font-family:var(--font-mono);font-size:.72rem">x = HDR nits, y = SDR signal</small></div>
         <svg id="svg-tm" viewBox="0 0 460 265" role="img" aria-label="BT.2446A tone mapping curve compared to naive hard clip"></svg>
       </div>
-      <div class="cards" style="grid-template-columns:1fr">
-        <article class="card" style="--c:var(--gold)">
-          <h3><code>DiffuseWhite</code> (white anchor)</h3>
-          <p>Assigns a luminance to relative-linear <code>1.0</code>. At the ITU BT.2408 anchor of <strong>203 nits</strong>, neutral linear <code>2.0</code> represents 406 nits. Supply an anchor with <code>with_diffuse_white(...)</code> on <code>ConvertPolicy</code> or <code>.with_diffuse_white(...)</code> on <code>ColorSpace</code>.</p>
-          <p><code>PixelBuf::new_signal_white</code> writes nominal signal white for RGB and gray. The PQ endpoint represents 10,000 nits. The display-rendered HLG endpoint represents <code>HlgRendering::peak()</code>. <a href="guide.html#white-fill-and-luminance">White fill and luminance</a></p>
-        </article>
-        <article class="card" style="--c:var(--c-hdr)">
-          <h3><code>ContentLightLevel</code> (MaxCLL &amp; MaxFALL)</h3>
-          <p><strong>MaxCLL</strong> = brightest single pixel in the image/stream; <strong>MaxFALL</strong> = brightest frame-average luminance. Often missing or inflated in real files — <code>ImagePlan</code> can measure pixels with <code>PeakSource::Measured</code>, while streaming <code>RowPlan</code> takes an explicit <code>Option&lt;Nits&gt;</code>.</p>
-        </article>
-        <article class="card" style="--c:var(--c-2020)">
-          <h3><code>MasteringDisplay</code> (SMPTE ST 2086 / <code>mDCV</code>)</h3>
-          <p>Describes the <strong>grading monitor</strong> (primaries, white point, min/max nits like 0.0001–4000 nits) — <em>not</em> the content's actual peak. A 1000-nit movie graded on a 4000-nit Sony BVM still has MaxCLL = 1000.</p>
-        </article>
-        <article class="card" style="--c:var(--c-hlg)">
-          <h3><code>HlgRendering</code> (BT.2100-3 display OOTF)</h3>
-          <p>HLG is display-adaptive and <strong>channel-coupled</strong> (<code>Y<sub>s</sub><sup>γ−1</sup>·RGB<sub>s</sub></code>), so browsers and monitors render it differently by screen peak <code>L<sub>w</sub></code>, black <code>L<sub>b</sub></code>, and gamma <code>γ</code>. Pass explicit <code>HlgRendering</code> (e.g. <code>REFERENCE_1000_NIT</code>, where 75% signal = 203 nits); display peak is <em>not</em> reused as content peak, and HLG ICC synthesis is refused. <a href="transfers.html#h-hlg-web">Explore HLG display presets &amp; coupled OOTF →</a></p>
-        </article>
+      <div class="box" style="align-content:start">
+        <h3>Five HDR numbers — zero confusion</h3>
+        <ul class="bullet-list">
+          <li><strong><code>DiffuseWhite</code>:</strong> nits assigned to linear <code>1.0</code> (BT.2408 = <strong>203 nits</strong>); set via <code>ConvertPolicy::with_diffuse_white</code> or <code>ColorSpace</code>.</li>
+          <li><strong><code>ContentLightLevel</code> (MaxCLL / MaxFALL):</strong> brightest pixel &amp; frame average; use <code>PeakSource::Measured</code> in <code>ImagePlan</code> or explicit <code>Option&lt;Nits&gt;</code> in <code>RowPlan</code>.</li>
+          <li><strong><code>MasteringDisplay</code> (ST.2086 / <code>mDCV</code>):</strong> grading monitor capability (e.g. 4000 nits) — <em>not</em> the content's actual peak.</li>
+          <li><strong><code>HlgRendering</code>:</strong> explicit display <code>L<sub>w</sub></code>, <code>L<sub>b</sub></code>, <code>γ</code> (e.g. <code>REFERENCE_1000_NIT</code>, 75% = 203 nits); never reused as content peak.</li>
+          <li><strong><code>PixelBuf::new_signal_white</code>:</strong> nominal signal white (PQ = 10,000 nits; display HLG = <code>HlgRendering::peak()</code>).</li>
+        </ul>
       </div>
     </div>
   </section>
 
-  <!-- 03: SIGNALING & CICP VS ICC -->
+  <!-- 04: SIGNALING, NARROW VS FULL & CICP VS ICC -->
   <section class="sec" aria-labelledby="h-signaling">
-    <div class="sec-head"><span class="num">03</span><h2 id="h-signaling">Signaling: Narrow vs Full range, and CICP vs ICC</h2></div>
-    <p class="sub">Color signaling travels in container chunks before a single pixel is touched. Getting <strong>range</strong> or <strong>CICP vs ICC precedence</strong> wrong silently lifts blacks or double-applies profiles.</p>
-
+    <div class="sec-head"><span class="num">04</span><h2 id="h-signaling">Narrow vs Full range &amp; CICP vs ICC authority</h2></div>
+    <p class="sub">Inspect 4-byte ITU-T H.273 CICP tuples, studio-swing code ranges, and container precedence rules.</p>
     <div class="grid2">
       <div class="box">
         <h3>Signal range: Full vs Narrow (TV / studio swing)</h3>
@@ -251,12 +393,102 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
         <p class="note"><strong><code>ColorSpace</code> vs <code>ColorOrigin</code>:</strong> <code>ColorSpace</code> on <code>PixelFormat</code> is the active authority describing the <em>current</em> pixels in memory. <code>ColorOrigin</code> remembers what the original file claimed (even dual CICP + ICC chunks) for transcoding provenance — and never overrides converted pixels.</p>
       </div>
     </div>
+  
   </section>
 
-  <!-- 04: LIVE RUST CODE SAMPLES -->
+  <!-- 05: LIVE RUST CODEGEN (TRANSFERS + HDR/PRIMARIES SCENARIOS) -->
+  <section class="sec" aria-labelledby="h-codegen">
+    <div class="copyrow">
+      <div class="sec-head"><span class="num">05</span><h2 id="h-codegen">Live 0.6 Rust codegen: transfers, policies &amp; SIMD</h2></div>
+      <button type="button" class="btn" id="copy-code">Copy Rust</button>
+    </div>
+    <p class="sub">Pick source, destination, policies, and <code>const Accelerators</code> budget — compiled against this checkout by <code>check-guide.py</code>.</p>
+    <div class="ctl-row">
+      <div class="field"><label for="src-fmt">Source format</label>
+        <select id="src-fmt">
+          <option value="RGB8">Rgb8 (u8)</option>
+          <option value="RGBA8">Rgba8 (u8)</option>
+          <option value="RGB16">Rgb16 (u16)</option>
+          <option value="RGBF32">RgbF32 (f32)</option>
+          <option value="RGBAF32">RgbaF32 (f32)</option>
+          <option value="OKLABF32">OklabF32 (f32)</option>
+        </select></div>
+      <div class="field"><label for="src-tf">Source transfer</label>
+        <select id="src-tf">
+          <option value="Srgb" selected>sRGB</option>
+          <option value="Linear">Linear</option>
+          <option value="Bt709">BT.709</option>
+          <option value="Gamma22">Gamma 2.2 (Adobe)</option>
+          <option value="Pq">PQ (HDR10)</option>
+          <option value="Hlg">HLG (BT.2100)</option>
+        </select></div>
+      <div class="field"><label for="src-prim">Source primaries</label>
+        <select id="src-prim">
+          <option value="Bt709" selected>BT.709 / sRGB</option>
+          <option value="DisplayP3">Display P3</option>
+          <option value="AdobeRgb">Adobe RGB</option>
+          <option value="Bt2020">BT.2020</option>
+        </select></div>
+    </div>
+
+    <div class="ctl-row">
+      <div class="field"><label for="dst-fmt">Destination format</label>
+        <select id="dst-fmt">
+          <option value="RGBF32" selected>RgbF32 (f32)</option>
+          <option value="RGBAF32">RgbaF32 (f32)</option>
+          <option value="RGB8">Rgb8 (u8)</option>
+          <option value="RGBA8">Rgba8 (u8)</option>
+          <option value="RGB16">Rgb16 (u16)</option>
+          <option value="OKLABF32">OklabF32 (f32)</option>
+        </select></div>
+      <div class="field"><label for="dst-tf">Destination transfer</label>
+        <select id="dst-tf">
+          <option value="Linear" selected>Linear</option>
+          <option value="Srgb">sRGB</option>
+          <option value="Bt709">BT.709</option>
+          <option value="Gamma22">Gamma 2.2 (Adobe)</option>
+          <option value="Pq">PQ (HDR10)</option>
+          <option value="Hlg">HLG (BT.2100)</option>
+        </select></div>
+      <div class="field"><label for="dst-prim">Destination primaries</label>
+        <select id="dst-prim">
+          <option value="Bt709" selected>BT.709 / sRGB</option>
+          <option value="DisplayP3">Display P3</option>
+          <option value="AdobeRgb">Adobe RGB</option>
+          <option value="Bt2020">BT.2020</option>
+        </select></div>
+    </div>
+
+    <div class="ctl-row">
+      <div class="field"><label for="gamut-pol">Gamut policy</label>
+        <select id="gamut-pol">
+          <option value="Clip" selected>Clip (default)</option>
+          <option value="PreserveExtended">PreserveExtended (unclipped f32)</option>
+          <option value="SoftCompress">SoftCompress (OKLch knee)</option>
+        </select></div>
+      <div class="field"><label for="depth-pol">Depth policy</label>
+        <select id="depth-pol">
+          <option value="Round" selected>Round (nearest)</option>
+          <option value="Truncate">Truncate (floor)</option>
+          <option value="Forbid">Forbid (lossless only)</option>
+        </select></div>
+      <div class="field"><label for="accel-pol">SIMD / light-build budget</label>
+        <select id="accel-pol">
+          <option value="default">Default (universal scalar, smallest)</option>
+          <option value="web_sdr" selected>const Accelerators::WEB_SDR</option>
+          <option value="custom">Custom const (.with_byte_layout().with_srgb())</option>
+          <option value="all">Accelerators::ALL (full SIMD)</option>
+          <option value="enable_all">Accelerators::ALL.install_global() (process-wide)</option>
+        </select></div>
+    </div>
+
+    <div class="note" id="codegen-note"></div>
+    <pre id="rust-code"></pre>
+  </section>
+
   <section class="sec" aria-labelledby="h-hdr-code">
     <div class="copyrow">
-      <div class="sec-head"><span class="num">04</span><h2 id="h-hdr-code">Live Rust code: primaries, HDR &amp; atomic CICP/ICC output</h2></div>
+      <div class="sec-head"><span class="num">06</span><h2 id="h-hdr-code">Live 0.6 Rust recipes: primaries, HDR &amp; atomic CICP/ICC</h2></div>
       <button type="button" class="btn" id="copy-hdr-code">Copy Rust</button>
     </div>
     <div class="ctl-row">
@@ -277,12 +509,795 @@ footer { color: var(--muted); font-size: .82rem; padding-top: 26px; display: gri
 </main>
 
 <footer>
-  <p><a href="index.html">Quick starts</a> · <a href="types.html">Data structures</a> · <a href="explorer.html">Pixel explorer</a> · <a href="guide.html">Guide</a> · <a href="transfers.html">Transfer functions</a> · <a href="kernels.html">Kernel browser</a> · <a href="speed-and-size.html">Speed &amp; light builds</a> · <a href="eli5.html">ELI5</a></p>
-  <p>Gamut matrices match <code>zenpixels-convert/src/gamut.rs</code> exactly (CIE 1931 D65). Wide-gamut swatches render via CSS Color 4 <code>color(display-p3 …)</code> and <code>color(rec2020 …)</code> where supported.</p>
+  <p><a href="index.html">Overview &amp; 3D</a> · <a href="types.html">Types &amp; Architecture</a> · <a href="explorer.html">Pixel Bytes (WASM)</a> · <a href="color-hdr.html">Color, Curves &amp; HDR</a> · <a href="kernels.html">SIMD Kernels</a> · <a href="rustdoc/zenpixels_convert/index.html">Rustdoc API</a></p>
+  <p>Transfer curves &amp; gamut matrices match <code>zenpixels-convert</code> (IEC 61966-2-1, BT.709, Adobe 563/256, ST.2084 PQ, BT.2100-3 HLG, CIE 1931 D65). All Rust snippets are compiled by <code>scripts/check-guide.py</code>.</p>
 </footer>
 </div>
 
 <script>
+// IIFE 1: Transfer curves, bit density, HLG display OOTF, and transfer Rust codegen
+(function () {
+const $ = id => document.getElementById(id);
+
+// Exact transfer function math (matching zenpixels-convert & linear-srgb).
+const PQ_M1 = 2610 / 16384;
+const PQ_M2 = 2523 / 32;
+const PQ_C1 = 3424 / 4096;
+const PQ_C2 = 2413 / 128;
+const PQ_C3 = 2392 / 128;
+const HLG_A = 0.17883277;
+const HLG_B = 1 - 4 * HLG_A;
+const HLG_C = 0.5 - HLG_A * Math.log(4 * HLG_A);
+const ADOBE_G = 563 / 256;
+const BT709_ALPHA = 0.09929682680944;
+const BT709_BETA = 0.018053968510807;
+const BT709_CUT = 4.5 * BT709_BETA;
+const NARROW_LO = 16 / 255;
+const NARROW_HI = 235 / 255;
+const NARROW_SPAN = 219 / 255;
+
+const applySignRule = (v, fn, mirror) => {
+  if (v < 0) return mirror ? -fn(-v) : 0;
+  return fn(v);
+};
+const srgbEotfPos = a => a <= 0.04045 ? a / 12.92 : Math.pow((a + 0.055) / 1.055, 2.4);
+const srgbOetfPos = a => a <= 0.0031308 ? 12.92 * a : 1.055 * Math.pow(a, 1 / 2.4) - 0.055;
+const bt709EotfPos = a => a < BT709_CUT ? a / 4.5 : Math.pow((a + BT709_ALPHA) / (1 + BT709_ALPHA), 1 / 0.45);
+const bt709OetfPos = a => a < BT709_BETA ? 4.5 * a : (1 + BT709_ALPHA) * Math.pow(a, 0.45) - BT709_ALPHA;
+const gamma22EotfPos = a => Math.pow(a, ADOBE_G);
+const gamma22OetfPos = a => Math.pow(a, 1 / ADOBE_G);
+
+const pqEotfNorm = v => {
+  if (v <= 0) return 0;
+  if (v >= 1) return 1;
+  const vp = Math.pow(v, 1 / PQ_M2);
+  return Math.pow(Math.max(0, vp - PQ_C1) / (PQ_C2 - PQ_C3 * vp), 1 / PQ_M1);
+};
+const pqOetfNorm = y => {
+  if (y <= 0) return 0;
+  if (y >= 1) return 1;
+  const p = Math.pow(y, PQ_M1);
+  return Math.pow((PQ_C1 + PQ_C2 * p) / (1 + PQ_C3 * p), PQ_M2);
+};
+const hlgInvOetfPos = a => a <= 0.5 ? (a * a) / 3 : (Math.exp((a - HLG_C) / HLG_A) + HLG_B) / 12;
+const hlgOetfPos = a => a <= 1 / 12 ? Math.sqrt(3 * a) : HLG_A * Math.log(12 * a - HLG_B) + HLG_C;
+const hlgInvOetf = (v, mirror = false) => applySignRule(v, hlgInvOetfPos, mirror);
+const hlgOetf = (s, mirror = false) => applySignRule(s, hlgOetfPos, mirror);
+
+// Exact ITU-R BT.2100-3 Table 5 & Note 5f display rendering (matches hlg_render.rs)
+const hlgAutoGamma = lw => lw >= 400
+  ? 1.2 + 0.42 * Math.log10(lw / 1000)
+  : 1.2 * Math.pow(1.111, Math.log2(lw / 1000));
+const hlgBeta = (lw, lb, gamma) => lb <= 0 ? 0 : Math.sqrt(3 * Math.pow(lb / lw, 1 / gamma));
+const hlgDisplayRgbNits = (rgb, lw, lb, gamma, mirror = false) => {
+  const beta = hlgBeta(lw, lb, gamma);
+  const s = rgb.map(v => {
+    const lifted = (1 - beta) * Math.min(1, v) + beta;
+    return hlgInvOetf(lifted, mirror);
+  });
+  const ys = 0.2627 * s[0] + 0.6780 * s[1] + 0.0593 * s[2];
+  const gain = ys === 0 ? 0 : lw * Math.pow(Math.abs(ys), gamma - 1);
+  return s.map(c => c * gain);
+};
+const hlgDisplayInv = (nits, lw, lb, gamma, mirror = false) => {
+  const beta = hlgBeta(lw, lb, gamma);
+  const y = nits / lw;
+  const s = applySignRule(y, a => Math.pow(a, 1 / gamma), mirror);
+  return (hlgOetf(s, mirror) - beta) / (1 - beta);
+};
+
+// Map raw stored code <-> full-range normalized value when Narrow / TV range is enabled
+const toNominalVal = (c, st) => st.narrow ? (c - NARROW_LO) / NARROW_SPAN : c;
+const fromNominalVal = (v, st) => st.narrow ? NARROW_LO + NARROW_SPAN * v : v;
+
+// Each curve implements:
+// - eotfNits(v_nominal, st) -> nits or null (if outside curve's defined domain)
+// - oetfVal(nits, st)       -> nominal value or null
+const CURVES = [
+  {
+    id: 'linear', name: 'Linear', cicp: 'TC = 8', color: '#9ba5c9', on: true, bounded01: false,
+    eotfNits: (v, st) => {
+      if (!st.over1 && v > 1) return null;
+      const l = v < 0 ? (st.mirror ? v : 0) : v;
+      return l * st.pqWhite;
+    },
+    oetfVal: (nits, st) => {
+      let v = nits / st.pqWhite;
+      if (v < 0) v = st.mirror ? v : 0;
+      return st.over1 ? v : Math.min(1, v);
+    },
+    formula: 'L = v   (unclamped f32: 4.93 = 1,000 nit, 49.3 = 10,000 nit @ 203)',
+    role: 'Working space for math (resizing, blending, gamut matrices, Oklab, scRGB/EXR)',
+    depth: 'F32 / F16 / U16 (never U8 — severe dark banding!)',
+    note: 'Proportional to photon count. In floating-point (RGBF32_LINEAR / scRGB), values are NOT capped at 1.0 — highlights extend cleanly into HDR headroom.'
+  },
+  {
+    id: 'srgb', name: 'sRGB', cicp: 'TC = 13', color: '#f6c85f', on: true, bounded01: false,
+    eotfNits: (v, st) => {
+      if (!st.over1 && v > 1) return null;
+      return applySignRule(v, srgbEotfPos, st.mirror) * st.pqWhite;
+    },
+    oetfVal: (nits, st) => {
+      const v = applySignRule(nits / st.pqWhite, srgbOetfPos, st.mirror);
+      return st.over1 ? v : Math.min(1, v);
+    },
+    formula: 'v ≤ 0.04045 ? v/12.92 : ((v + 0.055)/1.055)^2.4',
+    role: 'Web, PNG, JPEG, WebP, CSS default SDR (and Apple/CSS extended sRGB in f32)',
+    depth: 'U8, U16, F32 (extended F32 goes < 0 and > 1.0)',
+    note: 'Linear toe avoids infinite slope at black. Unclamped extended sRGB reaches 10,000 nits at v ≈ 5.12 and reflects oddly through 0 for wide-gamut colors.'
+  },
+  {
+    id: 'bt709', name: 'BT.709', cicp: 'TC = 1', color: '#35d893', on: true, bounded01: false,
+    eotfNits: (v, st) => {
+      if (!st.over1 && v > 1) return null;
+      return applySignRule(v, bt709EotfPos, st.mirror) * st.pqWhite;
+    },
+    oetfVal: (nits, st) => {
+      const v = applySignRule(nits / st.pqWhite, bt709OetfPos, st.mirror);
+      return st.over1 ? v : Math.min(1, v);
+    },
+    formula: 'v < 0.0812 ? v/4.5 : ((v + 0.0993)/1.0993)^(1/0.45)',
+    role: 'HD broadcast video (Rec. 709 / Rec. 601 / Rec. 2020 SDR)',
+    depth: 'U8, U10/U12 (in U16), F32',
+    note: 'Camera OETF (effective ~2.222 power with 4.5× toe). Slightly darker midtones than sRGB if decoded with the wrong curve.'
+  },
+  {
+    id: 'gamma22', name: 'Gamma 2.2 (Adobe)', cicp: 'TC = 4 (approx)', color: '#ff8c5a', on: false, bounded01: false,
+    eotfNits: (v, st) => {
+      if (!st.over1 && v > 1) return null;
+      return applySignRule(v, gamma22EotfPos, st.mirror) * st.pqWhite;
+    },
+    oetfVal: (nits, st) => {
+      const v = applySignRule(nits / st.pqWhite, gamma22OetfPos, st.mirror);
+      return st.over1 ? v : Math.min(1, v);
+    },
+    formula: 'sign(v) · |v|^(563/256)   (563/256 ≈ 2.19921875)',
+    role: 'Adobe RGB (1998) wide-gamut photography',
+    depth: 'U16 / F32 (U8 works for delivery)',
+    note: 'Pure power curve with no linear toe. Out-of-place magemath Powf with compile-time const_exponent hits 14.8–22.9 GiB/s at 4K.'
+  },
+  {
+    id: 'pq', name: 'PQ (ST 2084)', cicp: 'TC = 16', color: '#ff5a9c', on: true, bounded01: true,
+    eotfNits: (v, st) => {
+      if (v > 1) return null;
+      if (v < 0) return st.mirror ? -pqEotfNorm(-v) * 10000 : 0;
+      return pqEotfNorm(v) * 10000;
+    },
+    oetfVal: (nits, st) => {
+      if (nits > 10000) return null;
+      if (nits < 0) return st.mirror ? -pqOetfNorm(-nits / 10000) : 0;
+      return pqOetfNorm(nits / 10000);
+    },
+    formula: 'Y = 10000 · (max(v^(1/m2) − c1, 0) / (c2 − c3·v^(1/m2)))^(1/m1)',
+    role: 'HDR10, Dolby Vision, AVIF/JXL/PNG HDR (absolute display light)',
+    depth: 'U10 / U12 / U16 / F32 (never U8 — bands above 1% JND)',
+    note: 'Absolute cd/m² bounded to [0, 10,000 nits] inside [0, 1] codes. Crossing PQ ↔ relative linear ALWAYS requires an explicit DiffuseWhite anchor.'
+  },
+  {
+    id: 'hlg_disp', name: 'HLG (BT.2100-3)', cicp: 'TC = 18', color: '#c27bff', on: true, bounded01: true,
+    eotfNits: (v, st) => {
+      if (v > 1) return null;
+      if (!st.hlgOotf) return hlgInvOetf(v, st.mirror) * st.hlgPeak;
+      return hlgDisplayRgbNits([v, v, v], st.hlgPeak, st.hlgBlack, st.hlgGamma, st.mirror)[0];
+    },
+    oetfVal: (nits, st) => {
+      if (nits > st.hlgPeak) return null;
+      if (!st.hlgOotf) return hlgOetf(nits / st.hlgPeak, st.mirror);
+      return hlgDisplayInv(nits, st.hlgPeak, st.hlgBlack, st.hlgGamma, st.mirror);
+    },
+    formula: 'β = √(3·(Lb/Lw)^(1/γ));  Y_d = Lw · Y_s^(γ−1) · RGB_s',
+    role: 'Broadcast & web display-adaptive HDR (TV, Chrome/Safari EDR, compositing)',
+    depth: 'Full-range BT.2020 RGB/RGBA (U8/U16/F16/F32) → F32 linear',
+    note: 'Toggle "HLG display OOTF" above to compare BT.2100-3 display light (Lw, Lb, γ) against raw scene-referred HLG (γ = 1.0). Requires explicit HlgRendering in zenpixels.'
+  },
+];
+
+const state = {
+  dir: 'eotf',
+  pqWhite: 203,
+  bits: 10,
+  over1: true,
+  neg: false,
+  mirror: true,
+  narrow: false,
+  nits: true,
+  logLight: true,
+  logVal: true,
+  hlgOotf: true,
+  densNits: true,
+  hlgPeak: 1000,
+  hlgBlack: 0,
+  hlgGamma: 1.2,
+  hlgAutoG: true,
+  probeT: 0.535,
+};
+
+function renderCards() {
+  $('tf-cards').innerHTML = CURVES.map(c => `
+    <article class="card" style="--c:${c.color}">
+      <div class="copyrow"><h3>${c.name}</h3><span class="meta">${c.cicp}</span></div>
+      <div class="formula">${c.formula}</div>
+      <p><b>Used for:</b> ${c.role}</p>
+      <p><b>Bit depth:</b> ${c.depth}</p>
+      <p>${c.note}</p>
+    </article>`).join('');
+}
+
+function renderToggles() {
+  $('curve-toggles').innerHTML = CURVES.map(c => `
+    <label class="chip">
+      <input type="checkbox" data-curve="${c.id}" ${c.on ? 'checked' : ''}>
+      <span class="sw" style="background:${c.color}"></span>${c.name}
+    </label>`).join('');
+  $('curve-toggles').querySelectorAll('input').forEach(inp => {
+    inp.addEventListener('change', () => {
+      CURVES.find(c => c.id === inp.dataset.curve).on = inp.checked;
+      drawCharts();
+    });
+  });
+}
+
+function makeAxis(isLog, min, max, ticks, fmt, pix0, pix1) {
+  if (isLog) {
+    const l0 = Math.log10(min), l1 = Math.log10(max);
+    return {
+      isLog: true, min, max, ticks, fmt,
+      toPix: v => pix0 + ((Math.log10(Math.max(min * 0.1, v)) - l0) / (l1 - l0)) * (pix1 - pix0),
+      fromT: t => Math.pow(10, l0 + t * (l1 - l0)),
+    };
+  }
+  return {
+    isLog: false, min, max, ticks, fmt,
+    toPix: v => pix0 + ((v - min) / (max - min)) * (pix1 - pix0),
+    fromT: t => min + t * (max - min),
+  };
+}
+
+function fmtNum(v) {
+  const a = Math.abs(v);
+  if (a >= 1000) return (v / 1000).toFixed(a % 1000 === 0 ? 0 : 1) + 'k';
+  if (a >= 10) return v.toFixed(0);
+  if (a >= 1) return v.toFixed(a % 1 === 0 ? 0 : 1);
+  if (a >= 0.01) return v.toFixed(2);
+  return v.toFixed(3);
+}
+
+function drawCharts() {
+  const W = 520, H = 310, P = { l: 54, r: 18, t: 18, b: 36 };
+  const iw = W - P.l - P.r, ih = H - P.t - P.b;
+  const isEotf = state.dir === 'eotf';
+  const lightScale = state.nits ? 1 : (1 / state.pqWhite);
+  const lightUnit = state.nits ? 'nit' : '×';
+
+  // Light axis range
+  const lightMin = state.logLight ? (state.nits ? 0.01 : 0.0001) : (state.neg ? (state.nits ? -150 : -0.6) : 0);
+  const lightMax = state.logLight ? (state.nits ? 10000 : 60) : (state.over1 ? (state.nits ? 1200 : 6.0) : (state.nits ? Math.max(1100, state.pqWhite * 1.15) : 5.2));
+  const lightTicks = state.logLight
+    ? (state.nits ? [0.01, 0.1, 1, 10, 100, 1000, 10000] : [0.0001, 0.001, 0.01, 0.1, 1, 10, 50])
+    : (state.neg
+      ? (state.nits ? [0, 200, 400, 600, 800, 1000, 1200] : [-0.5, 0, 1, 2, 3, 4, 5, 6])
+      : (state.nits ? [0, 200, 400, 600, 800, 1000, 1200] : [0, 1, 2, 3, 4, 5]));
+  const lightFmt = v => state.nits ? fmtNum(v) : (v < 0.01 && v > 0 ? v.toExponential(0) : fmtNum(v) + '×');
+
+  // Encoded value axis range
+  const valMin = state.logVal ? 0.005 : (state.neg ? -0.5 : 0);
+  const valMax = state.logVal ? (state.over1 ? 55 : 1.05) : (state.over1 ? 6.0 : 1.0);
+  const valTicks = state.logVal
+    ? (state.over1 ? [0.005, 0.02, 0.1, 0.5, 1, 5, 20, 50] : [0.005, 0.02, 0.05, 0.1, 0.25, 0.5, 1])
+    : (state.over1 ? (state.neg ? [-0.5, 0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4, 5, 6]) : (state.neg ? [-0.5, 0, 0.25, 0.5, 0.75, 1] : [0, 0.25, 0.5, 0.75, 1]));
+  const valFmt = v => fmtNum(v);
+
+  const axX = isEotf
+    ? makeAxis(state.logVal, valMin, valMax, valTicks, valFmt, P.l, W - P.r)
+    : makeAxis(state.logLight, lightMin, lightMax, lightTicks, lightFmt, P.l, W - P.r);
+  const axY = isEotf
+    ? makeAxis(state.logLight, lightMin, lightMax, lightTicks, lightFmt, H - P.b, P.t)
+    : makeAxis(state.logVal, valMin, valMax, valTicks, valFmt, H - P.b, P.t);
+
+  $('eotf-title').textContent = isEotf
+    ? `EOTF: encoded value → ${state.nits ? 'luminance (nits)' : 'relative light (× white)'}`
+    : `OETF: ${state.nits ? 'luminance (nits)' : 'relative light (× white)'} → encoded value`;
+  $('eotf-axis').textContent = isEotf
+    ? `x = value (${state.logVal ? 'log' : 'lin'}${state.narrow ? ', narrow 16–235' : ''}), y = ${state.nits ? 'cd/m²' : '× white'} (${state.logLight ? 'log' : 'lin'})`
+    : `x = ${state.nits ? 'cd/m²' : '× white'} (${state.logLight ? 'log' : 'lin'}), y = value (${state.logVal ? 'log' : 'lin'}${state.narrow ? ', narrow' : ''})`;
+  $('probe-kind').textContent = isEotf ? 'value' : (state.nits ? 'nits' : '× white');
+  $('rules-summary').textContent = [
+    state.over1 ? 'f32 >1.0 open' : 'clamped ≤1.0 (int)',
+    state.neg ? (state.mirror ? '<0 odd-mirrored' : '<0 clipped to 0') : '≥0 only',
+    state.narrow ? 'narrow 16–235' : 'full range',
+    state.hlgOotf ? `HLG OOTF γ=${state.hlgGamma.toFixed(2)}` : 'HLG scene γ=1',
+  ].join(' · ');
+
+  let g = `<defs><clipPath id="eotf-clip"><rect x="${P.l}" y="${P.t}" width="${iw}" height="${ih}"/></clipPath></defs>`;
+
+  // Narrow-range footroom & headroom shading on the code axis
+  if (state.narrow) {
+    g += '<g clip-path="url(#eotf-clip)">';
+    if (isEotf) {
+      const x0 = axX.toPix(Math.max(axX.min, 0)), xLo = axX.toPix(NARROW_LO), xHi = axX.toPix(NARROW_HI), x1 = axX.toPix(1.0);
+      if (xLo > P.l) g += `<rect x="${Math.max(P.l, x0).toFixed(1)}" y="${P.t}" width="${Math.max(0, xLo - Math.max(P.l, x0)).toFixed(1)}" height="${ih}" fill="#ff5a64" fill-opacity="0.11"/>`;
+      if (x1 > xHi) g += `<rect x="${xHi.toFixed(1)}" y="${P.t}" width="${Math.max(0, x1 - xHi).toFixed(1)}" height="${ih}" fill="#ff8c5a" fill-opacity="0.11"/>`;
+    } else {
+      const y0 = axY.toPix(Math.max(axY.min, 0)), yLo = axY.toPix(NARROW_LO), yHi = axY.toPix(NARROW_HI), y1 = axY.toPix(1.0);
+      g += `<rect x="${P.l}" y="${yLo.toFixed(1)}" width="${iw}" height="${Math.max(0, Math.min(H - P.b, y0) - yLo).toFixed(1)}" fill="#ff5a64" fill-opacity="0.11"/>`;
+      g += `<rect x="${P.l}" y="${y1.toFixed(1)}" width="${iw}" height="${Math.max(0, yHi - y1).toFixed(1)}" fill="#ff8c5a" fill-opacity="0.11"/>`;
+    }
+    g += '</g>';
+  }
+
+  // Grid lines & ticks
+  for (const yt of axY.ticks) {
+    const py = axY.toPix(yt);
+    if (py < P.t - 2 || py > H - P.b + 2) continue;
+    g += `<line x1="${P.l}" y1="${py.toFixed(1)}" x2="${W - P.r}" y2="${py.toFixed(1)}" stroke="${yt === 0 ? '#364072' : '#252c54'}" stroke-width="1"/>`;
+    g += `<text x="${P.l - 7}" y="${(py + 4).toFixed(1)}" text-anchor="end" fill="#8d96b8" font-family="var(--font-mono)" font-size="9.5">${axY.fmt(yt)}</text>`;
+  }
+  for (const xt of axX.ticks) {
+    const px = axX.toPix(xt);
+    if (px < P.l - 2 || px > W - P.r + 2) continue;
+    g += `<line x1="${px.toFixed(1)}" y1="${P.t}" x2="${px.toFixed(1)}" y2="${H - P.b}" stroke="${xt === 0 || xt === 1 ? '#364072' : '#1e2446'}" stroke-width="1"/>`;
+    g += `<text x="${px.toFixed(1)}" y="${H - P.b + 16}" text-anchor="middle" fill="#8d96b8" font-family="var(--font-mono)" font-size="9.5">${axX.fmt(xt)}</text>`;
+  }
+
+  // Reference lines: SDR white (DiffuseWhite) on light axis, and code = 1.0 (U8/U16 max) on value axis
+  const sdrLightVal = state.nits ? state.pqWhite : 1.0;
+  const codeOneVal = state.narrow ? NARROW_HI : 1.0;
+  if (isEotf) {
+    const rpy = axY.toPix(sdrLightVal);
+    if (rpy >= P.t && rpy <= H - P.b) {
+      g += `<line x1="${P.l}" y1="${rpy.toFixed(1)}" x2="${W - P.r}" y2="${rpy.toFixed(1)}" stroke="#f6c85f" stroke-dasharray="4 4" stroke-width="1.2"/>`;
+      g += `<text x="${W - P.r - 4}" y="${(rpy - 5).toFixed(1)}" text-anchor="end" fill="#f6c85f" font-family="var(--font-mono)" font-size="9">SDR white (${state.pqWhite} nit)</text>`;
+    }
+    const cpx = axX.toPix(codeOneVal);
+    if (cpx > P.l + 10 && cpx < W - P.r - 10) {
+      g += `<line x1="${cpx.toFixed(1)}" y1="${P.t}" x2="${cpx.toFixed(1)}" y2="${H - P.b}" stroke="#5b8dff" stroke-opacity="0.7" stroke-dasharray="4 4" stroke-width="1.2"/>`;
+      g += `<text x="${(cpx + 4).toFixed(1)}" y="${P.t + 12}" text-anchor="start" fill="#8bb0ff" font-family="var(--font-mono)" font-size="9">${state.narrow ? '235/255' : '1.0'} (int max → f32 &gt;1)</text>`;
+    }
+  } else {
+    const rpx = axX.toPix(sdrLightVal);
+    if (rpx > P.l + 8 && rpx < W - P.r - 8) {
+      g += `<line x1="${rpx.toFixed(1)}" y1="${P.t}" x2="${rpx.toFixed(1)}" y2="${H - P.b}" stroke="#f6c85f" stroke-dasharray="4 4" stroke-width="1.2"/>`;
+      g += `<text x="${(rpx - 4).toFixed(1)}" y="${P.t + 12}" text-anchor="end" fill="#f6c85f" font-family="var(--font-mono)" font-size="9">SDR white (${state.pqWhite} nit)</text>`;
+    }
+    const cpy = axY.toPix(codeOneVal);
+    if (cpy >= P.t && cpy <= H - P.b) {
+      g += `<line x1="${P.l}" y1="${cpy.toFixed(1)}" x2="${W - P.r}" y2="${cpy.toFixed(1)}" stroke="#5b8dff" stroke-opacity="0.7" stroke-dasharray="4 4" stroke-width="1.2"/>`;
+      g += `<text x="${W - P.r - 4}" y="${(cpy - 5).toFixed(1)}" text-anchor="end" fill="#8bb0ff" font-family="var(--font-mono)" font-size="9">${state.narrow ? '235/255 (narrow white)' : '1.0 (U8/U16 ceiling — f32 goes higher!)'}</text>`;
+    }
+  }
+
+  // Curves
+  const N = 220;
+  g += '<g clip-path="url(#eotf-clip)">';
+  for (const c of CURVES) {
+    if (!c.on) continue;
+    const pts = [];
+    let lastPt = null;
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      const xv = axX.fromT(t);
+      let yv;
+      if (isEotf) {
+        const nom = toNominalVal(xv, state);
+        const nits = c.eotfNits(nom, state);
+        if (nits === null) continue;
+        yv = nits * lightScale;
+      } else {
+        const nits = xv / lightScale;
+        const nom = c.oetfVal(nits, state);
+        if (nom === null) continue;
+        yv = fromNominalVal(nom, state);
+      }
+      if (axY.isLog && yv <= axY.min * 0.2) continue;
+      const px = axX.toPix(xv);
+      const py = axY.toPix(yv);
+      const cy = Math.max(P.t - 50, Math.min(H - P.b + 50, py));
+      pts.push(`${px.toFixed(1)},${cy.toFixed(1)}`);
+      lastPt = [px, py];
+    }
+    if (pts.length >= 2) {
+      g += `<polyline fill="none" stroke="${c.color}" stroke-width="2.4" points="${pts.join(' ')}"/>`;
+      if (c.bounded01 && lastPt && lastPt[0] >= P.l && lastPt[0] <= W - P.r && lastPt[1] >= P.t && lastPt[1] <= H - P.b) {
+        g += `<circle cx="${lastPt[0].toFixed(1)}" cy="${lastPt[1].toFixed(1)}" r="3.5" fill="${c.color}" stroke="#0d1020" stroke-width="1.2"/>`;
+      }
+    }
+  }
+  g += '</g>';
+
+  // Probe line & live readout
+  const pxVal = axX.fromT(state.probeT);
+  const probePx = axX.toPix(pxVal);
+  $('probe-x-val').textContent = isEotf ? pxVal.toFixed(pxVal >= 10 ? 1 : 2) : (state.nits ? `${pxVal < 10 ? pxVal.toFixed(2) : pxVal.toFixed(0)} nit` : `${pxVal.toFixed(2)}×`);
+  g += `<line x1="${probePx.toFixed(1)}" y1="${P.t}" x2="${probePx.toFixed(1)}" y2="${H - P.b}" stroke="#f6c85f" stroke-dasharray="3 3" stroke-width="1.3"/>`;
+
+  const maxCode = (1 << state.bits) - 1;
+  const headerTxt = isEotf
+    ? `val=${pxVal.toFixed(pxVal >= 10 ? 1 : 3)}${pxVal >= 0 && pxVal <= 1 ? ` (u${state.bits}≈${Math.round(pxVal * maxCode)})` : ' (extended f32)'}`
+    : `light=${state.nits ? `${pxVal < 10 ? pxVal.toFixed(2) : pxVal.toFixed(1)} nit (${(pxVal / state.pqWhite).toFixed(2)}×)` : `${pxVal.toFixed(3)}× (${(pxVal * state.pqWhite).toFixed(1)} nit)`}`;
+  const readItems = [`<span style="--c:#eef0f8">${headerTxt}</span>`];
+
+  for (const c of CURVES) {
+    if (!c.on) continue;
+    if (isEotf) {
+      const nom = toNominalVal(pxVal, state);
+      const nits = c.eotfNits(nom, state);
+      if (nits === null) {
+        readItems.push(`<span style="--c:${c.color}">${c.name}: outside ${c.bounded01 ? '[0,1] domain' : '≤1 int cap'}</span>`);
+        continue;
+      }
+      const yv = nits * lightScale;
+      const py = axY.toPix(yv);
+      if ((!axY.isLog || yv >= axY.min) && py >= P.t - 1 && py <= H - P.b + 1) {
+        g += `<circle cx="${probePx.toFixed(1)}" cy="${py.toFixed(1)}" r="4" fill="${c.color}" stroke="#0d1020" stroke-width="1.5"/>`;
+      }
+      const txt = state.nits
+        ? `${Math.abs(nits) < 10 ? nits.toFixed(2) : nits.toFixed(1)} nit (${(nits / state.pqWhite).toFixed(2)}×)`
+        : `${(nits / state.pqWhite).toFixed(3)}× (${nits.toFixed(1)} nit)`;
+      readItems.push(`<span style="--c:${c.color}">${c.name}: ${txt}</span>`);
+    } else {
+      const nits = pxVal / lightScale;
+      const nom = c.oetfVal(nits, state);
+      if (nom === null) {
+        readItems.push(`<span style="--c:${c.color}">${c.name}: above peak (${c.id === 'pq' ? '10k' : state.hlgPeak} nit)</span>`);
+        continue;
+      }
+      const stored = fromNominalVal(nom, state);
+      const py = axY.toPix(stored);
+      if ((!axY.isLog || stored >= axY.min) && py >= P.t - 1 && py <= H - P.b + 1) {
+        g += `<circle cx="${probePx.toFixed(1)}" cy="${py.toFixed(1)}" r="4" fill="${c.color}" stroke="#0d1020" stroke-width="1.5"/>`;
+      }
+      const codeInfo = stored >= 0 && stored <= 1 ? ` (u${state.bits}≈${Math.round(stored * maxCode)})` : (stored < 0 ? ' (f32 <0)' : ' (f32 >1)');
+      readItems.push(`<span style="--c:${c.color}">${c.name}: ${stored.toFixed(stored >= 10 ? 2 : 3)}${codeInfo}</span>`);
+    }
+  }
+  $('svg-eotf').innerHTML = g;
+  $('probe-readout').innerHTML = readItems.join('');
+
+  // Second chart: Perceptual step size (stops per quantizer code step)
+  const effSteps = state.narrow ? Math.round(((1 << state.bits) - 1) * NARROW_SPAN) : ((1 << state.bits) - 1);
+  const dv = 1 / effSteps;
+  const dMax = state.bits <= 8 ? 0.25 : (state.bits <= 10 ? 0.08 : 0.02);
+  const dTicks = state.bits <= 8 ? [0, 0.05, 0.10, 0.15, 0.20, 0.25] : (state.bits <= 10 ? [0, 0.02, 0.04, 0.06, 0.08] : [0, 0.005, 0.01, 0.015, 0.02]);
+  const toDY = s => P.t + ih * (1 - s / dMax);
+
+  const densAxX = state.densNits
+    ? makeAxis(true, 0.05, 10000, [0.1, 1, 10, 100, 1000, 10000], fmtNum, P.l, W - P.r)
+    : makeAxis(false, 0, 1, [0, 0.25, 0.5, 0.75, 1], v => v.toFixed(2), P.l, W - P.r);
+
+  $('density-title').textContent = `Perceptual step size (stops per ${state.bits}-bit${state.narrow ? ' narrow' : ''} code)`;
+  $('density-axis').textContent = state.densNits
+    ? `x = brightness (nits, log10) · ${effSteps} active steps (lower = less banding)`
+    : `x = normalized code [0, 1] · ${effSteps} active steps (lower = less banding)`;
+
+  let dg = `<defs><clipPath id="dens-clip"><rect x="${P.l}" y="${P.t}" width="${iw}" height="${ih}"/></clipPath></defs>`;
+  for (const yt of dTicks) {
+    const py = toDY(yt);
+    dg += `<line x1="${P.l}" y1="${py.toFixed(1)}" x2="${W - P.r}" y2="${py.toFixed(1)}" stroke="#252c54" stroke-width="1"/>`;
+    dg += `<text x="${P.l - 7}" y="${(py + 4).toFixed(1)}" text-anchor="end" fill="#8d96b8" font-family="var(--font-mono)" font-size="9.5">${yt.toFixed(state.bits >= 12 ? 3 : 2)}</text>`;
+  }
+  // 1% Weber contrast ~ 0.0144 stops reference line
+  const webY = toDY(0.0144);
+  if (webY >= P.t && webY <= H - P.b) {
+    dg += `<line x1="${P.l}" y1="${webY.toFixed(1)}" x2="${W - P.r}" y2="${webY.toFixed(1)}" stroke="#35d893" stroke-dasharray="4 4" stroke-width="1.2"/>`;
+    dg += `<text x="${W - P.r - 4}" y="${(webY - 5).toFixed(1)}" text-anchor="end" fill="#35d893" font-family="var(--font-mono)" font-size="9.5">≈1% JND (banding threshold)</text>`;
+  }
+  for (const xt of densAxX.ticks) {
+    const px = densAxX.toPix(xt);
+    dg += `<line x1="${px.toFixed(1)}" y1="${P.t}" x2="${px.toFixed(1)}" y2="${H - P.b}" stroke="#1e2446" stroke-width="1"/>`;
+    dg += `<text x="${px.toFixed(1)}" y="${H - P.b + 16}" text-anchor="middle" fill="#8d96b8" font-family="var(--font-mono)" font-size="9.5">${densAxX.fmt(xt)}</text>`;
+  }
+  if (state.densNits) {
+    const swx = densAxX.toPix(state.pqWhite);
+    dg += `<line x1="${swx.toFixed(1)}" y1="${P.t}" x2="${swx.toFixed(1)}" y2="${H - P.b}" stroke="#f6c85f" stroke-opacity="0.65" stroke-dasharray="3 3" stroke-width="1"/>`;
+    dg += `<text x="${(swx - 4).toFixed(1)}" y="${P.t + 12}" text-anchor="end" fill="#f6c85f" font-family="var(--font-mono)" font-size="9">SDR ${state.pqWhite} nit</text>`;
+  }
+
+  dg += '<g clip-path="url(#dens-clip)">';
+  const intState = { ...state, over1: false, mirror: false };
+  for (const c of CURVES) {
+    if (!c.on) continue;
+    const pts = [];
+    for (let i = 2; i <= 180; i++) {
+      const code = i / 184;
+      const y1 = c.eotfNits(code, intState);
+      const y2 = c.eotfNits(Math.min(1, code + dv), intState);
+      if (y1 === null || y2 === null || y1 <= 1e-4 || y2 <= y1) continue;
+      const stops = Math.log2(y2 / y1);
+      const xPos = state.densNits ? y1 : code;
+      if (state.densNits && xPos < 0.05) continue;
+      pts.push(`${densAxX.toPix(xPos).toFixed(1)},${Math.max(P.t - 40, Math.min(H - P.b + 40, toDY(stops))).toFixed(1)}`);
+    }
+    if (pts.length >= 2) dg += `<polyline fill="none" stroke="${c.color}" stroke-width="2.2" points="${pts.join(' ')}"/>`;
+  }
+  dg += '</g>';
+  $('svg-density').innerHTML = dg;
+  updateHlgPanel();
+}
+
+function updateHlgPanel() {
+  const beta = hlgBeta(state.hlgPeak, state.hlgBlack, state.hlgGamma);
+  const w75 = hlgDisplayRgbNits([0.75, 0.75, 0.75], state.hlgPeak, state.hlgBlack, state.hlgGamma)[0];
+  const headroomStops = Math.log2(state.hlgPeak / Math.max(1e-3, w75));
+  $('hlg-peak-val').textContent = state.hlgPeak;
+  $('hlg-gamma-val').textContent = state.hlgGamma.toFixed(2);
+  $('hlg-black-val').textContent = state.hlgBlack.toFixed(2);
+  $('hlg-beta-val').textContent = beta.toFixed(3);
+  $('hlg-summary').textContent = `75% signal = ${w75.toFixed(1)} nits · peak = ${state.hlgPeak} nits (${headroomStops.toFixed(2)} stops headroom)`;
+
+  const samples = [
+    { name: 'Neutral 75% white [0.75, 0.75, 0.75]', rgb: [0.75, 0.75, 0.75], color: '#eef0f8', why: 'R=G=B: coupled Y_s^(γ−1)·c equals c^γ (the 1D curve above).' },
+    { name: 'Pure BT.2020 Red [1.0, 0, 0]', rgb: [1, 0, 0], color: '#ff5a64', why: 'Y_s = 0.2627 → coupled OOTF scales red by 0.2627^(γ−1) instead of 1.0.' },
+    { name: 'Pure BT.2020 Green [0, 1.0, 0]', rgb: [0, 1, 0], color: '#35d893', why: 'Y_s = 0.6780 → green carries most luma, so coupling shifts it less.' },
+    { name: 'Pure BT.2020 Blue [0, 0, 1.0]', rgb: [0, 0, 1], color: '#5b8dff', why: 'Y_s = 0.0593 → coupled OOTF darkens saturated blue dramatically to preserve hue!' },
+  ];
+  $('hlg-coupled-grid').innerHTML = samples.map(s => {
+    const coupled = hlgDisplayRgbNits(s.rgb, state.hlgPeak, state.hlgBlack, state.hlgGamma);
+    const betaVal = hlgBeta(state.hlgPeak, state.hlgBlack, state.hlgGamma);
+    const naive = s.rgb.map(v => state.hlgPeak * Math.pow(Math.max(0, hlgInvOetf(Math.max(0, (1 - betaVal) * v + betaVal))), state.hlgGamma));
+    const domIdx = s.rgb.indexOf(Math.max(...s.rgb));
+    const ratio = naive[domIdx] > 0 ? (coupled[domIdx] / naive[domIdx] * 100) : 100;
+    return `<div class="hlg-cell" style="--c:${s.color}">
+      <b>${s.name}</b>
+      <div class="mono">Coupled BT.2100-3: <b>${coupled[domIdx].toFixed(1)} nits</b></div>
+      <div class="mono">Naive 1D per-ch c^γ: ${naive[domIdx].toFixed(1)} nits (${ratio.toFixed(0)}% of 1D)</div>
+      <span style="color:var(--muted)">${s.why}</span>
+    </div>`;
+  }).join('');
+}
+
+// Interactive hover/drag on EOTF/OETF chart
+$('svg-eotf').addEventListener('pointermove', e => {
+  const r = $('svg-eotf').getBoundingClientRect();
+  const rel = ((e.clientX - r.left) / r.width * 520 - 54) / (520 - 54 - 18);
+  state.probeT = Math.max(0, Math.min(1, rel));
+  $('probe-x').value = state.probeT.toFixed(3);
+  drawCharts();
+});
+
+document.querySelectorAll('.dir-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.dir = btn.dataset.dir;
+    document.querySelectorAll('.dir-btn').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    drawCharts();
+  });
+});
+$('bit-depth').addEventListener('change', e => {
+  state.bits = Number(e.target.value);
+  drawCharts();
+});
+function syncRuleCheckboxes() {
+  $('rule-over1').checked = state.over1;
+  $('rule-neg').checked = state.neg;
+  $('rule-mirror').checked = state.mirror;
+  $('rule-narrow').checked = state.narrow;
+  $('rule-nits').checked = state.nits;
+  $('rule-log-light').checked = state.logLight;
+  $('rule-log-val').checked = state.logVal;
+  $('rule-hlg-ootf').checked = state.hlgOotf;
+  $('rule-dens-nits').checked = state.densNits;
+}
+$('rule-over1').addEventListener('change', e => { state.over1 = e.target.checked; drawCharts(); });
+$('rule-neg').addEventListener('change', e => {
+  state.neg = e.target.checked;
+  if (state.neg) { state.logLight = false; state.logVal = false; }
+  syncRuleCheckboxes();
+  drawCharts();
+});
+$('rule-mirror').addEventListener('change', e => { state.mirror = e.target.checked; drawCharts(); });
+$('rule-narrow').addEventListener('change', e => { state.narrow = e.target.checked; drawCharts(); });
+$('rule-nits').addEventListener('change', e => { state.nits = e.target.checked; drawCharts(); });
+$('rule-log-light').addEventListener('change', e => {
+  state.logLight = e.target.checked;
+  if (state.logLight) state.neg = false;
+  syncRuleCheckboxes();
+  drawCharts();
+});
+$('rule-log-val').addEventListener('change', e => {
+  state.logVal = e.target.checked;
+  if (state.logVal) state.neg = false;
+  syncRuleCheckboxes();
+  drawCharts();
+});
+$('rule-hlg-ootf').addEventListener('change', e => { state.hlgOotf = e.target.checked; drawCharts(); });
+$('rule-dens-nits').addEventListener('change', e => { state.densNits = e.target.checked; drawCharts(); });
+$('pq-white').addEventListener('input', e => {
+  state.pqWhite = Number(e.target.value);
+  $('pq-white-val').textContent = state.pqWhite;
+  drawCharts();
+});
+function syncHlgPresetButtons() {
+  document.querySelectorAll('.hlg-pbtn').forEach(b => {
+    const match = Number(b.dataset.lw) === state.hlgPeak && Math.abs(Number(b.dataset.lb) - state.hlgBlack) < 0.005 && Math.abs(Number(b.dataset.g) - state.hlgGamma) < 0.015;
+    b.setAttribute('aria-pressed', String(match));
+  });
+}
+document.querySelectorAll('.hlg-pbtn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.hlgPeak = Number(btn.dataset.lw);
+    state.hlgBlack = Number(btn.dataset.lb);
+    state.hlgGamma = Number(btn.dataset.g);
+    $('hlg-peak').value = state.hlgPeak;
+    $('hlg-black').value = state.hlgBlack;
+    $('hlg-gamma').value = state.hlgGamma.toFixed(2);
+    syncHlgPresetButtons();
+    drawCharts();
+    updateCodegen();
+  });
+});
+$('hlg-auto-g').addEventListener('change', e => {
+  state.hlgAutoG = e.target.checked;
+  if (state.hlgAutoG) {
+    state.hlgGamma = Number(hlgAutoGamma(state.hlgPeak).toFixed(2));
+    $('hlg-gamma').value = state.hlgGamma.toFixed(2);
+  }
+  syncHlgPresetButtons();
+  drawCharts();
+  updateCodegen();
+});
+$('hlg-peak').addEventListener('input', e => {
+  state.hlgPeak = Number(e.target.value);
+  if (state.hlgAutoG) {
+    state.hlgGamma = Number(hlgAutoGamma(state.hlgPeak).toFixed(2));
+    $('hlg-gamma').value = state.hlgGamma.toFixed(2);
+  }
+  syncHlgPresetButtons();
+  drawCharts();
+  updateCodegen();
+});
+$('hlg-gamma').addEventListener('input', e => {
+  state.hlgGamma = Number(e.target.value);
+  state.hlgAutoG = false;
+  $('hlg-auto-g').checked = false;
+  syncHlgPresetButtons();
+  drawCharts();
+  updateCodegen();
+});
+$('hlg-black').addEventListener('input', e => {
+  state.hlgBlack = Number(e.target.value);
+  syncHlgPresetButtons();
+  drawCharts();
+  updateCodegen();
+});
+$('probe-x').addEventListener('input', e => {
+  state.probeT = Number(e.target.value);
+  drawCharts();
+});
+
+// Live Rust code generator (zenpixels-convert 0.6)
+function formatExpr(fmt, tf, prim) {
+  if (fmt === 'OKLABF32') return 'PixelFormat::OKLAB_F32';
+  const baseMap = {
+    RGB8: 'PixelFormat::RGB8_SRGB',
+    RGBA8: 'PixelFormat::RGBA8_SRGB',
+    RGB16: 'PixelFormat::RGB16_SRGB',
+    RGBF32: 'PixelFormat::RGBF32_LINEAR',
+    RGBAF32: 'PixelFormat::RGBAF32_LINEAR',
+  };
+  const defTf = fmt.includes('F32') ? 'Linear' : 'Srgb';
+  let expr = baseMap[fmt];
+  if (tf !== defTf) {
+    const tfCode = tf === 'Hlg' ? 'Transfer::Hlg(HlgMode::Scene)' : `Transfer::${tf}`;
+    expr += `.with_transfer(${tfCode})?`;
+  }
+  if (prim !== 'Bt709') expr += `.with_primaries(Primaries::${prim})?`;
+  return expr;
+}
+
+function updateCodegen() {
+  const sf = $('src-fmt').value, stf = $('src-tf').value;
+  const df = $('dst-fmt').value, dtf = $('dst-tf').value;
+  if (sf !== 'OKLABF32' && stf === 'Hlg' && $('src-prim').value !== 'Bt2020') $('src-prim').value = 'Bt2020';
+  if (df !== 'OKLABF32' && dtf === 'Hlg' && $('dst-prim').value !== 'Bt2020') $('dst-prim').value = 'Bt2020';
+  const sp = $('src-prim').value, dp = $('dst-prim').value;
+  const gp = $('gamut-pol').value, dpol = $('depth-pol').value, ap = $('accel-pol').value;
+
+  const isSrcOklab = sf === 'OKLABF32', isDstOklab = df === 'OKLABF32';
+  $('src-tf').disabled = isSrcOklab; $('src-prim').disabled = isSrcOklab;
+  $('dst-tf').disabled = isDstOklab; $('dst-prim').disabled = isDstOklab;
+
+  const effStf = isSrcOklab ? 'Unknown' : stf;
+  const effDtf = isDstOklab ? 'Unknown' : dtf;
+  const isSrcHdr = effStf === 'Pq' || effStf === 'Hlg';
+  const isDstHdr = effDtf === 'Pq' || effDtf === 'Hlg';
+  const isHdrToSdr = isSrcHdr && !isDstHdr && !isDstOklab && effDtf !== 'Linear';
+  const needsPqWhite = (effStf === 'Pq') !== (effDtf === 'Pq');
+  const needsHlgRender = (effStf === 'Hlg') !== (effDtf === 'Hlg');
+  const isRefHlg = state.hlgPeak === 1000 && Math.abs(state.hlgBlack) < 0.0005 && Math.abs(state.hlgGamma - 1.2) < 0.005;
+  const dropsAlpha = sf.includes('RGBA') && !df.includes('RGBA');
+
+  const imports = new Set(['ConvertPolicy', 'PeakSource', 'PixelBuf', 'PixelFormat', 'PixelPlan']);
+  if ((effStf !== (sf.includes('F32') ? 'Linear' : 'Srgb') && !isSrcOklab) || (effDtf !== (df.includes('F32') ? 'Linear' : 'Srgb') && !isDstOklab)) {
+    imports.add('Transfer');
+    if (effStf === 'Hlg' || effDtf === 'Hlg') imports.add('HlgMode');
+  }
+  if ((!isSrcOklab && sp !== 'Bt709') || (!isDstOklab && dp !== 'Bt709')) imports.add('Primaries');
+  imports.add('GamutPolicy');
+  if (dpol !== 'Forbid') imports.add('DepthPolicy');
+  if (dropsAlpha) imports.add('AlphaPolicy');
+  if (ap === 'web_sdr' || ap === 'custom' || ap === 'all') imports.add('Accelerators');
+  if (ap === 'enable_all') imports.add('Accelerators');
+  if (needsPqWhite || isHdrToSdr || needsHlgRender) imports.add('DiffuseWhite');
+  if (isHdrToSdr) { imports.add('Bt2446A'); imports.add('Nits'); }
+  if (needsHlgRender) {
+    imports.add('HlgRendering');
+    if (!isRefHlg) { imports.add('HlgRenderingParams'); imports.add('Nits'); }
+  }
+
+  const notes = [];
+  if (isSrcOklab || isDstOklab) notes.push('Oklab is CIE XYZ D65-anchored: Display P3 and BT.2020 convert directly through their own RGB↔LMS matrices with zero BT.709 clipping.');
+  if (isHdrToSdr) notes.push('HDR→SDR tone mapping requires enabling features = ["bt2446a"] on zenpixels-convert (or supplying a custom ToneMapper) plus explicit DiffuseWhite and peak.');
+  if (needsHlgRender) notes.push('HLG display rendering requires full-range BT.2020 RGB/RGBA plus explicit HlgRendering (synced with your HLG controls above; display peak is separate from content peak).');
+  if ((effStf === 'Pq' && effDtf === 'Hlg') || (effStf === 'Hlg' && effDtf === 'Pq')) {
+    notes.push('PQ ↔ HLG renders HLG through its explicit BT.2100-3 display OOTF (using your Lw, Lb, γ above) and anchors via DiffuseWhite.');
+  }
+  if (!notes.length) notes.push('Single-dependency zenpixels-convert 0.6 code — swap the Accelerators preset to trade SIMD speed against stripped binary size.');
+  $('codegen-note').textContent = notes.join(' ');
+
+  const lines = [];
+  if (isHdrToSdr) lines.push('use std::sync::Arc;');
+  lines.push(`use zenpixels_convert::{${[...imports].sort().join(', ')}};`);
+  lines.push('');
+  if (ap === 'enable_all') {
+    lines.push('// Call once at application startup for full SIMD everywhere:');
+    lines.push('let _ = Accelerators::ALL.install_global();');
+    lines.push('');
+  }
+  if (ap === 'custom') {
+    lines.push('// Compile-time const helper — unused SIMD families dead-strip to 0 B:');
+    lines.push('const MY_SIMD: Accelerators = Accelerators::SCALAR.with_byte_layout().with_strip_simd().with_srgb();');
+    lines.push('');
+  }
+  lines.push(`let src_fmt = ${formatExpr(sf, stf, sp)};`);
+  lines.push(`let dst_fmt = ${formatExpr(df, dtf, dp)};`);
+  lines.push('let src = PixelBuf::new(16, 4, src_fmt)?;');
+  lines.push('let mut dst = PixelBuf::new(16, 4, dst_fmt)?;');
+  lines.push('');
+  const polChain = ['ConvertPolicy::lossless()'];
+  if (dpol !== 'Forbid') polChain.push(`    .with_depth(DepthPolicy::${dpol})`);
+  polChain.push(`    .with_gamut(GamutPolicy::${gp})`);
+  if (dropsAlpha) polChain.push('    .with_alpha(AlphaPolicy::DiscardUnchecked)');
+  if (needsPqWhite || isHdrToSdr || needsHlgRender) polChain.push('    .with_diffuse_white(DiffuseWhite::BT2408)');
+  if (needsHlgRender) {
+    const hlgExpr = isRefHlg
+      ? 'HlgRendering::REFERENCE_1000_NIT'
+      : `HlgRendering::new(HlgRenderingParams::new(Nits::new_positive(${state.hlgPeak.toFixed(1)}).unwrap(), ${state.hlgBlack.toFixed(2)}, ${state.hlgGamma.toFixed(2)})).expect("valid HLG rendering")`;
+    polChain.push(`    .with_hlg_rendering(${hlgExpr})`);
+  }
+  if (isHdrToSdr) {
+    polChain.push('    .with_sdr_peak(Nits::new_positive(100.0).unwrap())');
+    polChain.push('    .with_tone_mapping(true)');
+    polChain.push('    .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()))');
+  }
+  if (ap === 'all') polChain.push('    .with_accelerators(Accelerators::ALL)');
+  else if (ap === 'web_sdr') polChain.push('    .with_accelerators(Accelerators::WEB_SDR)');
+  else if (ap === 'custom') polChain.push('    .with_accelerators(MY_SIMD)');
+  lines.push(`let policy = ${polChain.join('\n')};`);
+  lines.push('');
+  const peakExpr = isHdrToSdr ? 'PeakSource::Fixed(Nits::new_positive(1000.0).unwrap())' : 'PeakSource::Measured';
+  lines.push(`let plan = PixelPlan::build(src.format(), dst.format(), &policy, ${peakExpr})?;`);
+  lines.push('plan.execute_into(&src, &mut dst)?;');
+  $('rust-code').textContent = lines.join('\n');
+}
+
+['src-fmt','src-tf','src-prim','dst-fmt','dst-tf','dst-prim','gamut-pol','depth-pol','accel-pol'].forEach(id => {
+  $(id).addEventListener('change', updateCodegen);
+});
+$('copy-code').addEventListener('click', () => {
+  navigator.clipboard?.writeText($('rust-code').textContent);
+  $('copy-code').textContent = 'Copied';
+  setTimeout(() => { $('copy-code').textContent = 'Copy Rust'; }, 1200);
+});
+
+window.getTransferRustCode = () => $('rust-code').textContent;
+renderCards();
+renderToggles();
+drawCharts();
+updateCodegen();
+})();
+</script>
+<script>
+// IIFE 2: CIE gamut diagram, HDR luminance ruler, BT.2446A curve, CICP inspector, and HDR scenarios
+(function () {
 const $ = id => document.getElementById(id);
 
 // Exact CIE 1931 xy primaries matching zenpixels-convert/src/gamut.rs (D65 white point)
@@ -586,7 +1601,7 @@ const CICP_INFO = {
 function updateCicp() { $('cicp-detail').textContent = CICP_INFO[$('cicp-preset').value]; }
 $('cicp-preset').addEventListener('change', updateCicp);
 
-// 04: Live Rust scenarios (zenpixels-convert 0.5)
+// 04: Live Rust scenarios (zenpixels-convert 0.6)
 const HDR_SCENARIOS = {
   p3_soft: `use zenpixels_convert::{
     Accelerators, ConvertPolicy, DepthPolicy, GamutPolicy, PixelBuf, PixelFormat,
@@ -632,18 +1647,18 @@ let policy = ConvertPolicy::lossless()
 let dst = src.convert_to(&formats::RGB16_BT2100_PQ, &policy)?;
 assert_eq!(dst.format(), &formats::RGB16_BT2100_PQ);`,
 
-  pq_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.5.0", features = ["bt2446a"] }
+  pq_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.6.0", features = ["bt2446a"] }
 use std::sync::Arc;
 use zenpixels_convert::{
-    Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, ImagePlan, Nits, PeakSource, PixelBuf,
-    PixelFormat, formats,
+    Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, Nits, PeakSource, PixelBuf, PixelFormat,
+    PixelPlan, formats,
 };
 
 let src = PixelBuf::new_signal_white(4, 1, PixelFormat::RGB16_BT2100_PQ)?;
 let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive(100.0).unwrap())
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()))
     .with_accelerators(Accelerators::ALL);
-let plan = ImagePlan::build(
+let plan = PixelPlan::build(
     &formats::RGB16_BT2100_PQ,
     &formats::RGB8_SRGB,
     &policy,
@@ -652,11 +1667,11 @@ let plan = ImagePlan::build(
 let dst = plan.execute(&src)?;
 assert_eq!(dst.format(), &formats::RGB8_SRGB);`,
 
-  hlg_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.5.0", features = ["bt2446a"] }
+  hlg_sdr: `// Requires Cargo feature: zenpixels-convert = { version = "0.6.0", features = ["bt2446a"] }
 use std::sync::Arc;
 use zenpixels_convert::{
-    Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, HlgRendering, ImagePlan, Nits, PeakSource,
-    PixelBuf, PixelFormat, formats,
+    Accelerators, Bt2446A, ConvertPolicy, DiffuseWhite, HlgRendering, Nits, PeakSource, PixelBuf,
+    PixelFormat, PixelPlan, formats,
 };
 
 let src = PixelBuf::new_signal_white(4, 1, PixelFormat::RGB16_BT2100_HLG_SCENE)?;
@@ -665,7 +1680,7 @@ let policy = ConvertPolicy::display_sdr(DiffuseWhite::BT2408, Nits::new_positive
     .with_hlg_rendering(HlgRendering::REFERENCE_1000_NIT)
     .with_tone_mapper(Arc::new(Bt2446A::pipeline_managed()))
     .with_accelerators(Accelerators::ALL);
-let plan = ImagePlan::build(
+let plan = PixelPlan::build(
     &formats::RGB16_BT2100_HLG_SCENE,
     &formats::RGB8_SRGB,
     &policy,
@@ -707,6 +1722,7 @@ drawCie();
 drawHdr();
 updateCicp();
 updateHdrCode();
+})();
 </script>
 </body>
 </html>
