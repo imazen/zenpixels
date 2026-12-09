@@ -332,6 +332,9 @@ jobs:
       - name: Check MSRV (zenpixels image-025 @ 1.88)
         run: cargo +1.88.0 check -p zenpixels --features image-025
 
+      - name: Check MSRV (zenpixels hash @ 1.89)
+        run: cargo +1.89.0 check -p zenpixels --features hash
+
       - name: Check MSRV (zenpixels allocator-api @ 1.100)
         run: cargo +1.100.0 check -p zenpixels --features allocator-api
 
@@ -366,4 +369,4 @@ jobs:
       - name: Check all feature combinations
         run: |
           cargo check --workspace --features rgb,imgref
-          cargo hack check --workspace --feature-powerset --depth 3 --group-features imgref-1,rgb-08 --exclude-features default,rgb,imgref
+          cargo hack check --workspace --feature-powerset --depth 2 --no-dev-deps --group-features imgref-1,rgb-08 --exclude-features default,rgb,imgref

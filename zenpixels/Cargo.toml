@@ -20,7 +20,7 @@ all-features = true
 
 [features]
 default = ["std", "icc"]
-std = []
+std = ["zenhash?/std"]
 icc = []
 # Versioned `rgb` 0.8 pixel types (`PixelElement` / `TypedElement`); `rgb` permanently aliases `rgb-08` in 0.6.
 rgb-08 = ["dep:rgb_08"]
@@ -30,7 +30,7 @@ imgref-1 = ["dep:imgref_1", "rgb-08"]
 imgref = ["imgref-1", "rgb"]
 # Zero-copy `image` 0.25 interop (versioned so future `image-026` can coexist additively).
 image-025 = ["dep:image_025", "std"]
-hash = ["dep:xxhash-rust"]
+hash = ["dep:zenhash"]
 # Opt-in Rust 1.100+ `core::alloc::Allocator` support (`Vec<T, A>`, `Box<[T], A>`, `*_in` constructors).
 allocator-api = []
 
@@ -40,4 +40,4 @@ rgb_08 = { package = "rgb", version = "0.8.53", default-features = false, featur
 imgref_1 = { package = "imgref", version = "1.12", optional = true }
 image_025 = { package = "image", version = "0.25.10", default-features = false, optional = true }
 whereat = { version = "0.1.5", default-features = false }
-xxhash-rust = { version = "0.8.21", default-features = false, features = ["xxh3"], optional = true }
+zenhash = { version = "0.1.0", default-features = false, features = ["xxh3"], optional = true }

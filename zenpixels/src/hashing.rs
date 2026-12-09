@@ -1,6 +1,6 @@
 //! Portable, endian-independent, stride- and band-invariant XXH3 pixel fingerprinting.
 //!
-//! Enabled via the `hash` Cargo feature (`xxhash-rust` `xxh3`, `no_std`).
+//! Enabled via the `hash` Cargo feature (`zenhash` `xxh3`, `no_std + alloc`).
 //!
 //! Guarantees:
 //! - Identical `u64` digests on 32-bit, 64-bit, little-endian, and big-endian targets.
@@ -125,8 +125,8 @@ impl<H: Hasher> Hasher for FixedWrites<'_, H> {
     }
 }
 
-fn digest(f: impl FnOnce(&mut FixedWrites<'_, xxhash_rust::xxh3::Xxh3>)) -> u64 {
-    let mut state = xxhash_rust::xxh3::Xxh3::new();
+fn digest(f: impl FnOnce(&mut FixedWrites<'_, zenhash::Xxh3>)) -> u64 {
+    let mut state = zenhash::Xxh3::new();
     let mut fixed = FixedWrites {
         state: &mut state,
         bytes: [0; 1024],

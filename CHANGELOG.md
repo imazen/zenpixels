@@ -28,6 +28,9 @@ published to crates.io; their surviving changes are consolidated below under `0.
   (`image_025`, `rgb_08`, `imgref_1`) and sealed `zenpixels::interop` traits (plus bidirectional
   `TryFrom<PixelBuf> for DynamicImage` and `TryFrom<ImgRef/ImgRefMut> for TypedGridView*`) so
   future `rgb-09` / `image-026` can coexist additively under Cargo feature unification.
+- `hash` feature now dogfoods `zenhash 0.1.0` (`#![forbid(unsafe_code)]`, runtime SIMD dispatch,
+  Rust 1.89 MSRV when `hash` is enabled; default `zenpixels` MSRV stays 1.85) in place of
+  `xxhash-rust`, preserving bit-identical XXH3-64 pixel fingerprints.
 - Pre-freeze API hardening: variant-level `#[non_exhaustive]` plus `pub const fn` constructors on
   all `ColorSpace`, `GroupRole`, `LayoutError`, `CodeMapError`, `CodesError`, and
   `ClaimVerificationError` struct variants (plus `ColorSpace::rgb_full` / `ColorSpace::gray_full`),
