@@ -1213,12 +1213,14 @@ pub(crate) fn detect_fast_row(
                 range: sr,
                 alpha: sa,
                 diffuse_white: sw,
+                ..
             },
             ColorSpace::Gray {
                 transfer: dt,
                 range: dr,
                 alpha: da,
                 diffuse_white: dw,
+                ..
             },
         ) => {
             if sr != dr
@@ -1825,7 +1827,10 @@ pub(crate) enum MicroOp {
     /// Expand narrow studio integer range for effective bit depth `bits` (`8..=16`) to full `[0.0, 1.0]` on color channels (alpha untouched).
     ExpandNarrow { bits: u8 },
     /// Compress full `[0.0, 1.0]` color channels to narrow studio range for effective bit depth `bits` (`8..=16`, alpha untouched).
-    CompressNarrow { bits: u8 },
+    ///
+    /// When `clip_nominal` is `true` (`GamutPolicy::Clip`), values are clamped to `[0.0, 1.0]`
+    /// before narrow scaling; otherwise footroom and headroom are preserved across `[0, max_code]`.
+    CompressNarrow { bits: u8, clip_nominal: bool },
     /// Scale linear RGB/Gray light by a constant factor (relative diffuse white rescaling).
     ScaleLinear(f32),
     /// Unpremultiply RGB/Gray by alpha (`a <= 0 → 0`).
@@ -1901,7 +1906,7 @@ impl core::fmt::Debug for MicroOp {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::ExpandNarrow { bits } => write!(f, "ExpandNarrow({bits}b)"),
-            Self::CompressNarrow { bits } => write!(f, "CompressNarrow({bits}b)"),
+            Self::CompressNarrow { bits, .. } => write!(f, "CompressNarrow({bits}b)"),
             Self::ScaleLinear(s) => write!(f, "ScaleLinear({s})"),
             Self::Unpremul => f.write_str("Unpremul"),
             Self::Premul => f.write_str("Premul"),
@@ -2303,15 +2308,21 @@ fn apply_micro_op(op: &MicroOp, strip: &mut StripBuf, len: usize, accel: &Accele
                 }
             }
         }
-        MicroOp::CompressNarrow { bits } => {
+        MicroOp::CompressNarrow { bits, clip_nominal } => {
             let (offset, _, compress_scale) = narrow_params(*bits);
             for ch in [
                 &mut strip.r[..len],
                 &mut strip.g[..len],
                 &mut strip.b[..len],
             ] {
-                for v in ch {
-                    *v = offset + (*v).clamp(0.0, 1.0) * compress_scale;
+                if *clip_nominal {
+                    for v in ch {
+                        *v = offset + (*v).clamp(0.0, 1.0) * compress_scale;
+                    }
+                } else {
+                    for v in ch {
+                        *v = (offset + *v * compress_scale).clamp(0.0, 1.0);
+                    }
                 }
             }
         }
@@ -3389,6 +3400,7 @@ pub(crate) fn detect_byte_fast_path(
                 range: sr,
                 alpha: sa,
                 diffuse_white: sw,
+                ..
             },
             ColorSpace::Rgb {
                 transfer: dt,
@@ -3423,12 +3435,14 @@ pub(crate) fn detect_byte_fast_path(
                 range: sr,
                 alpha: sa,
                 diffuse_white: sw,
+                ..
             },
             ColorSpace::Gray {
                 transfer: dt,
                 range: dr,
                 alpha: da,
                 diffuse_white: dw,
+                ..
             },
         ) => {
             st.same_curve(*dt)
@@ -3441,11 +3455,13 @@ pub(crate) fn detect_byte_fast_path(
                 white_point: wa,
                 alpha: sa,
                 diffuse_white: wwa,
+                ..
             },
             ColorSpace::Xyz {
                 white_point: wb,
                 alpha: da,
                 diffuse_white: wwb,
+                ..
             },
         ) => {
             wa == wb
@@ -3458,12 +3474,14 @@ pub(crate) fn detect_byte_fast_path(
                 color_channels: ca,
                 alpha: sa,
                 intent: ia,
+                ..
             },
             ColorSpace::Icc {
                 profile: pb,
                 color_channels: cb,
                 alpha: da,
                 intent: ib,
+                ..
             },
         ) => {
             ca == cb
@@ -3476,11 +3494,13 @@ pub(crate) fn detect_byte_fast_path(
                 icc: ia,
                 inverted: inva,
                 alpha: sa,
+                ..
             },
             ColorSpace::Cmyk {
                 icc: ib,
                 inverted: invb,
                 alpha: da,
+                ..
             },
         ) => {
             inva == invb
@@ -3546,13 +3566,15 @@ pub(crate) fn detect_byte_fast_path(
         } else if src_is_narrow
             && !src.layout().packing().is_packed_word()
             && !dst.layout().packing().is_packed_word()
-            && policy_depth != DepthPolicy::OrderedDither
         {
             let src_max = src.layout().packing().max_code(src.layout().sample(), 0);
             let dst_max = dst.layout().packing().max_code(dst.layout().sample(), 0);
             let src_bits = (32 - src_max.leading_zeros()) as u8;
             let dst_bits = (32 - dst_max.leading_zeros()) as u8;
-            if (8..=16).contains(&src_bits) && (8..=16).contains(&dst_bits) {
+            if (8..=16).contains(&src_bits)
+                && (8..=16).contains(&dst_bits)
+                && (dst_bits >= src_bits || policy_depth != DepthPolicy::OrderedDither)
+            {
                 let round = !matches!(policy_depth, DepthPolicy::Truncate);
                 return Some(ByteFastPath::NarrowBitShift {
                     src_sample: src.layout().sample(),
@@ -3651,12 +3673,14 @@ pub(crate) fn detect_byte_fast_path(
                 range: sr,
                 alpha: sa,
                 diffuse_white: sw,
+                ..
             },
             ColorSpace::Gray {
                 transfer: dt,
                 range: dr,
                 alpha: AlphaMode::None,
                 diffuse_white: dw,
+                ..
             },
         ) = (&src.color(), &dst.color())
         && st.same_curve(*dt)

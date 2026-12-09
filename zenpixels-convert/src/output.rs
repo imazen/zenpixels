@@ -16,7 +16,7 @@ use zenpixels::{
 
 use crate::error::{ConvertError, err_at};
 use crate::icc_profiles::SynthesizedIcc;
-use crate::plan::{ImagePlan, same_color_meaning, same_photometry};
+use crate::plan::{PixelPlan, same_color_meaning, same_photometry};
 use crate::policy::ConvertPolicy;
 use crate::pulse::{check_pulse, live_pulse};
 
@@ -115,8 +115,8 @@ impl<'a> EncodeReady<'a> {
 
     /// Container HDR metadata for these pixels. SDR output clears it.
     #[must_use]
-    pub const fn hdr(&self) -> HdrMetadata {
-        self.hdr
+    pub fn hdr(&self) -> HdrMetadata {
+        self.hdr.clone()
     }
 
     /// Take the pixels and their matching signaling and HDR metadata without copying.
@@ -126,13 +126,13 @@ impl<'a> EncodeReady<'a> {
     }
 }
 
-/// Atomic encoder preparation plan combining [`ImagePlan`] with [`OutputSignaling`].
+/// Atomic encoder preparation plan combining [`PixelPlan`] with [`OutputSignaling`].
 #[derive(Clone, Debug)]
 pub struct OutputPlan {
     src: PixelFormat,
     dst: PixelFormat,
     signaling: OutputSignaling,
-    image_plan: ImagePlan,
+    image_plan: PixelPlan,
     same_spec: bool,
     src_opaque_slot: bool,
     policy_all_opaque: bool,
@@ -192,7 +192,7 @@ impl OutputPlan {
             && src.layout().order().has_alpha_slot();
         let policy_all_opaque = policy.source_claims.all_opaque;
         let is_identity = same_spec && (!src_opaque_slot || policy_all_opaque);
-        let image_plan = ImagePlan::build_with_pulse(src, dst, policy, peak, pulse)?;
+        let image_plan = PixelPlan::build_with_pulse(src, dst, policy, peak, pulse)?;
         // Eagerly validate signaling rules that don't depend on runtime `ColorOrigin`.
         match &signaling {
             OutputSignaling::PreserveOrigin => {
@@ -410,8 +410,9 @@ impl OutputPlan {
         let mut eff_policy = policy.clone();
         eff_policy.source_claims =
             crate::plan::merge_facts(policy.source_claims, src.attached_claims());
-        let negotiated = crate::negotiate::Negotiate::select(src.format(), supported, &eff_policy)
-            .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+        let negotiated =
+            crate::negotiate::Negotiate::select_or_err(src.format(), supported, &eff_policy)
+                .map_err(err_at)?;
         let plan = Self::build_with_pulse(
             src.format(),
             negotiated.format(),

@@ -134,6 +134,7 @@ impl CompactionReport {
                 range,
                 alpha,
                 diffuse_white,
+                ..
             } if primaries.white_point() == Some(Primaries::WHITE_D65) => {
                 Some((*transfer, *range, *alpha, *diffuse_white))
             }
@@ -143,6 +144,7 @@ impl CompactionReport {
                 range,
                 alpha,
                 diffuse_white,
+                ..
             } if is_d65_white(primaries.white_point().xy()) => {
                 Some((*transfer, *range, *alpha, *diffuse_white))
             }
@@ -159,12 +161,7 @@ impl CompactionReport {
             };
             if next_order != order {
                 order = next_order;
-                color = ColorSpace::Gray {
-                    transfer,
-                    range,
-                    alpha: next_alpha,
-                    diffuse_white,
-                };
+                color = ColorSpace::gray(transfer, range, next_alpha, diffuse_white);
             }
         }
 
@@ -285,18 +282,8 @@ fn apply_icc_chroma_collapse(
         other => (other, *alpha),
     };
     let next_color = match gray_icc {
-        Some(bytes) => ColorSpace::Icc {
-            profile: Arc::clone(bytes),
-            color_channels: 1,
-            alpha: next_alpha,
-            intent: *intent,
-        },
-        None => ColorSpace::Gray {
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: next_alpha,
-            diffuse_white: None,
-        },
+        Some(bytes) => ColorSpace::icc(Arc::clone(bytes), 1, next_alpha, *intent),
+        None => ColorSpace::gray(Transfer::Srgb, SignalRange::Full, next_alpha, None),
     };
     PixelFormat::new(
         SampleLayout::new(base.layout().sample(), next_order),
@@ -567,6 +554,7 @@ fn compact_copy_to_buf(
 
 /// Outcome of [`compact_in_place`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum CompactOutcome {
     /// At least one metadata retag or in-place layout compaction occurred.
     Compacted,
@@ -676,12 +664,12 @@ pub fn compact_in_place_with_pulse(
                 claims.binary_alpha = true;
             }
             outcome = CompactOutcome::Compacted;
-            return InPlaceTransformDecision::Updated(InPlaceTransformOutput {
-                stride_bytes: in_stride,
-                format: retagged,
-                origin: orig.clone(),
+            return InPlaceTransformDecision::Updated(InPlaceTransformOutput::new(
+                in_stride,
+                retagged,
+                orig.clone(),
                 claims,
-            });
+            ));
         }
         if out_bpp > in_bpp {
             return InPlaceTransformDecision::Unchanged;
@@ -708,12 +696,12 @@ pub fn compact_in_place_with_pulse(
         );
 
         outcome = CompactOutcome::Compacted;
-        InPlaceTransformDecision::Updated(InPlaceTransformOutput {
-            stride_bytes: out_stride,
-            format: target,
-            origin: orig.clone(),
-            claims: SampleClaims::NONE,
-        })
+        InPlaceTransformDecision::Updated(InPlaceTransformOutput::new(
+            out_stride,
+            target,
+            orig.clone(),
+            SampleClaims::NONE,
+        ))
     })
     .map_err(|e| err_at((*e.error()).into()))?;
     Ok(outcome)

@@ -1,14 +1,14 @@
 use archmage::intrinsics::wasm32::{
     i16x8_shuffle, i32x4_shuffle, i64x2_shuffle, v128, v128_load, v128_store,
 };
-use archmage::{Wasm128Token, rite};
+use archmage::{Wasm128Token, attune};
 
-use super::{Orientation, PixelView, PixelViewMut, transpose_edges};
+use super::{Orientation, PixelSlice, PixelSliceMut, transpose_edges};
 
 pub(super) fn transpose2_wasm(
     token: Wasm128Token,
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &PixelSlice<'_>,
+    dst: &mut PixelSliceMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -25,19 +25,19 @@ pub(super) fn transpose2_wasm(
 
 /// Hold an 8×8 block in registers. Reversed row loads place clockwise
 /// output in its final order without a separate vector reversal.
-#[rite]
+#[attune(wasm128)]
 fn transpose2_blocks<const FLIP_ROWS: bool, const FLIP_COLS: bool>(
     _token: Wasm128Token,
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &PixelSlice<'_>,
+    dst: &mut PixelSliceMut<'_>,
     w: u32,
     h: u32,
 ) {
     let (width, height) = (w as usize, h as usize);
     let src_stride = src.stride_bytes();
     let dst_stride = dst.stride_bytes();
-    let src = src.as_strided_bytes();
-    let dst = dst.as_strided_bytes_mut();
+    let src = src.as_bytes();
+    let dst = dst.as_bytes_mut();
 
     for y in (0..height & !7).step_by(8) {
         let out_x = if FLIP_COLS { height - y - 8 } else { y };
@@ -91,8 +91,8 @@ fn transpose_8x8(rows: [v128; 8]) -> [v128; 8] {
 
 pub(super) fn transpose4_wasm(
     token: Wasm128Token,
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &PixelSlice<'_>,
+    dst: &mut PixelSliceMut<'_>,
     orientation: Orientation,
     w: u32,
     h: u32,
@@ -109,19 +109,19 @@ pub(super) fn transpose4_wasm(
 
 /// Transpose four pixels per vector. Fold column reversal into the final
 /// shuffle so complete blocks go straight from vector loads to vector stores.
-#[rite]
+#[attune(wasm128)]
 fn transpose4_blocks<const FLIP_ROWS: bool, const FLIP_COLS: bool>(
     _token: Wasm128Token,
-    src: &PixelView<'_>,
-    dst: &mut PixelViewMut<'_>,
+    src: &PixelSlice<'_>,
+    dst: &mut PixelSliceMut<'_>,
     w: u32,
     h: u32,
 ) {
     let (width, height) = (w as usize, h as usize);
     let src_stride = src.stride_bytes();
     let dst_stride = dst.stride_bytes();
-    let src = src.as_strided_bytes();
-    let dst = dst.as_strided_bytes_mut();
+    let src = src.as_bytes();
+    let dst = dst.as_bytes_mut();
 
     for y in (0..height & !3).step_by(4) {
         let out_x = if FLIP_COLS { height - y - 4 } else { y };

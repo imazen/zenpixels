@@ -3,7 +3,7 @@
 //! All scratch row slices owned by `GainMapApplier` are padded to a multiple of `8` elements
 //! (`w_pad = width.next_multiple_of(8)`), which is a multiple of both `f32x8` (x86-64 V3) and
 //! `f32x4` (AArch64 NEON / WASM128). Every SIMD kernel therefore executes a **pure SIMD-only
-//! loop with zero scalar tail** inside `#[archmage::arcane]`, minimizing codegen size while
+//! loop with zero scalar tail** inside `#[archmage::attune]`, minimizing codegen size while
 //! keeping **0-bit parity** against its scalar reference.
 
 use archmage::ScalarToken;
@@ -90,8 +90,7 @@ macro_rules! blend_rows_2_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn blend_rows_2_v3_t(
     token: archmage::X64V3Token,
     r0: &[f32],
@@ -104,8 +103,7 @@ fn blend_rows_2_v3_t(
     blend_rows_2_body!(V, 8, token, r0, r1, w0, w1, out);
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn blend_rows_2_neon_t(
     token: archmage::NeonToken,
     r0: &[f32],
@@ -118,8 +116,7 @@ fn blend_rows_2_neon_t(
     blend_rows_2_body!(V, 4, token, r0, r1, w0, w1, out);
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn blend_rows_2_wasm128_t(
     token: archmage::Wasm128Token,
     r0: &[f32],
@@ -202,8 +199,7 @@ macro_rules! blend_rows_4_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn blend_rows_4_v3_t(
     token: archmage::X64V3Token,
@@ -218,8 +214,7 @@ fn blend_rows_4_v3_t(
     blend_rows_4_body!(V, 8, token, r0, r1, r2, r3, w, out);
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn blend_rows_4_neon_t(
     token: archmage::NeonToken,
@@ -234,8 +229,7 @@ fn blend_rows_4_neon_t(
     blend_rows_4_body!(V, 4, token, r0, r1, r2, r3, w, out);
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn blend_rows_4_wasm128_t(
     token: archmage::Wasm128Token,
@@ -324,8 +318,7 @@ macro_rules! decode_gain_1ch_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn decode_gain_1ch_v3_t(
     token: archmage::X64V3Token,
     samples: &[f32],
@@ -337,8 +330,7 @@ fn decode_gain_1ch_v3_t(
     decode_gain_1ch_body!(V, 8, token, samples, base_w, slope_w, out_gains);
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn decode_gain_1ch_neon_t(
     token: archmage::NeonToken,
     samples: &[f32],
@@ -350,8 +342,7 @@ fn decode_gain_1ch_neon_t(
     decode_gain_1ch_body!(V, 4, token, samples, base_w, slope_w, out_gains);
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn decode_gain_1ch_wasm128_t(
     token: archmage::Wasm128Token,
     samples: &[f32],
@@ -509,8 +500,7 @@ macro_rules! combine_linear_f32_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn combine_linear_f32_v3_t(
     token: archmage::X64V3Token,
@@ -529,8 +519,7 @@ fn combine_linear_f32_v3_t(
     );
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn combine_linear_f32_neon_t(
     token: archmage::NeonToken,
@@ -549,8 +538,7 @@ fn combine_linear_f32_neon_t(
     );
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn combine_linear_f32_wasm128_t(
     token: archmage::Wasm128Token,

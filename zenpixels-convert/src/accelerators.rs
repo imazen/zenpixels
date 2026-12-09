@@ -10,6 +10,7 @@
 
 use alloc::boxed::Box;
 use core::fmt;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use once_cell::race::OnceBox;
 use zenpixels::SampleLayout;
 
@@ -263,11 +264,17 @@ impl Default for Accelerators {
 }
 
 impl Accelerators {
-    /// Install this bundle process-wide. Returns whether this call installed it.
+    /// Install or additively merge this bundle into the process-wide registry.
     ///
-    /// The first call wins. Later calls leave the installed bundle in place.
+    /// Returns `true` if the bundle is now active (either freshly installed, merged
+    /// with existing slots, or already a subset of the active bundle), and `false` only
+    /// if the internal additive upgrade table is full.
+    ///
+    /// Prefer calling this once from your **application** entry point; library crates
+    /// should use per-policy [`ConvertPolicy::with_accelerators`](crate::ConvertPolicy::with_accelerators)
+    /// rather than mutating process-global state.
     pub fn install_global(self) -> bool {
-        GLOBAL_ACCEL.set(Box::new(self)).is_ok()
+        install_global_additive(self)
     }
 
     /// Pure scalar baseline — zero SIMD code linked, exact parity oracle.
@@ -374,7 +381,7 @@ impl Accelerators {
     #[cfg(feature = "oklab")]
     pub const OKLAB: Self = Self::SCALAR.with_strip_simd().with_oklab();
 
-    /// Every enabled `RowPlan` / `ImagePlan` SIMD accelerator in this build (excludes opt-in
+    /// Every enabled `RowPlan` / `PixelPlan` SIMD accelerator in this build (excludes opt-in
     /// gain-map SIMD so non-gainmap binaries dead-strip it completely; this is also
     /// `Accelerators::default()` when `feature = "fast"` is enabled).
     pub const ROW_PIPELINE: Self = {
@@ -611,29 +618,75 @@ impl Accelerators {
 }
 
 // ---------------------------------------------------------------------------
-// Lock-free process-wide accelerator registry (no_std compatible via OnceBox)
+// Lock-free additive process-wide accelerator registry (no_std via OnceBox)
 // ---------------------------------------------------------------------------
 
-static GLOBAL_ACCEL: OnceBox<Accelerators> = OnceBox::new();
+const MAX_GLOBAL_UPGRADES: usize = 8;
 
-/// Register a custom process-wide [`Accelerators`] bundle (first call wins; lock-free).
+static GLOBAL_ACCEL_SLOTS: [OnceBox<Accelerators>; MAX_GLOBAL_UPGRADES] =
+    [const { OnceBox::new() }; MAX_GLOBAL_UPGRADES];
+/// `0` = uninitialized; `k > 0` = active merged bundle lives in `GLOBAL_ACCEL_SLOTS[k - 1]`.
+static GLOBAL_ACCEL_LEN: AtomicUsize = AtomicUsize::new(0);
+
+fn install_global_additive(accel: Accelerators) -> bool {
+    loop {
+        let active = GLOBAL_ACCEL_LEN.load(Ordering::Acquire);
+        let merged = if active == 0 {
+            accel
+        } else {
+            let current = *GLOBAL_ACCEL_SLOTS[active - 1]
+                .get()
+                .expect("published global accelerator slot must be populated");
+            let combined = accel.merge_prefer_self(current);
+            // Already a subset of the active bundle: zero-allocation no-op.
+            if combined == current {
+                return true;
+            }
+            combined
+        };
+        if active >= MAX_GLOBAL_UPGRADES {
+            return false;
+        }
+        if GLOBAL_ACCEL_SLOTS[active].set(Box::new(merged)).is_ok() {
+            // Advance active index monotonically so concurrent readers always observe
+            // the widest published merged bundle.
+            let _ = GLOBAL_ACCEL_LEN.fetch_max(active + 1, Ordering::AcqRel);
+            return true;
+        }
+        // Another thread populated `active`; ensure `GLOBAL_ACCEL_LEN` reflects it and retry.
+        let _ = GLOBAL_ACCEL_LEN.fetch_max(active + 1, Ordering::AcqRel);
+    }
+}
+
+/// Register or additively merge a custom process-wide [`Accelerators`] bundle (lock-free).
 ///
-/// Returns `true` if installed, `false` if already initialized.
+/// Later calls with additional accelerator slots merge additively (`new.merge_prefer_self(current)`),
+/// so an early narrower preset (such as `enable_web_sdr()`) never blocks an application's later
+/// `enable_all()`. Applications — not library crates — should call global `enable_*` helpers.
 pub fn install(accel: Accelerators) -> bool {
     accel.install_global()
 }
 
 /// Enable all compiled SIMD accelerators process-wide (including gain-map SIMD if compiled).
+///
+/// Merges additively with any previously installed global bundle. Call from application startup,
+/// not from library crates.
 pub fn enable_all() -> bool {
     Accelerators::ALL.install_global()
 }
 
-/// Enable all compiled `RowPlan` / `ImagePlan` SIMD accelerators process-wide (excluding gain-map SIMD).
+/// Enable all compiled `RowPlan` / `PixelPlan` SIMD accelerators process-wide (excluding gain-map SIMD).
+///
+/// Merges additively with any previously installed global bundle. Call from application startup,
+/// not from library crates.
 pub fn enable_row_pipeline() -> bool {
     Accelerators::ROW_PIPELINE.install_global()
 }
 
 /// Enable common web SDR accelerators (`garb` layouts + strip SIMD + sRGB + 3×3 gamut) process-wide.
+///
+/// Merges additively with any previously installed global bundle. Call from application startup,
+/// not from library crates.
 pub fn enable_web_sdr() -> bool {
     Accelerators::WEB_SDR.install_global()
 }
@@ -641,6 +694,8 @@ pub fn enable_web_sdr() -> bool {
 /// Enable modern web HDR accelerators (`WEB_SDR` + `HDR` + `GAINMAP` when compiled) process-wide.
 ///
 /// Recommended one-call startup preset for modern AVIF, JPEG XL, and UltraHDR web pipelines.
+/// Merges additively with any previously installed global bundle. Call from application startup,
+/// not from library crates.
 pub fn enable_web_hdr() -> bool {
     Accelerators::WEB_HDR.install_global()
 }
@@ -652,7 +707,10 @@ pub fn resolve(override_accel: Option<Accelerators>) -> Accelerators {
     if let Some(a) = override_accel {
         return a;
     }
-    if let Some(global) = GLOBAL_ACCEL.get() {
+    let active = GLOBAL_ACCEL_LEN.load(Ordering::Acquire);
+    if active > 0
+        && let Some(global) = GLOBAL_ACCEL_SLOTS[active - 1].get()
+    {
         return *global;
     }
     Accelerators::default()

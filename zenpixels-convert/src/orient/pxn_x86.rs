@@ -124,7 +124,7 @@ pub(super) fn scalar_last_band_guard(
 /// behind the C++ original). Full-width row-band sweep — at 1 bpp the
 /// dst-line working set is L2-resident and column stripes only add
 /// source-line straddle (measured).
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose1_v3(
     _token: X64V3Token,
     src: &PixelSlice<'_>,
@@ -134,10 +134,10 @@ pub(super) fn transpose1_v3(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     const REV16B: [u8; 16] = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
     let rev = _mm256_broadcastsi128_si256(_mm_loadu_si128(&REV16B));
@@ -246,7 +246,7 @@ pub(super) fn transpose1_v3(
 /// stride-4 word unpacks; each result is one full 32-byte destination
 /// row — single store, no final permute. Column-stripe blocked (wins at
 /// 2 bpp); band order descends under flip_sy (measured).
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose2_v3(
     _token: X64V3Token,
     src: &PixelSlice<'_>,
@@ -256,10 +256,10 @@ pub(super) fn transpose2_v3(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     // Reverse 16 u16 across 32 B: per-lane u16 reversal + half swap.
     const REVU16: [u8; 16] = [14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1];
@@ -382,7 +382,7 @@ pub(super) fn transpose4_v3(
     transpose_edges::<4>(src, dst, orientation, w, h, w & !7, h & !7);
 }
 
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 fn transpose4_blocks<const FLIP_X: bool, const FLIP_Y: bool>(
     _token: X64V3Token,
     src: &PixelSlice<'_>,
@@ -390,10 +390,10 @@ fn transpose4_blocks<const FLIP_X: bool, const FLIP_Y: bool>(
     w: u32,
     h: u32,
 ) {
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let full_w = w & !7;
     let full_h = h & !7;
@@ -466,7 +466,7 @@ fn transpose4_blocks<const FLIP_X: bool, const FLIP_Y: bool>(
 }
 /// 4×4 8-byte pixels (RGBA16 / GRAYAF32), AVX2: rows are 32 B, qword
 /// unpacks + cross-lane permute; exact 32-byte loads/stores.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose8_v3(
     _token: X64V3Token,
     src: &PixelSlice<'_>,
@@ -476,10 +476,10 @@ pub(super) fn transpose8_v3(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let full_w = w & !3;
     let full_h = h & !3;
@@ -554,7 +554,7 @@ pub(super) fn transpose8_v3(
 /// 16-byte pixels (RGBAF32 / OKLABAF32): a transpose is pure 16-byte
 /// block movement — gather 8 source rows per destination run, store
 /// sequentially. Exact loads/stores, no shuffles.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose16_v3(
     _token: X64V3Token,
     src: &PixelSlice<'_>,
@@ -564,10 +564,10 @@ pub(super) fn transpose16_v3(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let full_h = h & !7;
     const MACRO: u32 = 256;
@@ -676,7 +676,7 @@ const COMPRESS6_REV: [u8; 16] = [8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 4, 5, 128, 12
 /// compress 8→6, contiguous 24-byte store as 16+8. Same construction as
 /// the RGB8 kernel one level up. Second per-row load sits at +12 with
 /// 4 bytes of slop — guarded on the band touching the image's last row.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose6_v3(
     _token: X64V3Token,
     src: &PixelSlice<'_>,
@@ -686,10 +686,10 @@ pub(super) fn transpose6_v3(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let expand = _mm256_broadcastsi128_si256(_mm_loadu_si128(&EXPAND6));
     let compress = _mm256_broadcastsi128_si256(_mm_loadu_si128(if flip_sy {
@@ -812,7 +812,7 @@ pub(super) fn transpose6_v3(
 /// each output pair to 24 contiguous bytes (pixels are dword-aligned,
 /// so no byte shuffle is needed). Second per-row load sits at +12 with
 /// 4 bytes of slop — guarded on the band touching the image's last row.
-#[arcane(import_intrinsics)]
+#[attune(wrap, import_intrinsics)]
 pub(super) fn transpose12_v3(
     _token: X64V3Token,
     src: &PixelSlice<'_>,
@@ -822,10 +822,10 @@ pub(super) fn transpose12_v3(
     h: u32,
 ) {
     let (flip_sx, flip_sy) = inverse_flips(orientation).expect("transposing orientation");
-    let sbytes = src.as_strided_bytes();
+    let sbytes = src.as_bytes();
     let sstride = src.stride_bytes();
     let dstride = dst.stride_bytes();
-    let dbytes = dst.as_strided_bytes_mut();
+    let dbytes = dst.as_bytes_mut();
 
     let merge = if flip_sy {
         _mm256_setr_epi32(4, 5, 6, 0, 1, 2, 6, 7)

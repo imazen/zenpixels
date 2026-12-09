@@ -151,10 +151,10 @@ const fn rgb_phase_mask_i32(start_phase: usize) -> [i32; 8] {
 // ── SIMD byte/u16/f32 predicates ───────────────────────────────────────
 
 pub(crate) fn is_grayscale_rgb8(rgb: &[u8]) -> bool {
-    incant!(is_grayscale_rgb8_impl(rgb), [v3, neon, wasm128, scalar])
+    attuned!(is_grayscale_rgb8_impl(rgb), [_v3, _neon, _wasm128, _scalar])
 }
 
-#[magetypes(define(u8x32), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u8x32))]
 fn is_grayscale_rgb8_impl(token: Token, rgb: &[u8]) -> bool {
     let m0 = u8x32::from_array_t(token, rgb8_phase_mask(0));
     let m1 = u8x32::from_array_t(token, rgb8_phase_mask(2));
@@ -182,10 +182,10 @@ fn is_grayscale_rgb8_impl(token: Token, rgb: &[u8]) -> bool {
 }
 
 pub(crate) fn is_opaque_ga8(ga: &[u8]) -> bool {
-    incant!(is_opaque_ga8_impl(ga), [v3, neon, wasm128, scalar])
+    attuned!(is_opaque_ga8_impl(ga), [_v3, _neon, _wasm128, _scalar])
 }
 
-#[magetypes(define(u8x32), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u8x32))]
 fn is_opaque_ga8_impl(token: Token, ga: &[u8]) -> bool {
     let alpha_mask = u8x32::from_array_t(token, ALPHA_MASK_GA8);
     let opaque = u8x32::splat_t(token, 0xFF);
@@ -205,13 +205,13 @@ fn is_opaque_ga8_impl(token: Token, ga: &[u8]) -> bool {
 }
 
 pub(crate) fn bit_replication_lossless_u16(samples: &[u16]) -> bool {
-    incant!(
+    attuned!(
         bit_replication_lossless_u16_impl(samples),
-        [v3, neon, wasm128, scalar]
+        [_v3, _neon, _wasm128, _scalar]
     )
 }
 
-#[magetypes(define(u16x16), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u16x16))]
 fn bit_replication_lossless_u16_impl(token: Token, samples: &[u16]) -> bool {
     let lo_mask = u16x16::splat_t(token, 0xFF);
     let (chunks, tail) = u16x16::partition_slice_t(token, samples);
@@ -233,11 +233,11 @@ fn bit_replication_lossless_u16_impl(token: Token, samples: &[u16]) -> bool {
 
 #[allow(dead_code)]
 pub(crate) fn is_opaque_rgba16(rgba: &[u16]) -> bool {
-    incant!(is_opaque_rgba16_impl(rgba), [v3, neon, wasm128, scalar])
+    attuned!(is_opaque_rgba16_impl(rgba), [_v3, _neon, _wasm128, _scalar])
 }
 
 #[allow(dead_code)]
-#[magetypes(define(u16x16), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u16x16))]
 fn is_opaque_rgba16_impl(token: Token, rgba: &[u16]) -> bool {
     let alpha_mask = u16x16::from_array_t(token, ALPHA_MASK_RGBA16);
     let opaque = u16x16::splat_t(token, 0xFFFF);
@@ -258,11 +258,14 @@ fn is_opaque_rgba16_impl(token: Token, rgba: &[u16]) -> bool {
 
 #[allow(dead_code)]
 pub(crate) fn is_grayscale_rgba16(rgba: &[u16]) -> bool {
-    incant!(is_grayscale_rgba16_impl(rgba), [v3, neon, wasm128, scalar])
+    attuned!(
+        is_grayscale_rgba16_impl(rgba),
+        [_v3, _neon, _wasm128, _scalar]
+    )
 }
 
 #[allow(dead_code)]
-#[magetypes(define(u16x16), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u16x16))]
 fn is_grayscale_rgba16_impl(token: Token, rgba: &[u16]) -> bool {
     let mask = u16x16::from_array_t(token, RGB_DELTA_MASK_RGBA16);
     let mut i = 0;
@@ -286,11 +289,14 @@ fn is_grayscale_rgba16_impl(token: Token, rgba: &[u16]) -> bool {
 
 #[allow(dead_code)]
 pub(crate) fn is_grayscale_rgb16(rgb: &[u16]) -> bool {
-    incant!(is_grayscale_rgb16_impl(rgb), [v3, neon, wasm128, scalar])
+    attuned!(
+        is_grayscale_rgb16_impl(rgb),
+        [_v3, _neon, _wasm128, _scalar]
+    )
 }
 
 #[allow(dead_code)]
-#[magetypes(define(u16x16), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u16x16))]
 fn is_grayscale_rgb16_impl(token: Token, rgb: &[u16]) -> bool {
     let m0 = u16x16::from_array_t(token, rgb16_phase_mask(0));
     let m1 = u16x16::from_array_t(token, rgb16_phase_mask(1));
@@ -318,11 +324,11 @@ fn is_grayscale_rgb16_impl(token: Token, rgb: &[u16]) -> bool {
 
 #[allow(dead_code)]
 pub(crate) fn is_opaque_ga16(ga: &[u16]) -> bool {
-    incant!(is_opaque_ga16_impl(ga), [v3, neon, wasm128, scalar])
+    attuned!(is_opaque_ga16_impl(ga), [_v3, _neon, _wasm128, _scalar])
 }
 
 #[allow(dead_code)]
-#[magetypes(define(u16x16), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u16x16))]
 fn is_opaque_ga16_impl(token: Token, ga: &[u16]) -> bool {
     let alpha_mask = u16x16::from_array_t(token, ALPHA_MASK_GA16);
     let opaque = u16x16::splat_t(token, 0xFFFF);
@@ -342,10 +348,13 @@ fn is_opaque_ga16_impl(token: Token, ga: &[u16]) -> bool {
 }
 
 pub(crate) fn is_opaque_rgba_f32(rgba: &[f32]) -> bool {
-    incant!(is_opaque_rgba_f32_impl(rgba), [v3, neon, wasm128, scalar])
+    attuned!(
+        is_opaque_rgba_f32_impl(rgba),
+        [_v3, _neon, _wasm128, _scalar]
+    )
 }
 
-#[magetypes(define(f32x8, i32x8), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(f32x8, i32x8))]
 fn is_opaque_rgba_f32_impl(token: Token, rgba: &[f32]) -> bool {
     let alpha_mask = i32x8::from_array_t(token, ALPHA_MASK_RGBA_I32);
     let one = f32x8::splat_t(token, 1.0);
@@ -366,13 +375,13 @@ fn is_opaque_rgba_f32_impl(token: Token, rgba: &[f32]) -> bool {
 }
 
 pub(crate) fn is_grayscale_rgba_f32(rgba: &[f32]) -> bool {
-    incant!(
+    attuned!(
         is_grayscale_rgba_f32_impl(rgba),
-        [v3, neon, wasm128, scalar]
+        [_v3, _neon, _wasm128, _scalar]
     )
 }
 
-#[magetypes(define(f32x8, i32x8), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(f32x8, i32x8))]
 fn is_grayscale_rgba_f32_impl(token: Token, rgba: &[f32]) -> bool {
     let mask = i32x8::from_array_t(token, RGB_DELTA_MASK_RGBA_I32);
     let mut i = 0;
@@ -396,10 +405,13 @@ fn is_grayscale_rgba_f32_impl(token: Token, rgba: &[f32]) -> bool {
 }
 
 pub(crate) fn is_grayscale_rgb_f32(rgb: &[f32]) -> bool {
-    incant!(is_grayscale_rgb_f32_impl(rgb), [v3, neon, wasm128, scalar])
+    attuned!(
+        is_grayscale_rgb_f32_impl(rgb),
+        [_v3, _neon, _wasm128, _scalar]
+    )
 }
 
-#[magetypes(define(f32x8, i32x8), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(f32x8, i32x8))]
 fn is_grayscale_rgb_f32_impl(token: Token, rgb: &[f32]) -> bool {
     let m0 = i32x8::from_array_t(token, rgb_phase_mask_i32(0));
     let m1 = i32x8::from_array_t(token, rgb_phase_mask_i32(2));
@@ -427,10 +439,10 @@ fn is_grayscale_rgb_f32_impl(token: Token, rgb: &[f32]) -> bool {
 }
 
 pub(crate) fn is_opaque_ga_f32(ga: &[f32]) -> bool {
-    incant!(is_opaque_ga_f32_impl(ga), [v3, neon, wasm128, scalar])
+    attuned!(is_opaque_ga_f32_impl(ga), [_v3, _neon, _wasm128, _scalar])
 }
 
-#[magetypes(define(f32x8, i32x8), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(f32x8, i32x8))]
 fn is_opaque_ga_f32_impl(token: Token, ga: &[f32]) -> bool {
     let alpha_mask = i32x8::from_array_t(token, ALPHA_MASK_GA_I32);
     let one = f32x8::splat_t(token, 1.0);
@@ -477,7 +489,7 @@ pub(crate) fn fused_predicates_rgba8_cg(rgba: &[u8], req: FusedRequest) -> Fused
 
 #[inline]
 fn fused_cg<const A: bool, const B: bool>(rgba: &[u8]) -> FusedResult {
-    incant!(fused_cg_impl::<A, B>(rgba), [v3, neon, wasm128, scalar])
+    attuned!(fused_cg_impl::<A, B>(rgba), [_v3, _neon, _wasm128, _scalar])
 }
 
 fn fused_cg_resume(rest: &[u8], next_a: bool, next_b: bool) -> FusedResult {
@@ -501,7 +513,7 @@ fn fused_cg_resume(rest: &[u8], next_a: bool, next_b: bool) -> FusedResult {
     }
 }
 
-#[magetypes(define(u8x32), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u8x32))]
 fn fused_cg_impl<const A: bool, const B: bool>(token: Token, rgba: &[u8]) -> FusedResult {
     if !(A || B) {
         return FusedResult::default();
@@ -581,13 +593,13 @@ pub(crate) fn fused_u16(
     padding: bool,
     known: [bool; 3],
 ) -> [bool; 3] {
-    incant!(
+    attuned!(
         fused_u16_impl(samples, channels, scan_alpha, scan_chroma, padding, known),
-        [v3, neon, wasm128, scalar]
+        [_v3, _neon, _wasm128, _scalar]
     )
 }
 
-#[magetypes(define(u16x16), v3, neon, wasm128, scalar)]
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(u16x16))]
 fn fused_u16_impl(
     token: Token,
     samples: &[u16],

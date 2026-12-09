@@ -456,22 +456,22 @@ fn exported_pq_dense_neutral_roundtrip_has_no_black_plateau() {
         };
         let pq_spec = PixelFormat::new(
             layout,
-            ColorSpace::Icc {
-                profile: Arc::from(pq.as_ref()),
-                color_channels: channels as u8,
-                alpha: AlphaMode::None,
-                intent: RenderingIntent::RelativeColorimetric,
-            },
+            ColorSpace::icc(
+                Arc::from(pq.as_ref()),
+                channels as u8,
+                AlphaMode::None,
+                RenderingIntent::RelativeColorimetric,
+            ),
         )
         .unwrap();
         let lin_spec = PixelFormat::new(
             layout,
-            ColorSpace::Icc {
-                profile: Arc::from(linear.as_ref()),
-                color_channels: channels as u8,
-                alpha: AlphaMode::None,
-                intent: RenderingIntent::RelativeColorimetric,
-            },
+            ColorSpace::icc(
+                Arc::from(linear.as_ref()),
+                channels as u8,
+                AlphaMode::None,
+                RenderingIntent::RelativeColorimetric,
+            ),
         )
         .unwrap();
         for reverse in [false, true] {

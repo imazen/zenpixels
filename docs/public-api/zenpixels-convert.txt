@@ -8,42 +8,43 @@
 
 ## summary
 #
-#   pub modules                                23
-#   pub types (struct/enum/trait/alias)       130
-#   pub consts/statics                        217
-#   free functions                             83
-#   inherent methods                          337
-#   struct fields                             176
+#   pub modules                                24
+#   pub types (struct/enum/trait/alias)       134
+#   pub consts/statics                        275
+#   free functions                            117
+#   inherent methods                          404
+#   struct fields                             136
 #   enum variants                             232
 #   re-exports                                  8
-#   trait roster entries (type × trait)       304
-#   auto-trait-complete types                  48
+#   trait roster entries (type × trait)       441
+#   auto-trait-complete types                  49
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          495
+#   (root)                          582
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
 #   compact                          17
+#   convert_plan                     29
 #   error                            23
-#   gainmap                         101
+#   gainmap                         104
 #   gamut                            11
 #   icc_profiles                     10
 #   measure                          34
-#   negotiate                        15
+#   negotiate                        11
 #   oklab                             9
-#   orient                           13
-#   output                           45
-#   plan                             57
-#   planar                           16
+#   orient                            8
+#   output                           47
+#   plan                             70
+#   planar                           21
 #   planar_capture                   49
-#   policy                           86
+#   policy                           80
 #   scan                             26
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1030 lines)
+## items (1098 lines)
 
 pub mod zenpixels_convert
 pub use <<zenpixels::*>>
@@ -90,10 +91,10 @@ pub cms::CmsChoice::StrictNoIcc
 pub cms::CmsChoice::Use(cms::CmsBinding)
 pub fn cms::CmsChoice::binding(&self) -> core::option::Option<&cms::CmsBinding>
 pub const fn cms::CmsChoice::is_frozen(&self) -> bool [also: (root)]
-pub fn cms::CmsBinding::backend(&self) -> &alloc::sync::Arc<dyn cms::CmsBackend>
+pub fn cms::CmsBinding::backend(&self) -> &alloc::rcs::arc::Arc<dyn cms::CmsBackend>
 pub fn cms::CmsBinding::cache_key(&self) -> (&str, &str)
 pub fn cms::CmsBinding::id(&self) -> &str
-pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::sync::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
+pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::rcs::arc::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
 pub const fn cms::CmsBinding::quote(&self) -> cms::CmsQuote [also: (root)]
 pub fn cms::CmsBinding::revision(&self) -> &str
 pub cms::CmsQuote::apply_scratch_bytes: core::option::Option<u64>
@@ -124,7 +125,7 @@ pub const fn cms::CmsQuote::with_transform_memory_bytes(self, core::option::Opti
 pub const fn cms::CmsQuote::with_u16(self, bool) -> Self [also: (root)]
 pub const fn cms::CmsQuote::with_u8(self, bool) -> Self [also: (root)]
 pub cms::ColorServices::cms: cms::CmsChoice
-pub cms::ColorServices::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub cms::ColorServices::tone_mapper: core::option::Option<alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn cms::ColorServices::cms_binding(&self) -> core::option::Option<&cms::CmsBinding>
 pub const fn cms::ColorServices::cms_choice(&self) -> &cms::CmsChoice [also: (root)]
 pub fn cms::ColorServices::freeze_or_strict(&self, core::option::Option<&cms::CmsBinding>) -> Self
@@ -132,48 +133,57 @@ pub fn cms::ColorServices::inherit() -> Self
 pub const fn cms::ColorServices::is_frozen(&self) -> bool [also: (root)]
 pub fn cms::ColorServices::resolve_against(&self, &Self) -> Self
 pub fn cms::ColorServices::strict_no_icc() -> Self
-pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn cms::ColorServices::with_cms(self, cms::CmsChoice) -> Self
 pub fn cms::ColorServices::with_cms_binding(cms::CmsBinding) -> Self
-pub fn cms::ColorServices::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
-pub fn cms::CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<alloc::sync::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
+pub fn cms::ColorServices::with_tone_mapper(self, alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
+pub fn cms::CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<alloc::rcs::arc::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
 pub fn cms::CmsBackend::supports_formats(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> bool
 pub fn cms::CmsTransform::transform_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub mod codes
-pub codes::CodeMapError::FullRangeChromaDepth
+#[non_exhaustive] pub codes::CodeMapError::FullRangeChromaDepth
 pub codes::CodeMapError::FullRangeChromaDepth::from_bits: u8
 pub codes::CodeMapError::FullRangeChromaDepth::to_bits: u8
-pub codes::CodeMapError::LengthMismatch
+#[non_exhaustive] pub codes::CodeMapError::LengthMismatch
 pub codes::CodeMapError::LengthMismatch::destination: usize
 pub codes::CodeMapError::LengthMismatch::source: usize
-pub codes::CodeMapError::NarrowBelowEightBits
+#[non_exhaustive] pub codes::CodeMapError::NarrowBelowEightBits
 pub codes::CodeMapError::NarrowBelowEightBits::bits: u8
 pub codes::CodeMapError::UnsupportedRange(zenpixels::color::SignalRange)
 pub codes::CodeMapError::UnsupportedStorage
+pub const fn codes::CodeMapError::full_range_chroma_depth(u8, u8) -> Self [also: (root)]
+pub const fn codes::CodeMapError::length_mismatch(usize, usize) -> Self [also: (root)]
+pub const fn codes::CodeMapError::narrow_below_eight_bits(u8) -> Self [also: (root)]
 pub codes::CodeRole::Alpha
 pub codes::CodeRole::Chroma
 pub codes::CodeRole::Intensity
-pub codes::CodesError::ComponentCount
+#[non_exhaustive] pub codes::CodesError::ComponentCount
 pub codes::CodesError::ComponentCount::actual: usize
 pub codes::CodesError::ComponentCount::expected: usize
-pub codes::CodesError::Destination
+#[non_exhaustive] pub codes::CodesError::Destination
 pub codes::CodesError::Destination::actual: zenpixels::color::PixelFormat
-pub codes::CodesError::Extent
+#[non_exhaustive] pub codes::CodesError::Extent
 pub codes::CodesError::Extent::component: usize
 pub codes::CodesError::Extent::extent: (usize, usize)
 pub codes::CodesError::Extent::origin: (usize, usize)
 pub codes::CodesError::Extent::plane: (usize, usize)
-pub codes::CodesError::Map
+#[non_exhaustive] pub codes::CodesError::Map
 pub codes::CodesError::Map::component: usize
 pub codes::CodesError::Map::error: codes::CodeMapError
-pub codes::CodesError::Narrowing
+#[non_exhaustive] pub codes::CodesError::Narrowing
 pub codes::CodesError::Narrowing::bits: u8
 pub codes::CodesError::Narrowing::component: usize
 pub codes::CodesError::Narrowing::destination_bits: u8
-pub codes::CodesError::RangeMismatch
+#[non_exhaustive] pub codes::CodesError::RangeMismatch
 pub codes::CodesError::RangeMismatch::destination: zenpixels::color::SignalRange
 pub codes::CodesError::RangeMismatch::source: zenpixels::color::SignalRange
 pub codes::CodesError::Read(zenpixels::sample::plane::CodePlaneError)
+pub const fn codes::CodesError::component_count(usize, usize) -> Self [also: (root)]
+pub const fn codes::CodesError::destination(zenpixels::color::PixelFormat) -> Self [also: (root)]
+pub const fn codes::CodesError::extent(usize, (usize, usize), (usize, usize), (usize, usize)) -> Self [also: (root)]
+pub const fn codes::CodesError::map(usize, codes::CodeMapError) -> Self [also: (root)]
+pub const fn codes::CodesError::narrowing(usize, u8, u8) -> Self [also: (root)]
+pub const fn codes::CodesError::range_mismatch(zenpixels::color::SignalRange, zenpixels::color::SignalRange) -> Self [also: (root)]
 pub const fn codes::CodeMap::input(&self) -> zenpixels::sample::SampleEncoding [also: (root)]
 pub const fn codes::CodeMap::map_code(&self, u16) -> u16 [also: (root)]
 pub const fn codes::CodeMap::map_word(&self, u16) -> u16 [also: (root)]
@@ -191,12 +201,27 @@ pub fn compact::CompactionReport::candidate_format(&self, &zenpixels::color::Pix
 pub const fn compact::CompactionReport::requires_alpha(&self) -> core::option::Option<bool> [also: (root)]
 pub const fn compact::CompactionReport::requires_chroma(&self) -> core::option::Option<bool> [also: (root)]
 pub const fn compact::CompactionReport::requires_u16_precision(&self) -> core::option::Option<bool> [also: (root)]
-pub fn compact::CompactionReport::measure(&zenpixels::buffer::PixelView<'_>) -> Self
-pub fn compact::CompactionReport::measure_with_pulse(&zenpixels::buffer::PixelView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn compact::CompactionReport::measure(&zenpixels::pixel::view::PixelView<'_>) -> Self
+pub fn compact::CompactionReport::measure_with_pulse(&zenpixels::pixel::view::PixelView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub mod convert_plan
+pub fn convert_plan::ConvertPlan::convert_gain_map(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_gain_map_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_gain_map_into_with_options<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_gain_map_with_options(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image(&zenpixels::groups::ImageView<'_>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::ImageView<'_>, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_into_with_gain_map<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::ImageView<'_>, core::option::Option<&gainmap::GainMapApplyConfig>, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_into_with_options<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::ImageView<'_>, core::option::Option<&gainmap::GainMapApplyConfig>, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_with_gain_map(&zenpixels::groups::ImageView<'_>, core::option::Option<&gainmap::GainMapApplyConfig>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_with_options(&zenpixels::groups::ImageView<'_>, core::option::Option<&gainmap::GainMapApplyConfig>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_signal(zenpixels::groups::ImageSignalView<'_>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_signal_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(zenpixels::groups::ImageSignalView<'_>, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_signal_into_with_options<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(zenpixels::groups::ImageSignalView<'_>, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_signal_with_options(zenpixels::groups::ImageSignalView<'_>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub mod error
 pub error::ConvertError::AllocationFailed
 pub error::ConvertError::AlphaLossForbidden
-pub error::ConvertError::Buffer(zenpixels::buffer::BufferError)
+pub error::ConvertError::Buffer(zenpixels::pixel_ops::BufferError)
 pub error::ConvertError::Cancelled(enough::reason::StopReason)
 pub error::ConvertError::CmsBackendFailed
 pub error::ConvertError::CmsRequired
@@ -235,16 +260,17 @@ pub gainmap::GainMapTarget::AlternateRendition
 pub gainmap::GainMapTarget::BaseRendition
 pub gainmap::GainMapTarget::HeadroomStops(f32)
 pub fn gainmap::GainMapTarget::signed_weight(self, &zenpixels::color::GainMapMetadata) -> core::option::Option<f32>
-pub enum gainmap::LinearInputChannels
+#[non_exhaustive] pub enum gainmap::LinearInputChannels
 pub gainmap::LinearInputChannels::Rgb = 3
 pub gainmap::LinearInputChannels::Rgba = 4
 pub const fn gainmap::LinearInputChannels::stride(self) -> usize
 pub struct gainmap::GainMapApplier
-pub fn gainmap::GainMapApplier::apply_into<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&mut self, &S, &zenpixels::buffer::PixelView<'_>, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn gainmap::GainMapApplier::apply_row(&mut self, u32, &[u8], &zenpixels::buffer::PixelView<'_>, &mut [u8]) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn gainmap::GainMapApplier::apply_into<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&mut self, &S, &zenpixels::pixel::view::PixelView<'_>, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn gainmap::GainMapApplier::apply_row(&mut self, u32, &[u8], &zenpixels::pixel::view::PixelView<'_>, &mut [u8]) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn gainmap::GainMapApplier::apply_row_with_provider<'a, F>(&mut self, u32, &[u8], F, &mut [u8]) -> core::result::Result<(), whereat::at::At<error::ConvertError>> where F: core::ops::function::FnMut(u32) -> core::result::Result<&'a [u8], whereat::at::At<error::ConvertError>>
 pub fn gainmap::GainMapApplier::destination_format(&self) -> &zenpixels::color::PixelFormat
-pub fn gainmap::GainMapApplier::for_view(&zenpixels::buffer::DualLayerHdrView<'_>, &gainmap::GainMapApplyConfig) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn gainmap::GainMapApplier::for_gain_map_view(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn gainmap::GainMapApplier::for_view(&zenpixels::groups::ImageView<'_>, &gainmap::GainMapApplyConfig) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub const fn gainmap::GainMapApplier::is_zero_weight(&self) -> bool
 pub fn gainmap::GainMapApplier::new(gainmap::GainMapLayer, gainmap::GainMapLayer, zenpixels::color::GainMapMetadata, core::option::Option<&zenpixels::color::ColorSpace>, &gainmap::GainMapApplyConfig) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub const fn gainmap::GainMapApplier::pending_orientation(&self) -> zenpixels::orientation::Orientation
@@ -296,7 +322,7 @@ pub fn gainmap::GainMapExtractConfig::with_offsets(self, f32, f32) -> Self
 pub fn gainmap::GainMapExtractConfig::with_policy(self, policy::ConvertPolicy) -> Self
 pub fn gainmap::GainMapExtractConfig::with_sample_storage(self, zenpixels::layout::SampleType, zenpixels::layout::BitPacking) -> Self
 pub fn gainmap::GainMapExtractConfig::with_scale_factor(self, u8) -> Self
-pub struct gainmap::GainMapLayer
+#[non_exhaustive] pub struct gainmap::GainMapLayer
 pub gainmap::GainMapLayer::format: zenpixels::color::PixelFormat
 pub gainmap::GainMapLayer::height: u32
 pub gainmap::GainMapLayer::width: u32
@@ -310,16 +336,18 @@ pub fn gainmap::GainMapRowExtractor::new(zenpixels::color::GainMapMetadata, zenp
 pub fn gainmap::GainMapRowExtractor::new_custom(zenpixels::color::GainMapMetadata, zenpixels::color::CustomPrimaries) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn gainmap::GainMapRowExtractor::observed_gain_stops(&self) -> core::option::Option<(f32, f32)>
 pub const gainmap::CONTENT_FIT_MIN_SPAN_STOPS: f32
-pub fn gainmap::apply_gain_map_oriented(&zenpixels::buffer::DualLayerHdrView<'_>, &gainmap::GainMapApplyConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(zenpixels::buffer::PixelBuf, zenpixels::orientation::Orientation), whereat::at::At<error::ConvertError>>
-pub fn gainmap::apply_gain_map_with(&zenpixels::buffer::DualLayerHdrView<'_>, &gainmap::GainMapApplyConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn gainmap::bake_dual_layer_orientation(&zenpixels::buffer::DualLayerHdrView<'_>) -> core::result::Result<zenpixels::buffer::DualLayerHdrBuf, whereat::at::At<error::ConvertError>>
-pub fn gainmap::bake_dual_layer_orientation_after(&zenpixels::buffer::DualLayerHdrView<'_>, zenpixels::orientation::Orientation) -> core::result::Result<zenpixels::buffer::DualLayerHdrBuf, whereat::at::At<error::ConvertError>>
-pub fn gainmap::bake_dual_layer_orientation_after_with_pulse(&zenpixels::buffer::DualLayerHdrView<'_>, zenpixels::orientation::Orientation, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::DualLayerHdrBuf, whereat::at::At<error::ConvertError>>
-pub fn gainmap::bake_dual_layer_orientation_with_pulse(&zenpixels::buffer::DualLayerHdrView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::DualLayerHdrBuf, whereat::at::At<error::ConvertError>>
+pub fn gainmap::apply_gain_map_oriented(&zenpixels::groups::ImageView<'_>, &gainmap::GainMapApplyConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(zenpixels::pixel::buf::PixelBuf, zenpixels::orientation::Orientation), whereat::at::At<error::ConvertError>>
+pub fn gainmap::apply_gain_map_view_oriented(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(zenpixels::pixel::buf::PixelBuf, zenpixels::orientation::Orientation), whereat::at::At<error::ConvertError>>
+pub fn gainmap::apply_gain_map_view_with(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn gainmap::apply_gain_map_with(&zenpixels::groups::ImageView<'_>, &gainmap::GainMapApplyConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn gainmap::bake_image_orientation(&zenpixels::groups::ImageView<'_>) -> core::result::Result<zenpixels::groups::ImageBuf, whereat::at::At<error::ConvertError>>
+pub fn gainmap::bake_image_orientation_after(&zenpixels::groups::ImageView<'_>, zenpixels::orientation::Orientation) -> core::result::Result<zenpixels::groups::ImageBuf, whereat::at::At<error::ConvertError>>
+pub fn gainmap::bake_image_orientation_after_with_pulse(&zenpixels::groups::ImageView<'_>, zenpixels::orientation::Orientation, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::groups::ImageBuf, whereat::at::At<error::ConvertError>>
+pub fn gainmap::bake_image_orientation_with_pulse(&zenpixels::groups::ImageView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::groups::ImageBuf, whereat::at::At<error::ConvertError>>
 pub fn gainmap::display_boost_to_headroom_stops(f32) -> f32
-pub fn gainmap::extract_gain_map(&zenpixels::buffer::PixelView<'_>, &zenpixels::buffer::PixelView<'_>, zenpixels::color::GainMapMetadata) -> core::result::Result<zenpixels::buffer::DualLayerHdrBuf, whereat::at::At<error::ConvertError>>
-pub fn gainmap::extract_gain_map_only(&zenpixels::buffer::PixelView<'_>, &zenpixels::buffer::PixelView<'_>, &gainmap::GainMapExtractConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(zenpixels::buffer::PixelBuf, zenpixels::color::GainMapMetadata), whereat::at::At<error::ConvertError>>
-pub fn gainmap::extract_gain_map_with_pulse(&zenpixels::buffer::PixelView<'_>, &zenpixels::buffer::PixelView<'_>, zenpixels::color::GainMapMetadata, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::DualLayerHdrBuf, whereat::at::At<error::ConvertError>>
+pub fn gainmap::extract_gain_map(&zenpixels::pixel::view::PixelView<'_>, &zenpixels::pixel::view::PixelView<'_>, zenpixels::color::GainMapMetadata) -> core::result::Result<zenpixels::groups::ImageBuf, whereat::at::At<error::ConvertError>>
+pub fn gainmap::extract_gain_map_only(&zenpixels::pixel::view::PixelView<'_>, &zenpixels::pixel::view::PixelView<'_>, &gainmap::GainMapExtractConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(zenpixels::pixel::buf::PixelBuf, zenpixels::color::GainMapMetadata), whereat::at::At<error::ConvertError>>
+pub fn gainmap::extract_gain_map_with_pulse(&zenpixels::pixel::view::PixelView<'_>, &zenpixels::pixel::view::PixelView<'_>, zenpixels::color::GainMapMetadata, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::groups::ImageBuf, whereat::at::At<error::ConvertError>>
 pub fn gainmap::full_reconstruction_headroom_stops(&zenpixels::color::GainMapMetadata) -> f32
 pub fn gainmap::signed_weight(&zenpixels::color::GainMapMetadata, f32) -> core::option::Option<f32>
 pub fn gainmap::signed_weight_for_target(&zenpixels::color::GainMapMetadata, gainmap::GainMapTarget) -> core::option::Option<f32>
@@ -370,10 +398,10 @@ pub negotiate::LossKind::Chroma
 pub negotiate::LossKind::Depth
 pub negotiate::LossKind::Gamut
 pub negotiate::LossKind::None
-pub negotiate::FormatCost::bytes_per_pixel: u8
-pub negotiate::FormatCost::effort: u8
-pub negotiate::FormatCost::loss_mask: u8
-pub negotiate::FormatCost::loss_rank: u8
+pub const fn negotiate::FormatCost::bytes_per_pixel(&self) -> u8 [also: (root)]
+pub const fn negotiate::FormatCost::effort(&self) -> u8 [also: (root)]
+pub const fn negotiate::FormatCost::loss_mask(&self) -> u8 [also: (root)]
+pub const fn negotiate::FormatCost::loss_rank(&self) -> u8 [also: (root)]
 pub fn negotiate::Negotiate::select(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
 pub const fn negotiate::NegotiatedFormat::cost(&self) -> negotiate::FormatCost [also: (root)]
 pub const fn negotiate::NegotiatedFormat::format(&self) -> &zenpixels::color::PixelFormat [also: (root)]
@@ -397,26 +425,26 @@ pub mod output
 pub output::OutputSignaling::Auto
 pub output::OutputSignaling::CicpAndIcc
 pub output::OutputSignaling::CicpOnly
-pub output::OutputSignaling::ExplicitIcc(alloc::sync::Arc<[u8]>)
+pub output::OutputSignaling::ExplicitIcc(alloc::rcs::arc::Arc<[u8]>)
 pub output::OutputSignaling::IccOnly
 pub output::OutputSignaling::PreserveOrigin
 pub output::OutputSignaling::Strip
 pub const fn output::EncodeReady<'a>::cicp(&self) -> core::option::Option<zenpixels::cicp::Cicp> [also: (root)]
-pub const fn output::EncodeReady<'a>::hdr(&self) -> zenpixels::color::HdrMetadata [also: (root)]
+pub fn output::EncodeReady<'a>::hdr(&self) -> zenpixels::color::HdrMetadata
 pub fn output::EncodeReady<'a>::icc(&self) -> core::option::Option<&[u8]>
-pub fn output::EncodeReady<'a>::into_parts(self) -> (zenpixels::buffer::PixelCow<'a>, output::ResolvedSignaling, zenpixels::color::HdrMetadata)
-pub const fn output::EncodeReady<'a>::pixels(&self) -> &zenpixels::buffer::PixelCow<'a> [also: (root)]
-pub fn output::OutputPlan::adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::adapt_for_encode_with_pulse<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
+pub fn output::EncodeReady<'a>::into_parts(self) -> (zenpixels::pixel::PixelCow<'a>, output::ResolvedSignaling, zenpixels::color::HdrMetadata)
+pub const fn output::EncodeReady<'a>::pixels(&self) -> &zenpixels::pixel::PixelCow<'a> [also: (root)]
+pub fn output::OutputPlan::adapt_for_encode<'a>(zenpixels::pixel::view::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::adapt_for_encode_with_pulse<'a>(zenpixels::pixel::view::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build_row_plan(&self, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<plan::RowPlan, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build_row_plan_with_pulse(&self, core::option::Option<zenpixels::hdr::Nits>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<plan::RowPlan, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::destination_format(&self) -> &zenpixels::color::PixelFormat
-pub fn output::OutputPlan::execute_buf(&self, zenpixels::buffer::PixelBuf) -> core::result::Result<output::EncodeReady<'static>, whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::execute_buf_with_pulse(&self, zenpixels::buffer::PixelBuf, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::EncodeReady<'static>, whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::execute_view<'a>(&self, zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::execute_view_with_pulse<'a>(&self, zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::execute_buf(&self, zenpixels::pixel::buf::PixelBuf) -> core::result::Result<output::EncodeReady<'static>, whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::execute_buf_with_pulse(&self, zenpixels::pixel::buf::PixelBuf, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::EncodeReady<'static>, whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::execute_view<'a>(&self, zenpixels::pixel::view::PixelView<'a>, &zenpixels::color::ColorOrigin) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::execute_view_with_pulse<'a>(&self, zenpixels::pixel::view::PixelView<'a>, &zenpixels::color::ColorOrigin, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
 pub const fn output::OutputPlan::is_identity(&self) -> bool [also: (root)]
 pub fn output::OutputPlan::resolve_signaling(&self, &zenpixels::color::ColorOrigin) -> core::result::Result<output::ResolvedSignaling, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::source_format(&self) -> &zenpixels::color::PixelFormat
@@ -424,22 +452,23 @@ pub const fn output::ResolvedSignaling::cicp(&self) -> core::option::Option<zenp
 pub fn output::ResolvedSignaling::icc(&self) -> core::option::Option<&[u8]>
 pub fn output::ResolvedSignaling::into_parts(self) -> (core::option::Option<zenpixels::cicp::Cicp>, core::option::Option<alloc::borrow::Cow<'static, [u8]>>)
 pub mod plan
-pub fn plan::ImagePlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_into<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_into_with_peak<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_into_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_with_peak<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::execute<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&self, &S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::execute_into<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &S, &mut D) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::execute_into_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &S, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::execute_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&self, &S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::to_bgra8<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::to_gray8_if_opaque<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::to_rgb8_if_opaque<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::to_rgba8<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_into<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_into_with_peak<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_into_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_to_layout<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_with_peak<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::execute<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&self, &S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::execute_into<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &S, &mut D) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::execute_into_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &S, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::execute_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&self, &S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::to_bgra8<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::to_gray8_if_opaque<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::to_rgb8_if_opaque<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::to_rgba8<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::convert_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
@@ -448,14 +477,33 @@ pub fn plan::RowPlan::destination_format(&self) -> &zenpixels::color::PixelForma
 pub fn plan::RowPlan::is_identity(&self) -> bool
 pub const fn plan::RowPlan::output_claims(&self) -> zenpixels::claims::SampleClaims [also: (root)]
 pub fn plan::RowPlan::source_format(&self) -> &zenpixels::color::PixelFormat
-pub fn plan::PixelConvertExt::convert_into<D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::PixelConvertExt::convert_into_with_peak<D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::PixelConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::PixelConvertExt::convert_to_with_peak(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::PixelConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::PixelConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::PixelConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::PixelConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::convert_to_layout(&self, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::convert_to_with_peak(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::convert_to_layout(&self, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::convert_to_with_peak(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::to_bgra8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn plan::PixelConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::convert_to_layout(&self, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::convert_to_with_peak(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub mod planar
 pub planar::ChromaUpsample::Bilinear
 pub planar::ChromaUpsample::Nearest
@@ -465,9 +513,11 @@ pub const fn planar::PlanarReconstructionOptions::bilinear() -> Self [also: (roo
 pub const fn planar::PlanarReconstructionOptions::nearest() -> Self [also: (root)]
 pub const fn planar::PlanarReconstructionOptions::with_unknown_siting_fallback(self, zenpixels::sample::plane::ChromaSiting) -> Self [also: (root)]
 pub const fn planar::PlanarReconstructionOptions::with_upsample(self, planar::ChromaUpsample) -> Self [also: (root)]
-pub fn planar::PlanarConvertExt::reconstruct_f32(&self, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn planar::PlanarConvertExt::reconstruct_into(&self, &mut zenpixels::buffer::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn planar::PlanarConvertExt::reconstruct_to_buf(&self, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn planar::PlanarConvertExt::reconstruct_f32(&self, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn planar::PlanarConvertExt::reconstruct_into(&self, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar::PlanarConvertExt::reconstruct_rows_into(&self, u32, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar::PlanarConvertExt::reconstruct_to_buf(&self, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn planar::PlanarConvertExt::reconstructed_format(&self, zenpixels::layout::SampleLayout) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<error::ConvertError>>
 pub mod planar_capture
 pub planar_capture::ChromaDownsample::BoxAverage
 pub planar_capture::ChromaDownsample::Nearest
@@ -486,10 +536,10 @@ pub const fn planar_capture::PlanarCaptureOptions::with_unknown_siting_fallback(
 pub fn planar_capture::PlanarCapturePlan::build(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn planar_capture::PlanarCapturePlan::build_with_options(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn planar_capture::PlanarCapturePlan::build_with_pulse(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
-pub fn planar_capture::PlanarCapturePlan::capture_to_buf(&self, zenpixels::buffer::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<zenpixels::buffer::PlanarBuf, whereat::at::At<error::ConvertError>>
-pub fn planar_capture::PlanarCapturePlan::capture_to_buf_with_pulse(&self, zenpixels::buffer::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PlanarBuf, whereat::at::At<error::ConvertError>>
-pub fn planar_capture::PlanarCapturePlan::execute(&self, zenpixels::buffer::PixelView<'_>, &mut zenpixels::buffer::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn planar_capture::PlanarCapturePlan::execute_with_pulse(&self, zenpixels::buffer::PixelView<'_>, &mut zenpixels::buffer::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::capture_to_buf(&self, zenpixels::pixel::view::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<zenpixels::planar::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::capture_to_buf_with_pulse(&self, zenpixels::pixel::view::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::planar::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::execute(&self, zenpixels::pixel::view::PixelView<'_>, &mut zenpixels::planar::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::execute_with_pulse(&self, zenpixels::pixel::view::PixelView<'_>, &mut zenpixels::planar::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub const fn planar_capture::PlanarCapturePlan::options(&self) -> planar_capture::PlanarCaptureOptions [also: (root)]
 pub fn planar_capture::PlanarCapturePlan::required_scratch_bytes(&self) -> usize
 pub fn planar_capture::PlanarCapturePlan::required_scratch_f64s(&self) -> usize
@@ -529,29 +579,32 @@ pub policy::LumaDomain::Encoded
 pub policy::LumaDomain::LinearLight
 pub policy::RangePolicy::Convert
 pub policy::RangePolicy::Forbid
-pub policy::ConvertPolicy::accelerators: core::option::Option<accelerators::Accelerators>
-pub policy::ConvertPolicy::allow_approximate: bool
-pub policy::ConvertPolicy::allow_icc_substitution: bool
-pub policy::ConvertPolicy::alpha: policy::AlphaPolicy
-pub policy::ConvertPolicy::cms: core::option::Option<alloc::sync::Arc<dyn cms::CmsBackend>>
-pub policy::ConvertPolicy::depth: policy::DepthPolicy
-pub policy::ConvertPolicy::diffuse_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
-pub policy::ConvertPolicy::gamut: policy::GamutPolicy
-pub policy::ConvertPolicy::hlg_rendering: core::option::Option<zenpixels::hdr::HlgRendering>
-pub policy::ConvertPolicy::luma: policy::LumaCoefficients
-pub policy::ConvertPolicy::luma_domain: policy::LumaDomain
-pub policy::ConvertPolicy::range: policy::RangePolicy
-pub policy::ConvertPolicy::sdr_peak: zenpixels::hdr::Nits
-pub policy::ConvertPolicy::source_claims: zenpixels::claims::SampleClaims
-pub policy::ConvertPolicy::tone_map_hdr_to_sdr: bool
-pub policy::ConvertPolicy::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub const fn policy::ConvertPolicy::accelerators(&self) -> core::option::Option<accelerators::Accelerators> [also: (root)]
+pub const fn policy::ConvertPolicy::allow_approximate(&self) -> bool [also: (root)]
+pub const fn policy::ConvertPolicy::allow_icc_substitution(&self) -> bool [also: (root)]
+pub const fn policy::ConvertPolicy::alpha(&self) -> policy::AlphaPolicy [also: (root)]
+pub fn policy::ConvertPolicy::canvas_render() -> Self
+pub fn policy::ConvertPolicy::cms(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn cms::CmsBackend>>
+pub fn policy::ConvertPolicy::codec_fit() -> Self
+pub const fn policy::ConvertPolicy::depth(&self) -> policy::DepthPolicy [also: (root)]
+pub const fn policy::ConvertPolicy::diffuse_white(&self) -> core::option::Option<zenpixels::hdr::DiffuseWhite> [also: (root)]
 pub fn policy::ConvertPolicy::display_sdr(zenpixels::hdr::DiffuseWhite, zenpixels::hdr::Nits) -> Self
+pub fn policy::ConvertPolicy::display_sdr_bt2408() -> Self
+pub const fn policy::ConvertPolicy::gamut(&self) -> policy::GamutPolicy [also: (root)]
+pub const fn policy::ConvertPolicy::hlg_rendering(&self) -> core::option::Option<zenpixels::hdr::HlgRendering> [also: (root)]
 pub fn policy::ConvertPolicy::lossless() -> Self
+pub const fn policy::ConvertPolicy::luma(&self) -> policy::LumaCoefficients [also: (root)]
+pub const fn policy::ConvertPolicy::luma_domain(&self) -> policy::LumaDomain [also: (root)]
 pub fn policy::ConvertPolicy::permissive() -> Self
+pub const fn policy::ConvertPolicy::range(&self) -> policy::RangePolicy [also: (root)]
+pub const fn policy::ConvertPolicy::sdr_peak(&self) -> zenpixels::hdr::Nits [also: (root)]
+pub const fn policy::ConvertPolicy::source_claims(&self) -> zenpixels::claims::SampleClaims [also: (root)]
+pub const fn policy::ConvertPolicy::tone_map_hdr_to_sdr(&self) -> bool [also: (root)]
+pub fn policy::ConvertPolicy::tone_mapper(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn policy::ConvertPolicy::with_accelerators(self, accelerators::Accelerators) -> Self
 pub fn policy::ConvertPolicy::with_alpha(self, policy::AlphaPolicy) -> Self
 pub fn policy::ConvertPolicy::with_approximate(self, bool) -> Self
-pub fn policy::ConvertPolicy::with_cms(self, alloc::sync::Arc<dyn cms::CmsBackend>) -> Self
+pub fn policy::ConvertPolicy::with_cms(self, alloc::rcs::arc::Arc<dyn cms::CmsBackend>) -> Self
 pub fn policy::ConvertPolicy::with_color_services(self, &cms::ColorServices) -> Self
 pub fn policy::ConvertPolicy::with_depth(self, policy::DepthPolicy) -> Self
 pub fn policy::ConvertPolicy::with_diffuse_white(self, zenpixels::hdr::DiffuseWhite) -> Self
@@ -563,20 +616,23 @@ pub fn policy::ConvertPolicy::with_luma_domain(self, policy::LumaDomain) -> Self
 pub fn policy::ConvertPolicy::with_range(self, policy::RangePolicy) -> Self
 pub fn policy::ConvertPolicy::with_sdr_peak(self, zenpixels::hdr::Nits) -> Self
 pub fn policy::ConvertPolicy::with_source_claims(self, zenpixels::claims::SampleClaims) -> Self
-pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
+pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapping(self, bool) -> Self
 pub fn policy::ConvertPolicy::working_linear() -> Self
 pub mod scan
 pub scan::ClaimVerificationError::ExactDepthIncompatible(zenpixels::sample::exact::ExactDepthError)
 pub scan::ClaimVerificationError::ExactDepthMismatch(zenpixels::sample::exact::ExactDepth)
-pub scan::ClaimVerificationError::Float
+#[non_exhaustive] pub scan::ClaimVerificationError::Float
 pub scan::ClaimVerificationError::Float::observed: zenpixels::claims::FloatClaims
 pub scan::ClaimVerificationError::Float::required: zenpixels::claims::FloatClaims
-pub scan::ClaimVerificationError::NonBinaryAlpha
+#[non_exhaustive] pub scan::ClaimVerificationError::NonBinaryAlpha
 pub scan::ClaimVerificationError::NonBinaryAlpha::row: u32
-pub scan::ClaimVerificationError::NonOpaqueAlpha
+#[non_exhaustive] pub scan::ClaimVerificationError::NonOpaqueAlpha
 pub scan::ClaimVerificationError::NonOpaqueAlpha::row: u32
 pub scan::ClaimVerificationError::NotGrayscale
+pub const fn ClaimVerificationError::float(zenpixels::claims::FloatClaims, zenpixels::claims::FloatClaims) -> Self [also: (root)]
+pub const fn ClaimVerificationError::non_binary_alpha(u32) -> Self [also: (root)]
+pub const fn ClaimVerificationError::non_opaque_alpha(u32) -> Self [also: (root)]
 pub scan::SampleBounds::Format
 pub scan::SampleBounds::Nominal
 pub scan::SampleValidationError::AlphaOutOfRange
@@ -669,12 +725,12 @@ pub ChromaUpsample::Nearest
 #[non_exhaustive] pub enum ClaimVerificationError [also: scan]
 pub ClaimVerificationError::ExactDepthIncompatible(zenpixels::sample::exact::ExactDepthError)
 pub ClaimVerificationError::ExactDepthMismatch(zenpixels::sample::exact::ExactDepth)
-pub ClaimVerificationError::Float
+#[non_exhaustive] pub ClaimVerificationError::Float
 pub ClaimVerificationError::Float::observed: zenpixels::claims::FloatClaims
 pub ClaimVerificationError::Float::required: zenpixels::claims::FloatClaims
-pub ClaimVerificationError::NonBinaryAlpha
+#[non_exhaustive] pub ClaimVerificationError::NonBinaryAlpha
 pub ClaimVerificationError::NonBinaryAlpha::row: u32
-pub ClaimVerificationError::NonOpaqueAlpha
+#[non_exhaustive] pub ClaimVerificationError::NonOpaqueAlpha
 pub ClaimVerificationError::NonOpaqueAlpha::row: u32
 pub ClaimVerificationError::NotGrayscale
 #[non_exhaustive] pub enum CmsChoice [also: cms]
@@ -683,13 +739,13 @@ pub CmsChoice::StrictNoIcc
 pub CmsChoice::Use(cms::CmsBinding)
 pub fn cms::CmsChoice::binding(&self) -> core::option::Option<&cms::CmsBinding>
 #[non_exhaustive] pub enum CodeMapError [also: codes]
-pub CodeMapError::FullRangeChromaDepth
+#[non_exhaustive] pub CodeMapError::FullRangeChromaDepth
 pub CodeMapError::FullRangeChromaDepth::from_bits: u8
 pub CodeMapError::FullRangeChromaDepth::to_bits: u8
-pub CodeMapError::LengthMismatch
+#[non_exhaustive] pub CodeMapError::LengthMismatch
 pub CodeMapError::LengthMismatch::destination: usize
 pub CodeMapError::LengthMismatch::source: usize
-pub CodeMapError::NarrowBelowEightBits
+#[non_exhaustive] pub CodeMapError::NarrowBelowEightBits
 pub CodeMapError::NarrowBelowEightBits::bits: u8
 pub CodeMapError::UnsupportedRange(zenpixels::color::SignalRange)
 pub CodeMapError::UnsupportedStorage
@@ -698,34 +754,34 @@ pub CodeRole::Alpha
 pub CodeRole::Chroma
 pub CodeRole::Intensity
 #[non_exhaustive] pub enum CodesError [also: codes]
-pub CodesError::ComponentCount
+#[non_exhaustive] pub CodesError::ComponentCount
 pub CodesError::ComponentCount::actual: usize
 pub CodesError::ComponentCount::expected: usize
-pub CodesError::Destination
+#[non_exhaustive] pub CodesError::Destination
 pub CodesError::Destination::actual: zenpixels::color::PixelFormat
-pub CodesError::Extent
+#[non_exhaustive] pub CodesError::Extent
 pub CodesError::Extent::component: usize
 pub CodesError::Extent::extent: (usize, usize)
 pub CodesError::Extent::origin: (usize, usize)
 pub CodesError::Extent::plane: (usize, usize)
-pub CodesError::Map
+#[non_exhaustive] pub CodesError::Map
 pub CodesError::Map::component: usize
 pub CodesError::Map::error: codes::CodeMapError
-pub CodesError::Narrowing
+#[non_exhaustive] pub CodesError::Narrowing
 pub CodesError::Narrowing::bits: u8
 pub CodesError::Narrowing::component: usize
 pub CodesError::Narrowing::destination_bits: u8
-pub CodesError::RangeMismatch
+#[non_exhaustive] pub CodesError::RangeMismatch
 pub CodesError::RangeMismatch::destination: zenpixels::color::SignalRange
 pub CodesError::RangeMismatch::source: zenpixels::color::SignalRange
 pub CodesError::Read(zenpixels::sample::plane::CodePlaneError)
-pub enum CompactOutcome [also: compact]
+#[non_exhaustive] pub enum CompactOutcome [also: compact]
 pub CompactOutcome::Compacted
 pub CompactOutcome::Unchanged
 #[non_exhaustive] pub enum ConvertError [also: error]
 pub ConvertError::AllocationFailed
 pub ConvertError::AlphaLossForbidden
-pub ConvertError::Buffer(zenpixels::buffer::BufferError)
+pub ConvertError::Buffer(zenpixels::pixel_ops::BufferError)
 pub ConvertError::Cancelled(enough::reason::StopReason)
 pub ConvertError::CmsBackendFailed
 pub ConvertError::CmsRequired
@@ -777,7 +833,7 @@ pub LumaDomain::LinearLight
 pub OutputSignaling::Auto
 pub OutputSignaling::CicpAndIcc
 pub OutputSignaling::CicpOnly
-pub OutputSignaling::ExplicitIcc(alloc::sync::Arc<[u8]>)
+pub OutputSignaling::ExplicitIcc(alloc::rcs::arc::Arc<[u8]>)
 pub OutputSignaling::IccOnly
 pub OutputSignaling::PreserveOrigin
 pub OutputSignaling::Strip
@@ -821,10 +877,10 @@ pub fn planar_capture::CaptureScratch<'static>::with_capacity_f64s(usize) -> cor
 pub fn planar_capture::CaptureScratch<'a>::from_f64_slice(&'a mut [f64]) -> Self
 pub fn planar_capture::CaptureScratch<'a>::len_f64s(&self) -> usize
 pub struct CmsBinding [also: cms]
-pub fn cms::CmsBinding::backend(&self) -> &alloc::sync::Arc<dyn cms::CmsBackend>
+pub fn cms::CmsBinding::backend(&self) -> &alloc::rcs::arc::Arc<dyn cms::CmsBackend>
 pub fn cms::CmsBinding::cache_key(&self) -> (&str, &str)
 pub fn cms::CmsBinding::id(&self) -> &str
-pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::sync::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
+pub fn cms::CmsBinding::new(impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<alloc::boxed::Box<str>>, alloc::rcs::arc::Arc<dyn cms::CmsBackend>, cms::CmsQuote) -> Self
 pub fn cms::CmsBinding::revision(&self) -> &str
 #[non_exhaustive] pub struct CmsQuote [also: cms]
 pub CmsQuote::apply_scratch_bytes: core::option::Option<u64>
@@ -844,44 +900,48 @@ pub struct CodeMap [also: codes]
 pub fn codes::CodeMap::map_words(&self, &[u16], &mut [u16]) -> core::result::Result<(), codes::CodeMapError>
 #[non_exhaustive] pub struct ColorServices [also: cms]
 pub ColorServices::cms: cms::CmsChoice
-pub ColorServices::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub ColorServices::tone_mapper: core::option::Option<alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn cms::ColorServices::cms_binding(&self) -> core::option::Option<&cms::CmsBinding>
 pub fn cms::ColorServices::freeze_or_strict(&self, core::option::Option<&cms::CmsBinding>) -> Self
 pub fn cms::ColorServices::inherit() -> Self
 pub fn cms::ColorServices::resolve_against(&self, &Self) -> Self
 pub fn cms::ColorServices::strict_no_icc() -> Self
-pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn cms::ColorServices::tone_mapper(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn cms::ColorServices::with_cms(self, cms::CmsChoice) -> Self
 pub fn cms::ColorServices::with_cms_binding(cms::CmsBinding) -> Self
-pub fn cms::ColorServices::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
+pub fn cms::ColorServices::with_tone_mapper(self, alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 #[non_exhaustive] pub struct CompactionReport [also: compact]
 pub fn compact::CompactionReport::candidate_format(&self, &zenpixels::color::PixelFormat) -> zenpixels::color::PixelFormat
-pub fn compact::CompactionReport::measure(&zenpixels::buffer::PixelView<'_>) -> Self
-pub fn compact::CompactionReport::measure_with_pulse(&zenpixels::buffer::PixelView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn compact::CompactionReport::measure(&zenpixels::pixel::view::PixelView<'_>) -> Self
+pub fn compact::CompactionReport::measure_with_pulse(&zenpixels::pixel::view::PixelView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub struct ConvertPlan [also: convert_plan]
+pub fn convert_plan::ConvertPlan::convert_gain_map(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_gain_map_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_gain_map_into_with_options<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_gain_map_with_options(&zenpixels::groups::GainMapView<'_>, &gainmap::GainMapApplyConfig, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image(&zenpixels::groups::ImageView<'_>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::ImageView<'_>, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_into_with_gain_map<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::ImageView<'_>, core::option::Option<&gainmap::GainMapApplyConfig>, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_into_with_options<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&zenpixels::groups::ImageView<'_>, core::option::Option<&gainmap::GainMapApplyConfig>, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_with_gain_map(&zenpixels::groups::ImageView<'_>, core::option::Option<&gainmap::GainMapApplyConfig>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_image_with_options(&zenpixels::groups::ImageView<'_>, core::option::Option<&gainmap::GainMapApplyConfig>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_signal(zenpixels::groups::ImageSignalView<'_>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_signal_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(zenpixels::groups::ImageSignalView<'_>, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_signal_into_with_options<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(zenpixels::groups::ImageSignalView<'_>, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn convert_plan::ConvertPlan::convert_signal_with_options(zenpixels::groups::ImageSignalView<'_>, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 #[non_exhaustive] pub struct ConvertPolicy [also: policy]
-pub ConvertPolicy::accelerators: core::option::Option<accelerators::Accelerators>
-pub ConvertPolicy::allow_approximate: bool
-pub ConvertPolicy::allow_icc_substitution: bool
-pub ConvertPolicy::alpha: policy::AlphaPolicy
-pub ConvertPolicy::cms: core::option::Option<alloc::sync::Arc<dyn cms::CmsBackend>>
-pub ConvertPolicy::depth: policy::DepthPolicy
-pub ConvertPolicy::diffuse_white: core::option::Option<zenpixels::hdr::DiffuseWhite>
-pub ConvertPolicy::gamut: policy::GamutPolicy
-pub ConvertPolicy::hlg_rendering: core::option::Option<zenpixels::hdr::HlgRendering>
-pub ConvertPolicy::luma: policy::LumaCoefficients
-pub ConvertPolicy::luma_domain: policy::LumaDomain
-pub ConvertPolicy::range: policy::RangePolicy
-pub ConvertPolicy::sdr_peak: zenpixels::hdr::Nits
-pub ConvertPolicy::source_claims: zenpixels::claims::SampleClaims
-pub ConvertPolicy::tone_map_hdr_to_sdr: bool
-pub ConvertPolicy::tone_mapper: core::option::Option<alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>>
+pub fn policy::ConvertPolicy::canvas_render() -> Self
+pub fn policy::ConvertPolicy::cms(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn cms::CmsBackend>>
+pub fn policy::ConvertPolicy::codec_fit() -> Self
 pub fn policy::ConvertPolicy::display_sdr(zenpixels::hdr::DiffuseWhite, zenpixels::hdr::Nits) -> Self
+pub fn policy::ConvertPolicy::display_sdr_bt2408() -> Self
 pub fn policy::ConvertPolicy::lossless() -> Self
 pub fn policy::ConvertPolicy::permissive() -> Self
+pub fn policy::ConvertPolicy::tone_mapper(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>>
 pub fn policy::ConvertPolicy::with_accelerators(self, accelerators::Accelerators) -> Self
 pub fn policy::ConvertPolicy::with_alpha(self, policy::AlphaPolicy) -> Self
 pub fn policy::ConvertPolicy::with_approximate(self, bool) -> Self
-pub fn policy::ConvertPolicy::with_cms(self, alloc::sync::Arc<dyn cms::CmsBackend>) -> Self
+pub fn policy::ConvertPolicy::with_cms(self, alloc::rcs::arc::Arc<dyn cms::CmsBackend>) -> Self
 pub fn policy::ConvertPolicy::with_color_services(self, &cms::ColorServices) -> Self
 pub fn policy::ConvertPolicy::with_depth(self, policy::DepthPolicy) -> Self
 pub fn policy::ConvertPolicy::with_diffuse_white(self, zenpixels::hdr::DiffuseWhite) -> Self
@@ -893,40 +953,20 @@ pub fn policy::ConvertPolicy::with_luma_domain(self, policy::LumaDomain) -> Self
 pub fn policy::ConvertPolicy::with_range(self, policy::RangePolicy) -> Self
 pub fn policy::ConvertPolicy::with_sdr_peak(self, zenpixels::hdr::Nits) -> Self
 pub fn policy::ConvertPolicy::with_source_claims(self, zenpixels::claims::SampleClaims) -> Self
-pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::sync::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
+pub fn policy::ConvertPolicy::with_tone_mapper(self, alloc::rcs::arc::Arc<dyn tonemap::tone_mapper::ToneMapper>) -> Self
 pub fn policy::ConvertPolicy::with_tone_mapping(self, bool) -> Self
 pub fn policy::ConvertPolicy::working_linear() -> Self
 pub struct EncodeReady<'a> [also: output]
+pub fn output::EncodeReady<'a>::hdr(&self) -> zenpixels::color::HdrMetadata
 pub fn output::EncodeReady<'a>::icc(&self) -> core::option::Option<&[u8]>
-pub fn output::EncodeReady<'a>::into_parts(self) -> (zenpixels::buffer::PixelCow<'a>, output::ResolvedSignaling, zenpixels::color::HdrMetadata)
-pub struct FormatCost [also: negotiate]
-pub FormatCost::bytes_per_pixel: u8
-pub FormatCost::effort: u8
-pub FormatCost::loss_mask: u8
-pub FormatCost::loss_rank: u8
+pub fn output::EncodeReady<'a>::into_parts(self) -> (zenpixels::pixel::PixelCow<'a>, output::ResolvedSignaling, zenpixels::color::HdrMetadata)
+#[non_exhaustive] pub struct FormatCost [also: negotiate]
 pub struct GamutMatrix(_) [also: gamut]
 pub fn gamut::GamutMatrix::apply(&self, [f32; 3]) -> [f32; 3]
 pub fn gamut::GamutMatrix::apply_row_rgb(&self, &mut [[f32; 3]])
 pub fn gamut::GamutMatrix::apply_row_rgba(&self, &mut [[f32; 4]])
 pub fn gamut::GamutMatrix::inverse(&self) -> core::option::Option<Self>
 pub fn gamut::GamutMatrix::then(&self, &Self) -> Self
-pub struct ImagePlan [also: plan]
-pub fn plan::ImagePlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_into<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_into_with_peak<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_into_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_with_peak<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::convert_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::execute<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&self, &S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::execute_into<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &S, &mut D) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::execute_into_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized, D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &S, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::execute_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&self, &S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::to_bgra8<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::to_gray8_if_opaque<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::to_rgb8_if_opaque<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn plan::ImagePlan::to_rgba8<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
 pub struct LightLevelHistogram [also: measure]
 pub const measure::LightLevelHistogram::BIN_MAX_NITS: f32
 pub const measure::LightLevelHistogram::BIN_MIN_NITS: f32
@@ -943,20 +983,38 @@ pub struct Negotiate [also: negotiate]
 pub fn negotiate::Negotiate::select(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
 #[non_exhaustive] pub struct NegotiatedFormat [also: negotiate]
 pub struct OutputPlan [also: output]
-pub fn output::OutputPlan::adapt_for_encode<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::adapt_for_encode_with_pulse<'a>(zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::adapt_for_encode<'a>(zenpixels::pixel::view::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::adapt_for_encode_with_pulse<'a>(zenpixels::pixel::view::PixelView<'a>, &zenpixels::color::ColorOrigin, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(negotiate::NegotiatedFormat, output::EncodeReady<'a>), whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build_row_plan(&self, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<plan::RowPlan, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build_row_plan_with_pulse(&self, core::option::Option<zenpixels::hdr::Nits>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<plan::RowPlan, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, output::OutputSignaling, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::destination_format(&self) -> &zenpixels::color::PixelFormat
-pub fn output::OutputPlan::execute_buf(&self, zenpixels::buffer::PixelBuf) -> core::result::Result<output::EncodeReady<'static>, whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::execute_buf_with_pulse(&self, zenpixels::buffer::PixelBuf, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::EncodeReady<'static>, whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::execute_view<'a>(&self, zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
-pub fn output::OutputPlan::execute_view_with_pulse<'a>(&self, zenpixels::buffer::PixelView<'a>, &zenpixels::color::ColorOrigin, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::execute_buf(&self, zenpixels::pixel::buf::PixelBuf) -> core::result::Result<output::EncodeReady<'static>, whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::execute_buf_with_pulse(&self, zenpixels::pixel::buf::PixelBuf, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::EncodeReady<'static>, whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::execute_view<'a>(&self, zenpixels::pixel::view::PixelView<'a>, &zenpixels::color::ColorOrigin) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
+pub fn output::OutputPlan::execute_view_with_pulse<'a>(&self, zenpixels::pixel::view::PixelView<'a>, &zenpixels::color::ColorOrigin, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::EncodeReady<'a>, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::resolve_signaling(&self, &zenpixels::color::ColorOrigin) -> core::result::Result<output::ResolvedSignaling, whereat::at::At<error::ConvertError>>
 pub fn output::OutputPlan::source_format(&self) -> &zenpixels::color::PixelFormat
 pub struct PixelCheckError [also: scan]
+pub struct PixelPlan [also: plan]
+pub fn plan::PixelPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_into<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_into_with_peak<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_into_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&S, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_to_layout<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_with_peak<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::convert_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::execute<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&self, &S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::execute_into<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &S, &mut D) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::execute_into_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized, D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &S, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::execute_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&self, &S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::to_bgra8<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::to_gray8_if_opaque<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::to_rgb8_if_opaque<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::to_rgba8<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 #[non_exhaustive] pub struct PlanarCaptureOptions [also: planar_capture]
 pub PlanarCaptureOptions::downsample: planar_capture::ChromaDownsample
 pub PlanarCaptureOptions::unknown_siting_fallback: core::option::Option<zenpixels::sample::plane::ChromaSiting>
@@ -964,10 +1022,10 @@ pub struct PlanarCapturePlan [also: planar_capture]
 pub fn planar_capture::PlanarCapturePlan::build(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn planar_capture::PlanarCapturePlan::build_with_options(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn planar_capture::PlanarCapturePlan::build_with_pulse(&zenpixels::color::PixelFormat, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
-pub fn planar_capture::PlanarCapturePlan::capture_to_buf(&self, zenpixels::buffer::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<zenpixels::buffer::PlanarBuf, whereat::at::At<error::ConvertError>>
-pub fn planar_capture::PlanarCapturePlan::capture_to_buf_with_pulse(&self, zenpixels::buffer::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PlanarBuf, whereat::at::At<error::ConvertError>>
-pub fn planar_capture::PlanarCapturePlan::execute(&self, zenpixels::buffer::PixelView<'_>, &mut zenpixels::buffer::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn planar_capture::PlanarCapturePlan::execute_with_pulse(&self, zenpixels::buffer::PixelView<'_>, &mut zenpixels::buffer::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::capture_to_buf(&self, zenpixels::pixel::view::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<zenpixels::planar::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::capture_to_buf_with_pulse(&self, zenpixels::pixel::view::PixelView<'_>, &mut planar_capture::CaptureScratch<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::planar::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::execute(&self, zenpixels::pixel::view::PixelView<'_>, &mut zenpixels::planar::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn planar_capture::PlanarCapturePlan::execute_with_pulse(&self, zenpixels::pixel::view::PixelView<'_>, &mut zenpixels::planar::PlanarViewMut<'_>, &mut planar_capture::CaptureScratch<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn planar_capture::PlanarCapturePlan::required_scratch_bytes(&self) -> usize
 pub fn planar_capture::PlanarCapturePlan::required_scratch_f64s(&self) -> usize
 pub fn planar_capture::PlanarCapturePlan::source_format(&self) -> &zenpixels::color::PixelFormat
@@ -1012,19 +1070,30 @@ pub ToneMapContext::source_peak_nits: f32
 pub ToneMapContext::target_peak_nits: f32
 pub ToneMapContext::working_primaries: zenpixels::color::Primaries
 pub trait CmsBackend: core::marker::Send + core::marker::Sync + core::fmt::Debug [also: cms]
-pub fn CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<alloc::sync::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
+pub fn CmsBackend::build_transform(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<alloc::rcs::arc::Arc<dyn cms::CmsTransform>, whereat::at::At<error::ConvertError>>
 pub fn CmsBackend::supports_formats(&self, &zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat) -> bool
 pub trait CmsTransform: core::marker::Send + core::marker::Sync [also: cms]
 pub fn CmsTransform::transform_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub trait PixelConvertExt: zenpixels::buffer::PixelSource [also: plan]
-pub fn PixelConvertExt::convert_into<D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn PixelConvertExt::convert_into_with_peak<D: zenpixels::buffer::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn PixelConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn PixelConvertExt::convert_to_with_peak(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn PixelConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn PixelConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn PixelConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn PixelConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
+pub trait ConvertExt: plan::sealed::Sealed [also: plan]
+pub fn ConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::convert_to_layout(&self, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::convert_to_with_peak(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub trait PixelConvertExt: plan::sealed::Sealed [also: plan]
+pub fn PixelConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::convert_to_layout(&self, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::convert_to_with_peak(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub trait PixelScanExt: scan::sealed::Sealed [also: scan]
 pub fn PixelScanExt::check_nominal_samples(&self) -> core::result::Result<(), PixelCheckError>
 pub fn PixelScanExt::check_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
@@ -1032,9 +1101,11 @@ pub fn PixelScanExt::measure_and_attach_claims(&mut self) -> zenpixels::claims::
 pub fn PixelScanExt::measure_claims(&self) -> zenpixels::claims::SampleClaims
 pub fn PixelScanExt::verify_claims(&self, zenpixels::claims::SampleClaims) -> core::result::Result<(), ClaimVerificationError>
 pub trait PlanarConvertExt: planar::sealed::Sealed [also: planar]
-pub fn PlanarConvertExt::reconstruct_f32(&self, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
-pub fn PlanarConvertExt::reconstruct_into(&self, &mut zenpixels::buffer::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
-pub fn PlanarConvertExt::reconstruct_to_buf(&self, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PlanarConvertExt::reconstruct_f32(&self, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PlanarConvertExt::reconstruct_into(&self, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn PlanarConvertExt::reconstruct_rows_into(&self, u32, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn PlanarConvertExt::reconstruct_to_buf(&self, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn PlanarConvertExt::reconstructed_format(&self, zenpixels::layout::SampleLayout) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<error::ConvertError>>
 pub trait StripMapper: core::marker::Send + core::marker::Sync + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::fmt::Debug [also: tonemap, tonemap::tone_mapper]
 pub fn StripMapper::map_strip(&self, &[f32], &mut [f32])
 pub trait ToneMapper: core::marker::Send + core::marker::Sync + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::fmt::Debug [also: tonemap, tonemap::tone_mapper]
@@ -1043,107 +1114,116 @@ pub fn ToneMapper::name(&self) -> &'static str
 pub fn ToneMapper::prepare(&self, &tonemap::tone_mapper::ToneMapContext, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<tonemap::tone_mapper::PreparedMapper, whereat::at::At<error::ConvertError>>
 pub fn ToneMapper::requirements(&self) -> tonemap::tone_mapper::Requirements
 pub fn ToneMapper::working_primaries_for(&self, zenpixels::color::Primaries) -> zenpixels::color::Primaries
-pub fn apply_orientation(&zenpixels::buffer::PixelView<'_>, zenpixels::orientation::Orientation) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_banded(&zenpixels::buffer::BandedBuf, zenpixels::orientation::Orientation, zenpixels::buffer::BandSizing) -> core::result::Result<zenpixels::buffer::BandedBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_banded_into(&zenpixels::buffer::BandedBuf, zenpixels::orientation::Orientation, &mut zenpixels::buffer::BandedBuf) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_banded_into_with_pulse(&zenpixels::buffer::BandedBuf, zenpixels::orientation::Orientation, &mut zenpixels::buffer::BandedBuf, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_banded_with_pulse(&zenpixels::buffer::BandedBuf, zenpixels::orientation::Orientation, zenpixels::buffer::BandSizing, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::BandedBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_into(&zenpixels::buffer::PixelView<'_>, zenpixels::orientation::Orientation, &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_into_with_pulse(&zenpixels::buffer::PixelView<'_>, zenpixels::orientation::Orientation, &mut zenpixels::buffer::PixelViewMut<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_owned(zenpixels::buffer::PixelBuf, zenpixels::orientation::Orientation) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_owned_with_pulse(zenpixels::buffer::PixelBuf, zenpixels::orientation::Orientation, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn apply_orientation_with_pulse(&zenpixels::buffer::PixelView<'_>, zenpixels::orientation::Orientation, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn bake_orientation(&zenpixels::buffer::PixelView<'_>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn bake_orientation_banded(&zenpixels::buffer::BandedBuf, zenpixels::buffer::BandSizing) -> core::result::Result<zenpixels::buffer::BandedBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn bake_orientation_owned(zenpixels::buffer::PixelBuf) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
-pub fn compact_in_place(&mut zenpixels::buffer::PixelBuf, compact::AlphaCompaction) -> core::result::Result<compact::CompactOutcome, whereat::at::At<error::ConvertError>> [also: compact]
-pub fn compact_in_place_with_pulse(&mut zenpixels::buffer::PixelBuf, compact::AlphaCompaction, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<compact::CompactOutcome, whereat::at::At<error::ConvertError>> [also: compact]
-pub fn compact_to_buf(&zenpixels::buffer::PixelView<'_>) -> core::result::Result<core::option::Option<zenpixels::buffer::PixelBuf>, whereat::at::At<error::ConvertError>> [also: compact]
-pub fn compact_to_buf_with_pulse(&zenpixels::buffer::PixelView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<core::option::Option<zenpixels::buffer::PixelBuf>, whereat::at::At<error::ConvertError>> [also: compact]
-pub fn measure_content_light_level<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
-pub fn measure_content_light_level_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
-pub fn measure_histogram<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod) -> core::result::Result<measure::LightLevelHistogram, whereat::at::At<error::ConvertError>> [also: measure]
-pub fn measure_histogram_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<measure::LightLevelHistogram, whereat::at::At<error::ConvertError>> [also: measure]
-pub fn measure_max_smoothed<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
-pub fn measure_max_smoothed_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
-pub fn measure_peak<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>) -> core::result::Result<f32, whereat::at::At<error::ConvertError>> [also: measure]
-pub fn measure_peak_with_pulse<S: zenpixels::buffer::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<f32, whereat::at::At<error::ConvertError>> [also: measure]
-pub fn reconstruct_planar_f32(&zenpixels::buffer::PlanarView<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
-pub fn reconstruct_planar_f32_with_pulse(&zenpixels::buffer::PlanarView<'_>, &planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
-pub fn reconstruct_planar_into(&zenpixels::buffer::PlanarView<'_>, &mut zenpixels::buffer::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: planar]
-pub fn reconstruct_planar_into_with_pulse(&zenpixels::buffer::PlanarView<'_>, &mut zenpixels::buffer::PixelViewMut<'_>, &planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: planar]
-pub fn reconstruct_planar_to_buf(&zenpixels::buffer::PlanarView<'_>, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
-pub fn reconstruct_planar_to_buf_with_pulse(&zenpixels::buffer::PlanarView<'_>, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::buffer::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
-pub fn unpack_code_planes_into(&[zenpixels::sample::plane::CodePlane<'_>], zenpixels::color::SignalRange, (usize, usize), &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<zenpixels::sample::exact::ExactDepth, whereat::at::At<codes::CodesError>> [also: codes]
+pub fn apply_orientation(&zenpixels::pixel::view::PixelView<'_>, zenpixels::orientation::Orientation) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
+pub fn apply_orientation_into(&zenpixels::pixel::view::PixelView<'_>, zenpixels::orientation::Orientation, &mut zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: orient]
+pub fn apply_orientation_into_with_pulse(&zenpixels::pixel::view::PixelView<'_>, zenpixels::orientation::Orientation, &mut zenpixels::pixel::view::PixelViewMut<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: orient]
+pub fn apply_orientation_owned(zenpixels::pixel::buf::PixelBuf, zenpixels::orientation::Orientation) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
+pub fn apply_orientation_owned_with_pulse(zenpixels::pixel::buf::PixelBuf, zenpixels::orientation::Orientation, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
+pub fn apply_orientation_with_pulse(&zenpixels::pixel::view::PixelView<'_>, zenpixels::orientation::Orientation, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
+pub fn bake_orientation(&zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
+pub fn bake_orientation_owned(zenpixels::pixel::buf::PixelBuf) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
+pub fn compact_in_place(&mut zenpixels::pixel::buf::PixelBuf, compact::AlphaCompaction) -> core::result::Result<compact::CompactOutcome, whereat::at::At<error::ConvertError>> [also: compact]
+pub fn compact_in_place_with_pulse(&mut zenpixels::pixel::buf::PixelBuf, compact::AlphaCompaction, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<compact::CompactOutcome, whereat::at::At<error::ConvertError>> [also: compact]
+pub fn compact_to_buf(&zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<core::option::Option<zenpixels::pixel::buf::PixelBuf>, whereat::at::At<error::ConvertError>> [also: compact]
+pub fn compact_to_buf_with_pulse(&zenpixels::pixel::view::PixelView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<core::option::Option<zenpixels::pixel::buf::PixelBuf>, whereat::at::At<error::ConvertError>> [also: compact]
+pub fn measure_content_light_level<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
+pub fn measure_content_light_level_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
+pub fn measure_histogram<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod) -> core::result::Result<measure::LightLevelHistogram, whereat::at::At<error::ConvertError>> [also: measure]
+pub fn measure_histogram_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<measure::LightLevelHistogram, whereat::at::At<error::ConvertError>> [also: measure]
+pub fn measure_max_smoothed<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
+pub fn measure_max_smoothed_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
+pub fn measure_peak<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>) -> core::result::Result<f32, whereat::at::At<error::ConvertError>> [also: measure]
+pub fn measure_peak_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<f32, whereat::at::At<error::ConvertError>> [also: measure]
+pub fn reconstruct_planar_f32(&zenpixels::planar::PlanarView<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
+pub fn reconstruct_planar_f32_with_pulse(&zenpixels::planar::PlanarView<'_>, &planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
+pub fn reconstruct_planar_into(&zenpixels::planar::PlanarView<'_>, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: planar]
+pub fn reconstruct_planar_into_with_pulse(&zenpixels::planar::PlanarView<'_>, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: planar]
+pub fn reconstruct_planar_rows_into(&zenpixels::planar::PlanarView<'_>, u32, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: planar]
+pub fn reconstruct_planar_rows_into_with_pulse(&zenpixels::planar::PlanarView<'_>, u32, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: planar]
+pub fn reconstruct_planar_to_buf(&zenpixels::planar::PlanarView<'_>, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
+pub fn reconstruct_planar_to_buf_with_pulse(&zenpixels::planar::PlanarView<'_>, zenpixels::layout::SampleLayout, &planar::PlanarReconstructionOptions, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: planar]
+pub fn reconstructed_planar_format(&zenpixels::planar::PlanarView<'_>, zenpixels::layout::SampleLayout) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<error::ConvertError>> [also: planar]
+pub fn unpack_code_planes_into(&[zenpixels::sample::plane::CodePlane<'_>], zenpixels::color::SignalRange, (usize, usize), &mut zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<zenpixels::sample::exact::ExactDepth, whereat::at::At<codes::CodesError>> [also: codes]
 
-## trait impls (66 types)
+## trait impls (77 types)
 
-ClaimVerificationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-PixelCheckError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-S: plan::PixelConvertExt
-SampleBounds: Clone, Copy, Debug, Default, Eq, PartialEq
-SampleValidationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-accelerators::Accelerators: Clone, Copy, Debug, Default, Eq, PartialEq
-cms::CmsBinding: Clone, Debug
-cms::CmsChoice: Clone, Debug, Default
-cms::CmsQuote: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-cms::ColorServices: Clone, Debug, Default
-codes::CodeMap: Clone, Copy, Debug, Eq, PartialEq
-codes::CodeMapError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-codes::CodeRole: Clone, Copy, Debug, Eq, Hash, PartialEq
-codes::CodesError: Clone, Debug, Display, Eq, Error, PartialEq
-compact::AlphaCompaction: Clone, Copy, Debug, Eq, Hash, PartialEq
-compact::CompactOutcome: Clone, Copy, Debug, Eq, Hash, PartialEq
-compact::CompactionReport: Clone, Copy, Debug, Default, Eq, PartialEq
-error::ConvertError: Clone, Copy, Debug, Display, Eq, Error, From<enough::reason::StopReason>, From<zenpixels::buffer::BufferError>, From<zenpixels::color::ColorError>, From<zenpixels::layout::LayoutError>, PartialEq, enough::reason::AsStopReason
-gainmap::GainMapApplier: Clone, Debug
-gainmap::GainMapApplyConfig: Clone, Debug
-gainmap::GainMapDownsample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-gainmap::GainMapExtractConfig: Clone, Debug, Default
-gainmap::GainMapLayer: Clone, Debug, Eq, PartialEq
-gainmap::GainMapOrientation: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-gainmap::GainMapResample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-gainmap::GainMapRowExtractor: Clone, Debug
-gainmap::GainMapTarget: Clone, Copy, Debug, PartialEq
-gainmap::LinearInputChannels: Clone, Copy, Debug, Eq, Hash, PartialEq
-gamut::GamutMatrix: Clone, Copy, Debug, PartialEq
-icc_profiles::SynthesizedIcc: Clone, Debug, Eq, PartialEq
-measure::LightLevelHistogram: Clone, Debug
-measure::LightLevelMethod: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-negotiate::FormatCost: Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd
-negotiate::LossKind: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
-negotiate::NegotiatedFormat: Clone, Debug, Eq, PartialEq
-oklab::OklabSpace: Clone, Copy, Debug, PartialEq
-output::EncodeReady<'a>: Clone, Debug
-output::OutputPlan: Clone, Debug
-output::OutputSignaling: Clone, Debug, Default, Eq, PartialEq
-output::ResolvedSignaling: Clone, Debug, Default, Eq, PartialEq
-plan::ImagePlan: Clone, Debug
-plan::RowPlan: Clone, Debug
-planar::ChromaUpsample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-planar::PlanarReconstructionOptions: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-planar_capture::CaptureScratch<'a>: Debug
+&T: plan::PixelConvertExt
+(dyn zenpixels::pixel::traits::PixelSource + '_): plan::PixelConvertExt
+ClaimVerificationError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
+PixelCheckError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
+SampleBounds: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+SampleValidationError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
+accelerators::Accelerators: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+cms::CmsBinding: Clone, Debug, Forget, Move
+cms::CmsChoice: Clone, Debug, Default, Forget, Move
+cms::CmsQuote: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+cms::ColorServices: Clone, Debug, Default, Forget, Move
+codes::CodeMap: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+codes::CodeMapError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
+codes::CodeRole: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+codes::CodesError: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
+compact::AlphaCompaction: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+compact::CompactOutcome: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+compact::CompactionReport: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+convert_plan::ConvertPlan: Forget, Move
+error::ConvertError: Clone, Debug, Display, Eq, Error, Forget, From<enough::reason::StopReason>, From<zenpixels::color::ColorError>, From<zenpixels::layout::LayoutError>, From<zenpixels::pixel_ops::BufferError>, Move, PartialEq, enough::reason::AsStopReason
+gainmap::GainMapApplier: Clone, Debug, Forget, Move
+gainmap::GainMapApplyConfig: Clone, Debug, Forget, Move
+gainmap::GainMapDownsample: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+gainmap::GainMapExtractConfig: Clone, Debug, Default, Forget, Move
+gainmap::GainMapLayer: Clone, Debug, Eq, Forget, Move, PartialEq
+gainmap::GainMapOrientation: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+gainmap::GainMapResample: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+gainmap::GainMapRowExtractor: Clone, Debug, Forget, Move
+gainmap::GainMapTarget: Clone, Copy, Debug, Forget, Move, PartialEq
+gainmap::LinearInputChannels: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+gamut::GamutMatrix: Clone, Copy, Debug, Forget, Move, PartialEq
+icc_profiles::SynthesizedIcc: Clone, Debug, Eq, Forget, Move, PartialEq
+measure::LightLevelHistogram: Clone, Debug, Forget, Move
+measure::LightLevelMethod: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+negotiate::FormatCost: Clone, Copy, Debug, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
+negotiate::LossKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
+negotiate::Negotiate: Forget, Move
+negotiate::NegotiatedFormat: Clone, Debug, Eq, Forget, Move, PartialEq
+oklab::OklabSpace: Clone, Copy, Debug, Forget, Move, PartialEq
+output::EncodeReady<'a>: Clone, Debug, Forget, Move
+output::OutputPlan: Clone, Debug, Forget, Move
+output::OutputSignaling: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+output::ResolvedSignaling: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+plan::PixelPlan: Clone, Debug, Forget, Move
+plan::RowPlan: Clone, Debug, Forget, Move
+planar::ChromaUpsample: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+planar::PlanarReconstructionOptions: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+planar_capture::CaptureScratch<'a>: Debug, Forget, Move
 planar_capture::CaptureScratch<'static>: Default
-planar_capture::ChromaDownsample: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-planar_capture::PlanarCaptureOptions: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-planar_capture::PlanarCapturePlan: Clone, Debug
-planar_capture::PlanarCaptureSpec: Clone, Debug, Eq, Hash, PartialEq
-policy::AlphaPolicy: Clone, Copy, Debug, Default, PartialEq
-policy::ConvertPolicy: Clone, Debug, Default
-policy::DepthPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-policy::GamutPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-policy::LumaCoefficients: Clone, Copy, Debug, Default, PartialEq
-policy::LumaDomain: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-policy::RangePolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-tonemap::gamut_compress::SoftCompress: Clone, Debug, PartialEq
-tonemap::tone_mapper::PreparedMapper: Debug
-tonemap::tone_mapper::Requirements: Clone, Copy, Debug, Default, Eq, PartialEq
-tonemap::tone_mapper::ToneMapContext: Debug
-ycbcr::YcbcrMatrix: Clone, Copy, Debug, Eq, Hash, PartialEq
-zenpixels::buffer::PixelBuf: scan::PixelScanExt
-zenpixels::buffer::PixelView<'_>: scan::PixelScanExt
-zenpixels::buffer::PlanarView<'_>: planar::PlanarConvertExt
+planar_capture::ChromaDownsample: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+planar_capture::PlanarCaptureOptions: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+planar_capture::PlanarCapturePlan: Clone, Debug, Forget, Move
+planar_capture::PlanarCaptureSpec: Clone, Debug, Eq, Forget, Hash, Move, PartialEq
+policy::AlphaPolicy: Clone, Copy, Debug, Default, Forget, Move, PartialEq
+policy::ConvertPolicy: Clone, Debug, Default, Forget, Move
+policy::DepthPolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+policy::GamutPolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+policy::LumaCoefficients: Clone, Copy, Debug, Default, Forget, Move, PartialEq
+policy::LumaDomain: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+policy::RangePolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+tonemap::gamut_compress::SoftCompress: Clone, Debug, Forget, Move, PartialEq
+tonemap::tone_mapper::PreparedMapper: Debug, Forget, Move
+tonemap::tone_mapper::Requirements: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+tonemap::tone_mapper::ToneMapContext: Debug, Forget, Move
+ycbcr::YcbcrMatrix: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
 zenpixels::cicp::MatrixCoefficients: From<ycbcr::YcbcrMatrix>
+zenpixels::groups::ImageBuf: plan::PixelConvertExt
+zenpixels::groups::ImageSignal: plan::PixelConvertExt
+zenpixels::groups::ImageSignalView<'_>: plan::PixelConvertExt
+zenpixels::groups::ImageView<'_>: plan::PixelConvertExt
+zenpixels::pixel::BandView<'_>: plan::PixelConvertExt
+zenpixels::pixel::PixelCow<'_>: plan::PixelConvertExt
+zenpixels::pixel::buf::PixelBuf: plan::PixelConvertExt, scan::PixelScanExt
+zenpixels::pixel::view::PixelView<'_>: plan::PixelConvertExt, scan::PixelScanExt
+zenpixels::pixel::view::PixelViewMut<'_>: plan::PixelConvertExt
+zenpixels::planar::PlanarBuf: plan::PixelConvertExt, planar::PlanarConvertExt
+zenpixels::planar::PlanarView<'_>: plan::PixelConvertExt, planar::PlanarConvertExt
 
 ## auto traits
 
@@ -1155,7 +1235,7 @@ gainmap::GainMapApplyConfig: !RefUnwindSafe !UnwindSafe
 gainmap::GainMapExtractConfig: !RefUnwindSafe !UnwindSafe
 output::EncodeReady<'a>: !RefUnwindSafe !UnwindSafe
 output::OutputPlan: !RefUnwindSafe !UnwindSafe
-plan::ImagePlan: !RefUnwindSafe !UnwindSafe
+plan::PixelPlan: !RefUnwindSafe !UnwindSafe
 plan::RowPlan: !RefUnwindSafe !UnwindSafe
 planar_capture::CaptureScratch<'a>: !UnwindSafe
 planar_capture::PlanarCapturePlan: !RefUnwindSafe !UnwindSafe

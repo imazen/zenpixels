@@ -234,8 +234,7 @@ macro_rules! unpack_strip_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn unpack_strip_v3_t(
     token: archmage::X64V3Token,
     layout: SampleLayout,
@@ -247,8 +246,7 @@ fn unpack_strip_v3_t(
     unpack_strip_body!(V, 8, 24, 32, token, layout, src, strip, len)
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn unpack_strip_neon_t(
     token: archmage::NeonToken,
     layout: SampleLayout,
@@ -260,8 +258,7 @@ fn unpack_strip_neon_t(
     unpack_strip_body!(V, 4, 12, 16, token, layout, src, strip, len)
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn unpack_strip_wasm128_t(
     token: archmage::Wasm128Token,
     layout: SampleLayout,
@@ -570,8 +567,7 @@ macro_rules! pack_strip_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn pack_strip_v3_t(
     token: archmage::X64V3Token,
     layout: SampleLayout,
@@ -584,8 +580,7 @@ fn pack_strip_v3_t(
     pack_strip_body!(V, 8, 24, 32, token, layout, strip, dst, len, policy)
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn pack_strip_neon_t(
     token: archmage::NeonToken,
     layout: SampleLayout,
@@ -598,8 +593,7 @@ fn pack_strip_neon_t(
     pack_strip_body!(V, 4, 12, 16, token, layout, strip, dst, len, policy)
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn pack_strip_wasm128_t(
     token: archmage::Wasm128Token,
     layout: SampleLayout,
@@ -716,20 +710,17 @@ macro_rules! u16_to_f32_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn f32_to_u8_v3_t(token: archmage::X64V3Token, src: &[f32], dst: &mut [u8], round: bool) {
     type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
     f32_to_u8_body!(V, 8, token, src, dst, round);
 }
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn f32_to_u8_neon_t(token: archmage::NeonToken, src: &[f32], dst: &mut [u8], round: bool) {
     type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
     f32_to_u8_body!(V, 4, token, src, dst, round);
 }
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn f32_to_u8_wasm128_t(token: archmage::Wasm128Token, src: &[f32], dst: &mut [u8], round: bool) {
     type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
     f32_to_u8_body!(V, 4, token, src, dst, round);
@@ -744,20 +735,17 @@ pub(crate) fn simd_f32_to_u8_slice(src: &[f32], dst: &mut [u8], round: bool) {
     archmage::attuned!(f32_to_u8(src, dst, round), [_v3, _neon, _wasm128, _scalar]);
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn u8_to_f32_v3_t(token: archmage::X64V3Token, src: &[u8], dst: &mut [f32]) {
     type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
     u8_to_f32_body!(V, 8, token, src, dst);
 }
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn u8_to_f32_neon_t(token: archmage::NeonToken, src: &[u8], dst: &mut [f32]) {
     type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
     u8_to_f32_body!(V, 4, token, src, dst);
 }
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn u8_to_f32_wasm128_t(token: archmage::Wasm128Token, src: &[u8], dst: &mut [f32]) {
     type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
     u8_to_f32_body!(V, 4, token, src, dst);
@@ -771,20 +759,17 @@ pub(crate) fn simd_u8_to_f32_slice(src: &[u8], dst: &mut [f32]) {
     archmage::attuned!(u8_to_f32(src, dst), [_v3, _neon, _wasm128, _scalar]);
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn f32_to_u16_v3_t(token: archmage::X64V3Token, src: &[f32], dst: &mut [u16], round: bool) {
     type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
     f32_to_u16_body!(V, 8, token, src, dst, round);
 }
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn f32_to_u16_neon_t(token: archmage::NeonToken, src: &[f32], dst: &mut [u16], round: bool) {
     type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
     f32_to_u16_body!(V, 4, token, src, dst, round);
 }
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn f32_to_u16_wasm128_t(token: archmage::Wasm128Token, src: &[f32], dst: &mut [u16], round: bool) {
     type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
     f32_to_u16_body!(V, 4, token, src, dst, round);
@@ -799,20 +784,17 @@ pub(crate) fn simd_f32_to_u16_slice(src: &[f32], dst: &mut [u16], round: bool) {
     archmage::attuned!(f32_to_u16(src, dst, round), [_v3, _neon, _wasm128, _scalar]);
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn u16_to_f32_v3_t(token: archmage::X64V3Token, src: &[u16], dst: &mut [f32]) {
     type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
     u16_to_f32_body!(V, 8, token, src, dst);
 }
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn u16_to_f32_neon_t(token: archmage::NeonToken, src: &[u16], dst: &mut [f32]) {
     type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
     u16_to_f32_body!(V, 4, token, src, dst);
 }
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn u16_to_f32_wasm128_t(token: archmage::Wasm128Token, src: &[u16], dst: &mut [f32]) {
     type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
     u16_to_f32_body!(V, 4, token, src, dst);
@@ -950,8 +932,7 @@ macro_rules! rgba8_premul_simd8_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn rgba8_premul_v3_t(token: archmage::X64V3Token, src: &[u8], dst: &mut [u8], round: bool) {
     type V = magetypes::simd::generic::u16x16<archmage::X64V3Token>;
     if round {
@@ -961,8 +942,7 @@ fn rgba8_premul_v3_t(token: archmage::X64V3Token, src: &[u8], dst: &mut [u8], ro
     }
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn rgba8_premul_neon_t(token: archmage::NeonToken, src: &[u8], dst: &mut [u8], round: bool) {
     type V = magetypes::simd::generic::u16x8<archmage::NeonToken>;
     if round {
@@ -972,8 +952,7 @@ fn rgba8_premul_neon_t(token: archmage::NeonToken, src: &[u8], dst: &mut [u8], r
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn rgba8_premul_wasm128_t(token: archmage::Wasm128Token, src: &[u8], dst: &mut [u8], round: bool) {
     type V = magetypes::simd::generic::u16x8<archmage::Wasm128Token>;
     if round {
@@ -1055,8 +1034,7 @@ macro_rules! rgb8_to_gray8_f32_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn rgb8_to_gray8_v3_t(
     token: archmage::X64V3Token,
     src: &[u8],
@@ -1070,8 +1048,7 @@ fn rgb8_to_gray8_v3_t(
     rgb8_to_gray8_f32_body!(V, 8, 24, 32, token, src, dst, four_ch, w0, wg, w2);
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn rgb8_to_gray8_neon_t(
     token: archmage::NeonToken,
     src: &[u8],
@@ -1085,8 +1062,7 @@ fn rgb8_to_gray8_neon_t(
     rgb8_to_gray8_f32_body!(V, 4, 12, 16, token, src, dst, four_ch, w0, wg, w2);
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn rgb8_to_gray8_wasm128_t(
     token: archmage::Wasm128Token,
     src: &[u8],
@@ -1170,8 +1146,7 @@ fn lin_f32_to_srgb_u8_tail(src: &[f32], dst: &mut [u8], is_rgba: bool, round: bo
     }
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn lin_f32_to_srgb_u8_v3_t(
     token: archmage::X64V3Token,
     src: &[f32],
@@ -1236,8 +1211,7 @@ fn lin_f32_to_srgb_u8_v3_t(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn lin_f32_to_srgb_u8_neon_t(
     token: archmage::NeonToken,
     src: &[f32],
@@ -1274,8 +1248,7 @@ fn lin_f32_to_srgb_u8_neon_t(
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn lin_f32_to_srgb_u8_wasm128_t(
     token: archmage::Wasm128Token,
     src: &[f32],
@@ -1484,8 +1457,7 @@ macro_rules! impl_srgb8_matrix_exact_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn srgb8_matrix_exact_v3_t(
     token: archmage::X64V3Token,
@@ -1517,8 +1489,7 @@ fn srgb8_matrix_exact_v3_t(
     );
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn srgb8_matrix_exact_neon_t(
     token: archmage::NeonToken,
@@ -1550,8 +1521,7 @@ fn srgb8_matrix_exact_neon_t(
     );
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn srgb8_matrix_exact_wasm128_t(
     token: archmage::Wasm128Token,
@@ -1928,8 +1898,7 @@ macro_rules! impl_srgb8_matrix_q14_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn srgb8_matrix_approx_q14_v3_t(
     token: archmage::X64V3Token,
@@ -1957,8 +1926,7 @@ fn srgb8_matrix_approx_q14_v3_t(
     );
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn srgb8_matrix_approx_q14_neon_t(
     token: archmage::NeonToken,
@@ -1986,8 +1954,7 @@ fn srgb8_matrix_approx_q14_neon_t(
     );
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 #[allow(clippy::too_many_arguments)]
 fn srgb8_matrix_approx_q14_wasm128_t(
     token: archmage::Wasm128Token,

@@ -317,29 +317,26 @@ macro_rules! bt709_oetf_simd_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn bt709_eotf_v3_t(token: archmage::X64V3Token, vals: &mut [f32]) {
     type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
     bt709_eotf_simd_body!(V, 8, token, vals);
 }
 
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-#[archmage::arcane]
+#[cfg(feature = "avx512")]
+#[archmage::attune]
 fn bt709_eotf_v4x_t(token: archmage::X64V4xToken, vals: &mut [f32]) {
     type V = magetypes::simd::generic::f32x16<archmage::X64V4xToken>;
     bt709_eotf_simd_body!(V, 16, token, vals);
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn bt709_eotf_neon_t(token: archmage::NeonToken, vals: &mut [f32]) {
     type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
     bt709_eotf_simd_body!(V, 4, token, vals);
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn bt709_eotf_wasm128_t(token: archmage::Wasm128Token, vals: &mut [f32]) {
     type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
     bt709_eotf_simd_body!(V, 4, token, vals);
@@ -356,29 +353,26 @@ pub(crate) fn bt709_eotf_simd_slice(vals: &mut [f32]) {
     );
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn bt709_oetf_v3_t(token: archmage::X64V3Token, vals: &mut [f32]) {
     type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
     bt709_oetf_simd_body!(V, 8, token, vals);
 }
 
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-#[archmage::arcane]
+#[cfg(feature = "avx512")]
+#[archmage::attune]
 fn bt709_oetf_v4x_t(token: archmage::X64V4xToken, vals: &mut [f32]) {
     type V = magetypes::simd::generic::f32x16<archmage::X64V4xToken>;
     bt709_oetf_simd_body!(V, 16, token, vals);
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn bt709_oetf_neon_t(token: archmage::NeonToken, vals: &mut [f32]) {
     type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
     bt709_oetf_simd_body!(V, 4, token, vals);
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn bt709_oetf_wasm128_t(token: archmage::Wasm128Token, vals: &mut [f32]) {
     type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
     bt709_oetf_simd_body!(V, 4, token, vals);
@@ -653,29 +647,26 @@ macro_rules! gamma_simd_body {
     }};
 }
 
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn gamma_slice_v3_t(token: archmage::X64V3Token, vals: &mut [f32], exp_f32: f32, exp_f64: f64) {
     type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
     gamma_simd_body!(V, 8, token, vals, exp_f32, exp_f64);
 }
 
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-#[archmage::arcane]
+#[cfg(feature = "avx512")]
+#[archmage::attune]
 fn gamma_slice_v4x_t(token: archmage::X64V4xToken, vals: &mut [f32], exp_f32: f32, exp_f64: f64) {
     type V = magetypes::simd::generic::f32x16<archmage::X64V4xToken>;
     gamma_simd_body!(V, 16, token, vals, exp_f32, exp_f64);
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
+#[archmage::attune]
 fn gamma_slice_neon_t(token: archmage::NeonToken, vals: &mut [f32], exp_f32: f32, exp_f64: f64) {
     type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
     gamma_simd_body!(V, 4, token, vals, exp_f32, exp_f64);
 }
 
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
+#[archmage::attune]
 fn gamma_slice_wasm128_t(
     token: archmage::Wasm128Token,
     vals: &mut [f32],
@@ -976,29 +967,26 @@ pub(crate) mod hdr {
         }};
     }
 
-    #[cfg(target_arch = "x86_64")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn pq_eotf_v3_t(token: archmage::X64V3Token, vals: &mut [f32], pq_scale: f32) {
         type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
         pq_eotf_simd_body!(V, 8, token, vals, pq_scale);
     }
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    #[archmage::arcane]
+    #[cfg(feature = "avx512")]
+    #[archmage::attune]
     fn pq_eotf_v4x_t(token: archmage::X64V4xToken, vals: &mut [f32], pq_scale: f32) {
         type V = magetypes::simd::generic::f32x16<archmage::X64V4xToken>;
         pq_eotf_simd_body!(V, 16, token, vals, pq_scale);
     }
 
-    #[cfg(target_arch = "aarch64")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn pq_eotf_neon_t(token: archmage::NeonToken, vals: &mut [f32], pq_scale: f32) {
         type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
         pq_eotf_simd_body!(V, 4, token, vals, pq_scale);
     }
 
-    #[cfg(target_arch = "wasm32")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn pq_eotf_wasm128_t(token: archmage::Wasm128Token, vals: &mut [f32], pq_scale: f32) {
         type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
         pq_eotf_simd_body!(V, 4, token, vals, pq_scale);
@@ -1015,29 +1003,26 @@ pub(crate) mod hdr {
         );
     }
 
-    #[cfg(target_arch = "x86_64")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn pq_oetf_v3_t(token: archmage::X64V3Token, vals: &mut [f32], pq_inv_scale: f32) {
         type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
         pq_oetf_simd_body!(V, 8, token, vals, pq_inv_scale);
     }
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    #[archmage::arcane]
+    #[cfg(feature = "avx512")]
+    #[archmage::attune]
     fn pq_oetf_v4x_t(token: archmage::X64V4xToken, vals: &mut [f32], pq_inv_scale: f32) {
         type V = magetypes::simd::generic::f32x16<archmage::X64V4xToken>;
         pq_oetf_simd_body!(V, 16, token, vals, pq_inv_scale);
     }
 
-    #[cfg(target_arch = "aarch64")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn pq_oetf_neon_t(token: archmage::NeonToken, vals: &mut [f32], pq_inv_scale: f32) {
         type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
         pq_oetf_simd_body!(V, 4, token, vals, pq_inv_scale);
     }
 
-    #[cfg(target_arch = "wasm32")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn pq_oetf_wasm128_t(token: archmage::Wasm128Token, vals: &mut [f32], pq_inv_scale: f32) {
         type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
         pq_oetf_simd_body!(V, 4, token, vals, pq_inv_scale);
@@ -1235,29 +1220,26 @@ pub(crate) mod hdr {
         }};
     }
 
-    #[cfg(target_arch = "x86_64")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn hlg_scene_eotf_v3_t(token: archmage::X64V3Token, vals: &mut [f32]) {
         type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
         hlg_scene_eotf_simd_body!(V, 8, token, vals);
     }
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    #[archmage::arcane]
+    #[cfg(feature = "avx512")]
+    #[archmage::attune]
     fn hlg_scene_eotf_v4x_t(token: archmage::X64V4xToken, vals: &mut [f32]) {
         type V = magetypes::simd::generic::f32x16<archmage::X64V4xToken>;
         hlg_scene_eotf_simd_body!(V, 16, token, vals);
     }
 
-    #[cfg(target_arch = "aarch64")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn hlg_scene_eotf_neon_t(token: archmage::NeonToken, vals: &mut [f32]) {
         type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
         hlg_scene_eotf_simd_body!(V, 4, token, vals);
     }
 
-    #[cfg(target_arch = "wasm32")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn hlg_scene_eotf_wasm128_t(token: archmage::Wasm128Token, vals: &mut [f32]) {
         type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
         hlg_scene_eotf_simd_body!(V, 4, token, vals);
@@ -1274,29 +1256,26 @@ pub(crate) mod hdr {
         );
     }
 
-    #[cfg(target_arch = "x86_64")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn hlg_scene_oetf_v3_t(token: archmage::X64V3Token, vals: &mut [f32]) {
         type V = magetypes::simd::generic::f32x8<archmage::X64V3Token>;
         hlg_scene_oetf_simd_body!(V, 8, token, vals);
     }
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    #[archmage::arcane]
+    #[cfg(feature = "avx512")]
+    #[archmage::attune]
     fn hlg_scene_oetf_v4x_t(token: archmage::X64V4xToken, vals: &mut [f32]) {
         type V = magetypes::simd::generic::f32x16<archmage::X64V4xToken>;
         hlg_scene_oetf_simd_body!(V, 16, token, vals);
     }
 
-    #[cfg(target_arch = "aarch64")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn hlg_scene_oetf_neon_t(token: archmage::NeonToken, vals: &mut [f32]) {
         type V = magetypes::simd::generic::f32x4<archmage::NeonToken>;
         hlg_scene_oetf_simd_body!(V, 4, token, vals);
     }
 
-    #[cfg(target_arch = "wasm32")]
-    #[archmage::arcane]
+    #[archmage::attune]
     fn hlg_scene_oetf_wasm128_t(token: archmage::Wasm128Token, vals: &mut [f32]) {
         type V = magetypes::simd::generic::f32x4<archmage::Wasm128Token>;
         hlg_scene_oetf_simd_body!(V, 4, token, vals);
