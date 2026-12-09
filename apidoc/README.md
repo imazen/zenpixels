@@ -1,4 +1,5 @@
-CI-free public-API snapshot runner for this workspace. Excluded from the
+CI-free public-API snapshot runner for this repository (`zenpixels`,
+`zenpixels-convert`, `zenpsy-api`, and `zenpsy-testkit`). Excluded from the
 parent workspace via `[workspace] exclude = ["apidoc", ...]` so plain
 `cargo test` and every CI job (including `--all-features` ones) never
 compile its `zenutils-apidoc` dependency tree.

@@ -3,23 +3,59 @@
 # zenpixels-convert
 
 Transfer-function-aware pixel conversion, HDR tone mapping, gamut compression,
-ICC/CMS routing, gain-map reconstruction, EXIF orientation, planar YCbCr/RGB/monochrome
-reconstruction, and codec format negotiation for [`zenpixels`](https://github.com/imazen/zenpixels).
-Re-exports `zenpixels::*` at the crate root with zero module name collisions.
+ICC/CMS routing, ISO 21496-1 gain-map reconstruction & extraction, EXIF
+orientation, 1-pass SIMD planar YCbCr/RGB/monochrome reconstruction & capture,
+and codec format negotiation for [`zenpixels`](https://github.com/imazen/zenpixels) —
+the zero-cost, color-accurate, HDR-first pixel engine backing all Zen image and
+video codecs (**JPEG, JXL, AVIF, AV1, WebP, HEIC/HEIF, PNG, GIF, TIFF, Ultra HDR,
+OpenEXR, Camera RAW/DNG, JPEG 2000, PDF, SVG, BMP, QOI, TGA, PNM/PAM/PFM,
+Farbfeld, Radiance HDR, CCITT Fax, and IMI**). Re-exports `zenpixels::*` at the
+crate root with zero module name collisions.
 
-Start with the [Type Atlas & Visual Drilldown](../docs/types-and-relationships.md),
-[docs/guide.md](../docs/guide.md), or [docs/migration-0.2-to-0.5.md](../docs/migration-0.2-to-0.5.md).
+Start with the [Type Atlas & Visual Drilldown](https://github.com/imazen/zenpixels/blob/main/docs/types-and-relationships.md),
+[docs/guide.md](https://github.com/imazen/zenpixels/blob/main/docs/guide.md), or
+[docs/migration-0.2-to-0.5.md](https://github.com/imazen/zenpixels/blob/main/docs/migration-0.2-to-0.5.md).
+
+## Which Type & Entry Point Should I Use?
+
+| Caller task | Carrier and entry point |
+|---|---|
+| Ordinary packed color pixels (1-band or N-band) | `PixelBuf` / `PixelView` → `ConvertExt` / `PixelPlan` |
+| Typed numerical kernel, without color metadata | `TypedGridView<T>`; `try_typed_grid` once at the boundary, then `row(y)` / `try_as_imgref` |
+| Mixed packed-or-planar primary carrier | `ImageSignal` / `ImageSignalView` → `ConvertExt` / `ConvertPlan::convert_signal` |
+| Subsampled YCbCr or planar RGB | `PlanarView` / `PlanarBuf` → `ConvertExt` (`.convert_to` / `.to_rgba8`) or `PlanarConvertExt` |
+| Forward packed-to-planar capture | `PlanarCapturePlan` (`capture_to_buf` / `execute`) |
+| GainMap, Depth, Matte or Data groups | `ImageBuf` / `ImageView` / `GainMapImage`; `ConvertPlan::convert_image_with_gain_map` / `apply_gain_map_with` for gain maps, `view.groups()` + `try_typed_grid` for raw Depth/Data |
+
+`PixelPlan` accepts packed `PixelSource`; `ConvertExt` and `ConvertPlan` accept
+packed, planar, `ImageSignal`, and `Image` carriers uniformly. Selecting
+`primary()` never silently applies a gain map. `ImageBuf::as_view()` is O(1),
+infallible, and zero-allocation.
+
+## Unified Conversion & Bounded Streaming
+
+`ConvertExt` (also exported as `PixelConvertExt`) provides `.convert_to`, `.convert_into`,
+`.convert_to_layout`, and HDR-safe `.to_rgba8` / `.to_bgra8` / `.to_rgb8_if_opaque` /
+`.to_gray8_if_opaque` uniformly across packed (`PixelBuf`, `PixelView`, `BandView`), planar
+(`PlanarView`, `PlanarBuf`), `ImageSignal`, and `Image` carriers.
+
+Under the hood, `ConvertPlan` runs a 1-pass SIMD `planar_simd` fast path whenever bit-exact
+with `RowPlan`, and otherwise streams bounded 16-row strips directly into the destination
+`PixelSink` without allocating a full-frame intermediate buffer. `ConvertPlan::convert_image`
+always refuses unacknowledged `GroupRole::GainMap`; use `ConvertPlan::convert_image_with_gain_map`
+or `ConvertPlan::convert_image_with_options` (and their `*_into*` sink counterparts) to render
+dual-layer HDR images.
 
 ## Which API should I pick?
 
 | Need | API |
 |---|---|
-| Unified one-shot conversion (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::convert(&src, dst, &policy)`, `ImagePlan::convert_into(&src, &mut dst, &policy)`, or method syntax via `PixelConvertExt` (`src.convert_to(...)`, `src.convert_into(&mut dst, ...)`, `src.to_rgba8()`, `src.to_rgb8_if_opaque()`) — add `_with_peak` for explicit `PeakSource` |
-| Evidence for a conversion or diagnostics | Use `verify_claims(required)` to check a claim, `check_samples(bounds)` / `check_nominal_samples()` to locate an invalid pixel, or `measure_and_attach_claims()` to refresh the attached evidence. These methods come from `PixelScanExt`. See the [runnable examples](../docs/guide.md#validate-and-measure-an-image). |
-| Quick 8-bit sRGB output | `ImagePlan::to_rgb8_if_opaque(&src)`, `ImagePlan::to_gray8_if_opaque(&src)` (refuse unproven alpha discard), `ImagePlan::to_rgba8(&src)`, `ImagePlan::to_bgra8(&src)` (also available through `PixelConvertExt`) |
-| Reusable whole-image plan (`PixelBuf` / `PixelView` / `BandedBuf`) | `ImagePlan::build(src, dst, &policy, peak)` → `.execute(&src)` / `.execute_into(&src, &mut dst)` |
+| Unified one-shot conversion (packed, planar, `ImageSignal`, `Image`) | `ConvertExt` (`src.convert_to(...)`, `src.convert_into(&mut dst, ...)`, `src.convert_to_layout(...)`, `src.to_rgba8()`, `src.to_rgb8_if_opaque()`) or `ConvertPlan::*` / `PixelPlan::convert` — add `_with_peak` for explicit `PeakSource` |
+| Evidence for a conversion or diagnostics | Use `verify_claims(required)` to check a claim, `check_samples(bounds)` / `check_nominal_samples()` to locate an invalid pixel, or `measure_and_attach_claims()` to refresh the attached evidence. These methods come from `PixelScanExt`. See the [runnable examples](https://github.com/imazen/zenpixels/blob/main/docs/guide.md#validate-and-measure-an-image). |
+| Quick 8-bit sRGB output (HDR-safe via `codec_fit`) | `src.to_rgb8_if_opaque()`, `src.to_gray8_if_opaque()` (refuse unproven alpha discard), `src.to_rgba8()`, `src.to_bgra8()` (or `PixelPlan::to_*` for packed inputs) |
+| Reusable whole-image packed plan | `PixelPlan::build(src, dst, &policy, peak)` → `.execute(&src)` / `.execute_into(&src, &mut dst)` |
 | Streaming row loop (zero per-row heap scratch) | `RowPlan::build(src, dst, &policy, resolved_source_peak)` → `.convert_row(src_row, dst_row, width_pixels)` (or `.convert_row_at(row_index, ...)` for ordered dithering) |
-| Planar YCbCr / GBR / RGB / monochrome reconstruction | `planar.reconstruct_to_buf(layout, &opts)` / `planar.reconstruct_into(&mut dst, &opts)` / `planar.reconstruct_f32(&opts)` |
+| Planar YCbCr / GBR / RGB / monochrome reconstruction | `planar.reconstruct_to_buf(layout, &opts)` / `planar.reconstruct_into(&mut dst, &opts)` / `planar.reconstruct_rows_into(y_range, &mut dst, &opts)` / `planar.reconstruct_f32(&opts)` |
 | ISO 21496-1 / UltraHDR gain maps (`gainmap` module) | `gainmap::apply_gain_map_with`, `gainmap::apply_gain_map_oriented`, `gainmap::extract_gain_map_only`, `gainmap::GainMapApplier`, `gainmap::GainMapRowExtractor` |
 | Content compaction (alpha, chroma, U16→U8) | `CompactionReport::measure(&view)`, `compact_to_buf(&view)`, `compact_in_place(&mut buf, mode)?` |
 | Encoder negotiation + CICP/ICC signaling | `OutputPlan::adapt_for_encode(view, origin, &[PixelFormat], &policy, peak, signaling)` or reusable `OutputPlan::build(...)` |
@@ -27,13 +63,13 @@ Start with the [Type Atlas & Visual Drilldown](../docs/types-and-relationships.m
 ## Quick start
 
 ```rust
-use zenpixels_convert::{ConvertPolicy, PixelBuf, PixelConvertExt, PixelFormat, formats};
+use zenpixels_convert::{ConvertExt, ConvertPolicy, PixelBuf, PixelFormat, formats};
 
 let src = PixelBuf::from_typed(
     vec![255u8, 0, 0, 0, 255, 0], 2, 1, PixelFormat::RGB8_SRGB,
 )?;
 
-// 1. One-call 8-bit sRGB conversion (works uniformly on PixelBuf, PixelView, and BandedBuf):
+// 1. One-call 8-bit sRGB conversion (works uniformly across packed, planar, ImageSignal, and Image):
 let rgba = src.to_rgba8()?;
 assert_eq!(rgba.row(0), &[255, 0, 0, 255, 0, 255, 0, 255]);
 
@@ -48,11 +84,22 @@ assert_eq!(linear.format(), &formats::RGBF32_LINEAR);
 `ConvertPolicy::default()` equals **`ConvertPolicy::lossless()`** — a strict
 loss-permission preset that refuses unprovable depth narrowing, alpha removal,
 and range scaling, and preserves extended float gamut. Opt in explicitly to
-`ConvertPolicy::permissive()`, `ConvertPolicy::working_linear()`, or
-`ConvertPolicy::display_sdr(white, peak)` when lossy conversion is desired.
-`ImagePlan::convert` / `PixelConvertExt::convert_to` / `convert_into` default to
-`PeakSource::Measured` (measured only when HDR tone mapping actually needs a peak);
-use `*_with_peak` for explicit `PeakSource::Declared` / `Fixed`.
+`ConvertPolicy::codec_fit()`, `ConvertPolicy::canvas_render()`,
+`ConvertPolicy::display_sdr_bt2408()`, `ConvertPolicy::permissive()`,
+`ConvertPolicy::working_linear()`, or `ConvertPolicy::display_sdr(white, peak)`
+when lossy conversion or HDR tone mapping is desired.
+`ConvertExt::convert_to` / `PixelPlan::convert` default to
+`PeakSource::Measured` (measured only when HDR tone mapping actually needs a
+peak); use `*_with_peak` for explicit `PeakSource::Declared` / `Fixed`.
+
+## Streaming strips & windows (0.6)
+
+Owned and borrowed packed and planar carriers share `.strips(rows)` and
+`.windows(config)` via `zenpixels::StripSource`, `RewindStripSource`, and
+`IntoStripSource`. `StripSource::windowed` and `StripSource::map_err` provide
+clipped halo windows and zero-boilerplate error mapping directly on custom
+producers, while `ConvertPlan` and `ConvertExt` stream bounded 16-row strips
+into any `PixelSink` without full-frame intermediate allocations.
 
 ## Streaming rows (`RowPlan`)
 
@@ -71,23 +118,25 @@ for y in 0..src.height() {
 ## Opt-in SIMD (`accelerators` & `const Accelerators`)
 
 By default, every native pair runs on a compact scalar core with 0-bit parity
-against x86-64/AArch64 SIMD kernels so libraries and Wasm builds stay small.
-Enable SIMD globally (`Accelerators::WEB_SDR.install_global()`, `Accelerators::WEB_HDR.install_global()`, or `Accelerators::ALL.install_global()`) or
-per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
+against x86-64/AArch64/WASM128 SIMD kernels so libraries and Wasm builds stay
+small. Enable SIMD globally (`Accelerators::WEB_SDR.install_global()`,
+`Accelerators::WEB_HDR.install_global()`, or `Accelerators::ALL.install_global()`)
+or per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
 
-## Key capabilities (see [docs/guide.md](../docs/guide.md) for recipes)
+## Key capabilities (see [docs/guide.md](https://github.com/imazen/zenpixels/blob/main/docs/guide.md) for recipes)
 
-- **Orientation & `DualLayerHdrBuf`:** `compose_orientation` updates metadata in
+- **Orientation & `ImageBuf`:** `compose_orientation` updates metadata in
   O(1); `apply_orientation*` physically applies an explicit transform;
-  `bake_orientation*` / `gainmap::bake_dual_layer_orientation*` bake pending
+  `bake_orientation*` / `gainmap::bake_image_orientation*` bake pending
   orientation (zero-copy when already `Identity`). Apply gain maps via
   `gainmap::apply_gain_map_with` or `gainmap::apply_gain_map_oriented` with
   explicit `gainmap::GainMapApplyConfig::from_headroom_stops` (log₂ stops) or
   `from_display_boost_linear` (linear multiplier) and an optional
   `Option<&dyn Pulse>` (pass `None` when cancellation/progress is not needed).
 - **Planar YCbCr, GBR, RGB & monochrome:** `reconstruct_planar_to_buf`,
-  zero-alloc `reconstruct_planar_into`, and `reconstruct_planar_f32` all read
-  source interpretation (`color()`, `effective_range()`, `matrix_coefficients()`,
+  zero-alloc `reconstruct_planar_into`, bounded-slice `reconstruct_planar_rows_into`,
+  `reconstruct_planar_f32`, and forward `PlanarCapturePlan` all read source
+  interpretation (`color()`, `effective_range()`, `matrix_coefficients()`,
   `effective_alpha()`) identically from `PlanarView`, supporting all 9 H.273 NCL
   matrices and siting-exact `PlanarReconstructionOptions::bilinear()`.
 - **HDR & ICC/CMS:** `Bt2446A::pipeline_managed()` (or explicit typed
@@ -119,7 +168,8 @@ per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
 | `fast` | Default-off (binaries only); defaults plans to `Accelerators::ROW_PIPELINE` (all row-pipeline SIMD without gainmap bloat) |
 | `avx512` | Opt-in AVX-512F F16C & vector tiers |
 | `precise-portable` | Portable bit-exact FMA on strict WASM engines |
-| `rgb`, `imgref` | Core `PixelType` and `imgref` interop |
+| `rgb-08` (`rgb`), `imgref-1` (`imgref`) | Forwards versioned `rgb` 0.8 (`PixelElement`) and `imgref` 1.x interop from `zenpixels` |
+| `allocator-api` | Forwards opt-in Rust 1.100+ `core::alloc::Allocator` support from `zenpixels` |
 
 ## MSRV
 

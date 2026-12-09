@@ -1,25 +1,27 @@
-## 0.5 Greenfield Architecture (Current Branch)
+## 0.6 Greenfield Architecture (Current Branch)
 
-The workspace is on the `0.5.0` greenfield architecture (`zenpixels` MSRV 1.85,
+The workspace is on the `0.6.0` greenfield architecture (`zenpixels` MSRV 1.85,
 `zenpixels-convert` MSRV 1.89, `#![forbid(unsafe_code)]`, `no_std + alloc` default):
 
 - **Core (`zenpixels`):** `SampleLayout` (`SampleType`, `ChannelOrder`, `BitPacking`),
   `ColorSpace` (`Rgb`, `Gray`, `Oklab`, `Xyz`, `Perceptual`, `Icc`, `Cmyk`),
-  `ColorOrigin`, `ImageSpec`, `PixelBuf` / `PixelView` / `PixelViewMut` / `PixelCow`,
+  `ColorOrigin`, `PixelFormat`, `PixelBuf` / `PixelView` / `PixelViewMut` / `PixelCow`,
   external owned storage (`ByteStorage` / `ByteStorageMut`, `PixelBuf::from_external*`,
-  `OwnedPlane::from_external*`, fallible CoW), `BandedBuf`, `OwnedPlane` / `PlaneView` /
+  `PlaneBuf::from_external*`, fallible CoW), `BandedBuf`, `PlaneBuf` / `PlaneView` /
   `PlaneViewMut`, `PlanarBuf` / `PlanarView` / `PlanarViewMut` (with color/matrix/range/alpha
-  metadata), `SampleEncoding` / `CodePlane` / `CodePlaneMut`, symmetric `imgref` and
-  `image 0.25` interop, and portable XXH3-64 content hashing (`hash` feature).
+  metadata), `SampleEncoding` / `CodePlane` / `CodePlaneMut`, multi-version sealed `rgb-08`
+  (`rgb` alias), `imgref-1` (`imgref` alias), and `image-025` (`image` 0.25) interop, and
+  portable XXH3-64 content hashing (`hash` feature).
 - **Converter (`zenpixels-convert`):** `ConvertPolicy` (`LumaDomain::{Encoded, LinearLight}`,
   `DepthPolicy`, `AlphaPolicy`, `GamutPolicy`, `RangePolicy`, `allow_approximate`),
-  stateless `Send + Sync` `RowPlan` (zero heap allocation per row), `ImagePlan`,
+  stateless `Send + Sync` `RowPlan` (zero heap allocation per row), `PixelPlan`, `ConvertPlan`,
   `OutputPlan` / `adapt_for_encode`, `Negotiate`, `gainmap` (ISO 21496-1 / UltraHDR),
   `orient` (contiguous + banded), `measure` (`measure_cll`, `measure_histogram`,
   `measure_max_smoothed`), `ycbcr` (`from_cicp_code`, `ycbcr_to_rgb_from_planar`),
   pluggable `CmsBackend` (`MoxCms`, `Lcms`), and ergonomic `to_rgb8..to_bgra8`.
 - **Feature layout:** `zenpixels` has no `planar` feature (always compiled); `zenpixels-convert`
   keeps `icc-db` and `fast` default-off (`tools/icc-collapse-no-db` verifies minimal no-db builds).
+- **0.6 streaming:** [docs/greenfield-0.6-streaming.md](docs/greenfield-0.6-streaming.md) describes registered gain maps, replay factories, direct sink fusion, and fallible producer-sized one-pass scratch.
 - **Migration guide:** `docs/migration-0.2-to-0.5.md`.
 - **Recent 0.5 fixes recorded for regression tracking:**
   - `Transfer::DciCinema` (SMPTE ST 428-1) OETF must multiply by `48.0 / 52.37` *before*
@@ -30,7 +32,7 @@ The workspace is on the `0.5.0` greenfield architecture (`zenpixels` MSRV 1.85,
     profiles so `moxcms::ColorProfile::new_srgb()` never applies sRGB OETF to extended Linear F32;
     it also declines `AbsoluteColorimetric`, active-intent float `D2B*`/`B2D*` MPE tags, and
     unequal adjacent RGB TRCs.
-  - `OutputPlan` / `RowPlan` / `ImagePlan` canonicalize unverified `AlphaMode::Opaque` alpha
+  - `OutputPlan` / `RowPlan` / `PixelPlan` canonicalize unverified `AlphaMode::Opaque` alpha
     (staying zero-copy only when `SampleClaims::all_opaque` is proven), require
     `IdentificationUse::MatrixTrcSubstitution` for structured `Rgb`/`RgbCustom`/`Gray`
     destinations (rejecting `MetadataOnly` or conflicting-TRC ICC profiles), and validate active
@@ -157,6 +159,38 @@ When preparing to publish:
 See also: `CHANGELOG.md` — the 0.3.0 queue section accumulates non-tolerated breaks for batched release.
 
 ## Known Bugs
+
+- Fixed (0.6 targeted polish): contiguous row reads recovered borrowed height by
+  division on each row; inline extent checks retain the four-word typed layout.
+  Lazy planar reconstruction now uses 16-row cores with conditional vertical halo,
+  and measured peak cursors use 32 rows. Regression tests cover bounds, odd crop
+  phase, nearest/bilinear lookahead and conditional measured-pass reads.
+
+- Fixed (0.6 Stage 5, independent audit): lazy identity metadata diverged from
+  eager completion, direct gain maps ignored map orientation, and LazyConvert
+  lost replay capability. Regressions cover exact row pointers/pitch, optional
+  HDR, all orientation policies and conversion-to-measured-conversion replay.
+- Fixed (0.6 Stage 5): dynamic RasterBuf mutable grids allowed invalid descriptor
+  replacement; row-only mutation now preserves descriptors and clears claims.
+  Large streamed frames no longer need hypothetical whole-frame allocation size
+  to fit isize, and Slab word storage retains exact logical byte prefixes.
+
+- Fixed (0.6 Stage 4): InlinePlanes mapping expanded each closure across all
+  1–5-plane branches. Single-loop construction and out-of-line packing/unpacking
+  reduce default-feature x86_64 release core `.text*` from 440,544 to 363,952 bytes
+  with rustc 1.99.1; see docs/speed-and-size.md for the measured scope.
+- Fixed (0.6 Stage 4): borrowed planar/banded carriers lacked symmetric strip and
+  replay entry points. Typed Grid aliases/narrowing, raw-group readback, direct
+  Grid/imgref interop and sample-strided P010 plane ingress now have cold-start
+  regressions. Typed multi-row grids require whole-pixel strides for infallible
+  imgref export; runtime byte layouts retain sample-aligned padding.
+
+- Fixed (0.6 Stage 2): the `bt2446a,perceptual` converter test combination imported
+  `DiffuseWhite` only under `gainmap`; its HDR streaming test now imports it under
+  the same feature condition as the test. Pixel assertions remain unchanged.
+- Fixed (0.6 Stage 3): the artificial one-pass strip-size refusal was removed.
+  Producer strips grow reusable scratch fallibly; resident factories retain a
+  roughly 64 KiB strip target.
 
 - The 0.5 portability matrix uses QEMU 10.2.1 for s390x user-mode
   tests. The same debug executable produced 0 instead of 237 for the

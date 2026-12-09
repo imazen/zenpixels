@@ -6,6 +6,61 @@ All notable changes to `zenpixels` and `zenpixels-convert` are documented in thi
 Versions `0.2.17`, `0.3.x`, and `0.4.x` were internal development milestones that were never
 published to crates.io; their surviving changes are consolidated below under `0.5.0`.
 
+## [Unreleased]
+
+### QUEUED BREAKING CHANGES
+
+#### zenpixels 0.6.0
+
+- `74d3fcf3`: core `Slab`, `Grid`, `Raster`, registered `Image` groups and lending strips.
+- Eight-byte allocation words now have exact eight-byte alignment on every target;
+  native i686 u64/f64 allocations use the four-byte word class.
+
+- Exact logical byte lengths are tracked for W2/W4/W8 via `WordVec`; partial-word
+  extraction refuses without changing original Vec capacity/alignment.
+- Dynamic raster mutation lends checked row bytes, preserving grid/plane descriptors.
+- Lazy window admission validates large frame geometry independently of actual window allocations.
+
+- Contiguous row access checks byte extents inline, preserving compact typed grids
+  without recovering height by division on each row.
+- Multi-version-safe ecosystem interop: versioned `image-025` (replacing unversioned `image`),
+  `rgb-08` (`rgb` alias), and `imgref-1` (`imgref` alias) backed by renamed dependencies
+  (`image_025`, `rgb_08`, `imgref_1`) and sealed `zenpixels::interop` traits (plus bidirectional
+  `TryFrom<PixelBuf> for DynamicImage` and `TryFrom<ImgRef/ImgRefMut> for TypedGridView*`) so
+  future `rgb-09` / `image-026` can coexist additively under Cargo feature unification.
+
+#### zenpixels-convert 0.6.0
+
+- Lazy planar reconstruction amortizes setup across 16-row cores, with vertical
+  halo only for vertically subsampled bilinear input; peak scans use bounded
+  multi-row cursors. Root docs map caller tasks to carriers and eager/lazy contracts.
+
+- Gain-map APIs consume `ImageView`/`ImageBuf` and reconstruct planar base/map rows on demand.
+- Lazy reconstruction, gain-map and conversion adapters support replayed peak measurement,
+  exact bilinear seams and ordered-dither row phase, and direct destination fusion.
+- Producer strip heights are unrestricted; reusable scratch grows fallibly.
+  Resident replay factories use a roughly 64 KiB strip target.
+
+- Loop-based inline-plane construction and shared concrete Raster operations reduce release codegen.
+- Borrowed and owned packed/planar/banded carriers now share strip/window and replay factories.
+- `ImageBuf::as_view` is conventional and infallible; `try_as_view` retains fallible descriptor reservation.
+  Image dimensions and four-argument borrowed gain-map construction match the owned API.
+- Typed Grid aliases, direct narrowing, raw-group readback, sample-strided plane ingress and Grid/imgref interop
+  simplify codec and kernel boundaries. Typed multi-row grids require whole-pixel strides; byte-layout grids
+  keep arbitrary sample-aligned byte strides.
+
+- Audit fixes preserve identity-strip metadata and byte pitch, require shared gain-map
+  orientation, retain conversion replay with resolved peaks, and canonicalize empty HDR declarations.
+
+#### Workspace and documentation
+
+- Ported the verified zenpsy-api improvements to 0.6 views; synchronized standalone
+  consumer and docs-WASM lockfiles for locked CI builds.
+- Regenerated supported, feature, and internal API snapshots with the pinned
+  nightly; updated the interactive type atlas, guide, migration map, and examples.
+- Added `LazyConvertExt::windowed` and a color-free raw Raster borrowing method
+  so the documented physical/semantic boundary uses the same borrowing idiom.
+
 ## [0.5.0] - 2026-12-02
 
 Major `0.5.0` release unifying pixel descriptors, color authority, zero-copy and
