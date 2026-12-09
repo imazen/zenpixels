@@ -368,5 +368,6 @@ jobs:
 
       - name: Check all feature combinations
         run: |
-          cargo check --workspace --features rgb,imgref
-          cargo hack check --workspace --feature-powerset --depth 2 --no-dev-deps --group-features imgref-1,rgb-08 --exclude-features default,rgb,imgref
+          cargo check -p zenpixels -p zenpixels-convert --features rgb,imgref
+          cargo hack check -p zenpixels -p zenpixels-convert --feature-powerset --depth 2 --no-dev-deps --group-features imgref-1,rgb-08 --exclude-features default,rgb,imgref
+          cargo hack check -p zenpsy-api -p zenpsy-testkit --feature-powerset --no-dev-deps --exclude-features default
