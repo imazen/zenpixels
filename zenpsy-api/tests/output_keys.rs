@@ -50,8 +50,8 @@ impl Metric for MetricFixture {
     }
     fn evaluate(
         &mut self,
-        _: &PixelView<'_>,
-        _: &PixelView<'_>,
+        _: &FrameView<'_>,
+        _: &FrameView<'_>,
         _: EvalOpts<'_>,
     ) -> MetricResult<Native> {
         Ok(Native {
@@ -69,7 +69,7 @@ fn names(n: usize) -> Vec<String> {
 }
 fn run(keys: Vec<String>, maps: bool) -> MetricResult<ErasedEvaluation> {
     let mut m = Erased::new(Erased::new(MetricFixture { names: keys, maps }));
-    let pixels = PixelView::new(&[0], 1, 1, 1, &formats::GRAY8_SRGB).unwrap();
+    let pixels = FrameView::Packed(PixelView::new(&[0], 1, 1, 1, &formats::GRAY8_SRGB).unwrap());
     score(
         &mut m,
         &pixels,

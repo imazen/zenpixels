@@ -116,13 +116,13 @@ fn formats() -> Vec<PixelFormat> {
     cases.push(
         PixelFormat::new(
             SampleLayout::RGBF32,
-            ColorSpace::RgbCustom {
-                primaries: Arc::new(CustomPrimaries::ACES_CG),
-                transfer: Transfer::Linear,
-                range: SignalRange::Full,
-                alpha: AlphaMode::None,
-                diffuse_white: None,
-            },
+            ColorSpace::rgb_custom_arc(
+                Arc::new(CustomPrimaries::ACES_CG),
+                Transfer::Linear,
+                SignalRange::Full,
+                AlphaMode::None,
+                None,
+            ),
         )
         .unwrap(),
     );
@@ -625,7 +625,7 @@ mod hdr {
     use std::sync::Mutex;
     use zenpixels_convert::{
         ContentLightLevel, ConvertError, ConvertPolicy, DiffuseWhite, HdrMetadata, HlgRendering,
-        HlgRenderingParams, ImagePlan, MasteringDisplay, Nits, PeakSource, PreparedMapper,
+        HlgRenderingParams, MasteringDisplay, Nits, PeakSource, PixelPlan, PreparedMapper,
         Requirements, StripMapper, ToneMapContext, ToneMapper, measure_peak,
     };
 
@@ -677,11 +677,11 @@ mod hdr {
         let missing = measure_peak(&source, white, None).unwrap_err();
         assert_eq!(*missing.error(), ConvertError::HlgRenderingRequired);
         for display_peak in [1000.0, 2000.0] {
-            let render = HlgRendering::new(HlgRenderingParams {
-                peak: Nits::new_positive(display_peak).unwrap(),
-                black_nits: -0.0,
-                system_gamma: 1.2,
-            })
+            let render = HlgRendering::new(HlgRenderingParams::new(
+                Nits::new_positive(display_peak).unwrap(),
+                -0.0,
+                1.2,
+            ))
             .unwrap();
             assert_eq!(render.black_nits().to_bits(), 0);
             assert_eq!(render.peak().nits(), display_peak);
@@ -697,11 +697,11 @@ mod hdr {
 
         let display_image =
             PixelBuf::new_signal_white(67, 1, PixelFormat::RGB16_BT2100_HLG_1000).unwrap();
-        let override_render = HlgRendering::new(HlgRenderingParams {
-            peak: Nits::new_positive(2000.0).unwrap(),
-            black_nits: 0.02,
-            system_gamma: 1.3,
-        })
+        let override_render = HlgRendering::new(HlgRenderingParams::new(
+            Nits::new_positive(2000.0).unwrap(),
+            0.02,
+            1.3,
+        ))
         .unwrap();
         let peak = measure_peak(&display_image, white, Some(override_render)).unwrap();
         assert!(
@@ -750,7 +750,7 @@ mod hdr {
         let image =
             PixelBuf::from_typed(vec![[65535u16; 3]; 4], 4, 1, PixelFormat::RGB16_BT2100_PQ)
                 .unwrap();
-        let missing = ImagePlan::convert_with_peak(
+        let missing = PixelPlan::convert_with_peak(
             &image,
             PixelFormat::RGB8_SRGB,
             &policy,
@@ -767,7 +767,7 @@ mod hdr {
             (PeakSource::Declared, 1200.0),
             (PeakSource::Fixed(Nits::new_positive(731.0).unwrap()), 731.0),
         ] {
-            ImagePlan::convert_with_peak(&tagged, PixelFormat::RGB8_SRGB, &policy, source).unwrap();
+            PixelPlan::convert_with_peak(&tagged, PixelFormat::RGB8_SRGB, &policy, source).unwrap();
             assert_eq!(*probe.0.lock().unwrap(), Some(expected), "{source:?}");
         }
     }

@@ -150,10 +150,7 @@ fn from_bytes_f16_and_f32_and_f64_copy_safely_from_odd_address() {
     assert_eq!((raw_f64.as_ptr() as usize) % 2, 1);
     let spec_f64 = PixelFormat::new(
         SampleLayout::new(SampleType::F64, zenpixels::ChannelOrder::Gray),
-        ColorSpace::Untagged {
-            total_channels: 1,
-            alpha: zenpixels::AlphaMode::None,
-        },
+        ColorSpace::untagged(1, zenpixels::AlphaMode::None),
     )
     .unwrap();
     let buf_f64 = PixelBuf::from_bytes(raw_f64, 2, 1, spec_f64).unwrap();
@@ -193,7 +190,7 @@ fn allocating_constructors_and_into_contiguous_preserve_alignment() {
     backing[11..17].copy_from_slice(row1);
 
     let buf = PixelBuf::from_storage_parts(
-        PixelStorage::U8(backing),
+        PixelStorage::adopt_vec(backing, 1).unwrap(),
         1,
         1,
         2,
@@ -203,9 +200,9 @@ fn allocating_constructors_and_into_contiguous_preserve_alignment() {
     .unwrap();
     let tight = buf.into_tight_rows().unwrap();
     assert_eq!(
-        tight.byte_offset(),
-        1,
-        "cannot shift to odd offset 0 for U16"
+        (tight.as_view().row(0).as_ptr() as usize) % 2,
+        0,
+        "U16 row pointer must stay 2-byte aligned"
     );
     assert_eq!(tight.as_view().row_as::<u16>(0).unwrap(), &[100, 200, 300]);
     assert_eq!(tight.as_view().row_as::<u16>(1).unwrap(), &[400, 500, 600]);
@@ -213,7 +210,7 @@ fn allocating_constructors_and_into_contiguous_preserve_alignment() {
 
 #[test]
 fn plane_buf_and_banded_buf_clone_preserve_alignment_under_odd_allocator() {
-    use zenpixels::{BandSizing, BandedBuf, PlaneBuf, PlaneFormat, PlaneRole};
+    use zenpixels::{BandSizing, PlaneBuf, PlaneFormat, PlaneRole};
 
     // 1. PlaneBuf backed by odd-allocated Vec<u8> at byte_offset = 1 (even pointer for U16).
     let mut plane_raw = vec![0u8; 1 + 2 * 6]; // 2 rows, width=2 U16 (4 B/row), stride=6 B
@@ -227,45 +224,30 @@ fn plane_buf_and_banded_buf_clone_preserve_alignment_under_odd_allocator() {
         (cloned.as_view().row(0).as_ptr() as usize) % core::mem::align_of::<u16>(),
         0
     );
-    assert_eq!(cloned.row_as::<u16>(0).unwrap(), &[101, 202]);
-    assert_eq!(cloned.row_as::<u16>(1).unwrap(), &[303, 404]);
+    assert_eq!(cloned.as_view().row_as::<u16>(0).unwrap(), &[101, 202]);
+    assert_eq!(cloned.as_view().row_as::<u16>(1).unwrap(), &[303, 404]);
     let try_cloned = plane.try_clone().unwrap();
-    assert_eq!(try_cloned.row_as::<u16>(0).unwrap(), &[101, 202]);
-    assert_eq!(try_cloned.row_as::<u16>(1).unwrap(), &[303, 404]);
+    assert_eq!(try_cloned.as_view().row_as::<u16>(0).unwrap(), &[101, 202]);
+    assert_eq!(try_cloned.as_view().row_as::<u16>(1).unwrap(), &[303, 404]);
 
-    // 2. BandedBuf built zero-copy from an odd-allocated Vec<u8> at offset=1 for U16.
-    let mut band_raw = vec![0u8; 1 + 2 * 8]; // 2 rows of 1 RGB16 pixel (6 B/row), stride=8 B
-    assert_eq!((band_raw.as_ptr() as usize) % 2, 1);
-    band_raw[1..7].copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[10u16, 20, 30]));
-    band_raw[9..15].copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[40u16, 50, 60]));
-    let pbuf = PixelBuf::from_storage_parts(
-        PixelStorage::U8(band_raw),
-        1,
-        1,
-        2,
-        8,
-        PixelFormat::RGB16_SRGB,
-    )
-    .unwrap();
-    let banded = BandedBuf::from_buf(pbuf, BandSizing::RowsPerBand(4)).unwrap();
+    // 2. Banded PixelBuf clone preserves U16 alignment under odd allocator.
+    let mut banded =
+        PixelBuf::new_banded(1, 2, PixelFormat::RGB16_SRGB, BandSizing::RowsPerBand(1)).unwrap();
+    banded
+        .row_mut(0)
+        .copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[10u16, 20, 30]));
+    banded
+        .row_mut(1)
+        .copy_from_slice(bytemuck::cast_slice::<u16, u8>(&[40u16, 50, 60]));
     let b_cloned = banded.clone();
     assert_eq!(
         (b_cloned.row(0).as_ptr() as usize) % core::mem::align_of::<u16>(),
         0
     );
-    assert_eq!(
-        b_cloned.band_view(0).unwrap().row_as::<u16>(0).unwrap(),
-        &[10, 20, 30]
-    );
-    assert_eq!(
-        b_cloned.band_view(0).unwrap().row_as::<u16>(1).unwrap(),
-        &[40, 50, 60]
-    );
+    assert_eq!(b_cloned.as_view().row_as::<u16>(0).unwrap(), &[10, 20, 30]);
+    assert_eq!(b_cloned.as_view().row_as::<u16>(1).unwrap(), &[40, 50, 60]);
     let b_try = banded.try_clone().unwrap();
-    assert_eq!(
-        b_try.band_view(0).unwrap().row_as::<u16>(1).unwrap(),
-        &[40, 50, 60]
-    );
+    assert_eq!(b_try.as_view().row_as::<u16>(1).unwrap(), &[40, 50, 60]);
 
     trait HelperExt {
         fn from_storage_parts_or_offset(raw: Vec<u8>) -> Self;
@@ -273,7 +255,7 @@ fn plane_buf_and_banded_buf_clone_preserve_alignment_under_odd_allocator() {
     impl HelperExt for PlaneBuf {
         fn from_storage_parts_or_offset(raw: Vec<u8>) -> Self {
             PlaneBuf::from_storage_with_byte_offset(
-                PixelStorage::U8(raw),
+                PixelStorage::adopt_vec(raw, 1).unwrap(),
                 1,
                 2,
                 2,
@@ -282,5 +264,27 @@ fn plane_buf_and_banded_buf_clone_preserve_alignment_under_odd_allocator() {
             )
             .unwrap()
         }
+    }
+}
+
+#[test]
+fn pixel_buf_clone_preserves_incidental_alignment_with_odd_native_byte_owner() {
+    let values = [17u16, 513, 1023, 65535];
+    let mut bytes = vec![0xCCu8; 9];
+    bytes[1..].copy_from_slice(bytemuck::cast_slice(&values));
+    assert_eq!(bytes.as_ptr() as usize % 2, 1);
+    let buf = PixelBuf::from_storage_parts(
+        PixelStorage::adopt_vec(bytes, 1).unwrap(),
+        1,
+        2,
+        2,
+        4,
+        PixelFormat::GRAY16_SRGB,
+    )
+    .unwrap();
+    for copy in [buf.clone(), buf.try_clone().unwrap()] {
+        assert_eq!(copy.as_view().row_as::<u16>(0).unwrap(), &values[..2]);
+        assert_eq!(copy.as_view().row_as::<u16>(1).unwrap(), &values[2..]);
+        assert_eq!(copy.row(0).as_ptr() as usize % 2, 0);
     }
 }

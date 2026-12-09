@@ -26,9 +26,9 @@ struct A<'a> {
     preparations: Rc<Cell<usize>>,
     map_pointer: Rc<Cell<*const f32>>,
 }
-fn sum(r: &PixelView<'_>) -> u64 {
-    (0..r.height())
-        .flat_map(|y| r.row(y))
+fn sum(r: &FrameView<'_>) -> u64 {
+    (0..packed(r).height())
+        .flat_map(|y| packed(r).row(y))
         .map(|&v| u64::from(v))
         .sum()
 }
@@ -36,7 +36,7 @@ impl A<'_> {
     fn result(
         &self,
         reference: u64,
-        d: &PixelView<'_>,
+        d: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<NativeA> {
         opts.checkpoint()?;
@@ -60,39 +60,41 @@ impl Metric for A<'_> {
     }
     fn evaluate(
         &mut self,
-        r: &PixelView<'_>,
-        d: &PixelView<'_>,
+        r: &FrameView<'_>,
+        d: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<NativeA> {
         self.cold.set(self.cold.get() + 1);
         self.result(sum(r), d, opts)
     }
 }
-struct PreparedA<'a, 'c> {
-    scorer: &'a A<'c>,
+struct PreparedA {
+    scorer: A<'static>,
     reference: u64,
 }
-impl<'c> PrepareReference for A<'c> {
-    type Prepared<'a>
-        = PreparedA<'a, 'c>
-    where
-        Self: 'a;
+impl PrepareReference for A<'_> {
+    type Prepared = PreparedA;
     fn warm_reference(
-        &mut self,
-        r: &PixelView<'_>,
+        &self,
+        r: &FrameView<'_>,
         opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Prepared<'_>> {
+    ) -> MetricResult<Self::Prepared> {
         opts.checkpoint()?;
         self.preparations.set(self.preparations.get() + 1);
         Ok(PreparedA {
-            scorer: self,
+            scorer: A {
+                label: "prepared",
+                cold: self.cold.clone(),
+                preparations: self.preparations.clone(),
+                map_pointer: self.map_pointer.clone(),
+            },
             reference: sum(r),
         })
     }
 }
-impl WarmReference for PreparedA<'_, '_> {
+impl WarmReference for PreparedA {
     type Output = NativeA;
-    fn evaluate(&mut self, d: &PixelView<'_>, opts: EvalOpts<'_>) -> MetricResult<NativeA> {
+    fn evaluate(&mut self, d: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<NativeA> {
         self.scorer.result(self.reference, d, opts)
     }
 }
@@ -112,22 +114,24 @@ impl Metric for B {
     }
     fn evaluate(
         &mut self,
-        _: &PixelView<'_>,
-        _: &PixelView<'_>,
+        _: &FrameView<'_>,
+        _: &FrameView<'_>,
         _: EvalOpts<'_>,
     ) -> MetricResult<NativeB> {
         Ok(NativeB(3.5))
     }
 }
-fn view(rows: u32) -> PixelView<'static> {
-    PixelView::new(
-        &[1, 2, 3, 4, 5, 6, 255, 255, 255, 7, 8, 9, 10, 11, 12],
-        2,
-        rows,
-        9,
-        &formats::RGB8_SRGB,
+fn view(rows: u32) -> FrameView<'static> {
+    FrameView::Packed(
+        PixelView::new(
+            &[1, 2, 3, 4, 5, 6, 255, 255, 255, 7, 8, 9, 10, 11, 12],
+            2,
+            rows,
+            9,
+            &formats::RGB8_SRGB,
+        )
+        .unwrap(),
     )
-    .unwrap()
 }
 fn a<'a>(label: &'a str) -> A<'a> {
     A {
@@ -182,7 +186,7 @@ fn heterogeneous_stack_runs_every_metric_and_keeps_original_native_data() {
     assert_eq!(cold.get(), 1);
 }
 #[test]
-fn prepared_object_retains_borrowed_scorer_geometry_and_fresh_controls() {
+fn prepared_object_owns_state_geometry_and_fresh_controls() {
     let label = String::from("prepared borrowed config");
     let first = a(&label);
     let cold = first.cold.clone();
@@ -190,7 +194,9 @@ fn prepared_object_retains_borrowed_scorer_geometry_and_fresh_controls() {
     let mut metrics: Vec<Box<dyn DynPrepareReference + '_>> =
         vec![Box::new(Erased::new(Erased::new(Box::new(first))))];
     for metric in &mut metrics {
-        let mut warm = metric.prepare(&view(2), EvalOpts::new()).unwrap();
+        let mut warm = metric
+            .warm_reference_erased(&view(2), EvalOpts::new())
+            .unwrap();
         let error = warm.evaluate(&view(1), EvalOpts::new()).err().unwrap();
         assert_eq!(error.error().kind(), ErrorKind::DimensionMismatch);
         let error = warm
@@ -250,8 +256,8 @@ fn erased_checked_scoring_visits_each_output_set_without_boxed_iterators() {
         }
         fn evaluate(
             &mut self,
-            _: &PixelView<'_>,
-            _: &PixelView<'_>,
+            _: &FrameView<'_>,
+            _: &FrameView<'_>,
             _: EvalOpts<'_>,
         ) -> MetricResult<V> {
             Ok(V(self.0.clone()))
@@ -263,4 +269,11 @@ fn erased_checked_scoring_visits_each_output_set_without_boxed_iterators() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(output.scores().next().unwrap().value, 0.0);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+fn packed<'a, 'b>(f: &'b FrameView<'a>) -> &'b PixelView<'a> {
+    let FrameView::Packed(p) = f else {
+        panic!("packed test fixture")
+    };
+    p
 }

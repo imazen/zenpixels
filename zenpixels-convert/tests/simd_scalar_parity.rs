@@ -324,11 +324,11 @@ fn parity_hlg_pq_narrow_matte_and_bitpacking() {
     // HLG BT.2100-3 display rendering (with non-zero black lift Lb = 0.05!)
     #[cfg(feature = "hdr-transfers")]
     {
-        let hlg_lift = HlgRendering::new(zenpixels_convert::HlgRenderingParams {
-            peak: Nits::new_positive(1000.0).unwrap(),
-            black_nits: 0.05,
-            system_gamma: 1.2,
-        })
+        let hlg_lift = HlgRendering::new(zenpixels_convert::HlgRenderingParams::new(
+            Nits::new_positive(1000.0).unwrap(),
+            0.05,
+            1.2,
+        ))
         .unwrap();
         let hlg_spec = PixelFormat::new(
             SampleLayout::RGB16,
@@ -809,10 +809,10 @@ fn parity_fast_rows_wide_layouts_premul_and_all_transfers() {
 #[test]
 fn parity_gainmap_applier_all_modes_zero_bit() {
     use core::num::NonZeroU32;
-    use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapResample, apply_gain_map_with};
+    use zenpixels_convert::gainmap::{GainMapApplyConfig, GainMapResample};
     use zenpixels_convert::{
-        DualLayerHdrView, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata,
-        Orientation, PixelBuf, SignedFraction, UnsignedFraction,
+        GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata, PixelBuf,
+        SignedFraction, UnsignedFraction,
     };
 
     let make_base = |w: u32, h: u32, spec: PixelFormat| -> PixelBuf {
@@ -841,21 +841,11 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
 
     let make_gm_u8 = |w: u32, h: u32, ch: usize| -> PixelBuf {
         let spec = if ch == 3 {
-            PixelFormat::new(
-                SampleLayout::RGB8,
-                ColorSpace::Untagged {
-                    total_channels: 3,
-                    alpha: AlphaMode::None,
-                },
-            )
-            .unwrap()
+            PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap()
         } else {
             PixelFormat::new(
                 SampleLayout::GRAY8,
-                ColorSpace::Untagged {
-                    total_channels: 1,
-                    alpha: AlphaMode::None,
-                },
+                ColorSpace::untagged(1, AlphaMode::None),
             )
             .unwrap()
         };
@@ -872,10 +862,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
     let make_gm_u16 = |w: u32, h: u32| -> PixelBuf {
         let spec = PixelFormat::new(
             SampleLayout::GRAY16,
-            ColorSpace::Untagged {
-                total_channels: 1,
-                alpha: AlphaMode::None,
-            },
+            ColorSpace::untagged(1, AlphaMode::None),
         )
         .unwrap();
         let mut buf = PixelBuf::new(w, h, spec).unwrap();
@@ -947,7 +934,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             "up_1ch_shared_g1_rgb",
             &base_rgb,
             &gm_up_1,
-            meta_fwd_shared_g1,
+            meta_fwd_shared_g1.clone(),
             2.2,
             None,
         ),
@@ -963,7 +950,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             "up_1ch_perch_rev_rgba",
             &base_rgba,
             &gm_up_1,
-            meta_rev_perch,
+            meta_rev_perch.clone(),
             0.8,
             None,
         ),
@@ -971,7 +958,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             "up_3ch_perch_rev_rgb",
             &base_rgb,
             &gm_up_3,
-            meta_rev_perch,
+            meta_rev_perch.clone(),
             1.2,
             None,
         ),
@@ -979,7 +966,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             "up_3ch_shared_g1_rgba_f16",
             &base_rgba,
             &gm_up_3,
-            meta_fwd_shared_g1,
+            meta_fwd_shared_g1.clone(),
             2.5,
             Some(PixelFormat::RGBAF16_LINEAR),
         ),
@@ -987,7 +974,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             "up_u16_shared_g1_rgb",
             &base_rgb,
             &gm_up_u16,
-            meta_fwd_shared_g1,
+            meta_fwd_shared_g1.clone(),
             1.75,
             None,
         ),
@@ -995,7 +982,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             "1to1_lut_shared_g1_rgb",
             &base_rgb,
             &gm_1to1_1,
-            meta_fwd_shared_g1,
+            meta_fwd_shared_g1.clone(),
             2.0,
             None,
         ),
@@ -1003,7 +990,7 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             "1to1_lut_perch_rev_rgba_srgb8",
             &base_rgba,
             &gm_1to1_1,
-            meta_rev_perch,
+            meta_rev_perch.clone(),
             0.5,
             Some(PixelFormat::RGBA8_SRGB),
         ),
@@ -1011,21 +998,15 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
             "downscale_gm_larger_than_base",
             &base_small,
             &gm_down_1,
-            meta_fwd_shared_g1,
+            meta_fwd_shared_g1.clone(),
             2.5,
             None,
         ),
     ];
 
     for (label, base, gm, meta, headroom, destination_format) in cases {
-        let dual = DualLayerHdrView::new(
-            base.as_view(),
-            gm.as_view(),
-            meta,
-            None,
-            Orientation::Identity,
-        )
-        .unwrap();
+        let dual =
+            zenpixels_convert::GainMapView::new(base.as_view(), gm.as_view(), meta, None).unwrap();
         for resample in [
             GainMapResample::Nearest,
             GainMapResample::Bilinear,
@@ -1048,8 +1029,11 @@ fn parity_gainmap_applier_all_modes_zero_bit() {
                 cfg_all = cfg_all.with_destination_format(ds.clone());
             }
 
-            let out_s = apply_gain_map_with(&dual, &cfg_scalar, None).unwrap();
-            let out_a = apply_gain_map_with(&dual, &cfg_all, None).unwrap();
+            let out_s =
+                zenpixels_convert::gainmap::apply_gain_map_view_with(&dual, &cfg_scalar, None)
+                    .unwrap();
+            let out_a = zenpixels_convert::gainmap::apply_gain_map_view_with(&dual, &cfg_all, None)
+                .unwrap();
             for y in 0..base.height() {
                 assert_eq!(
                     out_s.as_view().row(y),

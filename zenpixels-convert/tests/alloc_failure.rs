@@ -10,14 +10,13 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use zenpixels::{
-    BandSizing, BandedBuf, ColorSpace, DiffuseWhite, Orientation, PixelBuf, PixelFormat, PlanarBuf,
-    PlaneBuf, PlaneFormat, PlaneRole, SampleType,
+    BandSizing, ColorSpace, DiffuseWhite, Orientation, PixelBuf, PixelFormat, PlanarBuf, PlaneBuf,
+    PlaneFormat, PlaneRole, SampleType,
 };
 use zenpixels_convert::{
-    Accelerators, ConvertError, ConvertPolicy, ImagePlan, LightLevelMethod, PeakSource,
-    PlanarReconstructionOptions, RowPlan, YcbcrMatrix, apply_orientation, apply_orientation_banded,
-    apply_orientation_banded_into, apply_orientation_into, measure_histogram, measure_max_smoothed,
-    reconstruct_planar_f32, reconstruct_planar_into,
+    Accelerators, ConvertError, ConvertPolicy, LightLevelMethod, PeakSource, PixelPlan,
+    PlanarReconstructionOptions, RowPlan, YcbcrMatrix, apply_orientation, apply_orientation_into,
+    measure_histogram, measure_max_smoothed, reconstruct_planar_f32, reconstruct_planar_into,
 };
 
 struct FailingAlloc;
@@ -72,8 +71,8 @@ fn with_oom_above<T>(threshold: usize, f: impl FnOnce() -> T) -> T {
 fn converter_allocating_paths_return_allocation_failed_on_oom() {
     let src = PixelBuf::new(64, 64, PixelFormat::RGBA8_SRGB).unwrap();
 
-    // 1. ImagePlan::execute OOM
-    let plan = ImagePlan::build(
+    // 1. PixelPlan::execute OOM
+    let plan = PixelPlan::build(
         PixelFormat::RGBA8_SRGB,
         PixelFormat::RGBF32_LINEAR,
         &ConvertPolicy::permissive(),
@@ -97,20 +96,22 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::AllocationFailed);
 
-    // 3. apply_orientation & apply_orientation_banded OOM
+    // 3. apply_orientation (single-slab and banded) OOM
     let err = with_oom_above(4096, || {
         apply_orientation(&src.as_view(), Orientation::Rotate90)
     })
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::AllocationFailed);
 
-    let banded = BandedBuf::from_view(&src.as_view(), BandSizing::MaxBandBytes(4096)).unwrap();
+    let banded = PixelBuf::new_banded(
+        64,
+        64,
+        PixelFormat::RGBA8_SRGB,
+        BandSizing::MaxBandBytes(4096),
+    )
+    .unwrap();
     let err = with_oom_above(2048, || {
-        apply_orientation_banded(
-            &banded,
-            Orientation::Rotate90,
-            BandSizing::MaxBandBytes(4096),
-        )
+        apply_orientation(&banded.as_view(), Orientation::Rotate90)
     })
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::AllocationFailed);
@@ -140,7 +141,7 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
         PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
     )
     .unwrap();
-    let planar = PlanarBuf::from_planes(64, 64, vec![y, cb, cr])
+    let planar = PlanarBuf::new(64, 64, vec![y, cb, cr])
         .unwrap()
         .with_color(ColorSpace::SRGB)
         .with_matrix_coefficients(YcbcrMatrix::Bt709.to_matrix_coefficients());
@@ -169,9 +170,9 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
     .unwrap_err();
     assert_eq!(*err.error(), ConvertError::AllocationFailed);
 
-    // 6. ImagePlan::execute_into into externally backed immutable PixelBuf returns AllocationFailed
+    // 6. PixelPlan::execute_into into externally backed immutable PixelBuf returns AllocationFailed
     // without panicking and preserves destination pixels, backing, and metadata.
-    let copy_plan = ImagePlan::build(
+    let copy_plan = PixelPlan::build(
         PixelFormat::RGBA8_SRGB,
         PixelFormat::RGBA8_SRGB,
         &ConvertPolicy::lossless(),
@@ -198,62 +199,37 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
         &zenpixels::ColorOrigin::from_cicp(zenpixels::Cicp::SRGB)
     );
 
-    // 7. ImagePlan::execute_into into single-band externally backed BandedBuf returns AllocationFailed.
-    let mut ext_banded = BandedBuf::from_buf(ext_dst, BandSizing::RowsPerBand(64)).unwrap();
-    assert_eq!(ext_banded.band_count(), 1);
-    let err = with_oom_above(4096, || copy_plan.execute_into(&src, &mut ext_banded)).unwrap_err();
-    assert_eq!(*err.error(), ConvertError::AllocationFailed);
-    assert!(ext_banded.attached_claims().all_opaque);
-    assert_eq!(ext_banded.row(0)[0], 0x5A);
-
-    // 8. apply_orientation_banded_into into single-band externally backed BandedBuf returns
-    // AllocationFailed for both non-axis-swapping and axis-swapping orientations.
-    let src_single = BandedBuf::from_buf(src.clone(), BandSizing::RowsPerBand(64)).unwrap();
+    // 7. apply_orientation_into into externally backed immutable PixelBuf returns AllocationFailed
+    // for both non-axis-swapping and axis-swapping orientations (on `try_cow_view_mut`).
     let err = with_oom_above(4096, || {
-        apply_orientation_banded_into(&src_single, Orientation::FlipH, &mut ext_banded)
+        let mut dst_v = ext_dst.try_cow_view_mut()?;
+        apply_orientation_into(&src.as_view(), Orientation::FlipH, &mut dst_v)
+            .map_err(|_| zenpixels::At::from(zenpixels::BufferError::AllocationFailed))
     })
     .unwrap_err();
-    assert_eq!(*err.error(), ConvertError::AllocationFailed);
-    assert_eq!(ext_banded.row(0)[0], 0x5A);
+    assert_eq!(*err.error(), zenpixels::BufferError::AllocationFailed);
+    assert!(ext_dst.attached_claims().all_opaque);
+    assert_eq!(ext_dst.row(0)[0], 0x5A);
 
-    let err = with_oom_above(4096, || {
-        apply_orientation_banded_into(&src_single, Orientation::Rotate90, &mut ext_banded)
-    })
-    .unwrap_err();
-    assert_eq!(*err.error(), ConvertError::AllocationFailed);
-    assert_eq!(ext_banded.row(0)[0], 0x5A);
-
-    // 9. GainMapApplier::apply_into into externally backed PixelBuf and single-band BandedBuf
+    // 8. GainMapApplier::apply_into into externally backed PixelBuf
     // returns AllocationFailed on CoW OOM without panicking.
     #[cfg(feature = "gainmap")]
     {
-        use zenpixels::{
-            AlphaMode, ColorSpace, DualLayerHdrView, GainMapMetadata, Orientation, SampleLayout,
-        };
+        use zenpixels::{AlphaMode, ColorSpace, GainMapMetadata, GainMapView, SampleLayout};
         use zenpixels_convert::gainmap::{GainMapApplier, GainMapApplyConfig};
 
         let base = PixelBuf::new(64, 64, PixelFormat::RGB8_SRGB).unwrap();
         let gm_fmt = PixelFormat::new(
             SampleLayout::GRAY8,
-            ColorSpace::Untagged {
-                total_channels: 1,
-                alpha: AlphaMode::None,
-            },
+            ColorSpace::untagged(1, AlphaMode::None),
         )
         .unwrap();
         let gm = PixelBuf::new(64, 64, gm_fmt).unwrap();
         let meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
-        let dual = DualLayerHdrView::new(
-            base.as_view(),
-            gm.as_view(),
-            meta,
-            None,
-            Orientation::Identity,
-        )
-        .unwrap();
+        let dual = GainMapView::new(base.as_view(), gm.as_view(), meta, None).unwrap();
         let cfg = GainMapApplyConfig::from_headroom_stops(1.0)
             .with_destination_format(PixelFormat::RGB8_SRGB);
-        let mut applier = GainMapApplier::for_view(&dual, &cfg).unwrap();
+        let mut applier = GainMapApplier::for_gain_map_view(&dual, &cfg).unwrap();
 
         let mut ext_gm_dst = PixelBuf::from_external(
             std::sync::Arc::<[u8]>::from(vec![0x3Cu8; 64 * 64 * 3].into_boxed_slice()),
@@ -270,15 +246,6 @@ fn converter_allocating_paths_return_allocation_failed_on_oom() {
         assert_eq!(*err.error(), ConvertError::AllocationFailed);
         assert!(ext_gm_dst.is_external());
         assert_eq!(ext_gm_dst.row(0)[0], 0x3C);
-
-        let mut ext_gm_banded =
-            BandedBuf::from_buf(ext_gm_dst, BandSizing::RowsPerBand(64)).unwrap();
-        let err = with_oom_above(4096, || {
-            applier.apply_into(&base, &gm.as_view(), &mut ext_gm_banded, None)
-        })
-        .unwrap_err();
-        assert_eq!(*err.error(), ConvertError::AllocationFailed);
-        assert_eq!(ext_gm_banded.row(0)[0], 0x3C);
     }
 }
 
@@ -299,9 +266,14 @@ fn into_and_row_apis_execute_with_zero_heap_allocations() {
     let src_img = PixelBuf::new(33, 29, PixelFormat::RGB8_SRGB).unwrap();
     let mut dst_img = PixelBuf::new(29, 33, PixelFormat::RGB8_SRGB).unwrap();
 
-    let src_banded =
-        BandedBuf::from_view(&src_img.as_view(), BandSizing::MaxBandBytes(33 * 3 * 7)).unwrap();
-    let mut dst_banded = BandedBuf::new(
+    let src_banded = PixelBuf::new_banded(
+        33,
+        29,
+        PixelFormat::RGB8_SRGB,
+        BandSizing::MaxBandBytes(33 * 3 * 7),
+    )
+    .unwrap();
+    let mut dst_banded = PixelBuf::new_banded(
         29,
         33,
         PixelFormat::RGB8_SRGB,
@@ -333,7 +305,7 @@ fn into_and_row_apis_execute_with_zero_heap_allocations() {
         PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
     )
     .unwrap();
-    let planar = PlanarBuf::from_planes(16, 16, vec![y, cb, cr])
+    let planar = PlanarBuf::new(16, 16, vec![y, cb, cr])
         .unwrap()
         .with_color(ColorSpace::LINEAR_SRGB)
         .with_matrix_coefficients(YcbcrMatrix::Bt709.to_matrix_coefficients());
@@ -348,8 +320,12 @@ fn into_and_row_apis_execute_with_zero_heap_allocations() {
             &mut dst_img.as_view_mut(),
         )
         .unwrap();
-        apply_orientation_banded_into(&src_banded, Orientation::Rotate270, &mut dst_banded)
-            .unwrap();
+        apply_orientation_into(
+            &src_banded.as_view(),
+            Orientation::Rotate270,
+            &mut dst_banded.as_view_mut(),
+        )
+        .unwrap();
         reconstruct_planar_into(
             &planar.as_view(),
             &mut ycbcr_dst.as_view_mut(),

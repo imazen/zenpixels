@@ -105,3 +105,8 @@ required-features = ["oklab", "hdr-transfers", "gainmap", "bt2446a", "perceptual
 name = "bench_sample_validation"
 harness = false
 required-features = ["std"]
+
+[[bench]]
+name = "bench_planar"
+harness = false
+required-features = ["std"]

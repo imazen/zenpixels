@@ -17,8 +17,8 @@ use zenpixels::{DiffuseWhite, HlgMode, HlgRendering};
 #[cfg(feature = "oklab")]
 use zenpixels_convert::GamutPolicy;
 use zenpixels_convert::{
-    Accelerators, AlphaPolicy, ConvertPolicy, DepthPolicy, ImagePlan, LumaCoefficients, LumaDomain,
-    PeakSource, RowPlan,
+    Accelerators, AlphaPolicy, ConvertPolicy, DepthPolicy, LumaCoefficients, LumaDomain,
+    PeakSource, PixelPlan, RowPlan,
 };
 
 fn pattern_bytes(spec: &PixelFormat, width: u32) -> Vec<u8> {
@@ -158,48 +158,48 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
         .unwrap();
     let rgb8_narrow = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Narrow,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Narrow,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let rgb565 = PixelFormat::new(
         SampleLayout::RGB565,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let rgb10a2 = PixelFormat::new(
         SampleLayout::RGB10A2,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::Straight,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::Straight,
+            None,
+        ),
     )
     .unwrap();
     let p010_rgb = PixelFormat::new(
         SampleLayout::RGB16
             .try_with_packing(BitPacking::P010)
             .unwrap(),
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
 
@@ -424,13 +424,13 @@ fn row_partition_and_odd_stride_canary_invariance_matrix() {
     {
         let hlg_disp = PixelFormat::new(
             SampleLayout::RGB16,
-            ColorSpace::Rgb {
-                primaries: Primaries::Bt2020,
-                transfer: Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
-                range: SignalRange::Full,
-                alpha: AlphaMode::None,
-                diffuse_white: Some(DiffuseWhite::BT2408),
-            },
+            ColorSpace::rgb(
+                Primaries::Bt2020,
+                Transfer::Hlg(HlgMode::Display(HlgRendering::REFERENCE_1000_NIT)),
+                SignalRange::Full,
+                AlphaMode::None,
+                Some(DiffuseWhite::BT2408),
+            ),
         )
         .unwrap();
         verify_partition_and_canary(
@@ -505,7 +505,7 @@ fn portable_xxh3_digests_are_invariant_across_simd_and_stride() {
     ];
 
     for (name, destination_format, pol) in targets {
-        let out_sc = ImagePlan::build(
+        let out_sc = PixelPlan::build(
             source_format.clone(),
             destination_format.clone(),
             &pol.clone().with_accelerators(Accelerators::SCALAR),
@@ -514,7 +514,7 @@ fn portable_xxh3_digests_are_invariant_across_simd_and_stride() {
         .unwrap()
         .execute(&src_tight)
         .unwrap();
-        let out_all = ImagePlan::build(
+        let out_all = PixelPlan::build(
             source_format.clone(),
             destination_format.clone(),
             &pol.with_accelerators(Accelerators::ALL),

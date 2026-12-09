@@ -4,6 +4,7 @@ exclude = [
     "scripts/icc-gen",
     "benchmarks/pixel-hash",
     "zenpsy-api",
+    "zenpsy-testkit",
     "benchmarks/moxcms-gamma",
     "site/converter-wasm",
     "apidoc",

@@ -1,0 +1,112 @@
+# zenpsy-testkit public API — supported surface (default features)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+
+## summary
+#
+#   pub modules                                 3
+#   pub types (struct/enum/trait/alias)         8
+#   pub consts/statics                          2
+#   free functions                             26
+#   inherent methods                           22
+#   struct fields                               7
+#   enum variants                               7
+#   trait roster entries (type × trait)        35
+#   auto-trait-complete types                   7
+#
+# per-module pub lines:
+#   (root)                           31
+#   fixtures                         29
+#   pulse                            15
+
+## items (75 lines)
+
+pub mod zenpsy_testkit
+pub mod fixtures
+#[non_exhaustive] pub enum fixtures::PlanarColor
+pub fixtures::PlanarColor::Bt2020Hlg
+pub fixtures::PlanarColor::Bt2020Linear
+pub fixtures::PlanarColor::Bt2020Pq
+pub fixtures::PlanarColor::DisplayP3Linear
+pub fixtures::PlanarColor::LinearSrgb
+pub struct fixtures::OwnedPackedFrame
+pub fn fixtures::OwnedPackedFrame::crop(&self, zenpixels::layout::PixelRect) -> core::result::Result<zenpsy_api::frame::FrameView<'_>, Failure>
+pub fn fixtures::OwnedPackedFrame::floats_mut(&mut self) -> core::option::Option<&mut [f32]>
+pub fn fixtures::OwnedPackedFrame::poison_and_drop(self)
+pub fn fixtures::OwnedPackedFrame::view(&self) -> zenpsy_api::frame::FrameView<'_>
+pub fn fixtures::OwnedPackedFrame::with_orientation(self, zenpixels::orientation::Orientation) -> Self
+pub struct fixtures::OwnedPlanarFrame
+pub fn fixtures::OwnedPlanarFrame::crop(&self, zenpixels::layout::PixelRect) -> core::result::Result<zenpsy_api::frame::FrameView<'_>, Failure>
+pub fn fixtures::OwnedPlanarFrame::plane_mut(&mut self, usize) -> core::option::Option<&mut [f32]>
+pub fn fixtures::OwnedPlanarFrame::poison_and_drop(self)
+pub fn fixtures::OwnedPlanarFrame::view(&self) -> zenpsy_api::frame::FrameView<'_>
+pub fn fixtures::OwnedPlanarFrame::with_orientation(self, zenpixels::orientation::Orientation) -> Self
+pub const fixtures::NON_IDENTITY_ORIENTATIONS: [zenpixels::orientation::Orientation; 7]
+pub const fixtures::STANDARD_SIZES: [(u32, u32); 3]
+pub fn fixtures::hdr_planar(u32, u32, [usize; 3], bool, fixtures::PlanarColor) -> core::result::Result<fixtures::OwnedPlanarFrame, Failure>
+pub fn fixtures::linear_pair(u32, u32, usize) -> core::result::Result<(fixtures::OwnedPackedFrame, fixtures::OwnedPackedFrame), Failure>
+pub fn fixtures::linear_planar(u32, u32, [usize; 3], bool) -> core::result::Result<fixtures::OwnedPlanarFrame, Failure>
+pub fn fixtures::linear_rgb(u32, u32, usize, bool) -> core::result::Result<fixtures::OwnedPackedFrame, Failure>
+pub fn fixtures::nonfinite_packed(u32, u32, f32) -> core::result::Result<fixtures::OwnedPackedFrame, Failure>
+pub fn fixtures::nonfinite_planar(u32, u32, f32) -> core::result::Result<fixtures::OwnedPlanarFrame, Failure>
+pub fn fixtures::planar_pair(u32, u32, [usize; 3]) -> core::result::Result<(fixtures::OwnedPlanarFrame, fixtures::OwnedPlanarFrame), Failure>
+pub fn fixtures::rgb8(u32, u32, usize, bool) -> core::result::Result<fixtures::OwnedPackedFrame, Failure>
+pub fn fixtures::rgb8_pair(u32, u32, usize) -> core::result::Result<(fixtures::OwnedPackedFrame, fixtures::OwnedPackedFrame), Failure>
+pub mod pulse
+#[non_exhaustive] pub enum pulse::Case
+pub pulse::Case::StopAt
+pub pulse::Case::StopAt::checkpoint: usize
+pub pulse::Case::StopAt::reason: enough::reason::StopReason
+pub pulse::Case::Uninterrupted
+pub struct pulse::Limits
+pub pulse::Limits::checkpoints: usize
+pub pulse::Limits::require_progress: bool
+pub pulse::Limits::trace_capacity: usize
+pub fn pulse::Limits::new(usize, usize) -> Self
+pub fn pulse::Limits::with_require_progress(self, bool) -> Self
+pub fn pulse::check_checkpoints<E: core::fmt::Debug>(pulse::Limits, impl core::ops::function::FnMut(&dyn how_far::pulse::Pulse) -> core::result::Result<(), E>, impl core::ops::function::Fn(&E) -> core::option::Option<enough::reason::StopReason>, impl core::ops::function::FnMut(pulse::Case, &how_far_really::profile::Trace) -> Conformance) -> Conformance
+pub fn pulse::check_metric_pulse<M: zenpsy_api::metric::Metric>(impl core::ops::function::FnMut() -> M, &MetricProfile, pulse::Limits) -> Conformance
+pub fn pulse::check_prepare_and_score_pulse<M: zenpsy_api::metric::PrepareReference>(impl core::ops::function::FnMut() -> M, &MetricProfile, pulse::Limits) -> Conformance
+pub fn pulse::check_region_pulse<M: zenpsy_api::metric::PrepareReference>(impl core::ops::function::FnMut() -> M, &MetricProfile, pulse::Limits) -> Conformance where <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::metric::PrepareRegion
+pub struct Failure
+pub Failure::check: &'static str
+pub Failure::detail: alloc::string::String
+#[non_exhaustive] pub struct MetricProfile
+pub fn MetricProfile::new() -> Self
+pub fn MetricProfile::with_deterministic(self, bool) -> Self
+pub fn MetricProfile::with_inputs(self, bool, bool, bool) -> Self
+pub fn MetricProfile::with_invalid_regions(self, alloc::vec::Vec<zenpixels::layout::PixelRect>) -> Self
+pub fn MetricProfile::with_max_threads(self, core::option::Option<bool>) -> Self
+pub fn MetricProfile::with_min_size(self, (u32, u32)) -> Self
+pub fn MetricProfile::with_primary_map(self, core::option::Option<&'static str>) -> Self
+pub fn MetricProfile::with_regions(self, alloc::vec::Vec<zenpixels::layout::PixelRect>) -> Self
+pub fn MetricProfile::with_sample_size(self, (u32, u32)) -> Self
+pub fn MetricProfile::with_scalar_keys(self, &'static [&'static str]) -> Self
+pub fn assert_conformance(Conformance)
+pub fn check_identity_and_scores<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
+pub fn check_input_admission<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
+pub fn check_maps_and_score_only<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
+pub fn check_metric<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
+pub fn check_no_reference<M: zenpsy_api::no_reference::NoReferenceMetric>(&mut M, &MetricProfile) -> Conformance
+pub fn check_patch_session<M>(&M, &MetricProfile, f64) -> Conformance where M: zenpsy_api::metric::PrepareReference, <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession
+pub fn check_prepare_region<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile) -> Conformance where <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::metric::PrepareRegion + core::marker::Sync
+pub fn check_prepared<M: zenpsy_api::metric::PrepareReference>(&mut M, &MetricProfile) -> Conformance
+pub fn check_prepared_erased(&dyn zenpsy_api::erased::DynPrepareReference, &MetricProfile) -> Conformance
+pub fn check_prepared_reference<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile) -> Conformance
+pub fn check_prepared_reference_with_cold<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile, impl core::ops::function::FnMut(&zenpsy_api::frame::FrameView<'_>, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<<M as zenpsy_api::metric::Metric>::Output>) -> Conformance
+pub fn check_regions<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile) -> Conformance where <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::metric::PrepareRegion + core::marker::Sync
+pub type Conformance = core::result::Result<(), Failure>
+
+## trait impls (7 types)
+
+Failure: Clone, Debug, Display, Error, Forget, Move
+MetricProfile: Clone, Debug, Default, Forget, Move
+fixtures::OwnedPackedFrame: Clone, Forget, Move
+fixtures::OwnedPlanarFrame: Clone, Forget, Move
+fixtures::PlanarColor: Clone, Copy, Debug, Forget, Move
+pulse::Case: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+pulse::Limits: Clone, Copy, Debug, Default, Forget, Move

@@ -6,8 +6,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use zenpixels::{
-    BandSizing, BandedBuf, BufferError, PixelBuf, PixelFormat, PixelRect, PixelSink, PlanarBuf,
-    PlaneBuf, PlaneFormat, PlaneRole, RowAlign, SampleClaims, SampleType,
+    BandSizing, BufferError, ImageSignalView, PixelBuf, PixelFormat, PixelRect, PixelSink,
+    PlanarBuf, PlaneBuf, PlaneFormat, PlaneRole, RowAlign, SampleClaims, SampleType, StripSource,
 };
 
 struct FailingAlloc;
@@ -71,9 +71,9 @@ fn constructors_and_copies_return_allocation_failed_on_oom() {
     .unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-    // BandedBuf::new
+    // PixelBuf::new_banded
     let err = with_oom_above(4096, || {
-        BandedBuf::new(
+        PixelBuf::new_banded(
             64,
             64,
             PixelFormat::RGBA8_SRGB,
@@ -83,13 +83,16 @@ fn constructors_and_copies_return_allocation_failed_on_oom() {
     .unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-    // PlanarBuf::new
+    // PlanarBuf::new_zeroed
     let specs = [
         PlaneFormat::new(PlaneRole::Y, SampleType::U8),
         PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
         PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
     ];
-    let err = with_oom_above(4096, || PlanarBuf::new(128, 128, &specs)).unwrap_err();
+    let err = with_oom_above(4096, || {
+        PlanarBuf::new_zeroed(128, 128, &specs, RowAlign::Tight)
+    })
+    .unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
 
     // View fallback copy paths: try_to_tight_buf, try_contiguous_bytes
@@ -143,7 +146,7 @@ fn constructors_and_copies_return_allocation_failed_on_oom() {
     let err = with_oom_above(4096, || padded_ext.into_tight_rows()).unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
 
-    // PlaneBuf::from_external CoW promotion (`try_cow_view_mut`) on OOM leaves plane intact!
+    // PlaneBuf::from_external CoW promotion (`try_as_view_mut`) on OOM leaves plane intact!
     let mut ext_plane = PlaneBuf::from_external(
         std::sync::Arc::<[u8]>::from(vec![0x33u8; 128 * 64].into_boxed_slice()),
         128,
@@ -152,24 +155,30 @@ fn constructors_and_copies_return_allocation_failed_on_oom() {
         PlaneFormat::new(PlaneRole::Y, SampleType::U8),
     )
     .unwrap();
-    let err = with_oom_above(4096, || ext_plane.try_cow_view_mut()).unwrap_err();
+    let err = with_oom_above(4096, || ext_plane.try_as_view_mut()).unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
-    let err =
-        with_oom_above(4096, || ext_plane.crop_view_mut(PixelRect::new(0, 0, 4, 4))).unwrap_err();
-    assert_eq!(*err.error(), BufferError::AllocationFailed);
-    assert_eq!(ext_plane.as_view().row(0)[0], 0x33);
-
-    // BandedBuf::from_view and multi-band into_buf OOM paths
-    let src_big = PixelBuf::new(64, 64, PixelFormat::RGBA8_SRGB).unwrap();
     let err = with_oom_above(4096, || {
-        BandedBuf::from_view(&src_big.as_view(), BandSizing::MaxBandBytes(8192))
+        ext_plane
+            .try_as_view_mut()
+            .and_then(|vm| vm.into_crop(PixelRect::new(0, 0, 4, 4)))
     })
     .unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
+    assert_eq!(ext_plane.as_view().row(0)[0], 0x33);
 
-    let banded = BandedBuf::from_view(&src_big.as_view(), BandSizing::MaxBandBytes(4096)).unwrap();
+    // Multi-band `into_tight_rows` OOM path
+    let mut banded = PixelBuf::new_banded(
+        64,
+        64,
+        PixelFormat::RGBA8_SRGB,
+        BandSizing::MaxBandBytes(4096),
+    )
+    .unwrap();
     assert!(banded.band_count() > 1);
-    let err = with_oom_above(8192, || banded.into_buf()).unwrap_err();
+    for (y, row) in banded.rows_mut().enumerate() {
+        row[0] = y as u8;
+    }
+    let err = with_oom_above(8192, || banded.into_tight_rows()).unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
 
     // PixelSink::sink_row_mut on immutable external PixelBuf returns AllocationFailed without
@@ -188,13 +197,96 @@ fn constructors_and_copies_return_allocation_failed_on_oom() {
     assert!(ext_sink.is_external());
     assert!(ext_sink.attached_claims().all_opaque);
     assert_eq!(ext_sink.as_view().row(0)[0], 0x77);
+}
 
-    // PixelSink::sink_row_mut on single-band external BandedBuf returns AllocationFailed cleanly.
-    let mut ext_banded = BandedBuf::from_buf(ext_sink, BandSizing::RowsPerBand(64)).unwrap();
-    assert_eq!(ext_banded.band_count(), 1);
-    assert!(ext_banded.attached_claims().all_opaque);
-    let err = with_oom_above(4096, || ext_banded.sink_row_mut(0)).unwrap_err();
+#[test]
+fn three_primary_plane_borrows_crops_strips_and_windows_allocate_nothing() {
+    let formats =
+        [PlaneRole::Y, PlaneRole::Cb, PlaneRole::Cr].map(|r| PlaneFormat::new(r, SampleType::U16));
+    let mut owned = PlanarBuf::new_zeroed(9, 11, &formats, RowAlign::Tight).unwrap();
+    let borrowed = with_oom_above(1, || {
+        let view = owned.as_view();
+        let crop = view.crop(PixelRect::new(1, 1, 7, 9)).unwrap();
+        let rows = crop.sub_rows(1, 5).unwrap();
+        let mut strips = rows.strips(2).unwrap();
+        let entry = strips.next_strip().unwrap().unwrap();
+        (
+            rows.planes().len(),
+            entry.strip.as_planar().unwrap().planes().len(),
+            core::ptr::eq(
+                rows.planes()[0].row(0).as_ptr(),
+                owned.planes()[0].row(2)[2..].as_ptr(),
+            ),
+        )
+    });
+    assert_eq!(borrowed, (3, 3, true));
+    let view = owned.as_view_mut();
+    let widths = with_oom_above(1, || {
+        let crop = view.into_crop(PixelRect::new(1, 1, 7, 9)).unwrap();
+        let rows = crop.into_sub_rows(1, 5).unwrap();
+        (rows.width(), rows.planes().len())
+    });
+    assert_eq!(widths, (7, 3));
+
+    // Spilled 5-plane CMYKA still returns AllocationFailed cleanly on OOM in fallible ops.
+    let cmyka_formats = [
+        PlaneRole::Cyan,
+        PlaneRole::Magenta,
+        PlaneRole::Yellow,
+        PlaneRole::Key,
+        PlaneRole::Alpha,
+    ]
+    .map(|r| PlaneFormat::new(r, SampleType::U16));
+    let mut cmyka = PlanarBuf::new_zeroed(9, 11, &cmyka_formats, RowAlign::Tight).unwrap();
+    let v5 = cmyka.as_view();
+    let err = with_oom_above(200, || v5.crop(PixelRect::new(1, 1, 7, 9))).unwrap_err();
     assert_eq!(*err.error(), BufferError::AllocationFailed);
-    assert!(ext_banded.attached_claims().all_opaque);
-    assert_eq!(ext_banded.row(0)[0], 0x77);
+    let err = with_oom_above(200, || cmyka.try_as_view_mut()).unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+}
+
+#[test]
+fn resident_seam_stitching_returns_allocation_failure() {
+    let bands =
+        PixelBuf::new_banded(11, 19, PixelFormat::RGB8_SRGB, BandSizing::RowsPerBand(5)).unwrap();
+    let err = with_oom_above(128, || {
+        let mut windows = bands.windows(zenpixels::WindowedConfig::new(4, 3).unwrap())?;
+        windows.next_window().map(|_| ())
+    })
+    .unwrap_err();
+    assert_eq!(*err.error(), BufferError::AllocationFailed);
+    let mut windows = bands
+        .windows(zenpixels::WindowedConfig::new(4, 3).unwrap())
+        .unwrap();
+    assert_eq!(windows.next_window().unwrap().unwrap().core_start_y, 0);
+}
+
+#[test]
+fn complete_frame_info_and_resident_strip_borrow_allocate_nothing() {
+    let packed = PixelBuf::new(7, 9, PixelFormat::RGB8_SRGB).unwrap();
+    let values = with_oom_above(1, || {
+        let signal: ImageSignalView<'_> = packed.as_view().into();
+        let mut strips = signal.strips(3).unwrap();
+        let (w, h) = {
+            let info = strips.info();
+            (info.width, info.height)
+        };
+        let entry = strips.next_strip().unwrap().unwrap();
+        (w, h, entry.strip.height())
+    });
+    assert_eq!(values, (7, 9, 3));
+}
+
+#[test]
+fn strict_vector_refusal_never_allocates_even_for_zero_sized_output() {
+    let mut bytes = Vec::with_capacity(10);
+    bytes.extend_from_slice(&[1u8, 2, 3, 4, 5, 6]);
+    let b = PixelBuf::from_bytes(bytes, 2, 1, PixelFormat::RGB8_SRGB).unwrap();
+    let ptr = b.row(0).as_ptr();
+    let b = with_oom_above(1, || b.into_vec_zero_copy::<[u8; 3]>().unwrap_err());
+    assert_eq!(b.row(0).as_ptr(), ptr);
+    assert_eq!(b.storage().unwrap().byte_capacity(), 10);
+    let b = with_oom_above(1, || b.into_vec_zero_copy::<[u8; 0]>().unwrap_err());
+    assert_eq!(b.row(0), &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(b.row(0).as_ptr(), ptr);
 }

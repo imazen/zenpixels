@@ -1,21 +1,24 @@
 //! Comprehensive regression tests for zenpixels 0.5 core invariants
 //! (allocation alignment, zero-copy error recovery, strided gather, BandedBuf,
-//! BitPacking, PixelFormat validation, ICC intent matching, DualLayerHdrBuf,
+//! BitPacking, PixelFormat validation, ICC intent matching, ImageBuf,
 //! sealed planes, and image-crate CICP interop).
 
 extern crate alloc;
-#[cfg(feature = "icc")]
 use alloc::sync::Arc;
 
-use zenpixels::{
-    AlignedSamples, AlphaMode, BandSizing, BandedBuf, BitPacking, BufferError, ChannelOrder,
-    ColorSpace, DualLayerHdrBuf, ExactDepth, F16Sample, FloatClaims, GainMapMetadata, HdrMetadata,
-    HlgMode, PixelBuf, PixelFormat, PixelSink, PixelSource, PixelStorage, PlanarBuf, PlanarView,
-    PlaneBuf, PlaneFormat, PlaneRole, PlaneView, SampleClaims, SampleLayout, SampleType,
-    SignalRange, Transfer,
-};
+#[cfg(feature = "image-025")]
+use image_025 as image;
+#[cfg(feature = "rgb-08")]
+use rgb_08 as rgb;
 #[cfg(feature = "icc")]
-use zenpixels::{IccColorSpace, RenderingIntent};
+use zenpixels::IccColorSpace;
+use zenpixels::{
+    AlignedSamples, AlphaMode, BandSizing, BitPacking, BufferError, ChannelOrder, ColorSpace,
+    ExactDepth, F16Sample, FloatClaims, GainMapMetadata, HdrMetadata, HlgMode, ImageBuf, PixelBuf,
+    PixelFormat, PixelSink, PixelSource, PixelStorage, PlanarBuf, PlanarView, PlaneBuf,
+    PlaneFormat, PlaneRole, PlaneView, RenderingIntent, RowAlign, SampleClaims, SampleLayout,
+    SampleType, SignalRange, Transfer,
+};
 
 #[test]
 fn pixel_buf_clone_preserves_alignment_and_with_spec_checks_bpp() {
@@ -28,7 +31,7 @@ fn pixel_buf_clone_preserves_alignment_and_with_spec_checks_bpp() {
     // Aligned64 backing for wide RGBAF32 layout: Clone must also satisfy f32 alignment.
     let aligned_bytes = AlignedSamples::zeroed_bytes(4 * 2 * 16).unwrap();
     let from_aligned = PixelBuf::from_storage_parts(
-        PixelStorage::Aligned64(aligned_bytes),
+        PixelStorage::from_aligned(aligned_bytes),
         0,
         4,
         2,
@@ -46,7 +49,7 @@ fn pixel_buf_clone_preserves_alignment_and_with_spec_checks_bpp() {
     let ptr_addr = raw_u8.as_ptr() as usize;
     let off = (16 - (ptr_addr % 16)) % 16;
     let from_u8 = PixelBuf::from_storage_parts(
-        PixelStorage::U8(raw_u8),
+        PixelStorage::adopt_vec(raw_u8, 1).unwrap(),
         off,
         4,
         2,
@@ -79,12 +82,18 @@ fn try_into_vec_zero_copy_preserves_self_on_error_and_strided_gather_preserves_a
     // 1. Padded-stride U8 RGB8 buffer: try_into_vec_zero_copy::<[u8; 3]> must fail
     // AND leave the returned PixelBuf completely intact (no premature truncation!).
     let raw = vec![
-        10, 20, 30, 40, 50, 60, 0xEE, 0xFF, // row 0 (2 px = 6B, stride = 8B)
+        10u8, 20, 30, 40, 50, 60, 0xEE, 0xFF, // row 0 (2 px = 6B, stride = 8B)
         70, 80, 90, 100, 110, 120, 0xEE, 0xFF, // row 1
     ];
-    let buf =
-        PixelBuf::from_storage_parts(PixelStorage::U8(raw), 0, 2, 2, 8, PixelFormat::RGB8_SRGB)
-            .unwrap();
+    let buf = PixelBuf::from_storage_parts(
+        PixelStorage::adopt_vec(raw, 1).unwrap(),
+        0,
+        2,
+        2,
+        8,
+        PixelFormat::RGB8_SRGB,
+    )
+    .unwrap();
     let recovered = match buf.into_vec_zero_copy::<[u8; 3]>() {
         Ok(_) => panic!("strided buffer must not zero-copy cast to tight Vec<[u8; 3]>"),
         Err(b) => b,
@@ -122,9 +131,15 @@ fn try_into_vec_zero_copy_preserves_self_on_error_and_strided_gather_preserves_a
         raw2.extend_from_slice(&v.to_ne_bytes());
     }
     raw2.extend_from_slice(&[0xCC, 0xDD]);
-    let strided =
-        PixelBuf::from_storage_parts(PixelStorage::U8(raw2), 0, 2, 2, 8, PixelFormat::RGB8_SRGB)
-            .unwrap();
+    let strided = PixelBuf::from_storage_parts(
+        PixelStorage::adopt_vec(raw2, 1).unwrap(),
+        0,
+        2,
+        2,
+        8,
+        PixelFormat::RGB8_SRGB,
+    )
+    .unwrap();
     let gathered: Vec<[u16; 2]> = strided.into_vec::<[u16; 2]>().unwrap();
     assert_eq!(gathered, vec![[1, 2], [3, 4], [5, 6]]);
 }
@@ -134,7 +149,7 @@ fn try_into_vec_zero_copy_preserves_self_on_error_and_strided_gather_preserves_a
 #[should_panic]
 fn pixel_buf_source_row_panics_out_of_bounds_even_with_trailing_capacity() {
     let buf = PixelBuf::from_storage_parts(
-        PixelStorage::U8(vec![0u8; 2 * 4 * 3]),
+        PixelStorage::adopt_vec(vec![0u8; 2 * 4 * 3], 1).unwrap(),
         0,
         2,
         1,
@@ -150,7 +165,7 @@ fn pixel_buf_source_row_panics_out_of_bounds_even_with_trailing_capacity() {
 #[should_panic]
 fn pixel_buf_sink_row_mut_panics_out_of_bounds_even_with_trailing_capacity() {
     let mut buf = PixelBuf::from_storage_parts(
-        PixelStorage::U8(vec![0u8; 2 * 4 * 3]),
+        PixelStorage::adopt_vec(vec![0u8; 2 * 4 * 3], 1).unwrap(),
         0,
         2,
         1,
@@ -163,44 +178,31 @@ fn pixel_buf_sink_row_mut_panics_out_of_bounds_even_with_trailing_capacity() {
 
 #[test]
 fn banded_buf_rejects_zero_band_bytes_and_tracks_facts_across_child_bands() {
-    assert!(BandedBuf::new(4, 4, PixelFormat::RGBA8_SRGB, BandSizing::MaxBandBytes(0)).is_err());
-    assert!(BandedBuf::new(4, 4, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(0)).is_err());
+    assert!(
+        PixelBuf::new_banded(4, 4, PixelFormat::RGBA8_SRGB, BandSizing::MaxBandBytes(0)).is_err()
+    );
+    assert!(
+        PixelBuf::new_banded(4, 4, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(0)).is_err()
+    );
 
     let mut banded =
-        BandedBuf::new(4, 4, PixelFormat::RGBA8_SRGB, BandSizing::MaxBandBytes(32)).unwrap();
+        PixelBuf::new_banded(4, 4, PixelFormat::RGBA8_SRGB, BandSizing::MaxBandBytes(32)).unwrap();
     assert!(banded.band_count() >= 2);
     let fixed_rows =
-        BandedBuf::new(4, 5, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(2)).unwrap();
-    assert_eq!(fixed_rows.rows_per_band(), 2);
+        PixelBuf::new_banded(4, 5, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(2)).unwrap();
     assert_eq!(fixed_rows.band_count(), 3);
 
     // Attach claims via sink_finish -> propagates to parent AND child bands.
     let claims = SampleClaims::NONE.with_all_opaque(true);
     banded.sink_finish(claims, HdrMetadata::default());
     assert!(banded.attached_claims().all_opaque);
-    assert!(banded.band_views().all(|b| b.attached_claims().all_opaque));
+    assert!(banded.bands().all(|b| b.attached_claims().all_opaque));
 
-    // Mutating row 2 via PixelSink::sink_row_mut must clear parent and mutated child band claims
-    // while leaving untouched bands' attached claims intact!
+    // Mutating row 2 via PixelSink::sink_row_mut must clear claims on the buffer!
     let r = PixelSink::sink_row_mut(&mut banded, 2).unwrap();
     r[3] = 0;
     assert!(!banded.attached_claims().all_opaque);
-    let mut y_acc = 0u32;
-    for b in banded.band_views() {
-        let bh = b.height();
-        if 2 >= y_acc && 2 < y_acc + bh {
-            assert!(
-                !b.attached_claims().all_opaque,
-                "child band containing mutated row 2 must have cleared claims"
-            );
-        } else {
-            assert!(
-                b.attached_claims().all_opaque,
-                "untouched child band must preserve its attached claims"
-            );
-        }
-        y_acc += bh;
-    }
+    assert!(banded.bands().all(|b| !b.attached_claims().all_opaque));
 }
 
 #[test]
@@ -233,14 +235,14 @@ fn bit_packing_validate_rejects_overlapping_masks_and_unused_nonzero_slots() {
 fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() {
     let gray_hlg_display = PixelFormat::new(
         SampleLayout::GRAYF32,
-        ColorSpace::Gray {
-            transfer: Transfer::Hlg(HlgMode::Display(
+        ColorSpace::gray(
+            Transfer::Hlg(HlgMode::Display(
                 zenpixels::HlgRendering::REFERENCE_1000_NIT,
             )),
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     );
     assert!(
         gray_hlg_display.is_err(),
@@ -264,12 +266,12 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
     let truncated_icc = vec![0u8; 128];
     let trunc_spec = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Icc {
-            profile: Arc::from(truncated_icc.as_slice()),
-            color_channels: 1,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            Arc::from(truncated_icc.as_slice()),
+            1,
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        ),
     );
     assert!(
         trunc_spec.is_err(),
@@ -279,12 +281,12 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
     // Gray ICC attached to RGB8 layout must be rejected!
     let mismatch = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: Arc::from(gray_icc.as_slice()),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            Arc::from(gray_icc.as_slice()),
+            3,
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        ),
     );
     assert!(
         mismatch.is_err(),
@@ -294,12 +296,12 @@ fn image_spec_validate_rejects_hlg_display_on_gray_and_icc_signature_mismatch() 
     // Matching Gray ICC on Gray8 layout succeeds.
     let matched = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Icc {
-            profile: Arc::from(gray_icc.as_slice()),
-            color_channels: 1,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::Perceptual,
-        },
+        ColorSpace::icc(
+            Arc::from(gray_icc.as_slice()),
+            1,
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        ),
     )
     .unwrap();
     assert!(matched.validate().is_ok());
@@ -319,7 +321,7 @@ fn icc_from_icc_for_intent_rejects_absolute_colorimetric() {
     );
 }
 
-#[cfg(feature = "image")]
+#[cfg(feature = "image-025")]
 #[test]
 fn image_srgb_defaults_preserve_channel_roles() {
     use zenpixels::ChannelOrder;
@@ -389,16 +391,16 @@ fn stage_d_api_clarity_regressions() {
 
     buf.transform_in_place(|bytes, input| {
         bytes[3] = 255;
-        InPlaceTransformDecision::Updated(InPlaceTransformOutput {
-            stride_bytes: input.stride_bytes,
-            format: PixelFormat::new(
+        InPlaceTransformDecision::Updated(InPlaceTransformOutput::new(
+            input.stride_bytes,
+            PixelFormat::new(
                 SampleLayout::RGBA8,
                 ColorSpace::SRGB_ALPHA.with_alpha(AlphaMode::Opaque),
             )
             .unwrap(),
-            origin: ColorOrigin::assumed(),
-            claims: SampleClaims::NONE.with_all_opaque(true),
-        })
+            ColorOrigin::assumed(),
+            SampleClaims::NONE.with_all_opaque(true),
+        ))
     })
     .unwrap();
     assert_eq!(buf.format().color().alpha(), AlphaMode::Opaque);
@@ -429,39 +431,44 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
 
     let untagged_gm_spec = PixelFormat::new(
         SampleLayout::GRAY8,
-        ColorSpace::Untagged {
-            total_channels: 1,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::untagged(1, AlphaMode::None),
     )
     .unwrap();
     let valid_base = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
     let valid_gm = PixelBuf::new(2, 2, untagged_gm_spec.clone()).unwrap();
     let valid_meta = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
-    let hdr = DualLayerHdrBuf::new(valid_base, valid_gm, valid_meta)
+    let hdr = ImageBuf::with_gain_map(valid_base, valid_gm, valid_meta, None)
         .unwrap()
         .with_orientation(Orientation::Rotate90);
-    assert_eq!(hdr.base().width(), 4);
-    assert_eq!(hdr.gain_map().width(), 2);
+    assert_eq!(hdr.primary().width(), 4);
+    assert_eq!(hdr.groups()[0].signal().width(), 2);
     assert_eq!(hdr.orientation(), Orientation::Rotate90);
     let view = hdr.as_view();
-    assert_eq!(view.base().width(), 4);
-    assert_eq!(view.gain_map().width(), 2);
+    assert_eq!(view.primary().width(), 4);
+    assert_eq!(view.group(0).unwrap().signal().width(), 2);
     assert_eq!(view.orientation(), Orientation::Rotate90);
+    drop(view);
     let parts = hdr.into_parts();
-    assert_eq!(parts.base.height(), 4);
-    assert_eq!(parts.gain_map.height(), 2);
-    assert_eq!(parts.orientation, Orientation::Rotate90);
-    assert!(parts.alternate_color_space.is_none());
+    assert_eq!(parts.0.height(), 4);
+    assert_eq!(parts.1.as_slice()[0].signal().height(), 2);
+    assert_eq!(parts.0.orientation(), Orientation::Rotate90);
+    assert!(matches!(
+        parts.1.as_slice()[0].role(),
+        zenpixels::GroupRole::GainMap {
+            alternate_color: None,
+            ..
+        }
+    ));
 
     // Non-RGB/Gray/ICC base (CMYK) rejected; transfer-tagged gain map rejected; bitfields gain map rejected.
     let cmyk_base = PixelBuf::new(4, 4, PixelFormat::cmyk8(None).unwrap()).unwrap();
     let ok_gm = PixelBuf::new(2, 2, untagged_gm_spec.clone()).unwrap();
     assert!(
-        DualLayerHdrBuf::new(
+        ImageBuf::with_gain_map(
             cmyk_base,
             ok_gm,
-            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap()
+            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+            None
         )
         .is_err()
     );
@@ -469,10 +476,11 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     let ok_base = PixelBuf::new(4, 4, PixelFormat::RGB8_SRGB).unwrap();
     let srgb_gm = PixelBuf::new(2, 2, PixelFormat::GRAY8_SRGB).unwrap();
     assert!(
-        DualLayerHdrBuf::new(
+        ImageBuf::with_gain_map(
             ok_base,
             srgb_gm,
-            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap()
+            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+            None
         )
         .is_err(),
         "ISO 21496-1 gain map must be ColorSpace::Untagged (numeric, no transfer curve)"
@@ -484,19 +492,17 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
         2,
         PixelFormat::new(
             SampleLayout::RGB565,
-            ColorSpace::Untagged {
-                total_channels: 3,
-                alpha: AlphaMode::None,
-            },
+            ColorSpace::untagged(3, AlphaMode::None),
         )
         .unwrap(),
     )
     .unwrap();
     assert!(
-        DualLayerHdrBuf::new(
+        ImageBuf::with_gain_map(
             ok_base2,
             rgb565_gm,
-            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap()
+            GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap(),
+            None
         )
         .is_err()
     );
@@ -588,21 +594,13 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     // ColorSpace::Xyz & CMYKA validation + U32 20-bit Lsb packing.
     let xyz_spec = PixelFormat::new(
         SampleLayout::XYZF32,
-        ColorSpace::Xyz {
-            white_point: WhitePoint::E,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::xyz(WhitePoint::E, AlphaMode::None, None),
     )
     .unwrap();
     assert!(xyz_spec.validate().is_ok());
     let cmyka_spec = PixelFormat::new(
         SampleLayout::CMYKA8,
-        ColorSpace::Cmyk {
-            icc: None,
-            inverted: false,
-            alpha: AlphaMode::Straight,
-        },
+        ColorSpace::cmyk(false, AlphaMode::Straight, None),
     )
     .unwrap();
     assert!(cmyka_spec.validate().is_ok());
@@ -627,8 +625,15 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
     let planar = PlanarView::new(4, 2, &[pv]).unwrap();
     assert_eq!(planar.planes().len(), 1);
 
-    let op = PlaneBuf::from_storage(PixelStorage::U8(vec![0u8; 8]), 4, 2, 4, y_spec).unwrap();
-    let pbuf = PlanarBuf::from_planes(4, 2, vec![op]).unwrap();
+    let op = PlaneBuf::from_storage(
+        PixelStorage::adopt_vec(vec![0u8; 8], 1).unwrap(),
+        4,
+        2,
+        4,
+        y_spec,
+    )
+    .unwrap();
+    let pbuf = PlanarBuf::new(4, 2, vec![op]).unwrap();
     assert_eq!(pbuf.planes().len(), 1);
 
     let six_specs = [
@@ -637,16 +642,42 @@ fn dual_layer_hdr_and_planes_enforce_invariants() {
         PlaneFormat::new(PlaneRole::Yellow, SampleType::U8),
         PlaneFormat::new(PlaneRole::Key, SampleType::U8),
         PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
-        PlaneFormat::new(PlaneRole::extra(0), SampleType::U16),
     ];
-    let six_buf = PlanarBuf::new(4, 2, &six_specs).unwrap();
-    assert_eq!(six_buf.planes().len(), 6);
+    let primary = PlanarBuf::new_zeroed(4, 2, &six_specs, RowAlign::Tight).unwrap();
+    let mut six_buf = ImageBuf::from_primary(primary);
+    six_buf
+        .add_group(
+            zenpixels::GroupRole::data(0, None),
+            zenpixels::GridRegistration::CoSited,
+            PixelBuf::from_typed(
+                vec![0u16; 8],
+                4,
+                2,
+                PixelFormat::new(
+                    SampleLayout::GRAY16,
+                    ColorSpace::untagged(1, AlphaMode::None),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        six_buf.primary().as_planar().unwrap().planes().len() + six_buf.groups().len(),
+        6
+    );
     let six_view = six_buf.as_view();
-    assert_eq!(six_view.planes().len(), 6);
-    assert_eq!(six_view.planes()[5].format().role(), PlaneRole::extra(0));
+    assert_eq!(
+        six_view.primary().as_planar().unwrap().planes().len() + six_view.group_count(),
+        6
+    );
+    assert!(matches!(
+        six_view.group(0).unwrap().role(),
+        zenpixels::GroupRole::Data { id: 0, .. }
+    ));
 }
 
-#[cfg(feature = "image")]
+#[cfg(feature = "image-025")]
 #[test]
 fn image_crate_interop_propagates_p3_cicp_and_rejects_mismatches() {
     let p3_spec = PixelFormat::new(SampleLayout::RGB8, ColorSpace::DISPLAY_P3).unwrap();
@@ -830,12 +861,12 @@ fn in_place_claims_and_mutate_with_claims_are_atomic_and_panic_safe() {
     // Validation failure after mutating bytes MUST clear claims (never leave stale claims behind).
     let bad = buf.transform_in_place(|bytes, input| {
         bytes[3] = 0; // mutated!
-        InPlaceTransformDecision::Updated(InPlaceTransformOutput {
-            stride_bytes: 1, // too small -> fails validation
-            format: input.format.clone(),
-            origin: input.origin.clone(),
-            claims: input.claims,
-        })
+        InPlaceTransformDecision::Updated(InPlaceTransformOutput::new(
+            1, // too small -> fails validation
+            input.format.clone(),
+            input.origin.clone(),
+            input.claims,
+        ))
     });
     assert!(matches!(
         bad.unwrap_err().error(),
@@ -919,16 +950,16 @@ fn in_place_claims_and_mutate_with_claims_are_atomic_and_panic_safe() {
     ok_buf
         .transform_in_place(|_bytes, input| {
             assert!(input.claims.all_opaque);
-            InPlaceTransformDecision::Updated(InPlaceTransformOutput {
-                stride_bytes: input.stride_bytes,
-                format: PixelFormat::new(
+            InPlaceTransformDecision::Updated(InPlaceTransformOutput::new(
+                input.stride_bytes,
+                PixelFormat::new(
                     SampleLayout::RGBA8,
                     ColorSpace::SRGB_ALPHA.with_alpha(AlphaMode::Opaque),
                 )
                 .unwrap(),
-                origin: ColorOrigin::assumed(),
-                claims: input.claims.with_binary_alpha(true),
-            })
+                ColorOrigin::assumed(),
+                input.claims.with_binary_alpha(true),
+            ))
         })
         .unwrap();
     assert!(ok_buf.attached_claims().all_opaque);
@@ -939,9 +970,9 @@ fn in_place_claims_and_mutate_with_claims_are_atomic_and_panic_safe() {
 fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking() {
     use alloc::sync::Arc;
     use zenpixels::{
-        AlphaMode, BitPacking, BitPackingAccess, BitPackingRead, BitPackingTransform, BufferError,
-        ChannelOrder, ColorSpace, F16Sample, PixelBuf, PixelFormat, RowAlign, SampleClaims,
-        SampleLayout, SampleType,
+        BitPacking, BitPackingAccess, BitPackingRead, BitPackingTransform, BufferError,
+        ChannelOrder, ColorSpace, PixelBuf, PixelFormat, RowAlign, SampleClaims, SampleLayout,
+        SampleType,
     };
 
     // 2.1, 2.2, 2.3 on native u16 RGB16 buffer (tightly packed)
@@ -1206,7 +1237,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
     assert_eq!(ext.row_samples::<u16>(0).unwrap()[1], 99);
 
     // Full rgb::Rgb<S>, Rgba<S>, Bgr<S>, Bgra<S>, Gray<S>, GrayAlpha<S> support via row_as!
-    #[cfg(feature = "rgb")]
+    #[cfg(feature = "rgb-08")]
     {
         use rgb::{Bgr, Bgra, Gray, GrayAlpha, Rgb, Rgba};
 
@@ -1257,10 +1288,7 @@ fn typed_and_sample_slice_accessors_cover_buf_view_mut_transmute_and_bitpacking(
         // Extended sample types: Rgb<i16>, Rgb<f64>, Rgb<F16Sample>, Gray<u16>, GrayAlpha<u16>, GrayA<f32>
         let rgb_i16_fmt = PixelFormat::new(
             SampleLayout::new(SampleType::I16, ChannelOrder::Rgb),
-            ColorSpace::Untagged {
-                total_channels: 3,
-                alpha: AlphaMode::None,
-            },
+            ColorSpace::untagged(3, AlphaMode::None),
         )
         .unwrap();
         let rgb_i16 =
@@ -1344,7 +1372,7 @@ fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
     // 1. PixelBuf -> PixelView / crop / PixelViewMut / PixelCow borrow exact same pointers (0 Arc bumps)
     let mut buf = PixelBuf::new(4, 4, PixelFormat::RGB16_BT2100_PQ)
         .unwrap()
-        .with_hdr(hdr)
+        .with_hdr(hdr.clone())
         .with_origin(origin.clone())
         .with_orientation(Orientation::Rotate90);
     let buf_hdr_ptr = buf.hdr_ref().expect("hdr attached") as *const HdrMetadata;
@@ -1395,33 +1423,32 @@ fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
     {
         let vm = PixelViewMut::new(&mut raw, 2, 2, 6, &zenpixels::formats::RGB8_SRGB)
             .unwrap()
-            .with_hdr_ref(&hdr);
-        assert_eq!(vm.hdr_ref().unwrap() as *const _, stack_hdr_ptr);
+            .with_hdr(hdr.clone());
         assert_eq!(vm.hdr(), hdr);
     }
 
-    // 3. BandedBuf O(1) metadata + zero-atomic-op borrowing across all band_views / sub_row_views
-    let banded = BandedBuf::new(
+    // 3. Banded PixelBuf O(1) metadata + zero-atomic-op borrowing across all bands / sub_rows
+    let banded = PixelBuf::new_banded(
         4,
         6,
         PixelFormat::RGB16_BT2100_PQ,
         BandSizing::RowsPerBand(2),
     )
     .unwrap()
-    .with_hdr(hdr)
+    .with_hdr(hdr.clone())
     .with_origin(origin.clone())
     .with_orientation(Orientation::Rotate270);
     let b_hdr_ptr = banded.hdr_ref().unwrap() as *const HdrMetadata;
     let b_orig_ptr = banded.origin() as *const ColorOrigin;
     let b_fmt_ptr = banded.format() as *const PixelFormat;
-    assert_eq!(banded.band_views().len(), 3);
-    for bv in banded.band_views() {
+    assert_eq!(banded.bands().count(), 3);
+    for bv in banded.bands() {
         assert_eq!(bv.hdr_ref().unwrap() as *const _, b_hdr_ptr);
         assert_eq!(bv.origin().unwrap() as *const _, b_orig_ptr);
         assert_eq!(bv.format() as *const _, b_fmt_ptr);
         assert_eq!(bv.orientation(), Orientation::Rotate270);
     }
-    for sv in banded.sub_row_views(1, 4).unwrap() {
+    for sv in banded.sub_rows(1, 4).unwrap().bands() {
         assert_eq!(sv.hdr_ref().unwrap() as *const _, b_hdr_ptr);
         assert_eq!(sv.format() as *const _, b_fmt_ptr);
     }
@@ -1432,10 +1459,10 @@ fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
         PlaneFormat::new(PlaneRole::Cb, SampleType::U16).with_subsampling(2, 2),
         PlaneFormat::new(PlaneRole::Cr, SampleType::U16).with_subsampling(2, 2),
     ];
-    let mut planar = PlanarBuf::new(4, 4, &planes_fmt)
+    let mut planar = PlanarBuf::new_zeroed(4, 4, &planes_fmt, RowAlign::Tight)
         .unwrap()
         .with_color(ColorSpace::BT2100_PQ)
-        .with_hdr(hdr)
+        .with_hdr(hdr.clone())
         .with_origin(origin);
     let p_color_ptr = planar.color().unwrap() as *const ColorSpace;
     let p_hdr_ptr = planar.hdr_ref().unwrap() as *const HdrMetadata;
@@ -1448,13 +1475,12 @@ fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
         assert_eq!(pcrop.hdr_ref().unwrap() as *const _, p_hdr_ptr);
     }
     {
-        let mut pvm = planar.try_cow_view_mut().unwrap();
+        let pvm = planar.try_as_view_mut().unwrap();
         assert_eq!(pvm.color().unwrap() as *const _, p_color_ptr);
-        assert_eq!(pvm.hdr_ref().unwrap() as *const _, p_hdr_ptr);
         assert_eq!(pvm.as_view().hdr_ref().unwrap() as *const _, p_hdr_ptr);
-        let sub = pvm.crop_mut(PixelRect::new(0, 0, 2, 2)).unwrap();
+        let sub = pvm.into_crop(PixelRect::new(0, 0, 2, 2)).unwrap();
         assert_eq!(sub.color().unwrap() as *const _, p_color_ptr);
-        assert_eq!(sub.hdr_ref().unwrap() as *const _, p_hdr_ptr);
+        assert_eq!(sub.as_view().hdr_ref().unwrap() as *const _, p_hdr_ptr);
     }
 
     // Stack-borrowed with_color_ref / with_hdr_ref on PlanarView
@@ -1476,174 +1502,68 @@ fn zero_atomic_metadata_borrowing_across_views_crops_banded_and_planar() {
 }
 
 #[test]
-fn banded_buf_bandwise_sample_claims_localized_mutation_parallel_send_and_cow() {
+fn banded_pixel_buf_parallel_send_bands_mut_and_cow() {
     use std::sync::Arc;
-    use zenpixels::{ExactDepth, FloatClaims, SignalRange};
+    use zenpixels::FloatClaims;
 
-    // 1. Localized band mutation preserves untouched bands' attached SampleClaims
-    let mut banded =
-        BandedBuf::new(4, 6, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(2)).unwrap();
-    assert_eq!(banded.band_count(), 3);
-    let opaque_gray_8 = SampleClaims::NONE
-        .with_all_opaque(true)
-        .with_all_grayscale(true)
-        .with_depth(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 1).unwrap());
-    banded.assume_claims(opaque_gray_8);
-    assert_eq!(banded.attached_claims(), opaque_gray_8);
-
-    // Mutate band 1 with claims: make pixel translucent + non-gray, return updated band claims
-    banded
-        .mutate_band_with_claims(1, |mut view, old| {
-            assert_eq!(old, opaque_gray_8);
-            view.row_mut(0)[0..4].copy_from_slice(&[200, 10, 50, 128]);
-            Ok(SampleClaims::NONE
-                .with_all_opaque(false)
-                .with_all_grayscale(false)
-                .with_depth(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 8).unwrap()))
-        })
-        .unwrap();
-
-    // Untouched bands 0 & 2 retain opaque_gray_8; band 1 & whole-image reflect the update!
-    assert_eq!(banded.band_claims(0), Some(opaque_gray_8));
-    assert_eq!(banded.band_claims(2), Some(opaque_gray_8));
-    assert!(!banded.band_claims(1).unwrap().all_opaque);
-    assert!(!banded.attached_claims().all_opaque);
-    assert!(!banded.attached_claims().all_grayscale);
-    assert_eq!(
-        banded.attached_claims().depth,
-        Some(ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 8).unwrap())
-    );
-
-    // Restore band 1 back to opaque gray -> whole-image claims recover automatically!
-    banded
-        .mutate_band_with_claims(1, |mut view, old| {
-            assert!(!old.all_opaque);
-            view.row_mut(0)[0..4].copy_from_slice(&[100, 100, 100, 255]);
-            Ok(opaque_gray_8)
-        })
-        .unwrap();
-    assert_eq!(banded.attached_claims(), opaque_gray_8);
-
-    // Error safety: failing closure leaves ONLY band 1 cleared; bands 0 & 2 keep their claims!
-    let err = banded
-        .mutate_band_with_claims(1, |mut view, _old| {
-            let _ = view.row_as_mut::<u16>(0)?; // RGBA8 -> IncompatibleLayout
-            Ok(opaque_gray_8)
-        })
-        .unwrap_err();
-    assert_eq!(*err.error(), zenpixels::BufferError::IncompatibleLayout);
-    assert_eq!(banded.band_claims(0), Some(opaque_gray_8));
-    assert_eq!(banded.band_claims(1), Some(SampleClaims::NONE));
-    assert_eq!(banded.band_claims(2), Some(opaque_gray_8));
-    assert_eq!(banded.attached_claims(), SampleClaims::NONE);
-
-    // Restore band 1 via assume_band_claims -> whole-image claims immediately restored!
-    banded.assume_band_claims(1, opaque_gray_8).unwrap();
-    assert_eq!(banded.attached_claims(), opaque_gray_8);
-
-    #[cfg(panic = "unwind")]
-    {
-        // Panic safety: panic inside mutate_band_with_claims clears band 1 + summary, keeps bands 0 & 2!
-        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = banded.mutate_band_with_claims(1, |_view, _old| -> Result<SampleClaims, _> {
-                panic!("simulated band failure");
-            });
-        }));
-        assert!(panicked.is_err());
-        assert_eq!(banded.band_claims(0), Some(opaque_gray_8));
-        assert_eq!(banded.band_claims(1), Some(SampleClaims::NONE));
-        assert_eq!(banded.band_claims(2), Some(opaque_gray_8));
-        assert_eq!(banded.attached_claims(), SampleClaims::NONE);
-    }
-
-    // 2. Parallel multi-threaded mutation via with_bands_mut (proves BandMut<'_>: Send!)
+    // 1. Parallel multi-threaded mutation across disjoint BandViewMut<'_> (proves BandViewMut: Send!)
     let mut f32_banded =
-        BandedBuf::new(4, 6, PixelFormat::RGBF32_LINEAR, BandSizing::RowsPerBand(2)).unwrap();
+        PixelBuf::new_banded(4, 6, PixelFormat::RGBF32_LINEAR, BandSizing::RowsPerBand(2)).unwrap();
     f32_banded.assume_claims(SampleClaims::from_float(FloatClaims::NORMAL_UNIT_INTERVAL));
 
-    f32_banded
-        .with_bands_mut(|bands| {
-            assert_eq!(bands.len(), 3);
-            let update_band = |band: &mut zenpixels::BandMut<'_>| {
-                let idx = band.index();
-                assert_eq!(band.start_y(), (idx as u32) * 2);
-                assert!(band.starting_claims().float.is_normal_unit_interval());
-                if idx == 2 {
-                    // Band 2 writes extended HDR (>1.0) -> FINITE | NON_NEGATIVE (not AT_MOST_ONE)
-                    for y in 0..band.view_mut().height() {
-                        for v in band.view_mut().row_samples_mut::<f32>(y).unwrap() {
-                            *v = 2.5;
-                        }
-                    }
-                    band.commit_claims(SampleClaims::from_float(
-                        FloatClaims::FINITE
-                            | FloatClaims::NO_SUBNORMALS
-                            | FloatClaims::NON_NEGATIVE
-                            | FloatClaims::POSITIVE,
-                    ));
-                } else {
-                    // Bands 0 & 1 left untouched -> keep starting claims!
-                    band.keep_starting_claims();
+    let mut bands: Vec<_> = f32_banded.bands_mut().collect();
+    assert_eq!(bands.len(), 3);
+    let update_band = |idx: usize, band: &mut zenpixels::BandViewMut<'_>| {
+        assert_eq!(band.start_y(), (idx as u32) * 2);
+        if idx == 2 {
+            for row in band.rows_mut() {
+                for v in bytemuck::cast_slice_mut::<u8, f32>(row) {
+                    *v = 2.5;
                 }
-            };
-            #[cfg(not(target_arch = "wasm32"))]
-            std::thread::scope(|s| {
-                for band in bands.iter_mut() {
-                    s.spawn(move || update_band(band));
-                }
-            });
-            #[cfg(target_arch = "wasm32")]
-            for band in bands.iter_mut() {
-                update_band(band);
             }
-        })
-        .unwrap();
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::scope(|s| {
+        for (idx, band) in bands.iter_mut().enumerate() {
+            s.spawn(move || update_band(idx, band));
+        }
+    });
+    #[cfg(target_arch = "wasm32")]
+    for (idx, band) in bands.iter_mut().enumerate() {
+        update_band(idx, band);
+    }
+    drop(bands);
+    assert_eq!(f32_banded.attached_claims(), SampleClaims::NONE);
+    let measured = f32_banded.as_view().measure_float_claims();
+    assert!(measured.is_finite());
+    assert!(measured.contains(FloatClaims::NON_NEGATIVE));
+    assert!(!measured.is_unit_interval());
 
-    // Band 0 & 1 stayed UNIT_INTERVAL; band 2 is FINITE | NON_NEGATIVE | POSITIVE;
-    // whole-image meet is FINITE | NO_SUBNORMALS | NON_NEGATIVE (NOT AT_MOST_ONE)!
-    assert!(f32_banded.band_claims(0).unwrap().float.is_unit_interval());
-    assert!(f32_banded.band_claims(1).unwrap().float.is_unit_interval());
-    assert!(!f32_banded.band_claims(2).unwrap().float.is_unit_interval());
-    assert!(f32_banded.attached_claims().float.is_finite());
-    assert!(
-        f32_banded
-            .attached_claims()
-            .float
-            .contains(FloatClaims::NON_NEGATIVE)
-    );
-    assert!(!f32_banded.attached_claims().float.is_unit_interval());
-
-    // 3. External read-only PixelBuf moved zero-copy into 1-band BandedBuf properly CoW-promotes!
+    // 2. External read-only PixelBuf properly CoW-promotes without mutating shared Arc!
     let shared: Arc<[u8]> = Arc::from(vec![77u8; 4 * 2 * 3]);
-    let ext_buf = PixelBuf::from_external(shared.clone(), 4, 2, 12, PixelFormat::RGB8_SRGB)
+    let mut ext_buf = PixelBuf::from_external(shared.clone(), 4, 2, 12, PixelFormat::RGB8_SRGB)
         .map_err(|(e, _)| e)
         .unwrap();
-    let mut ext_banded = BandedBuf::from_buf(ext_buf, BandSizing::RowsPerBand(4)).unwrap();
-    assert_eq!(ext_banded.band_count(), 1);
+    assert_eq!(ext_buf.band_count(), 1);
     assert_eq!(
-        ext_banded.band_view(0).unwrap().as_strided_bytes().as_ptr(),
+        ext_buf.bands().next().unwrap().as_bytes().as_ptr(),
         shared.as_ptr()
     );
-    ext_banded.try_cow_band_view_mut(0).unwrap().row_mut(0)[0] = 222;
-    assert_eq!(ext_banded.row(0)[0], 222);
+    ext_buf.row_mut(0)[0] = 222;
+    assert_eq!(ext_buf.row(0)[0], 222);
     assert_eq!(shared[0], 77, "CoW must never mutate shared external Arc");
-
-    // Single-band into_buf preserves updated pixels and claims zero-copy!
-    let back_buf = ext_banded.into_buf().unwrap();
-    assert_eq!(back_buf.row(0)[0], 222);
 }
 
 #[test]
 fn pixel_buf_parts_drops_claims_and_recovers_untouched_on_error() {
-    use zenpixels::{
-        ByteStorage, ByteStorageMut, Cicp, ColorOrigin, ContentLightLevel, Orientation,
-    };
+    use zenpixels::{ByteStorageMut, Cicp, ColorOrigin, ContentLightLevel, Orientation};
 
     let hdr = HdrMetadata::new(Some(ContentLightLevel::new(800, 200)), None);
     let origin = ColorOrigin::from_cicp(Cicp::DISPLAY_P3);
     let mut buf = PixelBuf::from_bytes(vec![10, 20, 30, 255], 1, 1, PixelFormat::RGBA8_SRGB)
         .unwrap()
-        .with_hdr(hdr)
+        .with_hdr(hdr.clone())
         .with_origin(origin.clone())
         .with_orientation(Orientation::Rotate90);
     buf.assume_claims(SampleClaims::NONE.with_all_opaque(true));
@@ -1692,12 +1612,12 @@ fn active_icc_validation_enforces_signature_and_channel_role_agreement() {
 
     // Explicitly constructed 1-channel YCbr ICC must be rejected!
     let ycbr_icc = make_minimal_icc(b"YCbr");
-    let bad_ycbr_1ch = ColorSpace::Icc {
-        profile: ycbr_icc.clone(),
-        color_channels: 1,
-        alpha: AlphaMode::None,
-        intent: RenderingIntent::Perceptual,
-    };
+    let bad_ycbr_1ch = ColorSpace::icc(
+        ycbr_icc.clone(),
+        1,
+        AlphaMode::None,
+        RenderingIntent::Perceptual,
+    );
     assert_eq!(
         *PixelFormat::new(SampleLayout::GRAY8, bad_ycbr_1ch.clone())
             .unwrap_err()
@@ -1738,12 +1658,8 @@ fn active_icc_validation_enforces_signature_and_channel_role_agreement() {
         .error(),
         ColorError::InvalidIccProfile
     );
-    let explicit_unknown = ColorSpace::Icc {
-        profile: unknown_icc,
-        color_channels: 5,
-        alpha: AlphaMode::None,
-        intent: RenderingIntent::Perceptual,
-    };
+    let explicit_unknown =
+        ColorSpace::icc(unknown_icc, 5, AlphaMode::None, RenderingIntent::Perceptual);
     assert_eq!(
         *PixelFormat::new(
             SampleLayout::new(SampleType::U8, ChannelOrder::Generic(5)),

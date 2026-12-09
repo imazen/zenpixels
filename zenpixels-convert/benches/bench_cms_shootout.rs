@@ -197,12 +197,7 @@ fn fill_f32(samples: usize) -> Vec<f32> {
 fn icc_spec(layout: SampleLayout, profile: Arc<[u8]>, alpha: AlphaMode) -> PixelFormat {
     PixelFormat::new(
         layout,
-        ColorSpace::Icc {
-            profile,
-            color_channels: 3,
-            alpha,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(profile, 3, alpha, RenderingIntent::RelativeColorimetric),
     )
     .unwrap()
 }
@@ -215,13 +210,7 @@ fn rgb_spec(
 ) -> PixelFormat {
     PixelFormat::new(
         layout,
-        ColorSpace::Rgb {
-            primaries,
-            transfer,
-            range: SignalRange::Full,
-            alpha,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(primaries, transfer, SignalRange::Full, alpha, None),
     )
     .unwrap()
 }
@@ -540,20 +529,12 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
     // 4096-px single-row CMYK8 -> RGB8 (comparable to benchmarks/cmyk8_bpc_2026-11-05.md!)
     let cmyk8 = PixelFormat::new(
         SampleLayout::CMYK8,
-        ColorSpace::Cmyk {
-            icc: Some(Arc::clone(&cmyk_icc)),
-            inverted: false,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(Arc::clone(&cmyk_icc))),
     )
     .unwrap();
     let cmyk8_inv = PixelFormat::new(
         SampleLayout::CMYK8_INVERTED,
-        ColorSpace::Cmyk {
-            icc: Some(Arc::clone(&cmyk_icc)),
-            inverted: true,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::cmyk(true, AlphaMode::None, Some(Arc::clone(&cmyk_icc))),
     )
     .unwrap();
     let rgb8 = PixelFormat::RGB8_SRGB;
@@ -596,11 +577,7 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
     // 4096-px CMYK16 -> RGB16
     let cmyk16 = PixelFormat::new(
         SampleLayout::new(SampleType::U16, zenpixels_convert::ChannelOrder::Cmyk),
-        ColorSpace::Cmyk {
-            icc: Some(Arc::clone(&cmyk_icc)),
-            inverted: false,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(Arc::clone(&cmyk_icc))),
     )
     .unwrap();
     let rgb16 = PixelFormat::RGB16_SRGB;
@@ -634,11 +611,7 @@ fn bench_cmyk_rows(suite: &mut zenbench::Suite, cmyk_icc: Arc<[u8]>) {
     // 4096-px CMYKF32 -> RGBF32
     let cmykf = PixelFormat::new(
         SampleLayout::new(SampleType::F32, zenpixels_convert::ChannelOrder::Cmyk),
-        ColorSpace::Cmyk {
-            icc: Some(cmyk_icc),
-            inverted: false,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(cmyk_icc)),
     )
     .unwrap();
     let rgbf = rgb_spec(

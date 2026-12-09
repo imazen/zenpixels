@@ -170,12 +170,12 @@ fn icc_spec(
 ) -> PixelFormat {
     PixelFormat::new(
         layout,
-        ColorSpace::Icc {
+        ColorSpace::icc(
             profile,
             color_channels,
             alpha,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap()
 }
@@ -231,13 +231,13 @@ fn lcms_p3_icc_to_srgb_rgb8_rgb16_rgbf32_zero_alloc() {
     // RGBF32
     let srgb_f32 = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let plan_f32 = RowPlan::build(
@@ -318,13 +318,13 @@ fn lcms_preserves_alpha_exact_on_matrix_and_clut_profiles_including_f32() {
         // RGBAF32 (exercises both matrix-shaper and ClutOnly RGBA_FLT alpha guard!)
         let dst_spec_f32 = PixelFormat::new(
             SampleLayout::RGBAF32,
-            ColorSpace::Rgb {
-                primaries: Primaries::Bt709,
-                transfer: Transfer::Srgb,
-                range: SignalRange::Full,
-                alpha: AlphaMode::Straight,
-                diffuse_white: None,
-            },
+            ColorSpace::rgb(
+                Primaries::Bt709,
+                Transfer::Srgb,
+                SignalRange::Full,
+                AlphaMode::Straight,
+                None,
+            ),
         )
         .unwrap();
         let tf = Lcms
@@ -355,11 +355,7 @@ fn lcms_cmyk_u8_u16_f32_standard_and_inverted_zero_alloc() {
     // Standard CMYK8 -> RGBA8 (adds opaque alpha!)
     let cmyk8 = PixelFormat::new(
         SampleLayout::CMYK8,
-        ColorSpace::Cmyk {
-            icc: Some(Arc::clone(&cmyk_icc)),
-            inverted: false,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(Arc::clone(&cmyk_icc))),
     )
     .unwrap();
     let plan8 = RowPlan::build(cmyk8, PixelFormat::RGBA8_SRGB, &policy, None).unwrap();
@@ -384,11 +380,7 @@ fn lcms_cmyk_u8_u16_f32_standard_and_inverted_zero_alloc() {
     // Inverted CMYK8 (Adobe JPEG convention: 255 = no ink) -> RGB8 matches standard!
     let cmyk8_inv = PixelFormat::new(
         SampleLayout::CMYK8_INVERTED,
-        ColorSpace::Cmyk {
-            icc: Some(Arc::clone(&cmyk_icc)),
-            inverted: true,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::cmyk(true, AlphaMode::None, Some(Arc::clone(&cmyk_icc))),
     )
     .unwrap();
     let plan8_inv = RowPlan::build(cmyk8_inv, PixelFormat::RGB8_SRGB, &policy, None).unwrap();
@@ -407,22 +399,18 @@ fn lcms_cmyk_u8_u16_f32_standard_and_inverted_zero_alloc() {
             zenpixels_convert::SampleType::F32,
             zenpixels_convert::ChannelOrder::CmykInverted,
         ),
-        ColorSpace::Cmyk {
-            icc: Some(cmyk_icc),
-            inverted: true,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::cmyk(true, AlphaMode::None, Some(cmyk_icc)),
     )
     .unwrap();
     let dst_rgbf = PixelFormat::new(
         SampleLayout::RGBF32,
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Full,
-            alpha: AlphaMode::None,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Full,
+            AlphaMode::None,
+            None,
+        ),
     )
     .unwrap();
     let plan_f = RowPlan::build(cmyk_f32_inv, dst_rgbf, &policy, None).unwrap();
@@ -529,11 +517,7 @@ fn lcms_and_moxcms_agree_on_p3_and_cmyk() {
     let cmyk_icc: Arc<[u8]> = Arc::from(synthetic_cmyk_icc());
     let cmyk_src = PixelFormat::new(
         SampleLayout::CMYK8,
-        ColorSpace::Cmyk {
-            icc: Some(cmyk_icc),
-            inverted: false,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::cmyk(false, AlphaMode::None, Some(cmyk_icc)),
     )
     .unwrap();
     let cl = Lcms.build_transform(&cmyk_src, &dst8, None).unwrap();

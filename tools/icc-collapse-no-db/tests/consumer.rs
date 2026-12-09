@@ -84,12 +84,12 @@ fn c05_no_db_synthesis_distinguishes_compact_db_only_and_intrinsically_unsupport
 fn c03_load_bearing_reduction_without_icc_db_preserves_icc_and_drops_opaque_alpha() {
     let p3_rgba = PixelFormat::new(
         SampleLayout::RGBA8,
-        ColorSpace::Icc {
-            profile: Arc::from(DISPLAY_P3_V4),
-            color_channels: 3,
-            alpha: AlphaMode::Straight,
-            intent: RenderingIntent::RelativeColorimetric,
-        },
+        ColorSpace::icc(
+            Arc::from(DISPLAY_P3_V4),
+            3,
+            AlphaMode::Straight,
+            RenderingIntent::RelativeColorimetric,
+        ),
     )
     .unwrap();
     let row = [64u8, 64, 64, 255, 128, 128, 128, 255];

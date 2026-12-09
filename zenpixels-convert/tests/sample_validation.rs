@@ -167,10 +167,10 @@ fn packed_narrow_codes_keep_headroom_and_check_opaque_alpha() {
     );
     let poisoned = [valid[0], valid[1], valid[2], 255];
     let view = PixelView::from_samples(&poisoned, 1, 1, &spec).unwrap();
-    assert_eq!(
+    assert!(matches!(
         view.verify_claims(binary),
-        Err(ClaimVerificationError::NonBinaryAlpha { row: 0 })
-    );
+        Err(ClaimVerificationError::NonBinaryAlpha { row: 0, .. })
+    ));
     assert_invalid(
         view.check_samples(SampleBounds::Format),
         SampleValidationError::NonOpaqueAlpha,
@@ -195,10 +195,10 @@ fn verification_reads_storage_even_when_attached_facts_claim_success() {
     buf.assume_claims(assumed);
     assert!(buf.attached_claims().all_opaque);
     assert!(!buf.measure_claims().all_opaque);
-    assert_eq!(
+    assert!(matches!(
         buf.verify_claims(buf.attached_claims()),
-        Err(ClaimVerificationError::NonOpaqueAlpha { row: 0 })
-    );
+        Err(ClaimVerificationError::NonOpaqueAlpha { row: 0, .. })
+    ));
     assert_invalid(
         buf.check_samples(SampleBounds::Format),
         SampleValidationError::NonOpaqueAlpha,
@@ -303,7 +303,10 @@ fn nonfinite_color_is_checked_at_half_and_double_precision() {
     let error = view
         .verify_claims(SampleClaims::from_float(FloatClaims::FINITE))
         .unwrap_err();
-    let ClaimVerificationError::Float { required, observed } = error else {
+    let ClaimVerificationError::Float {
+        required, observed, ..
+    } = error
+    else {
         panic!("expected a float fact failure, got {error}");
     };
     assert_eq!(required, FloatClaims::FINITE);
@@ -331,7 +334,10 @@ fn nonfinite_color_is_checked_at_half_and_double_precision() {
     let error = view
         .verify_claims(SampleClaims::from_float(FloatClaims::NO_SUBNORMALS))
         .unwrap_err();
-    let ClaimVerificationError::Float { required, observed } = error else {
+    let ClaimVerificationError::Float {
+        required, observed, ..
+    } = error
+    else {
         panic!("expected a float fact failure, got {error}");
     };
     assert_eq!(required, FloatClaims::NO_SUBNORMALS);

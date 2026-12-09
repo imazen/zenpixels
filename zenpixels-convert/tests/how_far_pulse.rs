@@ -7,18 +7,16 @@ use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use how_far::{Child, ChildPulse, Execution, Outcome, PhaseSpec, PlanError, Pulse, Report};
 use zenpixels_convert::{
-    AlphaCompaction, AsStopReason, BandSizing, BandedBuf, CaptureScratch, ChromaSiting, Cicp,
-    ColorOrigin, CompactionReport, ConvertError, ConvertPolicy, DiffuseWhite, ImagePlan,
-    LightLevelMethod, Orientation, OutputPlan, OutputSignaling, PeakSource, PixelBuf, PixelFormat,
-    PlanarBuf, PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec,
-    PlanarReconstructionOptions, PlaneFormat, PlaneRole, RowPlan, SampleLayout, SampleType, Stop,
-    StopOnly, StopReason, apply_orientation, apply_orientation_banded_into_with_pulse,
-    apply_orientation_banded_with_pulse, apply_orientation_into_with_pulse,
-    apply_orientation_owned_with_pulse, apply_orientation_with_pulse, compact_in_place_with_pulse,
-    compact_to_buf_with_pulse, measure_content_light_level_with_pulse,
-    measure_histogram_with_pulse, measure_max_smoothed_with_pulse, measure_peak_with_pulse,
-    reconstruct_planar_f32_with_pulse, reconstruct_planar_into_with_pulse,
-    reconstruct_planar_to_buf_with_pulse,
+    AlphaCompaction, AsStopReason, BandSizing, CaptureScratch, ChromaSiting, Cicp, ColorOrigin,
+    CompactionReport, ConvertError, ConvertPolicy, DiffuseWhite, LightLevelMethod, Orientation,
+    OutputPlan, OutputSignaling, PeakSource, PixelBuf, PixelFormat, PixelPlan, PlanarBuf,
+    PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec, PlanarReconstructionOptions,
+    PlaneFormat, PlaneRole, RowPlan, SampleLayout, SampleType, Stop, StopOnly, StopReason,
+    apply_orientation, apply_orientation_into_with_pulse, apply_orientation_owned_with_pulse,
+    apply_orientation_with_pulse, compact_in_place_with_pulse, compact_to_buf_with_pulse,
+    measure_content_light_level_with_pulse, measure_histogram_with_pulse,
+    measure_max_smoothed_with_pulse, measure_peak_with_pulse, reconstruct_planar_f32_with_pulse,
+    reconstruct_planar_into_with_pulse, reconstruct_planar_to_buf_with_pulse,
 };
 
 struct AlwaysCancel(StopReason);
@@ -233,10 +231,10 @@ fn image_plan_and_output_plan_pulse_progress_and_cancel() {
     .unwrap();
     let policy = ConvertPolicy::permissive();
 
-    // 1. Progress counting across ImagePlan::execute_with_pulse
+    // 1. Progress counting across PixelPlan::execute_with_pulse
     let rec = RecordingPulse::new();
     let pulse = SharedRecordingPulse(Arc::clone(&rec));
-    let plan = ImagePlan::build_with_pulse(
+    let plan = PixelPlan::build_with_pulse(
         PixelFormat::RGB8_SRGB,
         PixelFormat::RGBAF32_LINEAR,
         &policy,
@@ -250,11 +248,11 @@ fn image_plan_and_output_plan_pulse_progress_and_cancel() {
     assert_eq!(rec.issues.load(Ordering::Relaxed), 0);
     assert_eq!(rec.abandoned.load(Ordering::Relaxed), 0);
 
-    // 2. Mid-run cancellation via ImagePlan::convert_into_with_pulse
+    // 2. Mid-run cancellation via PixelPlan::convert_into_with_pulse
     let mut dst = PixelBuf::new(16, 12, PixelFormat::RGBAF32_LINEAR).unwrap();
     let cancel = CancelAfter::new(4);
     let stop_pulse = StopOnly::borrowed(&cancel);
-    let err = ImagePlan::convert_into_with_pulse(
+    let err = PixelPlan::convert_into_with_pulse(
         &src,
         &mut dst,
         &policy,
@@ -265,7 +263,7 @@ fn image_plan_and_output_plan_pulse_progress_and_cancel() {
     assert_eq!(*err.error(), ConvertError::Cancelled(StopReason::Cancelled));
     assert_eq!(err.error().as_stop_reason(), Some(StopReason::Cancelled));
 
-    // 3. Pre-cancelled ImagePlan::execute_with_pulse allocates < 4 KiB (no output PixelBuf)
+    // 3. Pre-cancelled PixelPlan::execute_with_pulse allocates < 4 KiB (no output PixelBuf)
     let big = PixelBuf::new(512, 512, PixelFormat::RGB8_SRGB).unwrap();
     let pre = AlwaysCancel(StopReason::TimedOut);
     let pre_pulse = StopOnly::borrowed(&pre);
@@ -275,7 +273,7 @@ fn image_plan_and_output_plan_pulse_progress_and_cancel() {
     });
     assert!(
         allocs.bytes_max < 4096,
-        "pre-cancelled ImagePlan::execute_with_pulse allocated {} bytes",
+        "pre-cancelled PixelPlan::execute_with_pulse allocated {} bytes",
         allocs.bytes_max
     );
 
@@ -338,7 +336,7 @@ fn image_plan_measured_hdr_reports_two_stages_and_cancels_cleanly() {
 
     let rec = RecordingPulse::new();
     let pulse = SharedRecordingPulse(Arc::clone(&rec));
-    let _out = ImagePlan::convert_with_pulse(
+    let _out = PixelPlan::convert_with_pulse(
         &hdr,
         PixelFormat::RGB8_SRGB,
         &policy,
@@ -355,7 +353,7 @@ fn image_plan_measured_hdr_reports_two_stages_and_cancels_cleanly() {
     // Cancel during stage 1 (measure-peak): stage 2 must be resolved NotRun (not Abandoned)!
     let rec_cancel = RecordingPulse::cancel_after_units(3);
     let pulse_cancel = SharedRecordingPulse(Arc::clone(&rec_cancel));
-    let err = ImagePlan::convert_with_pulse(
+    let err = PixelPlan::convert_with_pulse(
         &hdr,
         PixelFormat::RGB8_SRGB,
         &policy,
@@ -443,28 +441,27 @@ fn orient_with_pulse_matches_bit_exact_and_cancels_mid_transpose() {
         ConvertError::Cancelled(StopReason::Cancelled)
     );
 
-    let banded = BandedBuf::from_buf(src, BandSizing::RowsPerBand(32)).unwrap();
+    let mut banded =
+        PixelBuf::new_banded(w, h, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(32)).unwrap();
+    for (dst, s) in banded.rows_mut().zip(src.rows()) {
+        dst.copy_from_slice(s);
+    }
     let rec = RecordingPulse::new();
     let pulse = SharedRecordingPulse(Arc::clone(&rec));
     let mut banded_dst =
-        BandedBuf::new(h, w, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(32)).unwrap();
-    apply_orientation_banded_into_with_pulse(
-        &banded,
+        PixelBuf::new_banded(h, w, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(32)).unwrap();
+    apply_orientation_into_with_pulse(
+        &banded.as_view(),
         Orientation::Rotate90,
-        &mut banded_dst,
+        &mut banded_dst.as_view_mut(),
         Some(&pulse),
     )
     .unwrap();
     assert_eq!(rec.units.load(Ordering::Relaxed), u64::from(h));
     assert_eq!(
-        *apply_orientation_banded_with_pulse(
-            &banded,
-            Orientation::Rotate90,
-            BandSizing::RowsPerBand(32),
-            Some(&pre_pulse),
-        )
-        .unwrap_err()
-        .error(),
+        *apply_orientation_with_pulse(&banded.as_view(), Orientation::Rotate90, Some(&pre_pulse))
+            .unwrap_err()
+            .error(),
         ConvertError::Cancelled(StopReason::Cancelled)
     );
 }
@@ -621,9 +618,9 @@ fn planar_capture_reconstruct_measure_and_compact_pulse_contracts() {
 fn gainmap_multistage_bake_content_fit_and_dual_layer_orient_pulse() {
     use zenpixels_convert::gainmap::{
         GainMapApplyConfig, GainMapExtractConfig, GainMapOrientation, apply_gain_map_oriented,
-        bake_dual_layer_orientation_with_pulse, extract_gain_map_only, extract_gain_map_with_pulse,
+        bake_image_orientation_with_pulse, extract_gain_map_only, extract_gain_map_with_pulse,
     };
-    use zenpixels_convert::{DualLayerHdrBuf, GainMapMetadata};
+    use zenpixels_convert::{GainMapMetadata, ImageBuf};
 
     let (w, h) = (16u32, 12u32);
     let sdr = PixelBuf::from_typed(
@@ -656,7 +653,7 @@ fn gainmap_multistage_bake_content_fit_and_dual_layer_orient_pulse() {
     assert_eq!(rec_fit.abandoned.load(Ordering::Relaxed), 0);
 
     // 2. apply_gain_map_oriented with Bake + Rotate90 reports 2 stages (apply + orient)
-    let dual = DualLayerHdrBuf::new(sdr.clone(), gm, meta)
+    let dual = ImageBuf::with_gain_map(sdr.clone(), gm, meta, None)
         .unwrap()
         .compose_orientation(Orientation::Rotate90);
     let rec_bake = RecordingPulse::new();
@@ -672,11 +669,10 @@ fn gainmap_multistage_bake_content_fit_and_dual_layer_orient_pulse() {
     assert_eq!(rec_bake.issues.load(Ordering::Relaxed), 0);
     assert_eq!(rec_bake.abandoned.load(Ordering::Relaxed), 0);
 
-    // 3. bake_dual_layer_orientation_with_pulse reports 2 stages (base + gainmap)
+    // 3. bake_image_orientation_with_pulse reports 2 stages (base + gainmap)
     let rec_dl = RecordingPulse::new();
     let pulse_dl = SharedRecordingPulse(Arc::clone(&rec_dl));
-    let baked_dl =
-        bake_dual_layer_orientation_with_pulse(&dual.as_view(), Some(&pulse_dl)).unwrap();
+    let baked_dl = bake_image_orientation_with_pulse(&dual.as_view(), Some(&pulse_dl)).unwrap();
     assert_eq!(baked_dl.orientation(), Orientation::Identity);
     assert_eq!(rec_dl.splits.load(Ordering::Relaxed), 1);
     assert_eq!(rec_dl.finished_ok.load(Ordering::Relaxed), 2);
