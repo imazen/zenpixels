@@ -49,13 +49,19 @@ Instead of hand-maintaining bespoke byte arithmetic in every metric crate,
     `strip_scale0_bpp_q8`, `strip_all_bpp_q8`),
   - **parallel worker thread scaling** (`worker_fixed_bytes`,
     `worker_per_col_bytes`, `worker_strip_bpp_q8`, `worker_px_bpp_q8` scaled by
-    `eff_threads - 1` up to `max_scaling_threads`), and
+    `eff_threads - 1` up to `max_scaling_threads`, gated by an optional
+    `parallel_min_pixels` activation threshold and `worker_cap_bytes` budget cap
+    via `with_worker_limits`), and
   - conservative upper-bound envelope (`bound_margin_pct`, `bound_slack_bytes`).
 - **`MetricCostProfile`** combines host/device formulas, layout unpack deltas
-  (`RGB8`, `RGBF32`, banded planar), map scratch & owned-output deltas, patch
-  session halo/formulas, and `plan_standard_rgb(...)` into one reusable engine.
-  Discrete algorithmic configurations (such as `single_resolution`, Profile A vs
-  B, or streaming vs full-frame modes) select their own `const MetricCostProfile`.
+  (`RGB8`, `RGBF32`, banded planar), map scratch & owned-output deltas, optional
+  dedicated cold one-shot streaming formulas (`with_cold_eval`, used for
+  score-only `OperationKind::Evaluate` when cold evaluation avoids retaining a
+  full prepared reference cache), patch session halo/formulas, and
+  `plan_standard_rgb(...)` into one reusable engine. Discrete algorithmic
+  configurations (such as `single_resolution`, Profile A vs B, serial vs
+  parallel factories, or streaming vs full-frame modes) select or parameterize
+  their `MetricCostProfile`.
 
 ## 3. External Runtime Custom-Allocator Fitter (`zenpsy-testkit::calibration`)
 
@@ -63,7 +69,7 @@ Coefficients are learned directly from runtime allocations rather than guessed:
 
 1. Plug a `#[global_allocator]` tracking allocator (and optional GPU VRAM
    counter) into `zenpsy_testkit::calibration::MemoryProbe`.
-2. `calibrate_prepared_metric(&metric, &spec, &mut probe)` runs:
+2. `calibrate_prepared_metric(&mut metric, &spec, &mut probe)` runs:
    - first-call `measure_context_init` (`OnceLock` statics),
    - a **2D multi-regime training grid** (`CalibrationGrid::standard`):
      adaptive multiscale activation ladder (`8×8..96×96`), extreme tall/wide
@@ -72,8 +78,10 @@ Coefficients are learned directly from runtime allocations rather than guessed:
    - relative-error weighted NNLS (`fit_memory_formula`) with strip-knee search,
      uniform vs nonsymmetric 4-scale BIC/MDL sparsification, and conservative
      upper-bound fitting,
-   - paired differentials for `RGB8`/`RGBF32` unpack, owned/lending maps, and
-     serial (`max_threads=1`) vs parallel (`max_threads=T`) worker scaling, and
+   - paired differentials for `RGB8`/`RGBF32` unpack, owned/lending maps,
+     optional dedicated cold one-shot streaming (`spec.calibrate_cold`), and
+     serial (`max_threads=1`) vs parallel (`max_threads=T`) worker scaling
+     (respecting `spec.parallel_min_pixels` and `spec.worker_cap_bytes`), and
    - **independent odd/unaligned holdout validation** (`17×19..1280×720`) that
      was never seen during fitting.
 3. `emit_rust_profile(&report.profile, "COST_PROFILE")` prints the exact Rust

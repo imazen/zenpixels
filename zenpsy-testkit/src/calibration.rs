@@ -129,10 +129,19 @@ impl CalibrationGrid {
         .filter(ok)
         .collect();
 
-        let diff_sizes = [(64, 64), (128, 96), (256, 192), (512, 384), (768, 512)]
-            .into_iter()
-            .filter(ok)
-            .collect();
+        let diff_sizes = [
+            (64, 64),
+            (128, 96),
+            (256, 192),
+            (192, 640),
+            (640, 256),
+            (512, 384),
+            (768, 512),
+            (1024, 768),
+        ]
+        .into_iter()
+        .filter(ok)
+        .collect();
 
         Self {
             train,
@@ -574,7 +583,12 @@ pub fn fit_worker_scaling(
     let valid: Vec<_> = extra_samples
         .iter()
         .copied()
-        .filter(|&(_, _, t, b)| t >= 2 && b > 0)
+        .filter(|&(w, h, t, b)| {
+            t >= 2
+                && b > 0
+                && (base.parallel_min_pixels == 0
+                    || u64::from(w).saturating_mul(u64::from(h)) >= base.parallel_min_pixels)
+        })
         .collect();
     if valid.is_empty() {
         return base;
@@ -665,6 +679,13 @@ pub struct CalibrationSpec {
     pub supports_thread_limit: bool,
     /// Parallel worker scaling knee (`1` = serial).
     pub max_scaling_threads: u16,
+    /// Minimum pixel count (`w * h`) before parallel worker scaling activates (`0` = always).
+    pub parallel_min_pixels: u64,
+    /// Hard cap on total extra-worker bytes (`0` = uncapped).
+    pub worker_cap_bytes: u64,
+    /// When `true`, also fit a dedicated cold one-shot `score()` formula (`with_cold_eval`)
+    /// and verify cold `plan_score` across every holdout size.
+    pub calibrate_cold: bool,
     /// Whether the metric supports linear planar F32 natively.
     pub native_planar: bool,
     /// Fitter hyperparameters.
@@ -682,6 +703,9 @@ impl CalibrationSpec {
             map_key: None,
             supports_thread_limit: true,
             max_scaling_threads: 1,
+            parallel_min_pixels: 0,
+            worker_cap_bytes: 0,
+            calibrate_cold: false,
             native_planar: true,
             fit_config: FitConfig::default(),
         }
@@ -740,8 +764,36 @@ pub struct CalibrationReport {
     pub retained_fit: FitMetrics,
     /// Training fit quality for warm eval scratch.
     pub eval_fit: FitMetrics,
+    /// Optional training fit quality for dedicated cold one-shot scoring.
+    pub cold_eval_fit: Option<FitMetrics>,
     /// Independent unseen holdout verification result.
     pub holdout: HoldoutReport,
+}
+
+fn measure_cold_pair<M: PrepareReference, P: MemoryProbe>(
+    metric: &mut M,
+    r: &zenpsy_api::FrameView<'_>,
+    c: &zenpsy_api::FrameView<'_>,
+    max_threads: Option<NonZeroUsize>,
+    probe: &mut P,
+) -> Result<(u64, f64), String> {
+    let mut opts = EvalOpts::new();
+    if let Some(t) = max_threads {
+        opts = opts.with_max_threads(t);
+    }
+    let base = probe
+        .live_host_bytes()
+        .ok_or("probe missing live_host_bytes")?;
+    probe.begin_window();
+    let t0 = Instant::now();
+    let out = score(metric, r, c, opts).map_err(|e| e.to_string())?;
+    let peak = probe
+        .window_peak_host_bytes()
+        .ok_or("probe missing peak")?
+        .saturating_sub(base);
+    let ns = t0.elapsed().as_nanos() as f64;
+    drop(out);
+    Ok((peak, ns))
 }
 
 fn measure_pair<M: PrepareReference, P: MemoryProbe>(
@@ -837,7 +889,7 @@ pub fn measure_context_init<M: PrepareReference, P: MemoryProbe>(
 /// algebraic [`MetricCostProfile`], and validate it against the independent
 /// unseen holdout grid.
 pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
-    metric: &M,
+    metric: &mut M,
     spec: &CalibrationSpec,
     probe: &mut P,
 ) -> Result<CalibrationReport, String> {
@@ -853,8 +905,10 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
     let mut prep_samples = Vec::new();
     let mut ret_samples = Vec::new();
     let mut eval_samples = Vec::new();
+    let mut cold_samples = Vec::new();
     let mut prep_ns_per_px = Vec::new();
     let mut eval_ns_per_px = Vec::new();
+    let mut cold_ns_per_px = Vec::new();
 
     for &(w, h) in &grid.train {
         let r = fixtures::linear_planar(w, h, [0, 0, 0], false).map_err(|e| e.to_string())?;
@@ -905,11 +959,38 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
             prep_ns_per_px.push(pns / px);
             eval_ns_per_px.push(ens / px);
         }
+        if spec.calibrate_cold {
+            let mut cp = 0u64;
+            let mut cns = 0.0;
+            for _ in 0..trials {
+                let (p0, ns0) =
+                    measure_cold_pair(metric, &r.view(), &c.view(), serial_threads, probe)?;
+                cp = cp.max(p0);
+                cns = ns0;
+            }
+            cold_samples.push(ByteSample {
+                width: w,
+                height: h,
+                bytes: cp,
+            });
+            if px >= 16_384.0 {
+                cold_ns_per_px.push(cns / px);
+            }
+        }
     }
 
     let mut prep_fit = fit_memory_formula(&prep_samples, spec.scale_layout, &spec.fit_config);
     let ret_fit = fit_memory_formula(&ret_samples, spec.scale_layout, &spec.fit_config);
     let mut eval_fit = fit_memory_formula(&eval_samples, spec.scale_layout, &spec.fit_config);
+    let mut cold_fit = if spec.calibrate_cold {
+        Some(fit_memory_formula(
+            &cold_samples,
+            spec.scale_layout,
+            &spec.fit_config,
+        ))
+    } else {
+        None
+    };
 
     // 2. Paired layout unpack deltas (RGB8 & RGBF32 packed vs planar F32),
     //    map deltas, exact live owned-output size, and parallel worker scaling.
@@ -919,8 +1000,10 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
     let mut map_owned_rates = Vec::new();
     let mut prep_worker_extras = Vec::new();
     let mut eval_worker_extras = Vec::new();
+    let mut cold_worker_extras = Vec::new();
     let mut prep_par_totals = Vec::new();
     let mut eval_par_totals = Vec::new();
+    let mut cold_par_totals = Vec::new();
     let par_threads = std::thread::available_parallelism()
         .map_or(1, NonZeroUsize::get)
         .min(spec.max_scaling_threads.max(1) as usize)
@@ -1026,12 +1109,30 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
             eval_worker_extras.push((w, h, par_threads, ev_par.saturating_sub(ev_pl)));
             prep_par_totals.push((w, h, par_threads, pp_par));
             eval_par_totals.push((w, h, par_threads, ev_par));
+
+            if spec.calibrate_cold {
+                let (cold_ser, _) =
+                    measure_cold_pair(metric, &r_pl.view(), &c_pl.view(), serial_threads, probe)?;
+                let mut cold_par = 0u64;
+                for _ in 0..3 {
+                    let (c0, _) =
+                        measure_cold_pair(metric, &r_pl.view(), &c_pl.view(), None, probe)?;
+                    cold_par = cold_par.max(c0);
+                }
+                cold_worker_extras.push((w, h, par_threads, cold_par.saturating_sub(cold_ser)));
+                cold_par_totals.push((w, h, par_threads, cold_par));
+            }
         }
     }
 
     if !prep_worker_extras.is_empty() {
-        prep_fit.formula =
-            fit_worker_scaling(prep_fit.formula, spec.scale_layout, &prep_worker_extras);
+        prep_fit.formula = fit_worker_scaling(
+            prep_fit
+                .formula
+                .with_worker_limits(spec.parallel_min_pixels, spec.worker_cap_bytes),
+            spec.scale_layout,
+            &prep_worker_extras,
+        );
         prep_fit.formula = tighten_bound_for_parallel(
             prep_fit.formula,
             spec.scale_layout,
@@ -1040,12 +1141,33 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
         );
     }
     if !eval_worker_extras.is_empty() {
-        eval_fit.formula =
-            fit_worker_scaling(eval_fit.formula, spec.scale_layout, &eval_worker_extras);
+        eval_fit.formula = fit_worker_scaling(
+            eval_fit
+                .formula
+                .with_worker_limits(spec.parallel_min_pixels, spec.worker_cap_bytes),
+            spec.scale_layout,
+            &eval_worker_extras,
+        );
         eval_fit.formula = tighten_bound_for_parallel(
             eval_fit.formula,
             spec.scale_layout,
             &eval_par_totals,
+            spec.fit_config.safety_margin_pct,
+        );
+    }
+    if let Some(ref mut cf) = cold_fit
+        && !cold_worker_extras.is_empty()
+    {
+        cf.formula = fit_worker_scaling(
+            cf.formula
+                .with_worker_limits(spec.parallel_min_pixels, spec.worker_cap_bytes),
+            spec.scale_layout,
+            &cold_worker_extras,
+        );
+        cf.formula = tighten_bound_for_parallel(
+            cf.formula,
+            spec.scale_layout,
+            &cold_par_totals,
             spec.fit_config.safety_margin_pct,
         );
     }
@@ -1102,7 +1224,7 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
         v[v.len() / 2].max(1.0).round() as u32
     };
 
-    let profile = MetricCostProfile::new(spec.scale_layout, spec.min_size)
+    let mut profile = MetricCostProfile::new(spec.scale_layout, spec.min_size)
         .with_max_dim(spec.max_dim)
         .with_threading(spec.max_scaling_threads, spec.supports_thread_limit)
         .with_context_init(ctx_fp)
@@ -1113,6 +1235,13 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
             median_f64(&mut prep_ns_per_px),
             median_f64(&mut eval_ns_per_px),
         );
+    if let Some(ref cf) = cold_fit {
+        profile = profile.with_cold_eval(
+            cf.formula,
+            MemoryFormula::ZERO,
+            median_f64(&mut cold_ns_per_px),
+        );
+    }
 
     let holdout = verify_profile_on_holdout(metric, &profile, spec, &grid.holdout, probe)?;
 
@@ -1123,6 +1252,7 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
         prepare_fit: prep_fit.train,
         retained_fit: ret_fit.train,
         eval_fit: eval_fit.train,
+        cold_eval_fit: cold_fit.map(|f| f.train),
         holdout,
     })
 }
@@ -1131,7 +1261,7 @@ pub fn calibrate_prepared_metric<M: PrepareReference, P: MemoryProbe>(
 /// geometries (planar F32 + packed RGB8, score-only + optional owned/lending maps,
 /// serial & parallel when supported).
 pub fn verify_profile_on_holdout<M: PrepareReference, P: MemoryProbe>(
-    metric: &M,
+    metric: &mut M,
     profile: &MetricCostProfile,
     spec: &CalibrationSpec,
     holdout_sizes: &[(u32, u32)],
@@ -1223,6 +1353,17 @@ pub fn verify_profile_on_holdout<M: PrepareReference, P: MemoryProbe>(
                 );
                 check_amt("retained", (w, h), &mode, pplan.retained().host(), ret);
                 check_amt("warm_eval", (w, h), &mode, eplan.eval_scratch().host(), ev);
+                if spec.calibrate_cold {
+                    let cplan = profile
+                        .plan(zenpsy_api::OperationKind::Evaluate, &eq, &allowed, None)
+                        .map_err(|e| e.to_string())?;
+                    let (cp, _) = measure_cold_pair(metric, &rv, &cv, mt, probe)?;
+                    let cbnd = cplan
+                        .eval_scratch()
+                        .host()
+                        .saturating_add(cplan.output().host());
+                    check_amt("cold_eval", (w, h), &mode, cbnd, cp);
+                }
             }
 
             if let Some(ref key) = spec.map_key {
@@ -1378,20 +1519,34 @@ pub fn verify_live_metric_plans<M: PrepareReference, P: MemoryProbe>(
             }
         }
 
-        // Also check one-shot cold `plan_score` on 400x300
-        if (w, h) == (400, 300) {
+        // Check one-shot cold `plan_score` (all holdouts + layouts/threads when calibrate_cold, else 400x300).
+        if spec.calibrate_cold {
+            for &mt in &thread_modes {
+                for (lbl, rv, cv) in [
+                    ("planar", r_pl.view(), c_pl.view()),
+                    ("rgb8", r_u8.view(), c_u8.view()),
+                ] {
+                    let rspec = FrameSpec::from_frame(&rv);
+                    let cspec = FrameSpec::from_frame(&cv);
+                    let mut cq = ResourceQuery::new(rspec).with_candidate(cspec);
+                    if let Some(t) = mt {
+                        cq = cq.with_max_threads(t);
+                    }
+                    let cplan = plan_score(metric, &cq).map_err(|e| e.to_string())?;
+                    let (peak, _) = measure_cold_pair(metric, &rv, &cv, mt, probe)?;
+                    let bnd = cplan
+                        .eval_scratch()
+                        .host()
+                        .saturating_add(cplan.output().host());
+                    let mode = format!("{lbl}/t={:?}/cold", mt.map(NonZeroUsize::get));
+                    check_amt("cold_eval", (w, h), &mode, bnd, peak);
+                }
+            }
+        } else if (w, h) == (400, 300) {
             let rspec = FrameSpec::from_frame(&r_pl.view());
             let cplan =
                 plan_score(metric, &ResourceQuery::new(rspec)).map_err(|e| e.to_string())?;
-            let base = probe.live_host_bytes().ok_or("probe missing live")?;
-            probe.begin_window();
-            let out = score(metric, &r_pl.view(), &c_pl.view(), EvalOpts::new())
-                .map_err(|e| e.to_string())?;
-            let peak = probe
-                .window_peak_host_bytes()
-                .ok_or("probe missing peak")?
-                .saturating_sub(base);
-            drop(out);
+            let (peak, _) = measure_cold_pair(metric, &r_pl.view(), &c_pl.view(), None, probe)?;
             let bnd = cplan
                 .eval_scratch()
                 .host()
@@ -1476,6 +1631,13 @@ pub fn emit_rust_formula(f: &MemoryFormula) -> String {
             ".with_worker_scaling({}, {}, {}, {})",
             f.worker_fixed_bytes, f.worker_per_col_bytes, f.worker_strip_bpp_q8, f.worker_px_bpp_q8
         );
+        if f.parallel_min_pixels > 0 || f.worker_cap_bytes > 0 {
+            let _ = write!(
+                s,
+                ".with_worker_limits({}, {})",
+                f.parallel_min_pixels, f.worker_cap_bytes
+            );
+        }
     }
     if f.bound_margin_pct > 0 || f.bound_slack_bytes > 0 {
         let _ = write!(
@@ -1493,6 +1655,7 @@ pub fn emit_rust_profile(profile: &MetricCostProfile, const_name: &str) -> Strin
     let (mw, mh) = profile.min_size();
     let (max_t, sup_t) = profile.threading();
     let (prep, ret, eval) = profile.host_formulas();
+    let (cold_h, _, cold_ns) = profile.cold_eval_formulas();
     let (u8_d, f32_d, band_d) = profile.layout_deltas();
     let (map_h, _, map_out) = profile.map_deltas();
     let (pns, ens) = profile.wall_ns_per_px();
@@ -1529,6 +1692,13 @@ pub fn emit_rust_profile(profile: &MetricCostProfile, const_name: &str) -> Strin
     let _ = writeln!(out, "    {},", emit_rust_formula(&ret));
     let _ = writeln!(out, "    {},", emit_rust_formula(&eval));
     let _ = writeln!(out, ")");
+    if !cold_h.is_zero() {
+        let _ = writeln!(
+            out,
+            ".with_cold_eval({}, MemoryFormula::ZERO, {cold_ns})",
+            emit_rust_formula(&cold_h)
+        );
+    }
     if !u8_d.is_zero() || !f32_d.is_zero() || !band_d.is_zero() {
         let _ = writeln!(out, ".with_layout_deltas(");
         let _ = writeln!(out, "    {},", emit_rust_formula(&u8_d));

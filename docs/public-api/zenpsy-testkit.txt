@@ -13,19 +13,19 @@
 #   pub consts/statics                          2
 #   free functions                             44
 #   inherent methods                           30
-#   struct fields                              50
+#   struct fields                              54
 #   enum variants                               7
-#   trait roster entries (type × trait)        75
+#   trait roster entries (type × trait)        43
 #   auto-trait-complete types                  16
 #
 # per-module pub lines:
 #   (root)                           38
-#   calibration                      69
+#   calibration                      73
 #   fixtures                         29
 #   pulse                            15
 #   resource                          5
 
-## items (151 lines)
+## items (155 lines)
 
 pub mod zenpsy_testkit
 pub mod calibration
@@ -45,6 +45,7 @@ pub calibration::CalibrationGrid::holdout: alloc::vec::Vec<(u32, u32)>
 pub calibration::CalibrationGrid::train: alloc::vec::Vec<(u32, u32)>
 pub fn calibration::CalibrationGrid::standard((u32, u32), u32) -> Self
 pub struct calibration::CalibrationReport
+pub calibration::CalibrationReport::cold_eval_fit: core::option::Option<calibration::FitMetrics>
 pub calibration::CalibrationReport::context_init_bytes: u64
 pub calibration::CalibrationReport::eval_fit: calibration::FitMetrics
 pub calibration::CalibrationReport::holdout: calibration::HoldoutReport
@@ -53,6 +54,7 @@ pub calibration::CalibrationReport::prepare_fit: calibration::FitMetrics
 pub calibration::CalibrationReport::profile: zenpsy_api::resource::MetricCostProfile
 pub calibration::CalibrationReport::retained_fit: calibration::FitMetrics
 pub struct calibration::CalibrationSpec
+pub calibration::CalibrationSpec::calibrate_cold: bool
 pub calibration::CalibrationSpec::fit_config: calibration::FitConfig
 pub calibration::CalibrationSpec::map_key: core::option::Option<alloc::string::String>
 pub calibration::CalibrationSpec::max_dim: u32
@@ -60,8 +62,10 @@ pub calibration::CalibrationSpec::max_scaling_threads: u16
 pub calibration::CalibrationSpec::min_size: (u32, u32)
 pub calibration::CalibrationSpec::name: alloc::string::String
 pub calibration::CalibrationSpec::native_planar: bool
+pub calibration::CalibrationSpec::parallel_min_pixels: u64
 pub calibration::CalibrationSpec::scale_layout: zenpsy_api::resource::ScaleLayout
 pub calibration::CalibrationSpec::supports_thread_limit: bool
+pub calibration::CalibrationSpec::worker_cap_bytes: u64
 pub fn calibration::CalibrationSpec::new(impl core::convert::Into<alloc::string::String>, zenpsy_api::resource::ScaleLayout, (u32, u32)) -> Self
 pub struct calibration::FitConfig
 pub calibration::FitConfig::candidate_strip_rows: alloc::vec::Vec<u16>
@@ -90,14 +94,14 @@ pub fn calibration::MemoryProbe::live_device_bytes(&self) -> core::option::Optio
 pub fn calibration::MemoryProbe::live_host_bytes(&self) -> core::option::Option<u64>
 pub fn calibration::MemoryProbe::window_peak_device_bytes(&self) -> core::option::Option<u64>
 pub fn calibration::MemoryProbe::window_peak_host_bytes(&self) -> core::option::Option<u64>
-pub fn calibration::calibrate_prepared_metric<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&M, &calibration::CalibrationSpec, &mut P) -> core::result::Result<calibration::CalibrationReport, alloc::string::String>
+pub fn calibration::calibrate_prepared_metric<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&mut M, &calibration::CalibrationSpec, &mut P) -> core::result::Result<calibration::CalibrationReport, alloc::string::String>
 pub fn calibration::emit_rust_formula(&zenpsy_api::resource::MemoryFormula) -> alloc::string::String
 pub fn calibration::emit_rust_profile(&zenpsy_api::resource::MetricCostProfile, &str) -> alloc::string::String
 pub fn calibration::fit_memory_formula(&[calibration::ByteSample], zenpsy_api::resource::ScaleLayout, &calibration::FitConfig) -> calibration::FitResult
 pub fn calibration::fit_worker_scaling(zenpsy_api::resource::MemoryFormula, zenpsy_api::resource::ScaleLayout, &[(u32, u32, u16, u64)]) -> zenpsy_api::resource::MemoryFormula
 pub fn calibration::measure_context_init<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&M, (u32, u32), &mut P) -> core::result::Result<u64, alloc::string::String>
 pub fn calibration::verify_live_metric_plans<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&mut M, &calibration::CalibrationSpec, &mut P) -> core::result::Result<calibration::HoldoutReport, alloc::string::String>
-pub fn calibration::verify_profile_on_holdout<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&M, &zenpsy_api::resource::MetricCostProfile, &calibration::CalibrationSpec, &[(u32, u32)], &mut P) -> core::result::Result<calibration::HoldoutReport, alloc::string::String>
+pub fn calibration::verify_profile_on_holdout<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&mut M, &zenpsy_api::resource::MetricCostProfile, &calibration::CalibrationSpec, &[(u32, u32)], &mut P) -> core::result::Result<calibration::HoldoutReport, alloc::string::String>
 pub mod fixtures
 #[non_exhaustive] pub enum fixtures::PlanarColor
 pub fixtures::PlanarColor::Bt2020Hlg
@@ -181,19 +185,19 @@ pub type Conformance = core::result::Result<(), Failure>
 
 ## trait impls (16 types)
 
-Failure: Clone, Debug, Display, Error, Forget, Move
-MetricProfile: Clone, Debug, Default, Forget, Move
-calibration::BoundMiss: Clone, Debug, Forget, Move
-calibration::ByteSample: Clone, Copy, Debug, Forget, Move
-calibration::CalibrationGrid: Clone, Debug, Forget, Move
-calibration::CalibrationReport: Clone, Debug, Forget, Move
-calibration::CalibrationSpec: Clone, Debug, Forget, Move
-calibration::FitConfig: Clone, Debug, Default, Forget, Move
-calibration::FitMetrics: Clone, Copy, Debug, Forget, Move
-calibration::FitResult: Clone, Copy, Debug, Forget, Move
-calibration::HoldoutReport: Clone, Debug, Forget, Move
-fixtures::OwnedPackedFrame: Clone, Forget, Move
-fixtures::OwnedPlanarFrame: Clone, Forget, Move
-fixtures::PlanarColor: Clone, Copy, Debug, Forget, Move
-pulse::Case: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-pulse::Limits: Clone, Copy, Debug, Default, Forget, Move
+Failure: Clone, Debug, Display, Error
+MetricProfile: Clone, Debug, Default
+calibration::BoundMiss: Clone, Debug
+calibration::ByteSample: Clone, Copy, Debug
+calibration::CalibrationGrid: Clone, Debug
+calibration::CalibrationReport: Clone, Debug
+calibration::CalibrationSpec: Clone, Debug
+calibration::FitConfig: Clone, Debug, Default
+calibration::FitMetrics: Clone, Copy, Debug
+calibration::FitResult: Clone, Copy, Debug
+calibration::HoldoutReport: Clone, Debug
+fixtures::OwnedPackedFrame: Clone
+fixtures::OwnedPlanarFrame: Clone
+fixtures::PlanarColor: Clone, Copy, Debug
+pulse::Case: Clone, Copy, Debug, Eq, PartialEq
+pulse::Limits: Clone, Copy, Debug, Default

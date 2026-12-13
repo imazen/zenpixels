@@ -10,23 +10,23 @@
 #
 #   pub modules                                 2
 #   pub types (struct/enum/trait/alias)        74
-#   pub consts/statics                        272
+#   pub consts/statics                        278
 #   pub macros                                  1
 #   free functions                             12
 #   inherent methods                          177
-#   struct fields                              66
+#   struct fields                              70
 #   enum variants                              58
 #   re-exports                                  4
-#   trait roster entries (type × trait)       231
+#   trait roster entries (type × trait)       157
 #   conditional trait impls (verbatim)         17
 #   auto-trait-complete types                  25
 #   auto-trait exceptions                      12
 #
 # per-module pub lines:
-#   (root)                          569
-#   resource                         97
+#   (root)                          577
+#   resource                         99
 
-## items (543 lines)
+## items (550 lines)
 
 pub mod zenpsy_api
 pub use StopReason
@@ -98,6 +98,7 @@ pub const fn resource::MemoryFootprint::saturating_add(self, Self) -> Self [also
 pub resource::MemoryFormula::bound_margin_pct: u16
 pub resource::MemoryFormula::bound_slack_bytes: u64
 pub resource::MemoryFormula::fixed_bytes: u64
+pub resource::MemoryFormula::parallel_min_pixels: u64
 pub resource::MemoryFormula::per_col_bytes: u32
 pub resource::MemoryFormula::per_row_bytes: u32
 pub resource::MemoryFormula::scale_bpp_q8: [u32; 4]
@@ -105,6 +106,7 @@ pub resource::MemoryFormula::strip_all_bpp_q8: u32
 pub resource::MemoryFormula::strip_rows: u16
 pub resource::MemoryFormula::strip_scale0_bpp_q8: u32
 pub resource::MemoryFormula::tile_cols: u16
+pub resource::MemoryFormula::worker_cap_bytes: u64
 pub resource::MemoryFormula::worker_fixed_bytes: u64
 pub resource::MemoryFormula::worker_per_col_bytes: u32
 pub resource::MemoryFormula::worker_px_bpp_q8: u32
@@ -121,7 +123,9 @@ pub const fn resource::MemoryFormula::with_linear(self, u32, u32) -> Self [also:
 pub const fn resource::MemoryFormula::with_scale0_q8(self, u32) -> Self [also: (root)]
 pub const fn resource::MemoryFormula::with_scales_q8(self, [u32; 4]) -> Self [also: (root)]
 pub const fn resource::MemoryFormula::with_strip(self, u16, u16, u32, u32) -> Self [also: (root)]
+pub const fn resource::MemoryFormula::with_worker_limits(self, u64, u64) -> Self [also: (root)]
 pub const fn resource::MemoryFormula::with_worker_scaling(self, u64, u32, u32, u32) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::cold_eval_formulas(&self) -> (resource::MemoryFormula, resource::MemoryFormula, u32) [also: (root)]
 pub const fn resource::MetricCostProfile::context_init(&self) -> resource::MemoryFootprint [also: (root)]
 pub const fn resource::MetricCostProfile::host_formulas(&self) -> (resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) [also: (root)]
 pub const fn resource::MetricCostProfile::layout_deltas(&self) -> (resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) [also: (root)]
@@ -135,6 +139,7 @@ pub const fn resource::MetricCostProfile::reference_memory(&self, u32, u32) -> c
 pub const fn resource::MetricCostProfile::scale_layout(&self) -> resource::ScaleLayout [also: (root)]
 pub const fn resource::MetricCostProfile::threading(&self) -> (u16, bool) [also: (root)]
 pub const fn resource::MetricCostProfile::wall_ns_per_px(&self) -> (u32, u32) [also: (root)]
+pub const fn resource::MetricCostProfile::with_cold_eval(self, resource::MemoryFormula, resource::MemoryFormula, u32) -> Self [also: (root)]
 pub const fn resource::MetricCostProfile::with_context_init(self, resource::MemoryFootprint) -> Self [also: (root)]
 pub const fn resource::MetricCostProfile::with_device_formulas(self, resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) -> Self [also: (root)]
 pub const fn resource::MetricCostProfile::with_host_formulas(self, resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) -> Self [also: (root)]
@@ -351,6 +356,7 @@ pub const resource::MemoryFootprint::ZERO: Self
 pub MemoryFormula::bound_margin_pct: u16
 pub MemoryFormula::bound_slack_bytes: u64
 pub MemoryFormula::fixed_bytes: u64
+pub MemoryFormula::parallel_min_pixels: u64
 pub MemoryFormula::per_col_bytes: u32
 pub MemoryFormula::per_row_bytes: u32
 pub MemoryFormula::scale_bpp_q8: [u32; 4]
@@ -358,6 +364,7 @@ pub MemoryFormula::strip_all_bpp_q8: u32
 pub MemoryFormula::strip_rows: u16
 pub MemoryFormula::strip_scale0_bpp_q8: u32
 pub MemoryFormula::tile_cols: u16
+pub MemoryFormula::worker_cap_bytes: u64
 pub MemoryFormula::worker_fixed_bytes: u64
 pub MemoryFormula::worker_per_col_bytes: u32
 pub MemoryFormula::worker_px_bpp_q8: u32
@@ -572,49 +579,48 @@ pub type DynNoReferenceMetric<'a> = (dyn NoReferenceMetric<Output = ErasedEvalua
 pub type DynPatchSession<'a> = (dyn PatchSession<Output = ErasedEvaluation> + 'a)
 pub type MetricResult<T> = core::result::Result<T, whereat::at::At<MetricError>>
 
-## trait impls (41 types)
+## trait impls (40 types)
 
-Backend: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-Direction: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-Erased<M, C>: Forget, Move
-ErasedEvaluation: Evaluation, Forget, Move
-ErrorKind: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
+Backend: Clone, Copy, Debug, Eq, Hash, PartialEq
+Direction: Clone, Copy, Debug, Eq, PartialEq
+ErasedEvaluation: Evaluation
+ErrorKind: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
 EvalOpts<'_>: Debug, Default
-EvalOpts<'a>: Clone, Copy, Forget, Move
-EvaluationRef<'a>: Clone, Copy, Forget, Move
-FrameView<'a>: Clone, Debug, Forget, From<zenpixels::groups::ImageSignalView<'a>>, From<zenpixels::pixel::view::PixelView<'a>>, From<zenpixels::planar::PlanarView<'a>>, Move
-Implementation: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-MapGrid: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-MapRequest<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-MapView<'a>: Clone, Copy, Debug, Forget, Move
-MetricError: Debug, Display, Error, Forget, From<enough::reason::StopReason>, Move, enough::reason::AsStopReason
-MetricId: Clone, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-PairedEvaluation<T>: Evaluation, Forget, Move
-PairedNoReference<M>: Forget, Metric, Move
-PairedReference<M>: Forget, Move, WarmReference
-PatchDecision: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-PreparedPatchSession<S>: Forget, Move, PatchSession
-PreparedReference<P>: Forget, Move, PreparePatchSession, PrepareRegion, WarmReference
-ReferenceMemory: Clone, Copy, Debug, Forget, Move
-Score<'a>: Clone, Copy, Debug, Forget, Move
-ScoreSpec: Clone, Debug, Forget, Move, PartialEq
+EvalOpts<'a>: Clone, Copy
+EvaluationRef<'a>: Clone, Copy
+FrameView<'a>: Clone, Debug, From<zenpixels::groups::ImageSignalView<'a>>, From<zenpixels::pixel::view::PixelView<'a>>, From<zenpixels::planar::PlanarView<'a>>
+Implementation: Clone, Copy, Debug, Eq, Hash, PartialEq
+MapGrid: Clone, Copy, Debug, Eq, PartialEq
+MapRequest<'a>: Clone, Copy, Debug, Eq, PartialEq
+MapView<'a>: Clone, Copy, Debug
+MetricError: Debug, Display, Error, From<enough::reason::StopReason>, enough::reason::AsStopReason
+MetricId: Clone, Debug, Display, Eq, Hash, PartialEq
+PairedEvaluation<T>: Evaluation
+PairedNoReference<M>: Metric
+PairedReference<M>: WarmReference
+PatchDecision: Clone, Copy, Debug, Eq, PartialEq
+PreparedPatchSession<S>: PatchSession
+PreparedReference<P>: PreparePatchSession, PrepareRegion, WarmReference
+ReferenceMemory: Clone, Copy, Debug
+Score<'a>: Clone, Copy, Debug
+ScoreSpec: Clone, Debug, PartialEq
 alloc::boxed::Box<M>: Metric, NoReferenceMetric, PrepareReference
 alloc::boxed::Box<P>: PreparePatchSession, PrepareRegion, WarmReference
 alloc::boxed::Box<S>: PatchSession
-resource::FrameLayoutSpec: Clone, Debug, Eq, Forget, Move, PartialEq
-resource::FrameSpec: Clone, Debug, Eq, Forget, Move, PartialEq
-resource::MemoryAmount: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-resource::MemoryFootprint: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-resource::MemoryFormula: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-resource::MetricCostProfile: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-resource::OperationKind: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-resource::OutputDelivery: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-resource::PlanarLayoutSpec: Clone, Debug, Eq, Forget, Move, PartialEq
-resource::ResourcePlan: Clone, Debug, Eq, Forget, Move, PartialEq
-resource::ResourceQuery<'a>: Clone, Debug, Forget, Move
-resource::ScaleGeometry: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-resource::ScaleLayout: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-resource::StorageKind: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+resource::FrameLayoutSpec: Clone, Debug, Eq, PartialEq
+resource::FrameSpec: Clone, Debug, Eq, PartialEq
+resource::MemoryAmount: Clone, Copy, Debug, Default, Eq, PartialEq
+resource::MemoryFootprint: Clone, Copy, Debug, Default, Eq, PartialEq
+resource::MemoryFormula: Clone, Copy, Debug, Eq, PartialEq
+resource::MetricCostProfile: Clone, Copy, Debug, Eq, PartialEq
+resource::OperationKind: Clone, Copy, Debug, Eq, PartialEq
+resource::OutputDelivery: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+resource::PlanarLayoutSpec: Clone, Debug, Eq, PartialEq
+resource::ResourcePlan: Clone, Debug, Eq, PartialEq
+resource::ResourceQuery<'a>: Clone, Debug
+resource::ScaleGeometry: Clone, Copy, Debug, Eq, PartialEq
+resource::ScaleLayout: Clone, Copy, Debug, Eq, PartialEq
+resource::StorageKind: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 impl<M: Metric, C> Metric for Erased<M, C> where <M as Metric>::Output: 'static
 impl<M: NoReferenceMetric, C> NoReferenceMetric for Erased<M, C> where <M as NoReferenceMetric>::Output: 'static
 impl<M: PrepareReference, C: 'static> PrepareReference for Erased<M, C> where <M as Metric>::Output: 'static

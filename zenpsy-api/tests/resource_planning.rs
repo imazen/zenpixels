@@ -294,3 +294,72 @@ fn unknown_amount_never_pretends_to_be_zero() {
     assert!(plan.total_host_bytes_for_concurrency(1).is_unknown());
     assert!(plan.total_device_bytes_for_concurrency(1).is_unknown());
 }
+
+#[test]
+fn worker_limits_and_dedicated_cold_eval_formula() {
+    let layout = ScaleLayout::new(4, 0, 0, 16);
+    // Parallel worker scaling activates only at >= 36_864 px (192x192) and caps at 256 KiB.
+    let f = MemoryFormula::ZERO
+        .with_linear(256, 0)
+        .with_worker_scaling(0, 256, 0, 0)
+        .with_worker_limits(36_864, 256 * 1024);
+
+    // Below threshold (64x64 = 4096 px): 8 threads equals 1 thread.
+    assert_eq!(
+        f.eval_bytes(layout, 64, 64, 8),
+        f.eval_bytes(layout, 64, 64, 1)
+    );
+    // Above threshold (256x256 = 65536 px): 4 threads adds 3 * 256 * 256 = 196_608 (< 256 KiB).
+    let base_256 = f.eval_bytes(layout, 256, 256, 1).unwrap();
+    let par4_256 = f.eval_bytes(layout, 256, 256, 4).unwrap();
+    assert_eq!(par4_256 - base_256, 3 * 256 * 256);
+    // Large thread count hits the 256 KiB worker cap cleanly.
+    let par16_256 = f.eval_bytes(layout, 256, 256, 16).unwrap();
+    assert_eq!(par16_256 - base_256, 256 * 1024);
+
+    // Dedicated cold_eval formula overrides warm-combined estimate for score-only Evaluate,
+    // while map requests fall back to the warm path.
+    let prof = MetricCostProfile::new(layout, (8, 8))
+        .with_host_formulas(
+            MemoryFormula::ZERO.with_all_scales_q8(MemoryFormula::bpp(40)),
+            MemoryFormula::ZERO.with_all_scales_q8(MemoryFormula::bpp(32)),
+            MemoryFormula::ZERO.with_linear(512, 0),
+        )
+        .with_cold_eval(
+            MemoryFormula::ZERO.with_linear(1024, 0),
+            MemoryFormula::ZERO,
+            10,
+        )
+        .with_map_deltas(
+            MemoryFormula::ZERO.with_scale0_q8(MemoryFormula::bpp(4)),
+            MemoryFormula::ZERO,
+            MemoryFormula::bpp(4),
+        );
+    let spec = FrameSpec::packed(512, 512, formats::RGB8_SRGB.clone());
+    let cold_score = prof
+        .plan_standard_rgb(
+            OperationKind::Evaluate,
+            &ResourceQuery::new(spec.clone()),
+            &["diffmap"],
+            None,
+            "demo",
+        )
+        .unwrap();
+    let cold_map = prof
+        .plan_standard_rgb(
+            OperationKind::Evaluate,
+            &ResourceQuery::new(spec).with_map("diffmap"),
+            &["diffmap"],
+            None,
+            "demo",
+        )
+        .unwrap();
+    assert_eq!(
+        cold_score.eval_scratch().host().estimate_bytes(),
+        Some(512 * 1024)
+    );
+    assert!(
+        cold_map.eval_scratch().host().estimate_bytes().unwrap()
+            > cold_score.eval_scratch().host().estimate_bytes().unwrap() * 10
+    );
+}

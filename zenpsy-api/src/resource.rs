@@ -984,6 +984,10 @@ pub struct MemoryFormula {
     pub worker_strip_bpp_q8: u32,
     /// Per-extra-worker active-pyramid `q8` bytes/pixel (`threads > 1`).
     pub worker_px_bpp_q8: u32,
+    /// Minimum frame pixel count (`w * h`) before parallel worker scaling activates (`0` = always).
+    pub parallel_min_pixels: u64,
+    /// Hard cap on total extra-worker bytes (`0` = uncapped; e.g. bounded strip job queue).
+    pub worker_cap_bytes: u64,
     /// Conservative upper-bound percentage margin (`upper = est * (100 + pct)/100 + slack`).
     pub bound_margin_pct: u16,
     /// Conservative additive slack floor in bytes.
@@ -1005,6 +1009,8 @@ impl MemoryFormula {
         worker_per_col_bytes: 0,
         worker_strip_bpp_q8: 0,
         worker_px_bpp_q8: 0,
+        parallel_min_pixels: 0,
+        worker_cap_bytes: 0,
         bound_margin_pct: 0,
         bound_slack_bytes: 0,
     };
@@ -1083,6 +1089,17 @@ impl MemoryFormula {
         self.worker_px_bpp_q8 = px_bpp_q8;
         self
     }
+    /// Set parallel activation threshold (`parallel_min_pixels`) and hard cap
+    /// on total extra-worker memory (`worker_cap_bytes`, `0` = uncapped).
+    pub const fn with_worker_limits(
+        mut self,
+        parallel_min_pixels: u64,
+        worker_cap_bytes: u64,
+    ) -> Self {
+        self.parallel_min_pixels = parallel_min_pixels;
+        self.worker_cap_bytes = worker_cap_bytes;
+        self
+    }
     /// Set conservative upper-bound percentage margin and additive slack floor.
     pub const fn with_bound(mut self, margin_pct: u16, slack_bytes: u64) -> Self {
         self.bound_margin_pct = margin_pct;
@@ -1155,7 +1172,12 @@ impl MemoryFormula {
             return None;
         };
         total = t;
-        let extra = threads.saturating_sub(1) as u64;
+        let extra =
+            if self.parallel_min_pixels > 0 && w.saturating_mul(h) < self.parallel_min_pixels {
+                0
+            } else {
+                threads.saturating_sub(1) as u64
+            };
         if extra > 0 {
             let Some(wc) = g.scale0_w.checked_mul(self.worker_per_col_bytes as u64) else {
                 return None;
@@ -1181,8 +1203,13 @@ impl MemoryFormula {
                 };
                 pw = p;
             }
-            let Some(w_total) = pw.checked_mul(extra) else {
+            let Some(raw_w_total) = pw.checked_mul(extra) else {
                 return None;
+            };
+            let w_total = if self.worker_cap_bytes > 0 && raw_w_total > self.worker_cap_bytes {
+                self.worker_cap_bytes
+            } else {
+                raw_w_total
             };
             let Some(t) = total.checked_add(w_total) else {
                 return None;
@@ -1246,6 +1273,9 @@ pub struct MetricCostProfile {
     prepare_peak_device: MemoryFormula,
     retained_device: MemoryFormula,
     eval_scratch_device: MemoryFormula,
+    cold_eval_host: MemoryFormula,
+    cold_eval_device: MemoryFormula,
+    cold_eval_ns_per_px: u32,
     packed_rgb8_delta: MemoryFormula,
     packed_rgbf32_delta: MemoryFormula,
     banded_planar_delta: MemoryFormula,
@@ -1277,6 +1307,9 @@ impl MetricCostProfile {
             prepare_peak_device: MemoryFormula::ZERO,
             retained_device: MemoryFormula::ZERO,
             eval_scratch_device: MemoryFormula::ZERO,
+            cold_eval_host: MemoryFormula::ZERO,
+            cold_eval_device: MemoryFormula::ZERO,
+            cold_eval_ns_per_px: 0,
             packed_rgb8_delta: MemoryFormula::ZERO,
             packed_rgbf32_delta: MemoryFormula::ZERO,
             banded_planar_delta: MemoryFormula::ZERO,
@@ -1336,6 +1369,21 @@ impl MetricCostProfile {
         self.prepare_peak_device = prepare_peak;
         self.retained_device = retained;
         self.eval_scratch_device = eval_scratch;
+        self
+    }
+    /// Configure dedicated cold one-shot score-only evaluation formulas for
+    /// metrics whose one-shot `evaluate()` streams without retaining a
+    /// prepared reference cache. When zero (default), cold `Evaluate` falls
+    /// back to `max(prepare_peak, retained + eval_scratch)`.
+    pub const fn with_cold_eval(
+        mut self,
+        host: MemoryFormula,
+        device: MemoryFormula,
+        ns_per_px: u32,
+    ) -> Self {
+        self.cold_eval_host = host;
+        self.cold_eval_device = device;
+        self.cold_eval_ns_per_px = ns_per_px;
         self
     }
     /// Configure unpack deltas added on non-native input layouts.
@@ -1408,6 +1456,14 @@ impl MetricCostProfile {
             self.prepare_peak_host,
             self.retained_host,
             self.eval_scratch_host,
+        )
+    }
+    /// Dedicated cold one-shot evaluation formulas `(host, device, ns_per_px)`.
+    pub const fn cold_eval_formulas(&self) -> (MemoryFormula, MemoryFormula, u32) {
+        (
+            self.cold_eval_host,
+            self.cold_eval_device,
+            self.cold_eval_ns_per_px,
         )
     }
     /// Layout unpack deltas `(packed_rgb8, packed_rgbf32, banded_planar)`.
@@ -1725,6 +1781,37 @@ impl MetricCostProfile {
                 }
                 let (w, h) = (u64::from(r.width()), u64::from(r.height()));
                 let r_unpack = self.eval_layout_delta(r, w, h)?;
+                let out = self.owned_output(px, want_map, query.delivery())?;
+                if !want_map && (!self.cold_eval_host.is_zero() || !self.cold_eval_device.is_zero())
+                {
+                    let c_unpack = self.eval_layout_delta(c, w, h)?;
+                    let cold = self
+                        .eval_fp(
+                            &self.cold_eval_host,
+                            &self.cold_eval_device,
+                            w,
+                            h,
+                            est_t,
+                            bnd_t,
+                        )?
+                        .saturating_add(r_unpack)
+                        .saturating_add(c_unpack);
+                    let ns = if self.cold_eval_ns_per_px > 0 {
+                        self.cold_eval_ns_per_px
+                    } else {
+                        self.eval_ns_per_px
+                    };
+                    return Ok(with_wall(
+                        ResourcePlan::modeled(op)
+                            .with_context_init(self.context_init)
+                            .with_eval_scratch(cold)
+                            .with_output(out)
+                            .with_concurrency(lanes)
+                            .with_max_scaling_threads(bnd_t),
+                        px,
+                        ns,
+                    ));
+                }
                 let prep = self
                     .eval_fp(
                         &self.prepare_peak_host,
@@ -1744,7 +1831,6 @@ impl MetricCostProfile {
                     bnd_t,
                 )?;
                 let eval_s = self.eval_warm_scratch(c, want_map, est_t, bnd_t)?;
-                let out = self.owned_output(px, want_map, query.delivery())?;
                 Ok(with_wall(
                     ResourcePlan::modeled(op)
                         .with_context_init(self.context_init)
