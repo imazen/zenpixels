@@ -9,46 +9,21 @@
 
 ## summary
 #
-#   inherent methods                           16
-#   trait roster entries (type × trait)        14
+#   inherent methods                            1
+#   trait roster entries (type × trait)         6
 #
 # per-module pub lines:
-#   calibration                      12
 #   pulse                             1
-#   resource                          3
 
-## items (16 lines)
+## items (1 lines)
 
-pub fn calibration::ExternalRunRequest::assert_fields_are_eq(&self)
-pub fn calibration::HardwareSnapshot::assert_fields_are_eq(&self)
-pub fn calibration::InputSnapshot::assert_fields_are_eq(&self)
-pub fn calibration::MemoryAmountSnapshot::assert_fields_are_eq(&self)
-pub fn calibration::MemoryFootprintSnapshot::assert_fields_are_eq(&self)
-pub fn calibration::ObservationLimits::assert_fields_are_eq(&self)
-pub fn calibration::OperationSnapshot::assert_fields_are_eq(&self)
-pub fn calibration::ProcMemoryCounters::assert_fields_are_eq(&self)
-pub fn calibration::ReportedPlanSnapshot::assert_fields_are_eq(&self)
-pub fn calibration::RetainedMeasurement::assert_fields_are_eq(&self)
-pub fn calibration::RunnerIdentity::assert_fields_are_eq(&self)
-pub fn calibration::SampleStatus::assert_fields_are_eq(&self)
 pub fn pulse::Case::assert_fields_are_eq(&self)
-pub fn resource::orchestrator::BoxAdmissionPolicy::assert_fields_are_eq(&self)
-pub fn resource::orchestrator::EagerBatchAccounting::assert_fields_are_eq(&self)
-pub fn resource::orchestrator::InFlightUsage::assert_fields_are_eq(&self)
 
-## trait impls (14 types)
+## trait impls (6 types)
 
-calibration::AffineMemoryModel: TrivialClone
-calibration::CalibrationPhase: TrivialClone
-calibration::ConservativeBoundModel: TrivialClone
-calibration::MemoryAmountSnapshot: TrivialClone
-calibration::MemoryAxis: TrivialClone
-calibration::MemoryFootprintSnapshot: TrivialClone
-calibration::ProcMemoryCounters: TrivialClone
+calibration::ByteSample: TrivialClone
+calibration::FitMetrics: TrivialClone
+calibration::FitResult: TrivialClone
 fixtures::PlanarColor: TrivialClone
 pulse::Case: TrivialClone
 pulse::Limits: TrivialClone
-resource::orchestrator::AdmissionDecision: TrivialClone
-resource::orchestrator::BoxAdmissionPolicy: TrivialClone
-resource::orchestrator::EagerBatchAccounting: TrivialClone
-resource::orchestrator::InFlightUsage: TrivialClone

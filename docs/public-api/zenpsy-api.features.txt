@@ -12,19 +12,18 @@
 #   pub modules                                 1
 #   pub types (struct/enum/trait/alias)         5
 #   free functions                              5
-#   inherent methods                            5
+#   inherent methods                            3
 #   struct fields                               3
 #   enum variants                               5
-#   trait roster entries (type × trait)         1
+#   trait roster entries (type × trait)        11
 #   auto-trait-complete types                   2
 #   auto-trait exceptions                       3
 #
 # per-module pub lines:
 #   (root)                            1
 #   helpers                          21
-#   resource                          2
 
-## items (24 lines)
+## items (22 lines)
 
 pub mod helpers
 #[non_exhaustive] pub enum helpers::RgbData
@@ -48,12 +47,14 @@ pub fn helpers::extract_rgb(&FrameView<'_>, EvalOpts<'_>, (u32, u32)) -> MetricR
 pub fn helpers::reserved<T>(usize) -> MetricResult<alloc::vec::Vec<T>>
 pub fn helpers::validate_map_request<'a>(EvalOpts<'_>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> MetricResult<()>
 pub fn helpers::validate_rgb<'v, 'p>(&'v FrameView<'p>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::RgbInput<'v, 'p>>
-pub fn resource::ComputeEnvironment::host() -> Self
-pub fn resource::ComputeEnvironment::host() -> Self
 
-## trait impls (1 types)
+## trait impls (5 types)
 
-helpers::Assessment: Evaluation
+helpers::Assessment: Evaluation, Forget, Move
+helpers::ExtractedRgb: Forget, Move
+helpers::MapData: Forget, Move
+helpers::RgbData: Forget, Move
+helpers::RgbInput<'v, 'p>: Forget, Move
 
 ## auto traits
 

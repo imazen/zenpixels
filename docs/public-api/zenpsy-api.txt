@@ -9,24 +9,24 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)        76
-#   pub consts/statics                        288
+#   pub types (struct/enum/trait/alias)        74
+#   pub consts/statics                        272
 #   pub macros                                  1
-#   free functions                             10
-#   inherent methods                          205
-#   struct fields                              16
-#   enum variants                              90
+#   free functions                             12
+#   inherent methods                          177
+#   struct fields                              66
+#   enum variants                              58
 #   re-exports                                  4
-#   trait roster entries (type × trait)       166
+#   trait roster entries (type × trait)       231
 #   conditional trait impls (verbatim)         17
-#   auto-trait-complete types                  26
+#   auto-trait-complete types                  25
 #   auto-trait exceptions                      12
 #
 # per-module pub lines:
-#   (root)                          584
-#   resource                        108
+#   (root)                          569
+#   resource                         97
 
-## items (557 lines)
+## items (543 lines)
 
 pub mod zenpsy_api
 pub use StopReason
@@ -34,25 +34,25 @@ pub use how_far
 pub use whereat
 pub use zenpixels
 pub mod resource
-pub resource::BoundScope::AllKnownDependencies
-pub resource::BoundScope::MetricOwned
-pub resource::BoundScope::None
-pub const fn resource::BoundScope::as_str(self) -> &'static str [also: (root)]
-pub resource::BudgetCheck::ExceedsBound
-pub resource::BudgetCheck::ExceedsEstimate
-pub resource::BudgetCheck::FitsBound
-pub resource::BudgetCheck::FitsEstimateOnly
-pub resource::BudgetCheck::Unknown
-pub const fn resource::BudgetCheck::clearly_exceeds(self) -> bool [also: (root)]
-pub const fn resource::BudgetCheck::fits_conservatively(self) -> bool [also: (root)]
 pub resource::FrameLayoutSpec::Packed(zenpixels::color::PixelFormat)
 pub resource::FrameLayoutSpec::Planar(resource::PlanarLayoutSpec)
+pub resource::MemoryAmount::Bounded
+pub resource::MemoryAmount::Bounded::estimate: u64
+pub resource::MemoryAmount::Bounded::upper_bound: u64
+pub resource::MemoryAmount::Exact(u64)
+pub resource::MemoryAmount::Unknown
+pub const resource::MemoryAmount::ZERO: Self
+pub const fn resource::MemoryAmount::bounded(u64, u64) -> Self [also: (root)]
+pub const fn resource::MemoryAmount::estimate_bytes(self) -> core::option::Option<u64> [also: (root)]
+pub const fn resource::MemoryAmount::exact(u64) -> Self [also: (root)]
+pub const fn resource::MemoryAmount::is_unknown(self) -> bool [also: (root)]
+pub const fn resource::MemoryAmount::max_envelope(self, Self) -> Self [also: (root)]
+pub const fn resource::MemoryAmount::saturating_add(self, Self) -> Self [also: (root)]
+pub const fn resource::MemoryAmount::saturating_mul(self, u64) -> Self [also: (root)]
+pub const fn resource::MemoryAmount::upper_bound_bytes(self) -> core::option::Option<u64> [also: (root)]
 pub resource::OperationKind::Evaluate
-pub resource::OperationKind::PatchApply
-pub resource::OperationKind::PatchApply::region: zenpixels::layout::PixelRect
 pub resource::OperationKind::PatchProbe
 pub resource::OperationKind::PatchProbe::region: zenpixels::layout::PixelRect
-pub resource::OperationKind::PatchReset
 pub resource::OperationKind::PreparePatchSession
 pub resource::OperationKind::PrepareReference
 pub resource::OperationKind::PrepareRegion
@@ -60,92 +60,90 @@ pub resource::OperationKind::PrepareRegion::region: zenpixels::layout::PixelRect
 pub resource::OperationKind::WarmEvaluate
 pub resource::OperationKind::WarmRegionEvaluate
 pub resource::OperationKind::WarmRegionEvaluate::region: zenpixels::layout::PixelRect
-pub const fn resource::OperationKind::as_str(self) -> &'static str [also: (root)]
 pub resource::OutputDelivery::Lending
 pub resource::OutputDelivery::Owned
-pub const fn resource::OutputDelivery::as_str(self) -> &'static str [also: (root)]
-pub resource::SimdTier::CurrentHost
-pub resource::SimdTier::Neon
-pub resource::SimdTier::Unknown
-pub resource::SimdTier::Wasm
-pub resource::SimdTier::Wasm128
-pub resource::SimdTier::X86V1
-pub resource::SimdTier::X86V2
-pub resource::SimdTier::X86V3
-pub resource::SimdTier::X86V4
-pub const fn resource::SimdTier::as_str(self) -> &'static str [also: (root)]
 pub resource::StorageKind::Banded
 pub resource::StorageKind::Contiguous
 pub resource::StorageKind::Strided
-pub const fn resource::StorageKind::as_str(self) -> &'static str [also: (root)]
-pub const fn resource::ComputeEnvironment::available_device_bytes(&self) -> core::option::Option<u64> [also: (root)]
-pub const fn resource::ComputeEnvironment::available_ram_bytes(&self) -> core::option::Option<u64> [also: (root)]
-pub const fn resource::ComputeEnvironment::backend(&self) -> core::option::Option<Backend> [also: (root)]
-pub const fn resource::ComputeEnvironment::conservative() -> Self [also: (root)]
-pub const fn resource::ComputeEnvironment::cores(&self) -> usize [also: (root)]
-pub const fn resource::ComputeEnvironment::simd_tier(&self) -> core::option::Option<resource::SimdTier> [also: (root)]
-pub const fn resource::ComputeEnvironment::with_available_device_bytes(self, u64) -> Self [also: (root)]
-pub const fn resource::ComputeEnvironment::with_available_ram_bytes(self, u64) -> Self [also: (root)]
-pub const fn resource::ComputeEnvironment::with_backend(self, Backend) -> Self [also: (root)]
-pub const fn resource::ComputeEnvironment::with_cores(self, usize) -> Self [also: (root)]
-pub const fn resource::ComputeEnvironment::with_simd_tier(self, resource::SimdTier) -> Self [also: (root)]
-pub fn resource::FrameSpec::color(&self) -> core::option::Option<&zenpixels::color::ColorSpace>
 pub fn resource::FrameSpec::from_frame(&FrameView<'_>) -> Self
-pub const fn resource::FrameSpec::hdr(&self) -> core::option::Option<&zenpixels::color::HdrMetadata> [also: (root)]
+pub const fn resource::FrameSpec::has_hdr(&self) -> bool [also: (root)]
 pub const fn resource::FrameSpec::height(&self) -> u32 [also: (root)]
 pub fn resource::FrameSpec::is_linear_srgb_f32_planar(&self) -> bool
-pub const fn resource::FrameSpec::is_packed(&self) -> bool [also: (root)]
-pub const fn resource::FrameSpec::is_planar(&self) -> bool [also: (root)]
 pub const fn resource::FrameSpec::layout(&self) -> &resource::FrameLayoutSpec [also: (root)]
 pub const fn resource::FrameSpec::orientation(&self) -> zenpixels::orientation::Orientation [also: (root)]
-pub fn resource::FrameSpec::packed(u32, u32, zenpixels::color::PixelFormat) -> Self
-pub const fn resource::FrameSpec::packed_format(&self) -> core::option::Option<&zenpixels::color::PixelFormat> [also: (root)]
+pub const fn resource::FrameSpec::packed(u32, u32, zenpixels::color::PixelFormat) -> Self [also: (root)]
 pub const fn resource::FrameSpec::pixels(&self) -> core::option::Option<u64> [also: (root)]
 pub fn resource::FrameSpec::planar(u32, u32, &[zenpixels::layout::PlaneFormat]) -> Self
-pub const fn resource::FrameSpec::planar_layout(&self) -> core::option::Option<&resource::PlanarLayoutSpec> [also: (root)]
-pub fn resource::FrameSpec::planar_linear_rgb_f32(u32, u32) -> Self
 pub const fn resource::FrameSpec::size(&self) -> (u32, u32) [also: (root)]
 pub const fn resource::FrameSpec::storage(&self) -> resource::StorageKind [also: (root)]
-pub fn resource::FrameSpec::uncompressed_bytes(&self) -> core::option::Option<u64>
 pub const fn resource::FrameSpec::width(&self) -> u32 [also: (root)]
-pub fn resource::FrameSpec::with_alpha(self, zenpixels::color::AlphaMode) -> Self
-pub fn resource::FrameSpec::with_chroma_siting(self, zenpixels::sample::plane::ChromaSiting) -> Self
+pub const fn resource::FrameSpec::with_alpha(self, zenpixels::color::AlphaMode) -> Self [also: (root)]
+pub const fn resource::FrameSpec::with_chroma_siting(self, zenpixels::sample::plane::ChromaSiting) -> Self [also: (root)]
 pub fn resource::FrameSpec::with_color(self, zenpixels::color::ColorSpace) -> Self
-pub fn resource::FrameSpec::with_crop_origin(self, (u32, u32)) -> Self
-pub fn resource::FrameSpec::with_hdr(self, zenpixels::color::HdrMetadata) -> Self
-pub fn resource::FrameSpec::with_matrix(self, zenpixels::cicp::MatrixCoefficients) -> Self
+pub const fn resource::FrameSpec::with_crop_origin(self, (u32, u32)) -> Self [also: (root)]
+pub const fn resource::FrameSpec::with_hdr(self, bool) -> Self [also: (root)]
+pub const fn resource::FrameSpec::with_matrix(self, zenpixels::cicp::MatrixCoefficients) -> Self [also: (root)]
 pub const fn resource::FrameSpec::with_orientation(self, zenpixels::orientation::Orientation) -> Self [also: (root)]
-pub fn resource::FrameSpec::with_range(self, zenpixels::color::SignalRange) -> Self
-pub fn resource::FrameSpec::with_size(self, u32, u32) -> Self
+pub const fn resource::FrameSpec::with_range(self, zenpixels::color::SignalRange) -> Self [also: (root)]
+pub const fn resource::FrameSpec::with_size(self, u32, u32) -> Self [also: (root)]
 pub const fn resource::FrameSpec::with_storage(self, resource::StorageKind) -> Self [also: (root)]
-pub const fn resource::MemoryAmount::bounded(u64, u64) -> Self [also: (root)]
-pub const fn resource::MemoryAmount::estimate(u64) -> Self [also: (root)]
-pub const fn resource::MemoryAmount::estimate_bytes(self) -> core::option::Option<u64> [also: (root)]
-pub const fn resource::MemoryAmount::exact(u64) -> Self [also: (root)]
-pub const fn resource::MemoryAmount::fits(self, u64) -> resource::BudgetCheck [also: (root)]
-pub const fn resource::MemoryAmount::has_estimate(self) -> bool [also: (root)]
-pub const fn resource::MemoryAmount::has_upper_bound(self) -> bool [also: (root)]
-pub const fn resource::MemoryAmount::is_exact_zero(self) -> bool [also: (root)]
-pub const fn resource::MemoryAmount::is_unknown(self) -> bool [also: (root)]
-pub const fn resource::MemoryAmount::max_envelope(self, Self) -> Self [also: (root)]
-pub const fn resource::MemoryAmount::saturating_add(self, Self) -> Self [also: (root)]
-pub const fn resource::MemoryAmount::saturating_mul(self, u64) -> Self [also: (root)]
-pub const fn resource::MemoryAmount::unknown() -> Self [also: (root)]
-pub const fn resource::MemoryAmount::upper_bound(u64) -> Self [also: (root)]
-pub const fn resource::MemoryAmount::upper_bound_bytes(self) -> core::option::Option<u64> [also: (root)]
-pub const fn resource::MemoryAmount::zero() -> Self [also: (root)]
+pub const resource::MemoryFootprint::UNKNOWN: Self
+pub const resource::MemoryFootprint::ZERO: Self
 pub const fn resource::MemoryFootprint::device(self) -> resource::MemoryAmount [also: (root)]
 pub const fn resource::MemoryFootprint::host(self) -> resource::MemoryAmount [also: (root)]
 pub const fn resource::MemoryFootprint::host_only(resource::MemoryAmount) -> Self [also: (root)]
-pub const fn resource::MemoryFootprint::is_unknown(self) -> bool [also: (root)]
 pub const fn resource::MemoryFootprint::max_envelope(self, Self) -> Self [also: (root)]
 pub const fn resource::MemoryFootprint::new(resource::MemoryAmount, resource::MemoryAmount) -> Self [also: (root)]
 pub const fn resource::MemoryFootprint::saturating_add(self, Self) -> Self [also: (root)]
-pub const fn resource::MemoryFootprint::saturating_mul(self, u64) -> Self [also: (root)]
-pub const fn resource::MemoryFootprint::unknown() -> Self [also: (root)]
-pub const fn resource::MemoryFootprint::with_device(self, resource::MemoryAmount) -> Self [also: (root)]
-pub const fn resource::MemoryFootprint::with_host(self, resource::MemoryAmount) -> Self [also: (root)]
-pub const fn resource::MemoryFootprint::zero() -> Self [also: (root)]
+pub resource::MemoryFormula::bound_margin_pct: u16
+pub resource::MemoryFormula::bound_slack_bytes: u64
+pub resource::MemoryFormula::fixed_bytes: u64
+pub resource::MemoryFormula::per_col_bytes: u32
+pub resource::MemoryFormula::per_row_bytes: u32
+pub resource::MemoryFormula::scale_bpp_q8: [u32; 4]
+pub resource::MemoryFormula::strip_all_bpp_q8: u32
+pub resource::MemoryFormula::strip_rows: u16
+pub resource::MemoryFormula::strip_scale0_bpp_q8: u32
+pub resource::MemoryFormula::tile_cols: u16
+pub resource::MemoryFormula::worker_fixed_bytes: u64
+pub resource::MemoryFormula::worker_per_col_bytes: u32
+pub resource::MemoryFormula::worker_px_bpp_q8: u32
+pub resource::MemoryFormula::worker_strip_bpp_q8: u32
+pub const resource::MemoryFormula::ZERO: Self
+pub const fn resource::MemoryFormula::bpp(u32) -> u32 [also: (root)]
+pub const fn resource::MemoryFormula::eval(&self, resource::ScaleLayout, u64, u64, u16, u16) -> core::option::Option<resource::MemoryAmount> [also: (root)]
+pub const fn resource::MemoryFormula::eval_bytes(&self, resource::ScaleLayout, u64, u64, u16) -> core::option::Option<u64> [also: (root)]
+pub const fn resource::MemoryFormula::is_zero(&self) -> bool [also: (root)]
+pub const fn resource::MemoryFormula::with_all_scales_q8(self, u32) -> Self [also: (root)]
+pub const fn resource::MemoryFormula::with_bound(self, u16, u64) -> Self [also: (root)]
+pub const fn resource::MemoryFormula::with_fixed(self, u64) -> Self [also: (root)]
+pub const fn resource::MemoryFormula::with_linear(self, u32, u32) -> Self [also: (root)]
+pub const fn resource::MemoryFormula::with_scale0_q8(self, u32) -> Self [also: (root)]
+pub const fn resource::MemoryFormula::with_scales_q8(self, [u32; 4]) -> Self [also: (root)]
+pub const fn resource::MemoryFormula::with_strip(self, u16, u16, u32, u32) -> Self [also: (root)]
+pub const fn resource::MemoryFormula::with_worker_scaling(self, u64, u32, u32, u32) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::context_init(&self) -> resource::MemoryFootprint [also: (root)]
+pub const fn resource::MetricCostProfile::host_formulas(&self) -> (resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) [also: (root)]
+pub const fn resource::MetricCostProfile::layout_deltas(&self) -> (resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) [also: (root)]
+pub const fn resource::MetricCostProfile::map_deltas(&self) -> (resource::MemoryFormula, resource::MemoryFormula, u32) [also: (root)]
+pub const fn resource::MetricCostProfile::max_dim(&self) -> u32 [also: (root)]
+pub const fn resource::MetricCostProfile::min_size(&self) -> (u32, u32) [also: (root)]
+pub const fn resource::MetricCostProfile::new(resource::ScaleLayout, (u32, u32)) -> Self [also: (root)]
+pub fn resource::MetricCostProfile::plan(&self, resource::OperationKind, &resource::ResourceQuery<'_>, &[&str], core::option::Option<(u32, u32)>) -> MetricResult<resource::ResourcePlan>
+pub fn resource::MetricCostProfile::plan_standard_rgb(&self, resource::OperationKind, &resource::ResourceQuery<'_>, &[&str], core::option::Option<(u32, u32)>, &'static str) -> MetricResult<resource::ResourcePlan>
+pub const fn resource::MetricCostProfile::reference_memory(&self, u32, u32) -> core::option::Option<ReferenceMemory> [also: (root)]
+pub const fn resource::MetricCostProfile::scale_layout(&self) -> resource::ScaleLayout [also: (root)]
+pub const fn resource::MetricCostProfile::threading(&self) -> (u16, bool) [also: (root)]
+pub const fn resource::MetricCostProfile::wall_ns_per_px(&self) -> (u32, u32) [also: (root)]
+pub const fn resource::MetricCostProfile::with_context_init(self, resource::MemoryFootprint) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::with_device_formulas(self, resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::with_host_formulas(self, resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::with_layout_deltas(self, resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::with_map_deltas(self, resource::MemoryFormula, resource::MemoryFormula, u32) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::with_max_dim(self, u32) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::with_patch_formulas(self, u16, resource::MemoryFormula, resource::MemoryFormula, resource::MemoryFormula) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::with_threading(self, u16, bool) -> Self [also: (root)]
+pub const fn resource::MetricCostProfile::with_wall_ns_per_px(self, u32, u32) -> Self [also: (root)]
 pub const fn resource::PlanarLayoutSpec::alpha_mode(&self) -> core::option::Option<zenpixels::color::AlphaMode> [also: (root)]
 pub const fn resource::PlanarLayoutSpec::chroma_siting(&self) -> zenpixels::sample::plane::ChromaSiting [also: (root)]
 pub fn resource::PlanarLayoutSpec::color(&self) -> core::option::Option<&zenpixels::color::ColorSpace>
@@ -154,87 +152,66 @@ pub const fn resource::PlanarLayoutSpec::matrix_coefficients(&self) -> core::opt
 pub fn resource::PlanarLayoutSpec::new(&[zenpixels::layout::PlaneFormat]) -> Self
 pub fn resource::PlanarLayoutSpec::planes(&self) -> &[zenpixels::layout::PlaneFormat]
 pub const fn resource::PlanarLayoutSpec::signal_range(&self) -> core::option::Option<zenpixels::color::SignalRange> [also: (root)]
-pub const fn resource::ResourcePlan::at_cores(&self, usize) -> Self [also: (root)]
-pub const fn resource::ResourcePlan::backend(&self) -> core::option::Option<Backend> [also: (root)]
-pub const fn resource::ResourcePlan::bound_scope(&self) -> resource::BoundScope [also: (root)]
-pub const fn resource::ResourcePlan::combine_patch_session(&resource::ResourcePlan, &resource::ResourcePlan, &resource::ResourcePlan) -> resource::MemoryFootprint [also: (root)]
-pub const fn resource::ResourcePlan::combine_region(&resource::ResourcePlan, &resource::ResourcePlan, &resource::ResourcePlan, u32) -> resource::MemoryFootprint [also: (root)]
-pub const fn resource::ResourcePlan::combine_warm(&resource::ResourcePlan, &resource::ResourcePlan, u32) -> resource::MemoryFootprint [also: (root)]
+pub const fn resource::ResourcePlan::combined_prepare_and_eval_host(&Self, &Self, u32) -> resource::MemoryAmount [also: (root)]
 pub const fn resource::ResourcePlan::concurrency(&self) -> u32 [also: (root)]
 pub const fn resource::ResourcePlan::context_init(&self) -> resource::MemoryFootprint [also: (root)]
-pub const fn resource::ResourcePlan::cpu(resource::OperationKind) -> Self [also: (root)]
-pub const fn resource::ResourcePlan::cpu_ms(&self) -> core::option::Option<u64> [also: (root)]
 pub const fn resource::ResourcePlan::eval_scratch(&self) -> resource::MemoryFootprint [also: (root)]
-pub const fn resource::ResourcePlan::fits_device_budget(&self, u64) -> resource::BudgetCheck [also: (root)]
-pub const fn resource::ResourcePlan::fits_host_budget(&self, u64) -> resource::BudgetCheck [also: (root)]
+pub const fn resource::ResourcePlan::max_scaling_threads(&self) -> u16 [also: (root)]
+pub const fn resource::ResourcePlan::modeled(resource::OperationKind) -> Self [also: (root)]
 pub const fn resource::ResourcePlan::operation(&self) -> resource::OperationKind [also: (root)]
-pub const fn resource::ResourcePlan::operation_peak(&self) -> resource::MemoryFootprint [also: (root)]
 pub const fn resource::ResourcePlan::output(&self) -> resource::MemoryFootprint [also: (root)]
-pub const fn resource::ResourcePlan::peak_for_concurrency(&self, u32) -> resource::MemoryFootprint [also: (root)]
 pub const fn resource::ResourcePlan::prepare_peak(&self) -> resource::MemoryFootprint [also: (root)]
 pub const fn resource::ResourcePlan::retained(&self) -> resource::MemoryFootprint [also: (root)]
-pub const fn resource::ResourcePlan::threading(&self) -> core::option::Option<resource::ThreadingInformation> [also: (root)]
+pub const fn resource::ResourcePlan::total_device_bytes_for_concurrency(&self, u32) -> resource::MemoryAmount [also: (root)]
+pub const fn resource::ResourcePlan::total_host_bytes_for_concurrency(&self, u32) -> resource::MemoryAmount [also: (root)]
 pub const fn resource::ResourcePlan::unknown(resource::OperationKind) -> Self [also: (root)]
-pub fn resource::ResourcePlan::validate_invariants(&self) -> core::result::Result<(), &'static str>
 pub const fn resource::ResourcePlan::wall_ms(&self) -> core::option::Option<u64> [also: (root)]
-pub const fn resource::ResourcePlan::with_backend(self, Backend) -> Self [also: (root)]
-pub const fn resource::ResourcePlan::with_bound_scope(self, resource::BoundScope) -> Self [also: (root)]
 pub const fn resource::ResourcePlan::with_concurrency(self, u32) -> Self [also: (root)]
 pub const fn resource::ResourcePlan::with_context_init(self, resource::MemoryFootprint) -> Self [also: (root)]
-pub const fn resource::ResourcePlan::with_cpu_ms(self, u64) -> Self [also: (root)]
 pub const fn resource::ResourcePlan::with_eval_scratch(self, resource::MemoryFootprint) -> Self [also: (root)]
+pub const fn resource::ResourcePlan::with_max_scaling_threads(self, u16) -> Self [also: (root)]
 pub const fn resource::ResourcePlan::with_output(self, resource::MemoryFootprint) -> Self [also: (root)]
 pub const fn resource::ResourcePlan::with_prepare_peak(self, resource::MemoryFootprint) -> Self [also: (root)]
 pub const fn resource::ResourcePlan::with_retained(self, resource::MemoryFootprint) -> Self [also: (root)]
-pub const fn resource::ResourcePlan::with_threading(self, resource::ThreadingInformation) -> Self [also: (root)]
 pub const fn resource::ResourcePlan::with_wall_ms(self, u64) -> Self [also: (root)]
 pub const fn resource::ResourceQuery<'a>::candidate(&self) -> core::option::Option<&resource::FrameSpec> [also: (root)]
 pub const fn resource::ResourceQuery<'a>::concurrency(&self) -> core::num::nonzero::NonZeroUsize [also: (root)]
 pub const fn resource::ResourceQuery<'a>::delivery(&self) -> resource::OutputDelivery [also: (root)]
-pub const fn resource::ResourceQuery<'a>::diagnostics(&self) -> bool [also: (root)]
-pub fn resource::ResourceQuery<'a>::effective_candidate(&self) -> &resource::FrameSpec
-pub const fn resource::ResourceQuery<'a>::effective_threads(&self) -> usize [also: (root)]
-pub const fn resource::ResourceQuery<'a>::environment(&self) -> resource::ComputeEnvironment [also: (root)]
-pub fn resource::ResourceQuery<'a>::from_frame(&FrameView<'_>) -> resource::ResourceQuery<'static>
+pub const fn resource::ResourceQuery<'a>::effective_candidate(&self) -> &resource::FrameSpec [also: (root)]
 pub const fn resource::ResourceQuery<'a>::map_request(&self) -> MapRequest<'a> [also: (root)]
 pub const fn resource::ResourceQuery<'a>::max_pixels(&self) -> core::option::Option<u64> [also: (root)]
 pub const fn resource::ResourceQuery<'a>::max_threads(&self) -> core::option::Option<core::num::nonzero::NonZeroUsize> [also: (root)]
-pub fn resource::ResourceQuery<'a>::new(resource::FrameSpec) -> resource::ResourceQuery<'static>
+pub const fn resource::ResourceQuery<'a>::new(resource::FrameSpec) -> Self [also: (root)]
 pub const fn resource::ResourceQuery<'a>::reference(&self) -> &resource::FrameSpec [also: (root)]
 pub fn resource::ResourceQuery<'a>::with_candidate(self, resource::FrameSpec) -> Self
 pub const fn resource::ResourceQuery<'a>::with_concurrency(self, core::num::nonzero::NonZeroUsize) -> Self [also: (root)]
 pub const fn resource::ResourceQuery<'a>::with_delivery(self, resource::OutputDelivery) -> Self [also: (root)]
-pub const fn resource::ResourceQuery<'a>::with_environment(self, resource::ComputeEnvironment) -> Self [also: (root)]
-pub fn resource::ResourceQuery<'a>::with_eval_opts<'b>(self, EvalOpts<'b>) -> resource::ResourceQuery<'b> where 'a: 'b
-pub const fn resource::ResourceQuery<'a>::with_lending(self) -> Self [also: (root)]
 pub fn resource::ResourceQuery<'a>::with_map<'b>(self, &'b str) -> resource::ResourceQuery<'b> where 'a: 'b
-pub fn resource::ResourceQuery<'a>::with_map_request<'b>(self, MapRequest<'b>) -> resource::ResourceQuery<'b> where 'a: 'b
+pub fn resource::ResourceQuery<'a>::with_map_request<'b>(self, MapRequest<'b>) -> resource::ResourceQuery<'b>
 pub const fn resource::ResourceQuery<'a>::with_max_pixels(self, u64) -> Self [also: (root)]
 pub const fn resource::ResourceQuery<'a>::with_max_threads(self, core::num::nonzero::NonZeroUsize) -> Self [also: (root)]
 pub const fn resource::ResourceQuery<'a>::with_native_map(self) -> Self [also: (root)]
 pub fn resource::ResourceQuery<'a>::with_reference_spec(&self, resource::FrameSpec) -> Self
-pub const resource::ThreadingInformation::SERIAL: Self
-pub const fn resource::ThreadingInformation::effective_threads(&self, usize) -> u64 [also: (root)]
-pub const fn resource::ThreadingInformation::is_parallel(&self) -> bool [also: (root)]
-pub const fn resource::ThreadingInformation::max_efficient_threads(&self) -> core::option::Option<u32> [also: (root)]
-pub const fn resource::ThreadingInformation::parallel(u32) -> Self [also: (root)]
-pub const fn resource::ThreadingInformation::parallel_unknown_knee() -> Self [also: (root)]
+pub resource::ScaleGeometry::active_scales: u8
+pub resource::ScaleGeometry::scale0_h: u64
+pub resource::ScaleGeometry::scale0_w: u64
+pub resource::ScaleGeometry::scale_px: [u64; 4]
+pub resource::ScaleGeometry::strip0_px: u64
+pub resource::ScaleGeometry::strip_all_px: u64
+pub const fn resource::ScaleGeometry::total_pyramid_px(self) -> core::option::Option<u64> [also: (root)]
+pub resource::ScaleLayout::max_scales: u8
+pub resource::ScaleLayout::min_input_dim: u16
+pub resource::ScaleLayout::min_scale_dim: u16
+pub resource::ScaleLayout::row_align_px: u16
+pub const resource::ScaleLayout::SINGLE: Self
+pub const fn resource::ScaleLayout::geometry(self, u64, u64, u16, u16) -> core::option::Option<resource::ScaleGeometry> [also: (root)]
+pub const fn resource::ScaleLayout::new(u8, u16, u16, u16) -> Self [also: (root)]
 pub macro implementation!
 #[non_exhaustive] pub enum Backend
 pub Backend::Cpu
 #[non_exhaustive] pub Backend::Gpu
 pub Backend::Gpu::api: &'static str
 pub const fn Backend::gpu(&'static str) -> Self
-#[non_exhaustive] pub enum BoundScope [also: resource]
-pub BoundScope::AllKnownDependencies
-pub BoundScope::MetricOwned
-pub BoundScope::None
-#[non_exhaustive] pub enum BudgetCheck [also: resource]
-pub BudgetCheck::ExceedsBound
-pub BudgetCheck::ExceedsEstimate
-pub BudgetCheck::FitsBound
-pub BudgetCheck::FitsEstimateOnly
-pub BudgetCheck::Unknown
 #[non_exhaustive] pub enum Direction
 pub Direction::Higher
 pub Direction::Lower
@@ -270,13 +247,17 @@ pub fn FrameView<'a>::width(&self) -> u32
 pub MapRequest::Named(&'a str)
 pub MapRequest::Native
 pub MapRequest::None
+#[non_exhaustive] pub enum MemoryAmount [also: resource]
+pub MemoryAmount::Bounded
+pub MemoryAmount::Bounded::estimate: u64
+pub MemoryAmount::Bounded::upper_bound: u64
+pub MemoryAmount::Exact(u64)
+pub MemoryAmount::Unknown
+pub const resource::MemoryAmount::ZERO: Self
 #[non_exhaustive] pub enum OperationKind [also: resource]
 pub OperationKind::Evaluate
-pub OperationKind::PatchApply
-pub OperationKind::PatchApply::region: zenpixels::layout::PixelRect
 pub OperationKind::PatchProbe
 pub OperationKind::PatchProbe::region: zenpixels::layout::PixelRect
-pub OperationKind::PatchReset
 pub OperationKind::PreparePatchSession
 pub OperationKind::PrepareReference
 pub OperationKind::PrepareRegion
@@ -290,21 +271,10 @@ pub OutputDelivery::Owned
 pub enum PatchDecision
 pub PatchDecision::Commit
 pub PatchDecision::Rollback
-#[non_exhaustive] pub enum SimdTier [also: resource]
-pub SimdTier::CurrentHost
-pub SimdTier::Neon
-pub SimdTier::Unknown
-pub SimdTier::Wasm
-pub SimdTier::Wasm128
-pub SimdTier::X86V1
-pub SimdTier::X86V2
-pub SimdTier::X86V3
-pub SimdTier::X86V4
 #[non_exhaustive] pub enum StorageKind [also: resource]
 pub StorageKind::Banded
 pub StorageKind::Contiguous
 pub StorageKind::Strided
-#[non_exhaustive] pub struct ComputeEnvironment [also: resource]
 pub struct Erased<M, C>
 pub fn Erased<M, Caps<S, R, P>>::enable_patch(self) -> Erased<M, Caps<S, R, Enabled>>
 pub fn Erased<M, Caps<S, R, P>>::enable_region(self) -> Erased<M, Caps<S, Enabled, P>>
@@ -335,22 +305,11 @@ pub fn EvaluationRef<'a>::primary_score(self) -> core::option::Option<Score<'a>>
 pub fn EvaluationRef<'a>::score(self, &str) -> core::option::Option<Score<'a>>
 pub fn EvaluationRef<'a>::visit_maps(self, impl core::ops::function::FnMut(MapView<'a>))
 pub fn EvaluationRef<'a>::visit_scores(self, impl core::ops::function::FnMut(Score<'a>))
-#[non_exhaustive] pub struct FrameSpec [also: resource]
-pub fn resource::FrameSpec::color(&self) -> core::option::Option<&zenpixels::color::ColorSpace>
+pub struct FrameSpec [also: resource]
 pub fn resource::FrameSpec::from_frame(&FrameView<'_>) -> Self
 pub fn resource::FrameSpec::is_linear_srgb_f32_planar(&self) -> bool
-pub fn resource::FrameSpec::packed(u32, u32, zenpixels::color::PixelFormat) -> Self
 pub fn resource::FrameSpec::planar(u32, u32, &[zenpixels::layout::PlaneFormat]) -> Self
-pub fn resource::FrameSpec::planar_linear_rgb_f32(u32, u32) -> Self
-pub fn resource::FrameSpec::uncompressed_bytes(&self) -> core::option::Option<u64>
-pub fn resource::FrameSpec::with_alpha(self, zenpixels::color::AlphaMode) -> Self
-pub fn resource::FrameSpec::with_chroma_siting(self, zenpixels::sample::plane::ChromaSiting) -> Self
 pub fn resource::FrameSpec::with_color(self, zenpixels::color::ColorSpace) -> Self
-pub fn resource::FrameSpec::with_crop_origin(self, (u32, u32)) -> Self
-pub fn resource::FrameSpec::with_hdr(self, zenpixels::color::HdrMetadata) -> Self
-pub fn resource::FrameSpec::with_matrix(self, zenpixels::cicp::MatrixCoefficients) -> Self
-pub fn resource::FrameSpec::with_range(self, zenpixels::color::SignalRange) -> Self
-pub fn resource::FrameSpec::with_size(self, u32, u32) -> Self
 #[non_exhaustive] pub struct Implementation
 pub const fn Implementation::backend(&self) -> Backend
 pub const fn Implementation::build(&self) -> core::option::Option<&'static str>
@@ -385,8 +344,28 @@ pub const fn MapView<'a>::new(&'a ScoreSpec, zenpixels::plane::PlaneView<'a>, Ma
 pub fn MapView<'a>::sample_f64(&self, u32, u32) -> core::option::Option<f64>
 pub const fn MapView<'a>::width(&self) -> u32
 pub const fn MapView<'a>::with_grid(self, MapGrid) -> Self
-#[non_exhaustive] pub struct MemoryAmount [also: resource]
-#[non_exhaustive] pub struct MemoryFootprint [also: resource]
+pub struct MemoryFootprint [also: resource]
+pub const resource::MemoryFootprint::UNKNOWN: Self
+pub const resource::MemoryFootprint::ZERO: Self
+#[non_exhaustive] pub struct MemoryFormula [also: resource]
+pub MemoryFormula::bound_margin_pct: u16
+pub MemoryFormula::bound_slack_bytes: u64
+pub MemoryFormula::fixed_bytes: u64
+pub MemoryFormula::per_col_bytes: u32
+pub MemoryFormula::per_row_bytes: u32
+pub MemoryFormula::scale_bpp_q8: [u32; 4]
+pub MemoryFormula::strip_all_bpp_q8: u32
+pub MemoryFormula::strip_rows: u16
+pub MemoryFormula::strip_scale0_bpp_q8: u32
+pub MemoryFormula::tile_cols: u16
+pub MemoryFormula::worker_fixed_bytes: u64
+pub MemoryFormula::worker_per_col_bytes: u32
+pub MemoryFormula::worker_px_bpp_q8: u32
+pub MemoryFormula::worker_strip_bpp_q8: u32
+pub const resource::MemoryFormula::ZERO: Self
+#[non_exhaustive] pub struct MetricCostProfile [also: resource]
+pub fn resource::MetricCostProfile::plan(&self, resource::OperationKind, &resource::ResourceQuery<'_>, &[&str], core::option::Option<(u32, u32)>) -> MetricResult<resource::ResourcePlan>
+pub fn resource::MetricCostProfile::plan_standard_rgb(&self, resource::OperationKind, &resource::ResourceQuery<'_>, &[&str], core::option::Option<(u32, u32)>, &'static str) -> MetricResult<resource::ResourcePlan>
 #[non_exhaustive] pub struct MetricError
 pub fn MetricError::detail(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 pub fn MetricError::from_detail<E>(ErrorKind, E) -> Self where E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
@@ -418,7 +397,7 @@ pub fn PairedEvaluation<T>::reference(&self) -> &T
 pub struct PairedNoReference<M>(_)
 pub const fn PairedNoReference<M>::new(M) -> Self
 pub struct PairedReference<M: NoReferenceMetric>
-#[non_exhaustive] pub struct PlanarLayoutSpec [also: resource]
+pub struct PlanarLayoutSpec [also: resource]
 pub fn resource::PlanarLayoutSpec::color(&self) -> core::option::Option<&zenpixels::color::ColorSpace>
 pub fn resource::PlanarLayoutSpec::new(&[zenpixels::layout::PlaneFormat]) -> Self
 pub fn resource::PlanarLayoutSpec::planes(&self) -> &[zenpixels::layout::PlaneFormat]
@@ -455,16 +434,24 @@ pub ReferenceMemory::persistent_bytes: u64
 pub const fn ReferenceMemory::new(u64, core::option::Option<u64>) -> Self
 pub fn ReferenceMemory::peak_bytes(self) -> core::option::Option<u64>
 #[non_exhaustive] pub struct ResourcePlan [also: resource]
-pub fn resource::ResourcePlan::validate_invariants(&self) -> core::result::Result<(), &'static str>
-#[non_exhaustive] pub struct ResourceQuery<'a> [also: resource]
-pub fn resource::ResourceQuery<'a>::effective_candidate(&self) -> &resource::FrameSpec
-pub fn resource::ResourceQuery<'a>::from_frame(&FrameView<'_>) -> resource::ResourceQuery<'static>
-pub fn resource::ResourceQuery<'a>::new(resource::FrameSpec) -> resource::ResourceQuery<'static>
+pub struct ResourceQuery<'a> [also: resource]
 pub fn resource::ResourceQuery<'a>::with_candidate(self, resource::FrameSpec) -> Self
-pub fn resource::ResourceQuery<'a>::with_eval_opts<'b>(self, EvalOpts<'b>) -> resource::ResourceQuery<'b> where 'a: 'b
 pub fn resource::ResourceQuery<'a>::with_map<'b>(self, &'b str) -> resource::ResourceQuery<'b> where 'a: 'b
-pub fn resource::ResourceQuery<'a>::with_map_request<'b>(self, MapRequest<'b>) -> resource::ResourceQuery<'b> where 'a: 'b
+pub fn resource::ResourceQuery<'a>::with_map_request<'b>(self, MapRequest<'b>) -> resource::ResourceQuery<'b>
 pub fn resource::ResourceQuery<'a>::with_reference_spec(&self, resource::FrameSpec) -> Self
+pub struct ScaleGeometry [also: resource]
+pub ScaleGeometry::active_scales: u8
+pub ScaleGeometry::scale0_h: u64
+pub ScaleGeometry::scale0_w: u64
+pub ScaleGeometry::scale_px: [u64; 4]
+pub ScaleGeometry::strip0_px: u64
+pub ScaleGeometry::strip_all_px: u64
+#[non_exhaustive] pub struct ScaleLayout [also: resource]
+pub ScaleLayout::max_scales: u8
+pub ScaleLayout::min_input_dim: u16
+pub ScaleLayout::min_scale_dim: u16
+pub ScaleLayout::row_align_px: u16
+pub const resource::ScaleLayout::SINGLE: Self
 #[non_exhaustive] pub struct Score<'a>
 pub Score::spec: &'a ScoreSpec
 pub Score::value: f64
@@ -483,8 +470,6 @@ pub fn ScoreSpec::with_key(self, impl core::convert::Into<alloc::borrow::Cow<'st
 pub const fn ScoreSpec::with_perfect(self, f64) -> Self
 pub const fn ScoreSpec::with_positive_infinity(self, bool) -> Self
 pub fn ScoreSpec::with_unit(self, impl core::convert::Into<alloc::borrow::Cow<'static, str>>) -> Self
-#[non_exhaustive] pub struct ThreadingInformation [also: resource]
-pub const resource::ThreadingInformation::SERIAL: Self
 pub trait DynPrepareReference: Metric<Output = ErasedEvaluation>
 pub fn DynPrepareReference::plan_prepare_erased(&self, &resource::ResourceQuery<'_>) -> MetricResult<resource::ResourcePlan>
 pub fn DynPrepareReference::reference_memory_erased(&self, u32, u32) -> core::option::Option<ReferenceMemory>
@@ -581,6 +566,7 @@ pub fn prepare_reference<M: PrepareReference + ?core::marker::Sized>(&M, &FrameV
 pub fn score<M: Metric + ?core::marker::Sized>(&mut M, &FrameView<'_>, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<M as Metric>::Output>
 pub fn score_image<M: NoReferenceMetric + ?core::marker::Sized>(&mut M, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<<M as NoReferenceMetric>::Output>
 pub fn stop_reason(&whereat::at::At<MetricError>) -> core::option::Option<enough::reason::StopReason>
+pub fn validate_standard_rgb_spec(&resource::FrameSpec, (u32, u32)) -> MetricResult<()> [also: resource]
 pub type DynMetric<'a> = (dyn Metric<Output = ErasedEvaluation> + 'a)
 pub type DynNoReferenceMetric<'a> = (dyn NoReferenceMetric<Output = ErasedEvaluation> + 'a)
 pub type DynPatchSession<'a> = (dyn PatchSession<Output = ErasedEvaluation> + 'a)
@@ -588,47 +574,47 @@ pub type MetricResult<T> = core::result::Result<T, whereat::at::At<MetricError>>
 
 ## trait impls (41 types)
 
-Backend: Clone, Copy, Debug, Eq, Hash, PartialEq
-Direction: Clone, Copy, Debug, Eq, PartialEq
-ErasedEvaluation: Evaluation
-ErrorKind: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+Backend: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+Direction: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+Erased<M, C>: Forget, Move
+ErasedEvaluation: Evaluation, Forget, Move
+ErrorKind: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
 EvalOpts<'_>: Debug, Default
-EvalOpts<'a>: Clone, Copy
-EvaluationRef<'a>: Clone, Copy
-FrameView<'a>: Clone, Debug, From<zenpixels::groups::ImageSignalView<'a>>, From<zenpixels::pixel::view::PixelView<'a>>, From<zenpixels::planar::PlanarView<'a>>
-Implementation: Clone, Copy, Debug, Eq, Hash, PartialEq
-MapGrid: Clone, Copy, Debug, Eq, PartialEq
-MapRequest<'a>: Clone, Copy, Debug, Eq, PartialEq
-MapView<'a>: Clone, Copy, Debug
-MetricError: Debug, Display, Error, From<enough::reason::StopReason>, enough::reason::AsStopReason
-MetricId: Clone, Debug, Display, Eq, Hash, PartialEq
-PairedEvaluation<T>: Evaluation
-PairedNoReference<M>: Metric
-PairedReference<M>: WarmReference
-PatchDecision: Clone, Copy, Debug, Eq, PartialEq
-PreparedPatchSession<S>: PatchSession
-PreparedReference<P>: PreparePatchSession, PrepareRegion, WarmReference
-ReferenceMemory: Clone, Copy, Debug
-Score<'a>: Clone, Copy, Debug
-ScoreSpec: Clone, Debug, PartialEq
+EvalOpts<'a>: Clone, Copy, Forget, Move
+EvaluationRef<'a>: Clone, Copy, Forget, Move
+FrameView<'a>: Clone, Debug, Forget, From<zenpixels::groups::ImageSignalView<'a>>, From<zenpixels::pixel::view::PixelView<'a>>, From<zenpixels::planar::PlanarView<'a>>, Move
+Implementation: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+MapGrid: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+MapRequest<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+MapView<'a>: Clone, Copy, Debug, Forget, Move
+MetricError: Debug, Display, Error, Forget, From<enough::reason::StopReason>, Move, enough::reason::AsStopReason
+MetricId: Clone, Debug, Display, Eq, Forget, Hash, Move, PartialEq
+PairedEvaluation<T>: Evaluation, Forget, Move
+PairedNoReference<M>: Forget, Metric, Move
+PairedReference<M>: Forget, Move, WarmReference
+PatchDecision: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+PreparedPatchSession<S>: Forget, Move, PatchSession
+PreparedReference<P>: Forget, Move, PreparePatchSession, PrepareRegion, WarmReference
+ReferenceMemory: Clone, Copy, Debug, Forget, Move
+Score<'a>: Clone, Copy, Debug, Forget, Move
+ScoreSpec: Clone, Debug, Forget, Move, PartialEq
 alloc::boxed::Box<M>: Metric, NoReferenceMetric, PrepareReference
 alloc::boxed::Box<P>: PreparePatchSession, PrepareRegion, WarmReference
 alloc::boxed::Box<S>: PatchSession
-resource::BoundScope: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-resource::BudgetCheck: Clone, Copy, Debug, Eq, Hash, PartialEq
-resource::ComputeEnvironment: Clone, Copy, Debug, Default, Eq, PartialEq
-resource::FrameLayoutSpec: Clone, Debug, PartialEq
-resource::FrameSpec: Clone, Debug, PartialEq
-resource::MemoryAmount: Clone, Copy, Debug, Default, Eq, PartialEq
-resource::MemoryFootprint: Clone, Copy, Debug, Default, Eq, PartialEq
-resource::OperationKind: Clone, Copy, Debug, Eq, Hash, PartialEq
-resource::OutputDelivery: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-resource::PlanarLayoutSpec: Clone, Debug, PartialEq
-resource::ResourcePlan: Clone, Copy, Debug, Eq, PartialEq
-resource::ResourceQuery<'a>: Clone, Debug
-resource::SimdTier: Clone, Copy, Debug, Eq, Hash, PartialEq
-resource::StorageKind: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-resource::ThreadingInformation: Clone, Copy, Debug, Eq, PartialEq
+resource::FrameLayoutSpec: Clone, Debug, Eq, Forget, Move, PartialEq
+resource::FrameSpec: Clone, Debug, Eq, Forget, Move, PartialEq
+resource::MemoryAmount: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+resource::MemoryFootprint: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+resource::MemoryFormula: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+resource::MetricCostProfile: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+resource::OperationKind: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+resource::OutputDelivery: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
+resource::PlanarLayoutSpec: Clone, Debug, Eq, Forget, Move, PartialEq
+resource::ResourcePlan: Clone, Debug, Eq, Forget, Move, PartialEq
+resource::ResourceQuery<'a>: Clone, Debug, Forget, Move
+resource::ScaleGeometry: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+resource::ScaleLayout: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+resource::StorageKind: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
 impl<M: Metric, C> Metric for Erased<M, C> where <M as Metric>::Output: 'static
 impl<M: NoReferenceMetric, C> NoReferenceMetric for Erased<M, C> where <M as NoReferenceMetric>::Output: 'static
 impl<M: PrepareReference, C: 'static> PrepareReference for Erased<M, C> where <M as Metric>::Output: 'static

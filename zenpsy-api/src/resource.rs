@@ -1,1931 +1,1901 @@
-//! Pre-allocation resource planning for image quality metrics.
+//! Pre-allocation resource planning and algebraic memory cost models for
+//! `zenpsy-api` metrics.
 //!
-//! Callers and orchestrators query a metric **before** allocating pixel pyramids
-//! or launching concurrent jobs to inspect predicted host RAM, device VRAM,
-//! wall/CPU time, and thread scaling.
-//!
-//! # Alignment with `zencodec::estimate`
-//!
-//! [`SimdTier`], [`ComputeEnvironment`], and [`ThreadingInformation`] intentionally
-//! mirror the vocabulary and sealing conventions of `zencodec::estimate` without
-//! coupling `zenpsy-api` to `zencodec` at the Cargo dependency level.
-//!
-//! # Memory lifetimes, ownership, and no double counting
-//!
-//! Every [`ResourcePlan`] partitions metric-owned allocations into disjoint
-//! buckets, split separately into host RAM and device VRAM ([`MemoryFootprint`]):
-//!
-//! - **`prepare_peak`**: *inclusive* peak memory live during preparation or
-//!   session initialization (`prepare_peak >= retained` whenever both are known).
-//!   Always [`MemoryFootprint::zero`] for non-preparing operations such as warm
-//!   evaluations or patch probes.
-//! - **`retained`**: persistent cache memory owned by the returned prepared
-//!   object (`PreparedReference`, `PrepareRegion::Region`, or `PatchSession`)
-//!   that stays resident after the call returns. Charged **once** by
-//!   `plan_prepare` / `plan_region` / `plan_patch_session`, and **never**
-//!   re-charged on subsequent `plan_eval` / `plan_patch` calls (`retained == 0`).
-//!   Zero-copy parent-borrowing regions report `retained == 0`.
-//! - **`eval_scratch`**: per-concurrent-call working memory (including lazily
-//!   retained reusable scratch released by `release_scratch()`), exclusive of
-//!   `retained`, `output`, and caller-owned input frames. Scales linearly with
-//!   concurrent evaluators via [`ResourcePlan::peak_for_concurrency`] and
-//!   [`ResourcePlan::combine_warm`].
-//! - **`output`**: owned bytes returned to the caller per evaluation (such as an
-//!   owned `Vec<f32>` heatmap when [`OutputDelivery::Owned`] is selected with
-//!   maps enabled). Always [`MemoryFootprint::zero`] for zero-copy
-//!   [`OutputDelivery::Lending`] callbacks when scores fit on the stack.
-//! - **`context_init`**: optional one-time per-process or per-device runtime
-//!   initialization (such as a GPU context), never multiplied by task count or
-//!   concurrency.
-//!
-//! **Caller-owned input buffers** (`FrameView` pixel slabs) are excluded from
-//! [`ResourcePlan`] so metrics and batch orchestrators never double-count input
-//! queues. Callers that eagerly materialize batches (such as a sorting batch
-//! queue) add [`FrameSpec::uncompressed_bytes`] explicitly on top of the plan.
-//!
-//! # Bounds, estimates, and unknowns
-//!
-//! Every byte slot is a [`MemoryAmount`] separating an empirical/typical
-//! `estimate_bytes` from a conservative `upper_bound_bytes`. Unknown axes remain
-//! `None` and propagate as unknown through arithmetic — they are never silently
-//! promoted to zero.
-//!
-//! # Budget enforcement boundary
-//!
-//! `zenpsy-api` exposes pre-allocation [`BudgetCheck`] helpers rather than an
-//! in-metric hard byte-ceiling option because most metrics rely on external
-//! allocators, thread pools, and dependency scratch that cannot be intercepted
-//! mid-call. Admission policy, queueing, reservations, device scheduling,
-//! eviction, process ceilings, and empty-box overflow exceptions belong in the
-//! caller or orchestrator.
+//! Callers describe inputs with [`FrameSpec`] (no pixel buffers required) and
+//! request a [`ResourcePlan`] via [`crate::plan_score`], [`crate::plan_prepare`],
+//! [`crate::PreparedReference::plan_score`], or [`MetricCostProfile::plan`].
+//! All reported memory figures are **metric-owned** allocations (excluding
+//! caller-owned decoded input buffers).
 
+use crate::zenpixels::{
+    AlphaMode, ChromaSiting, ColorSpace, MatrixCoefficients, Orientation, PixelFormat, PixelRect,
+    PlaneFormat, PlaneRole, SampleLayout, SampleType, SignalRange,
+};
+use crate::{ErrorKind, FrameView, MapRequest, MetricError, MetricResult, ReferenceMemory, fail};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
-use zenpixels::{
-    AlphaMode, ChromaSiting, ColorSpace, HdrMetadata, MatrixCoefficients, Orientation, PixelFormat,
-    PixelRect, PlaneFormat, PlaneRole, SampleType, SignalRange,
-};
 
-use crate::{Backend, EvalOpts, FrameView, MapRequest};
-
-/// SIMD instruction tier hint for resource and timing plans.
-///
-/// Mirrors `zencodec::estimate::SimdTier` so callers sharing hardware detection
-/// across codecs and metrics map 1-to-1 without coupling crate releases.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum SimdTier {
-    /// Unknown SIMD tier; plans assume a conservative cross-tier baseline.
-    Unknown,
-    /// Native SIMD tier of the running host.
-    CurrentHost,
-    /// Scalar WebAssembly without SIMD128.
-    Wasm,
-    /// WebAssembly SIMD128.
-    Wasm128,
-    /// AArch64 / ARM NEON.
-    Neon,
-    /// x86-64-v1 (SSE2 baseline).
-    X86V1,
-    /// x86-64-v2 (SSE4.2).
-    X86V2,
-    /// x86-64-v3 (AVX2 + FMA).
-    X86V3,
-    /// x86-64-v4 (AVX-512).
-    X86V4,
-}
-
-impl SimdTier {
-    /// Stable lowercase identifier for calibration logs and diagnostics.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Unknown => "unknown",
-            Self::CurrentHost => "current_host",
-            Self::Wasm => "wasm",
-            Self::Wasm128 => "wasm128",
-            Self::Neon => "neon",
-            Self::X86V1 => "x86_v1",
-            Self::X86V2 => "x86_v2",
-            Self::X86V3 => "x86_v3",
-            Self::X86V4 => "x86_v4",
-        }
-    }
-}
-
-/// Hardware and runtime environment passed into a [`ResourceQuery`].
-///
-/// Sealed and growable: construct via [`ComputeEnvironment::conservative`] (or
-/// `ComputeEnvironment::host` with `std`) and refine with `with_*` builders.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ComputeEnvironment {
-    available_cores: usize,
-    available_ram_bytes: Option<u64>,
-    available_device_bytes: Option<u64>,
-    simd_tier: Option<SimdTier>,
-    backend: Option<Backend>,
-}
-
-impl ComputeEnvironment {
-    /// Conservative baseline: 1 CPU core, unknown RAM/VRAM, unspecified SIMD
-    /// tier and backend.
-    #[must_use]
-    pub const fn conservative() -> Self {
-        Self {
-            available_cores: 1,
-            available_ram_bytes: None,
-            available_device_bytes: None,
-            simd_tier: None,
-            backend: None,
-        }
-    }
-
-    /// Detect the local host's logical CPU core count and set
-    /// [`SimdTier::CurrentHost`]. Host RAM and device VRAM remain unknown
-    /// unless supplied explicitly.
-    #[cfg(feature = "std")]
-    #[must_use]
-    pub fn host() -> Self {
-        let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-        Self::conservative()
-            .with_cores(cores)
-            .with_simd_tier(SimdTier::CurrentHost)
-    }
-
-    /// Set available CPU cores (clamped to `>= 1`).
-    #[must_use]
-    pub const fn with_cores(mut self, cores: usize) -> Self {
-        self.available_cores = if cores == 0 { 1 } else { cores };
-        self
-    }
-
-    /// Set available host RAM in bytes, if known.
-    #[must_use]
-    pub const fn with_available_ram_bytes(mut self, bytes: u64) -> Self {
-        self.available_ram_bytes = Some(bytes);
-        self
-    }
-
-    /// Set available device memory (VRAM) in bytes, if known.
-    #[must_use]
-    pub const fn with_available_device_bytes(mut self, bytes: u64) -> Self {
-        self.available_device_bytes = Some(bytes);
-        self
-    }
-
-    /// Set the expected SIMD tier hint.
-    #[must_use]
-    pub const fn with_simd_tier(mut self, tier: SimdTier) -> Self {
-        self.simd_tier = Some(tier);
-        self
-    }
-
-    /// Hint the target compute backend (`Cpu` or `Gpu`).
-    #[must_use]
-    pub const fn with_backend(mut self, backend: Backend) -> Self {
-        self.backend = Some(backend);
-        self
-    }
-
-    /// Available CPU cores (`>= 1`).
-    #[must_use]
-    pub const fn cores(&self) -> usize {
-        self.available_cores
-    }
-
-    /// Available host RAM in bytes, if known.
-    #[must_use]
-    pub const fn available_ram_bytes(&self) -> Option<u64> {
-        self.available_ram_bytes
-    }
-
-    /// Available device memory (VRAM) in bytes, if known.
-    #[must_use]
-    pub const fn available_device_bytes(&self) -> Option<u64> {
-        self.available_device_bytes
-    }
-
-    /// SIMD tier hint, if specified.
-    #[must_use]
-    pub const fn simd_tier(&self) -> Option<SimdTier> {
-        self.simd_tier
-    }
-
-    /// Target compute backend hint, if specified.
-    #[must_use]
-    pub const fn backend(&self) -> Option<Backend> {
-        self.backend
-    }
-}
-
-impl Default for ComputeEnvironment {
-    fn default() -> Self {
-        Self::conservative()
-    }
-}
-
-/// How an operation scales across CPU cores.
-///
-/// Mirrors `zencodec::estimate::ThreadingInformation`: speedup scales roughly
-/// linearly up to `max_efficient_threads` (the scaling knee), then saturates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ThreadingInformation {
-    parallel: bool,
-    max_efficient_threads: Option<u32>,
-}
-
-impl ThreadingInformation {
-    /// Serial execution (no multi-core speedup).
-    pub const SERIAL: Self = Self {
-        parallel: false,
-        max_efficient_threads: Some(1),
-    };
-
-    /// Parallel execution saturating at `max_efficient_threads` (clamped `>= 1`).
-    #[must_use]
-    pub const fn parallel(max_efficient_threads: u32) -> Self {
-        Self {
-            parallel: true,
-            max_efficient_threads: Some(if max_efficient_threads == 0 {
-                1
-            } else {
-                max_efficient_threads
-            }),
-        }
-    }
-
-    /// Parallel execution without a declared scaling knee.
-    #[must_use]
-    pub const fn parallel_unknown_knee() -> Self {
-        Self {
-            parallel: true,
-            max_efficient_threads: None,
-        }
-    }
-
-    /// Whether the operation can exploit more than one thread.
-    #[must_use]
-    pub const fn is_parallel(&self) -> bool {
-        self.parallel
-    }
-
-    /// Scaling knee (`Some(1)` for serial, `None` for parallel with unknown knee).
-    #[must_use]
-    pub const fn max_efficient_threads(&self) -> Option<u32> {
-        self.max_efficient_threads
-    }
-
-    /// Effective parallel worker count for `cores` available cores (`>= 1`).
-    #[must_use]
-    pub const fn effective_threads(&self, cores: usize) -> u64 {
-        let cores = if cores == 0 { 1 } else { cores as u64 };
-        match self.max_efficient_threads {
-            Some(knee) => {
-                let k = if knee == 0 { 1 } else { knee as u64 };
-                if cores < k { cores } else { k }
-            }
-            None => cores,
-        }
-    }
-}
-
-/// Memory storage arrangement of a caller's input view.
-///
-/// Metrics that borrow contiguous or strided single-slab planes zero-copy may
-/// require extra unpack/repack scratch for [`StorageKind::Banded`] inputs.
+/// Storage contiguity hint for planning unpack / copy scratch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StorageKind {
-    /// Tightly packed rows (`stride == row_bytes`).
-    #[default]
+    /// Tightly packed rows with no extra row padding.
     Contiguous,
-    /// Single-slab buffer with row stride padding (`stride > row_bytes`) or
-    /// independent per-plane strides.
+    /// Single-slab strided rows (row pitch may exceed active width).
+    #[default]
     Strided,
-    /// Multi-allocation banded buffer that cannot be borrowed as one slab.
+    /// Non-contiguous banded planes requiring temporary repacking.
     Banded,
 }
 
-impl StorageKind {
-    /// Stable lowercase label for logs and calibration samples.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Contiguous => "contiguous",
-            Self::Strided => "strided",
-            Self::Banded => "banded",
-        }
-    }
-}
-
+/// Planar descriptor carried by [`FrameLayoutSpec::Planar`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum InlinePlanes {
-    Inline { planes: [PlaneFormat; 4], len: u8 },
-    Spilled(Vec<PlaneFormat>),
-}
-
-impl InlinePlanes {
-    const fn placeholder() -> PlaneFormat {
-        PlaneFormat::new(PlaneRole::Y, SampleType::U8)
-    }
-
-    fn from_slice(src: &[PlaneFormat]) -> Self {
-        if src.len() <= 4 {
-            let mut planes = [Self::placeholder(); 4];
-            let mut i = 0;
-            while i < src.len() {
-                planes[i] = src[i];
-                i += 1;
-            }
-            Self::Inline {
-                planes,
-                len: src.len() as u8,
-            }
-        } else {
-            Self::Spilled(src.to_vec())
-        }
-    }
-
-    fn as_slice(&self) -> &[PlaneFormat] {
-        match self {
-            Self::Inline { planes, len } => &planes[..usize::from(*len)],
-            Self::Spilled(v) => v.as_slice(),
-        }
-    }
-}
-
-/// Planar layout description without any pixel buffer allocation.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 pub struct PlanarLayoutSpec {
-    planes: InlinePlanes,
+    inline: [PlaneFormat; 4],
+    inline_len: u8,
+    spilled: Option<Vec<PlaneFormat>>,
+    chroma_siting: ChromaSiting,
+    crop_origin: (u32, u32),
     color: Option<ColorSpace>,
     matrix: Option<MatrixCoefficients>,
     range: Option<SignalRange>,
     alpha: Option<AlphaMode>,
-    chroma_siting: ChromaSiting,
-    crop_origin: (u32, u32),
 }
 
 impl PlanarLayoutSpec {
-    /// Create a planar layout descriptor from its plane formats.
-    #[must_use]
+    /// Construct a planar layout descriptor (up to 4 planes inline without heap allocation).
     pub fn new(planes: &[PlaneFormat]) -> Self {
+        let placeholder = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+        let (mut inline, inline_len, spilled) = if planes.len() <= 4 {
+            let mut arr = [placeholder; 4];
+            arr[..planes.len()].copy_from_slice(planes);
+            (arr, planes.len() as u8, None)
+        } else {
+            ([placeholder; 4], 0, Some(planes.to_vec()))
+        };
+        let _ = &mut inline;
         Self {
-            planes: InlinePlanes::from_slice(planes),
+            inline,
+            inline_len,
+            spilled,
+            chroma_siting: ChromaSiting::default(),
+            crop_origin: (0, 0),
             color: None,
             matrix: None,
             range: None,
             alpha: None,
-            chroma_siting: ChromaSiting::default(),
-            crop_origin: (0, 0),
         }
     }
-
-    /// Plane formats in plane order.
-    #[must_use]
+    /// Declared plane formats in plane index order.
     pub fn planes(&self) -> &[PlaneFormat] {
-        self.planes.as_slice()
+        self.spilled
+            .as_deref()
+            .unwrap_or(&self.inline[..usize::from(self.inline_len)])
     }
-
-    /// Attached color space, if declared.
-    #[must_use]
-    pub fn color(&self) -> Option<&ColorSpace> {
-        self.color.as_ref()
-    }
-
-    /// Matrix coefficients, if declared.
-    #[must_use]
-    pub const fn matrix_coefficients(&self) -> Option<MatrixCoefficients> {
-        self.matrix
-    }
-
-    /// Signal range, if declared.
-    #[must_use]
-    pub const fn signal_range(&self) -> Option<SignalRange> {
-        self.range
-    }
-
-    /// Alpha mode, if declared.
-    #[must_use]
-    pub const fn alpha_mode(&self) -> Option<AlphaMode> {
-        self.alpha
-    }
-
-    /// Chroma siting for subsampled planes.
-    #[must_use]
+    /// Chroma siting metadata.
     pub const fn chroma_siting(&self) -> ChromaSiting {
         self.chroma_siting
     }
-
-    /// Subsampling crop origin `(x, y)` in full-resolution pixels.
-    #[must_use]
+    /// Subsampling crop origin `(x, y)`.
     pub const fn crop_origin(&self) -> (u32, u32) {
         self.crop_origin
     }
+    /// Declared RGB/gray color space, if attached.
+    pub fn color(&self) -> Option<&ColorSpace> {
+        self.color.as_ref()
+    }
+    /// Declared YCbCr matrix coefficients, if attached.
+    pub const fn matrix_coefficients(&self) -> Option<MatrixCoefficients> {
+        self.matrix
+    }
+    /// Declared signal range, if attached.
+    pub const fn signal_range(&self) -> Option<SignalRange> {
+        self.range
+    }
+    /// Declared alpha mode, if attached.
+    pub const fn alpha_mode(&self) -> Option<AlphaMode> {
+        self.alpha
+    }
 }
 
-/// Packed or planar layout descriptor for pre-allocation planning.
-#[derive(Clone, Debug, PartialEq)]
+/// Packed or planar sample layout carried by [`FrameSpec`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[allow(clippy::large_enum_variant)]
 pub enum FrameLayoutSpec {
-    /// Interleaved packed pixels described by a [`PixelFormat`].
+    /// Interleaved packed pixels.
     Packed(PixelFormat),
-    /// Separate planes described by a [`PlanarLayoutSpec`].
+    /// Separate sample planes.
     Planar(PlanarLayoutSpec),
 }
 
-/// Lightweight, pre-allocation description of a [`FrameView`].
-///
-/// Carries dimensions, pixel/plane formats, color space, storage layout
-/// (contiguous/strided/banded), HDR display metadata, and orientation without
-/// borrowing or allocating any pixel buffers.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
+/// Lightweight, allocation-free frame descriptor for pre-allocation planning.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameSpec {
     width: u32,
     height: u32,
     layout: FrameLayoutSpec,
-    storage: StorageKind,
-    hdr: Option<HdrMetadata>,
     orientation: Orientation,
+    storage: StorageKind,
+    has_hdr: bool,
 }
 
 impl FrameSpec {
-    /// Describe a packed image of `width` × `height` with `format`.
-    #[must_use]
-    pub fn packed(width: u32, height: u32, format: PixelFormat) -> Self {
+    /// Describe a packed frame.
+    pub const fn packed(width: u32, height: u32, format: PixelFormat) -> Self {
         Self {
             width,
             height,
             layout: FrameLayoutSpec::Packed(format),
-            storage: StorageKind::Contiguous,
-            hdr: None,
             orientation: Orientation::Identity,
+            storage: StorageKind::Strided,
+            has_hdr: false,
         }
     }
-
-    /// Describe a 3-plane linear-sRGB `f32` RGB image (the hot encoder planar
-    /// layout).
-    #[must_use]
-    pub fn planar_linear_rgb_f32(width: u32, height: u32) -> Self {
-        const PLANES: [PlaneFormat; 3] = [
-            PlaneFormat::new(PlaneRole::R, SampleType::F32),
-            PlaneFormat::new(PlaneRole::G, SampleType::F32),
-            PlaneFormat::new(PlaneRole::B, SampleType::F32),
-        ];
-        Self::planar(width, height, &PLANES).with_color(ColorSpace::LINEAR_SRGB)
-    }
-
-    /// Describe a planar image with explicit plane formats.
-    #[must_use]
+    /// Describe a planar frame.
     pub fn planar(width: u32, height: u32, planes: &[PlaneFormat]) -> Self {
         Self {
             width,
             height,
             layout: FrameLayoutSpec::Planar(PlanarLayoutSpec::new(planes)),
-            storage: StorageKind::Contiguous,
-            hdr: None,
             orientation: Orientation::Identity,
+            storage: StorageKind::Strided,
+            has_hdr: false,
         }
     }
-
-    /// Extract an exact pre-allocation descriptor from an existing [`FrameView`].
-    #[must_use]
+    /// Extract a planning descriptor from a live [`FrameView`] without copying pixels.
     pub fn from_frame(frame: &FrameView<'_>) -> Self {
+        let has_hdr = !frame.hdr().is_empty();
         match frame {
-            FrameView::Packed(p) => {
-                let storage = if p.is_banded() {
-                    StorageKind::Banded
-                } else {
-                    let row_bytes = p
-                        .width()
-                        .checked_mul(p.format().layout().bytes_per_pixel() as u32)
-                        .map(|v| v as usize);
-                    match p.as_strided() {
-                        Some((_, stride)) if Some(stride) == row_bytes => StorageKind::Contiguous,
-                        Some(_) => StorageKind::Strided,
-                        None => StorageKind::Banded,
-                    }
-                };
-                Self {
-                    width: p.width(),
-                    height: p.height(),
-                    layout: FrameLayoutSpec::Packed(p.format().clone()),
-                    storage,
-                    hdr: p.hdr_ref().cloned(),
-                    orientation: p.orientation(),
-                }
-            }
-            FrameView::Planar(p) => {
-                let mut planes_inline = [InlinePlanes::placeholder(); 4];
-                let planes = if p.planes().len() <= 4 {
-                    for (i, pv) in p.planes().iter().enumerate() {
-                        planes_inline[i] = pv.format();
-                    }
-                    InlinePlanes::Inline {
-                        planes: planes_inline,
-                        len: p.planes().len() as u8,
-                    }
-                } else {
-                    InlinePlanes::Spilled(p.planes().iter().map(|pv| pv.format()).collect())
-                };
-                let mut any_banded = false;
-                let mut any_strided = false;
-                for pv in p.planes() {
-                    match pv.as_strided() {
-                        None => any_banded = true,
-                        Some((_, stride)) => {
-                            let row_bytes = (pv.width() as usize)
-                                .saturating_mul(pv.format().sample().byte_size());
-                            if stride != row_bytes {
-                                any_strided = true;
-                            }
-                        }
-                    }
-                }
-                let storage = if any_banded {
-                    StorageKind::Banded
-                } else if any_strided {
+            FrameView::Packed(p) => Self {
+                width: p.width(),
+                height: p.height(),
+                layout: FrameLayoutSpec::Packed(p.format().clone()),
+                orientation: p.orientation(),
+                storage: if p.is_contiguous() {
+                    StorageKind::Contiguous
+                } else if p.as_strided().is_some() {
                     StorageKind::Strided
                 } else {
-                    StorageKind::Contiguous
+                    StorageKind::Banded
+                },
+                has_hdr,
+            },
+            FrameView::Planar(p) => {
+                let mut fmts = [PlaneFormat::new(PlaneRole::Y, SampleType::U8); 4];
+                let mut spec = if p.planes().len() <= 4 {
+                    for (i, pl) in p.planes().iter().enumerate() {
+                        fmts[i] = pl.format();
+                    }
+                    Self::planar(p.width(), p.height(), &fmts[..p.planes().len()])
+                } else {
+                    let v: Vec<PlaneFormat> = p.planes().iter().map(|pl| pl.format()).collect();
+                    Self::planar(p.width(), p.height(), &v)
                 };
-                Self {
-                    width: p.width(),
-                    height: p.height(),
-                    layout: FrameLayoutSpec::Planar(PlanarLayoutSpec {
-                        planes,
-                        color: p.color().cloned(),
-                        matrix: p.matrix_coefficients(),
-                        range: p.effective_range(),
-                        alpha: p.effective_alpha(),
-                        chroma_siting: p.chroma_siting(),
-                        crop_origin: p.crop_origin(),
-                    }),
-                    storage,
-                    hdr: p.hdr_ref().cloned(),
-                    orientation: p.orientation(),
+                let all_strided = p.planes().iter().all(|pl| pl.as_strided().is_some());
+                let all_contiguous = p.planes().iter().all(|pl| {
+                    pl.as_strided().is_some_and(|(_, stride)| {
+                        stride == pl.width() as usize * pl.format().sample().byte_size()
+                    })
+                });
+                spec.storage = if !all_strided {
+                    StorageKind::Banded
+                } else if all_contiguous {
+                    StorageKind::Contiguous
+                } else {
+                    StorageKind::Strided
+                };
+                spec.orientation = p.orientation();
+                spec.has_hdr = has_hdr;
+                spec = spec
+                    .with_chroma_siting(p.chroma_siting())
+                    .with_crop_origin(p.crop_origin());
+                if let Some(c) = p.color() {
+                    spec = spec.with_color(c.clone());
                 }
+                if let Some(m) = p.matrix_coefficients() {
+                    spec = spec.with_matrix(m);
+                }
+                if let Some(r) = p.effective_range() {
+                    spec = spec.with_range(r);
+                }
+                if let Some(a) = p.effective_alpha() {
+                    spec = spec.with_alpha(a);
+                }
+                spec
             }
         }
     }
-
-    /// Set storage kind (contiguous, strided, or banded).
-    #[must_use]
+    /// Storage width in pixels.
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+    /// Storage height in pixels.
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+    /// Storage `(width, height)` in pixels.
+    pub const fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+    /// Checked total pixel count `width * height`.
+    pub const fn pixels(&self) -> Option<u64> {
+        (self.width as u64).checked_mul(self.height as u64)
+    }
+    /// Packed or planar layout details.
+    pub const fn layout(&self) -> &FrameLayoutSpec {
+        &self.layout
+    }
+    /// Pending orientation tag.
+    pub const fn orientation(&self) -> Orientation {
+        self.orientation
+    }
+    /// Storage contiguity hint.
+    pub const fn storage(&self) -> StorageKind {
+        self.storage
+    }
+    /// Whether HDR mastering/content-light metadata is attached.
+    pub const fn has_hdr(&self) -> bool {
+        self.has_hdr
+    }
+    /// True if this descriptor is 3-plane full-resolution linear BT.709 `f32` R/G/B.
+    pub fn is_linear_srgb_f32_planar(&self) -> bool {
+        let FrameLayoutSpec::Planar(p) = &self.layout else {
+            return false;
+        };
+        p.color() == Some(&ColorSpace::LINEAR_SRGB)
+            && p.planes().len() == 3
+            && p.matrix_coefficients().is_none()
+            && p.signal_range().is_none_or(|r| r == SignalRange::Full)
+            && p.alpha_mode().is_none_or(|a| a == AlphaMode::None)
+            && p.planes()[0] == PlaneFormat::new(PlaneRole::R, SampleType::F32)
+            && p.planes()[1] == PlaneFormat::new(PlaneRole::G, SampleType::F32)
+            && p.planes()[2] == PlaneFormat::new(PlaneRole::B, SampleType::F32)
+    }
+    /// Return a copy with updated `(width, height)`.
+    pub const fn with_size(mut self, width: u32, height: u32) -> Self {
+        self.width = width;
+        self.height = height;
+        self
+    }
+    /// Return a copy with updated pending orientation.
+    pub const fn with_orientation(mut self, orientation: Orientation) -> Self {
+        self.orientation = orientation;
+        self
+    }
+    /// Return a copy with updated storage contiguity hint.
     pub const fn with_storage(mut self, storage: StorageKind) -> Self {
         self.storage = storage;
         self
     }
-
-    /// Attach planar color space (no-op on packed layouts where color lives on [`PixelFormat`]).
-    #[must_use]
+    /// Mark whether HDR mastering/content-light metadata is attached.
+    pub const fn with_hdr(mut self, has_hdr: bool) -> Self {
+        self.has_hdr = has_hdr;
+        self
+    }
+    /// Attach a planar color space (no-op on packed descriptors).
     pub fn with_color(mut self, color: ColorSpace) -> Self {
         if let FrameLayoutSpec::Planar(ref mut p) = self.layout {
             p.color = Some(color);
         }
         self
     }
-
-    /// Attach planar matrix coefficients.
-    #[must_use]
-    pub fn with_matrix(mut self, matrix: MatrixCoefficients) -> Self {
+    /// Attach planar matrix coefficients (no-op on packed descriptors).
+    pub const fn with_matrix(mut self, matrix: MatrixCoefficients) -> Self {
         if let FrameLayoutSpec::Planar(ref mut p) = self.layout {
             p.matrix = Some(matrix);
         }
         self
     }
-
-    /// Attach planar signal range.
-    #[must_use]
-    pub fn with_range(mut self, range: SignalRange) -> Self {
+    /// Attach planar signal range (no-op on packed descriptors).
+    pub const fn with_range(mut self, range: SignalRange) -> Self {
         if let FrameLayoutSpec::Planar(ref mut p) = self.layout {
             p.range = Some(range);
         }
         self
     }
-
-    /// Attach planar alpha mode.
-    #[must_use]
-    pub fn with_alpha(mut self, alpha: AlphaMode) -> Self {
+    /// Attach planar alpha mode (no-op on packed descriptors).
+    pub const fn with_alpha(mut self, alpha: AlphaMode) -> Self {
         if let FrameLayoutSpec::Planar(ref mut p) = self.layout {
             p.alpha = Some(alpha);
         }
         self
     }
-
-    /// Attach planar chroma siting.
-    #[must_use]
-    pub fn with_chroma_siting(mut self, siting: ChromaSiting) -> Self {
+    /// Attach planar chroma siting (no-op on packed descriptors).
+    pub const fn with_chroma_siting(mut self, siting: ChromaSiting) -> Self {
         if let FrameLayoutSpec::Planar(ref mut p) = self.layout {
             p.chroma_siting = siting;
         }
         self
     }
-
-    /// Attach planar crop origin `(x, y)` in full-resolution pixels.
-    #[must_use]
-    pub fn with_crop_origin(mut self, origin: (u32, u32)) -> Self {
+    /// Attach planar subsampling crop origin (no-op on packed descriptors).
+    pub const fn with_crop_origin(mut self, origin: (u32, u32)) -> Self {
         if let FrameLayoutSpec::Planar(ref mut p) = self.layout {
             p.crop_origin = origin;
         }
         self
     }
-
-    /// Attach HDR display metadata.
-    #[must_use]
-    pub fn with_hdr(mut self, hdr: HdrMetadata) -> Self {
-        self.hdr = Some(hdr);
-        self
-    }
-
-    /// Set pending orientation metadata.
-    #[must_use]
-    pub const fn with_orientation(mut self, orientation: Orientation) -> Self {
-        self.orientation = orientation;
-        self
-    }
-
-    /// Resize dimensions while preserving layout, color, storage, and metadata.
-    #[must_use]
-    pub fn with_size(mut self, width: u32, height: u32) -> Self {
-        self.width = width;
-        self.height = height;
-        self
-    }
-
-    /// Frame width in pixels.
-    #[must_use]
-    pub const fn width(&self) -> u32 {
-        self.width
-    }
-
-    /// Frame height in pixels.
-    #[must_use]
-    pub const fn height(&self) -> u32 {
-        self.height
-    }
-
-    /// Frame dimensions `(width, height)`.
-    #[must_use]
-    pub const fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    /// Active pixel count `width * height`, checked against `u64` overflow.
-    #[must_use]
-    pub const fn pixels(&self) -> Option<u64> {
-        (self.width as u64).checked_mul(self.height as u64)
-    }
-
-    /// Layout descriptor (packed or planar).
-    #[must_use]
-    pub const fn layout(&self) -> &FrameLayoutSpec {
-        &self.layout
-    }
-
-    /// Storage arrangement (contiguous, strided, or banded).
-    #[must_use]
-    pub const fn storage(&self) -> StorageKind {
-        self.storage
-    }
-
-    /// Attached HDR display metadata, if any.
-    #[must_use]
-    pub const fn hdr(&self) -> Option<&HdrMetadata> {
-        self.hdr.as_ref()
-    }
-
-    /// Pending orientation.
-    #[must_use]
-    pub const fn orientation(&self) -> Orientation {
-        self.orientation
-    }
-
-    /// Whether this frame is packed.
-    #[must_use]
-    pub const fn is_packed(&self) -> bool {
-        matches!(self.layout, FrameLayoutSpec::Packed(_))
-    }
-
-    /// Whether this frame is planar.
-    #[must_use]
-    pub const fn is_planar(&self) -> bool {
-        matches!(self.layout, FrameLayoutSpec::Planar(_))
-    }
-
-    /// Borrow packed [`PixelFormat`] when packed.
-    #[must_use]
-    pub const fn packed_format(&self) -> Option<&PixelFormat> {
-        match &self.layout {
-            FrameLayoutSpec::Packed(f) => Some(f),
-            FrameLayoutSpec::Planar(_) => None,
-        }
-    }
-
-    /// Borrow planar [`PlanarLayoutSpec`] when planar.
-    #[must_use]
-    pub const fn planar_layout(&self) -> Option<&PlanarLayoutSpec> {
-        match &self.layout {
-            FrameLayoutSpec::Planar(p) => Some(p),
-            FrameLayoutSpec::Packed(_) => None,
-        }
-    }
-
-    /// Effective color space when declared on packed or planar input.
-    #[must_use]
-    pub fn color(&self) -> Option<&ColorSpace> {
-        match &self.layout {
-            FrameLayoutSpec::Packed(f) => Some(f.color()),
-            FrameLayoutSpec::Planar(p) => p.color(),
-        }
-    }
-
-    /// Whether this frame is 3-plane linear-sRGB `f32` RGB (R, G, B in order,
-    /// full range or unspecified, no alpha, identity orientation).
-    #[must_use]
-    pub fn is_linear_srgb_f32_planar(&self) -> bool {
-        let FrameLayoutSpec::Planar(p) = &self.layout else {
-            return false;
-        };
-        let planes = p.planes();
-        if planes.len() != 3 {
-            return false;
-        }
-        let roles_ok = planes[0].role() == PlaneRole::R
-            && planes[1].role() == PlaneRole::G
-            && planes[2].role() == PlaneRole::B
-            && planes
-                .iter()
-                .all(|pl| pl.sample() == SampleType::F32 && pl.subsampling_divisors() == (1, 1));
-        let color_ok = p.color().is_some_and(|c| *c == ColorSpace::LINEAR_SRGB);
-        let range_ok = p.signal_range().is_none_or(|r| r == SignalRange::Full);
-        let alpha_ok = p
-            .alpha_mode()
-            .is_none_or(|a| matches!(a, AlphaMode::None | AlphaMode::Opaque));
-        roles_ok && color_ok && range_ok && alpha_ok
-    }
-
-    /// Tightly packed caller input size in bytes (excluding stride padding).
-    ///
-    /// Provided so callers and batch orchestrators (such as an eager sorting
-    /// `run_all` queue) can account for caller-owned input buffers explicitly
-    /// without double-counting inside metric [`ResourcePlan`]s.
-    #[must_use]
-    pub fn uncompressed_bytes(&self) -> Option<u64> {
-        match &self.layout {
-            FrameLayoutSpec::Packed(fmt) => self
-                .pixels()?
-                .checked_mul(fmt.layout().bytes_per_pixel() as u64),
-            FrameLayoutSpec::Planar(p) => {
-                let mut total = 0u64;
-                for pl in p.planes() {
-                    let (sx, sy) = pl.subsampling_divisors();
-                    let pw = u64::from(self.width).div_ceil(u64::from(sx));
-                    let ph = u64::from(self.height).div_ceil(u64::from(sy));
-                    let bytes = pw
-                        .checked_mul(ph)?
-                        .checked_mul(pl.sample().byte_size() as u64)?;
-                    total = total.checked_add(bytes)?;
-                }
-                Some(total)
-            }
-        }
-    }
 }
 
-/// Whether evaluation outputs are returned as owned values or lent through a
-/// callback (`with_evaluation` / `with_probe_patch` / `try_patch`).
+/// Metric operation described by a [`ResourcePlan`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OperationKind {
+    /// One-shot cold evaluation.
+    Evaluate,
+    /// Reusable reference preparation.
+    PrepareReference,
+    /// Candidate evaluation against a prepared reference.
+    WarmEvaluate,
+    /// Sub-region preparation borrowing a prepared reference.
+    PrepareRegion {
+        /// Target rectangle within the parent reference.
+        region: PixelRect,
+    },
+    /// Candidate evaluation against a prepared region.
+    WarmRegionEvaluate {
+        /// Region rectangle within the parent reference.
+        region: PixelRect,
+    },
+    /// Incremental full-frame patch session setup.
+    PreparePatchSession,
+    /// Dirty-rectangle probe/apply against a live patch session.
+    PatchProbe {
+        /// Dirty rectangle within the full frame.
+        region: PixelRect,
+    },
+}
+
+/// Whether caller expects owned output buffers or borrowed lending callbacks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum OutputDelivery {
-    /// Owned return (`score`, `PreparedReference::score`, `probe_patch`).
+    /// Owned `Evaluation` (allocates owned map copies when maps are requested).
     #[default]
     Owned,
-    /// Borrowed callback (`with_evaluation`, `with_probe_patch`, `try_patch`).
+    /// Callback lending (`with_evaluation`, avoids owned map copies).
     Lending,
 }
 
-impl OutputDelivery {
-    /// Stable lowercase label for logs and calibration samples.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Owned => "owned",
-            Self::Lending => "lending",
-        }
-    }
-}
-
-/// Specific metric lifecycle operation being planned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum OperationKind {
-    /// Cold one-shot evaluation (`score` or `score_image`).
-    Evaluate,
-    /// Reference precomputation (`prepare_reference`).
-    PrepareReference,
-    /// Warm candidate evaluation against an already-prepared reference.
-    WarmEvaluate,
-    /// Preparing a sub-region borrowing an already-prepared parent reference.
-    PrepareRegion {
-        /// Target rectangle in parent coordinates.
-        region: PixelRect,
-    },
-    /// Evaluating a candidate tile against an already-prepared region.
-    WarmRegionEvaluate {
-        /// Target rectangle in parent coordinates.
-        region: PixelRect,
-    },
-    /// Initializing a full-frame incremental [`crate::PatchSession`].
-    PreparePatchSession,
-    /// Speculatively probing a dirty rectangle in a [`crate::PatchSession`].
-    PatchProbe {
-        /// Dirty rectangle in full-frame coordinates.
-        region: PixelRect,
-    },
-    /// Committing a dirty rectangle in a [`crate::PatchSession`].
-    PatchApply {
-        /// Dirty rectangle in full-frame coordinates.
-        region: PixelRect,
-    },
-    /// Resetting a [`crate::PatchSession`] to a new full-frame baseline.
-    PatchReset,
-}
-
-impl OperationKind {
-    /// Stable lowercase identifier for calibration logs.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Evaluate => "evaluate",
-            Self::PrepareReference => "prepare_reference",
-            Self::WarmEvaluate => "warm_evaluate",
-            Self::PrepareRegion { .. } => "prepare_region",
-            Self::WarmRegionEvaluate { .. } => "warm_region_evaluate",
-            Self::PreparePatchSession => "prepare_patch_session",
-            Self::PatchProbe { .. } => "patch_probe",
-            Self::PatchApply { .. } => "patch_apply",
-            Self::PatchReset => "patch_reset",
-        }
-    }
-}
-
-/// Pre-allocation resource query describing inputs, options, execution
-/// environment, output delivery, and intended concurrency.
-///
-/// Maps default to [`MapRequest::None`] (score-only). Use [`Self::with_eval_opts`]
-/// to mirror runtime [`EvalOpts`] controls into the query cleanly.
+/// Pre-allocation planning request describing inputs, maps, delivery, and
+/// threading/concurrency constraints.
 #[derive(Clone, Debug)]
-#[non_exhaustive]
 pub struct ResourceQuery<'a> {
     reference: FrameSpec,
     candidate: Option<FrameSpec>,
-    maps: MapRequest<'a>,
+    map_request: MapRequest<'a>,
     delivery: OutputDelivery,
-    env: ComputeEnvironment,
-    max_threads: Option<NonZeroUsize>,
     max_pixels: Option<u64>,
+    max_threads: Option<NonZeroUsize>,
     concurrency: NonZeroUsize,
 }
 
 impl<'a> ResourceQuery<'a> {
-    /// Build a score-only, owned-output, single-concurrency query for `reference`
-    /// under [`ComputeEnvironment::conservative`].
-    #[must_use]
-    pub fn new(reference: FrameSpec) -> ResourceQuery<'static> {
-        ResourceQuery {
+    /// Create a default score-only, owned-delivery, single-lane planning query.
+    pub const fn new(reference: FrameSpec) -> Self {
+        Self {
             reference,
             candidate: None,
-            maps: MapRequest::None,
+            map_request: MapRequest::None,
             delivery: OutputDelivery::Owned,
-            env: ComputeEnvironment::conservative(),
-            max_threads: None,
             max_pixels: None,
+            max_threads: None,
             concurrency: NonZeroUsize::MIN,
         }
     }
-
-    /// Build a query from an existing [`FrameView`].
-    #[must_use]
-    pub fn from_frame(frame: &FrameView<'_>) -> ResourceQuery<'static> {
-        Self::new(FrameSpec::from_frame(frame))
-    }
-
-    /// Set a distinct candidate [`FrameSpec`] (for example when a reference is
-    /// packed sRGB8 and candidates are linear planar F32).
-    #[must_use]
+    /// Specify a candidate descriptor distinct from `reference`.
     pub fn with_candidate(mut self, candidate: FrameSpec) -> Self {
         self.candidate = Some(candidate);
         self
     }
-
-    /// Opt into native diagnostic maps (maps stay off by default).
-    #[must_use]
+    /// Clone this query with a replacement reference descriptor (dropping `candidate`).
+    pub fn with_reference_spec(&self, reference: FrameSpec) -> Self {
+        Self {
+            reference,
+            candidate: None,
+            map_request: self.map_request,
+            delivery: self.delivery,
+            max_pixels: self.max_pixels,
+            max_threads: self.max_threads,
+            concurrency: self.concurrency,
+        }
+    }
+    /// Request the metric's native diagnostic map.
     pub const fn with_native_map(mut self) -> Self {
-        self.maps = MapRequest::Native;
+        self.map_request = MapRequest::Native;
         self
     }
-
-    /// Request a specific named map key (maps stay off by default).
-    #[must_use]
+    /// Request a specific diagnostic map key.
     pub fn with_map<'b>(self, key: &'b str) -> ResourceQuery<'b>
     where
         'a: 'b,
     {
+        self.with_map_request(MapRequest::Named(key))
+    }
+    /// Set an explicit [`MapRequest`].
+    pub fn with_map_request<'b>(self, map_request: MapRequest<'b>) -> ResourceQuery<'b> {
         ResourceQuery {
             reference: self.reference,
             candidate: self.candidate,
-            maps: MapRequest::Named(key),
+            map_request,
             delivery: self.delivery,
-            env: self.env,
-            max_threads: self.max_threads,
             max_pixels: self.max_pixels,
+            max_threads: self.max_threads,
             concurrency: self.concurrency,
         }
     }
-
-    /// Set the map request explicitly.
-    #[must_use]
-    pub fn with_map_request<'b>(self, maps: MapRequest<'b>) -> ResourceQuery<'b>
-    where
-        'a: 'b,
-    {
-        ResourceQuery {
-            reference: self.reference,
-            candidate: self.candidate,
-            maps,
-            delivery: self.delivery,
-            env: self.env,
-            max_threads: self.max_threads,
-            max_pixels: self.max_pixels,
-            concurrency: self.concurrency,
-        }
-    }
-
-    /// Set output delivery mode ([`OutputDelivery::Owned`] or [`OutputDelivery::Lending`]).
-    #[must_use]
+    /// Choose owned vs lending output delivery.
     pub const fn with_delivery(mut self, delivery: OutputDelivery) -> Self {
         self.delivery = delivery;
         self
     }
-
-    /// Shorthand for `with_delivery(OutputDelivery::Lending)`.
-    #[must_use]
-    pub const fn with_lending(mut self) -> Self {
-        self.delivery = OutputDelivery::Lending;
+    /// Apply an active-pixel limit matching [`crate::EvalOpts::with_max_pixels`].
+    pub const fn with_max_pixels(mut self, limit: u64) -> Self {
+        self.max_pixels = Some(limit);
         self
     }
-
-    /// Set the hardware/runtime [`ComputeEnvironment`].
-    #[must_use]
-    pub const fn with_environment(mut self, env: ComputeEnvironment) -> Self {
-        self.env = env;
+    /// Apply an advisory worker-thread ceiling matching [`crate::EvalOpts::with_max_threads`].
+    pub const fn with_max_threads(mut self, threads: NonZeroUsize) -> Self {
+        self.max_threads = Some(threads);
         self
     }
-
-    /// Set an advisory per-call worker thread cap (mirrors [`EvalOpts::with_max_threads`]).
-    #[must_use]
-    pub const fn with_max_threads(mut self, max_threads: NonZeroUsize) -> Self {
-        self.max_threads = Some(max_threads);
+    /// Number of simultaneous warm evaluations expected to share one prepared reference.
+    pub const fn with_concurrency(mut self, lanes: NonZeroUsize) -> Self {
+        self.concurrency = lanes;
         self
     }
-
-    /// Set an active-pixel ceiling (mirrors [`EvalOpts::with_max_pixels`]).
-    #[must_use]
-    pub const fn with_max_pixels(mut self, max_pixels: u64) -> Self {
-        self.max_pixels = Some(max_pixels);
-        self
-    }
-
-    /// Set the intended number of concurrent in-flight evaluations sharing the
-    /// prepared cache (default `1`).
-    #[must_use]
-    pub const fn with_concurrency(mut self, concurrency: NonZeroUsize) -> Self {
-        self.concurrency = concurrency;
-        self
-    }
-
-    /// Copy map selection, thread cap, and pixel ceiling from [`EvalOpts`].
-    #[must_use]
-    pub fn with_eval_opts<'b>(self, opts: EvalOpts<'b>) -> ResourceQuery<'b>
-    where
-        'a: 'b,
-    {
-        ResourceQuery {
-            reference: self.reference,
-            candidate: self.candidate,
-            maps: opts.map_request(),
-            delivery: self.delivery,
-            env: self.env,
-            max_threads: opts.max_threads(),
-            max_pixels: opts.max_pixels(),
-            concurrency: self.concurrency,
-        }
-    }
-
-    /// Primary/reference frame descriptor.
-    #[must_use]
+    /// Reference frame descriptor.
     pub const fn reference(&self) -> &FrameSpec {
         &self.reference
     }
-
-    /// Explicit candidate frame descriptor, if distinct from `reference`.
-    #[must_use]
+    /// Explicit candidate frame descriptor, if provided.
     pub const fn candidate(&self) -> Option<&FrameSpec> {
         self.candidate.as_ref()
     }
-
-    /// Effective candidate frame descriptor (`candidate`, or `reference` if unset).
-    #[must_use]
-    pub fn effective_candidate(&self) -> &FrameSpec {
-        self.candidate.as_ref().unwrap_or(&self.reference)
+    /// Candidate descriptor, defaulting to `reference` when omitted.
+    pub const fn effective_candidate(&self) -> &FrameSpec {
+        match &self.candidate {
+            Some(c) => c,
+            None => &self.reference,
+        }
     }
-
     /// Requested diagnostic map mode.
-    #[must_use]
     pub const fn map_request(&self) -> MapRequest<'a> {
-        self.maps
+        self.map_request
     }
-
-    /// Whether diagnostic maps were explicitly requested.
-    #[must_use]
-    pub const fn diagnostics(&self) -> bool {
-        !matches!(self.maps, MapRequest::None)
-    }
-
     /// Requested output delivery mode.
-    #[must_use]
     pub const fn delivery(&self) -> OutputDelivery {
         self.delivery
     }
-
-    /// Hardware/runtime environment.
-    #[must_use]
-    pub const fn environment(&self) -> ComputeEnvironment {
-        self.env
-    }
-
-    /// Configured per-call thread cap, if any.
-    #[must_use]
-    pub const fn max_threads(&self) -> Option<NonZeroUsize> {
-        self.max_threads
-    }
-
-    /// Active-pixel ceiling, if any.
-    #[must_use]
+    /// Configured active-pixel limit, if any.
     pub const fn max_pixels(&self) -> Option<u64> {
         self.max_pixels
     }
-
-    /// Intended concurrent in-flight evaluation count (`>= 1`).
-    #[must_use]
+    /// Configured worker-thread ceiling, if any.
+    pub const fn max_threads(&self) -> Option<NonZeroUsize> {
+        self.max_threads
+    }
+    /// Configured concurrent warm-eval lane count.
     pub const fn concurrency(&self) -> NonZeroUsize {
         self.concurrency
     }
-
-    /// Effective per-call worker thread count (`min(env.cores(), max_threads)`).
-    #[must_use]
-    pub const fn effective_threads(&self) -> usize {
-        let cores = self.env.cores();
-        match self.max_threads {
-            Some(cap) => {
-                let c = cap.get();
-                if cores < c { cores } else { c }
-            }
-            None => cores,
-        }
-    }
-
-    /// Build a sibling query with `reference` replaced (preserving options,
-    /// delivery, environment, and concurrency).
-    #[must_use]
-    pub fn with_reference_spec(&self, reference: FrameSpec) -> Self {
-        Self {
-            reference,
-            candidate: self.candidate.clone(),
-            maps: self.maps,
-            delivery: self.delivery,
-            env: self.env,
-            max_threads: self.max_threads,
-            max_pixels: self.max_pixels,
-            concurrency: self.concurrency,
-        }
-    }
 }
 
-/// Outcome of checking a [`MemoryAmount`] or [`ResourcePlan`] against a byte
-/// ceiling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum BudgetCheck {
-    /// Conservative upper bound is known and `<= limit`.
-    FitsBound,
-    /// No conservative upper bound is known, but the empirical estimate is
-    /// `<= limit` (advisory only — not a guarantee).
-    FitsEstimateOnly,
-    /// Empirical estimate is known and exceeds `limit`.
-    ExceedsEstimate,
-    /// Conservative upper bound exceeds `limit` (even if the typical estimate
-    /// fits or is absent).
-    ExceedsBound,
-    /// Neither an estimate nor an upper bound is known.
-    Unknown,
-}
-
-impl BudgetCheck {
-    /// Whether the conservative upper bound guarantees fitting within `limit`.
-    #[must_use]
-    pub const fn fits_conservatively(self) -> bool {
-        matches!(self, Self::FitsBound)
-    }
-
-    /// Whether the known estimate or bound clearly exceeds `limit`.
-    #[must_use]
-    pub const fn clearly_exceeds(self) -> bool {
-        matches!(self, Self::ExceedsEstimate | Self::ExceedsBound)
-    }
-}
-
-/// Memory quantity explicitly distinguishing empirical estimates, conservative
-/// upper bounds, exact deterministic sizes, and unknown axes.
-///
-/// Whenever both `estimate_bytes` and `upper_bound_bytes` are present,
-/// `estimate_bytes <= upper_bound_bytes` is guaranteed.
+/// Memory quantity distinguishing unknown, exact, and conservatively bounded bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct MemoryAmount {
-    estimate_bytes: Option<u64>,
-    upper_bound_bytes: Option<u64>,
+pub enum MemoryAmount {
+    /// Not modeled; callers must not treat unknown as zero.
+    #[default]
+    Unknown,
+    /// Exact known byte count (for example `0` for zero-copy operations).
+    Exact(u64),
+    /// Typical estimate paired with a conservative upper bound (`upper_bound >= estimate`).
+    Bounded {
+        /// Expected typical byte count.
+        estimate: u64,
+        /// Conservative upper bound (`>= estimate`).
+        upper_bound: u64,
+    },
 }
 
 impl MemoryAmount {
-    /// Unknown memory quantity (`estimate = None`, `upper_bound = None`).
-    #[must_use]
-    pub const fn unknown() -> Self {
-        Self {
-            estimate_bytes: None,
-            upper_bound_bytes: None,
-        }
-    }
-
-    /// Exactly zero bytes (`estimate = Some(0)`, `upper_bound = Some(0)`).
-    #[must_use]
-    pub const fn zero() -> Self {
-        Self::exact(0)
-    }
-
-    /// Exact deterministic byte count (`estimate == upper_bound == bytes`).
-    #[must_use]
+    /// Exact zero bytes.
+    pub const ZERO: Self = Self::Exact(0);
+    /// Construct an exact byte count.
     pub const fn exact(bytes: u64) -> Self {
-        Self {
-            estimate_bytes: Some(bytes),
-            upper_bound_bytes: Some(bytes),
+        Self::Exact(bytes)
+    }
+    /// Construct a bounded byte estimate, clamping `upper_bound >= estimate`.
+    pub const fn bounded(estimate: u64, upper_bound: u64) -> Self {
+        Self::Bounded {
+            estimate,
+            upper_bound: if upper_bound < estimate {
+                estimate
+            } else {
+                upper_bound
+            },
         }
     }
-
-    /// Empirical/typical estimate only (no conservative upper bound claimed).
-    #[must_use]
-    pub const fn estimate(bytes: u64) -> Self {
-        Self {
-            estimate_bytes: Some(bytes),
-            upper_bound_bytes: None,
-        }
-    }
-
-    /// Conservative upper bound only (typical estimate unspecified).
-    #[must_use]
-    pub const fn upper_bound(bytes: u64) -> Self {
-        Self {
-            estimate_bytes: None,
-            upper_bound_bytes: Some(bytes),
-        }
-    }
-
-    /// Both typical estimate and conservative upper bound. Clamps
-    /// `upper_bound >= estimate` so the ordering invariant always holds.
-    #[must_use]
-    pub const fn bounded(estimate_bytes: u64, upper_bound_bytes: u64) -> Self {
-        let max = if upper_bound_bytes < estimate_bytes {
-            estimate_bytes
-        } else {
-            upper_bound_bytes
-        };
-        Self {
-            estimate_bytes: Some(estimate_bytes),
-            upper_bound_bytes: Some(max),
-        }
-    }
-
-    /// Typical/expected bytes, if modeled.
-    #[must_use]
-    pub const fn estimate_bytes(self) -> Option<u64> {
-        self.estimate_bytes
-    }
-
-    /// Conservative upper bound in bytes, if modeled.
-    #[must_use]
-    pub const fn upper_bound_bytes(self) -> Option<u64> {
-        self.upper_bound_bytes
-    }
-
-    /// True when neither an estimate nor an upper bound is known.
-    #[must_use]
+    /// True if this quantity is [`Self::Unknown`].
     pub const fn is_unknown(self) -> bool {
-        self.estimate_bytes.is_none() && self.upper_bound_bytes.is_none()
+        matches!(self, Self::Unknown)
     }
-
-    /// True only when both estimate and upper bound are known to be zero.
-    #[must_use]
-    pub const fn is_exact_zero(self) -> bool {
-        matches!(self.estimate_bytes, Some(0)) && matches!(self.upper_bound_bytes, Some(0))
+    /// Typical estimate in bytes, or `None` when unknown.
+    pub const fn estimate_bytes(self) -> Option<u64> {
+        match self {
+            Self::Unknown => None,
+            Self::Exact(n) => Some(n),
+            Self::Bounded { estimate, .. } => Some(estimate),
+        }
     }
-
-    /// Whether a typical estimate is present.
-    #[must_use]
-    pub const fn has_estimate(self) -> bool {
-        self.estimate_bytes.is_some()
+    /// Conservative upper bound in bytes, or `None` when unknown.
+    pub const fn upper_bound_bytes(self) -> Option<u64> {
+        match self {
+            Self::Unknown => None,
+            Self::Exact(n) => Some(n),
+            Self::Bounded { upper_bound, .. } => Some(upper_bound),
+        }
     }
-
-    /// Whether a conservative upper bound is present.
-    #[must_use]
-    pub const fn has_upper_bound(self) -> bool {
-        self.upper_bound_bytes.is_some()
-    }
-
-    /// Combine two concurrent/co-resident quantities. Unknowns propagate as
-    /// `None` rather than silently collapsing to zero.
-    #[must_use]
+    /// Saturating addition; propagates [`Self::Unknown`].
     pub const fn saturating_add(self, rhs: Self) -> Self {
-        let estimate_bytes = match (self.estimate_bytes, rhs.estimate_bytes) {
-            (Some(a), Some(b)) => Some(a.saturating_add(b)),
-            _ => None,
-        };
-        let upper_bound_bytes = match (self.upper_bound_bytes, rhs.upper_bound_bytes) {
-            (Some(a), Some(b)) => Some(a.saturating_add(b)),
-            _ => None,
-        };
-        Self {
-            estimate_bytes,
-            upper_bound_bytes,
+        match (self, rhs) {
+            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            (Self::Exact(a), Self::Exact(b)) => Self::Exact(a.saturating_add(b)),
+            (a, b) => match (
+                a.estimate_bytes(),
+                b.estimate_bytes(),
+                a.upper_bound_bytes(),
+                b.upper_bound_bytes(),
+            ) {
+                (Some(ea), Some(eb), Some(ua), Some(ub)) => {
+                    Self::bounded(ea.saturating_add(eb), ua.saturating_add(ub))
+                }
+                _ => Self::Unknown,
+            },
         }
     }
-
-    /// Peak envelope across two sequential (non-overlapping) phases. Unknowns
-    /// propagate as `None`.
-    #[must_use]
+    /// Elementwise maximum envelope; propagates [`Self::Unknown`].
     pub const fn max_envelope(self, rhs: Self) -> Self {
-        let estimate_bytes = match (self.estimate_bytes, rhs.estimate_bytes) {
-            (Some(a), Some(b)) => Some(if a > b { a } else { b }),
-            _ => None,
-        };
-        let upper_bound_bytes = match (self.upper_bound_bytes, rhs.upper_bound_bytes) {
-            (Some(a), Some(b)) => Some(if a > b { a } else { b }),
-            _ => None,
-        };
-        Self {
-            estimate_bytes,
-            upper_bound_bytes,
+        match (self, rhs) {
+            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            (Self::Exact(a), Self::Exact(b)) => Self::Exact(if a > b { a } else { b }),
+            (a, b) => match (
+                a.estimate_bytes(),
+                b.estimate_bytes(),
+                a.upper_bound_bytes(),
+                b.upper_bound_bytes(),
+            ) {
+                (Some(ea), Some(eb), Some(ua), Some(ub)) => {
+                    Self::bounded(if ea > eb { ea } else { eb }, if ua > ub { ua } else { ub })
+                }
+                _ => Self::Unknown,
+            },
         }
     }
-
-    /// Scale a per-lane quantity by `factor` concurrent lanes. Scaling by `0`
-    /// yields [`Self::zero`]; scaling an unknown axis by `>= 1` stays unknown.
-    #[must_use]
+    /// Saturating integer multiplication (`0 * Unknown == Exact(0)`).
     pub const fn saturating_mul(self, factor: u64) -> Self {
         if factor == 0 {
-            return Self::zero();
+            return Self::ZERO;
         }
-        let estimate_bytes = match self.estimate_bytes {
-            Some(a) => Some(a.saturating_mul(factor)),
-            None => None,
-        };
-        let upper_bound_bytes = match self.upper_bound_bytes {
-            Some(a) => Some(a.saturating_mul(factor)),
-            None => None,
-        };
-        Self {
-            estimate_bytes,
-            upper_bound_bytes,
-        }
-    }
-
-    /// Compare this amount against a byte ceiling `limit`.
-    #[must_use]
-    pub const fn fits(self, limit: u64) -> BudgetCheck {
-        if let Some(est) = self.estimate_bytes
-            && est > limit
-        {
-            return BudgetCheck::ExceedsEstimate;
-        }
-        if let Some(bound) = self.upper_bound_bytes {
-            if bound <= limit {
-                return BudgetCheck::FitsBound;
-            }
-            return BudgetCheck::ExceedsBound;
-        }
-        if self.estimate_bytes.is_some() {
-            BudgetCheck::FitsEstimateOnly
-        } else {
-            BudgetCheck::Unknown
+        match self {
+            Self::Unknown => Self::Unknown,
+            Self::Exact(n) => Self::Exact(n.saturating_mul(factor)),
+            Self::Bounded {
+                estimate,
+                upper_bound,
+            } => Self::bounded(
+                estimate.saturating_mul(factor),
+                upper_bound.saturating_mul(factor),
+            ),
         }
     }
 }
 
-/// Host RAM and device VRAM memory pair.
-///
-/// Host and device memory are always tracked separately and never summed.
+/// Host RAM and device (VRAM) memory pair.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct MemoryFootprint {
     host: MemoryAmount,
     device: MemoryAmount,
 }
 
 impl MemoryFootprint {
-    /// Both host and device unknown.
-    #[must_use]
-    pub const fn unknown() -> Self {
-        Self {
-            host: MemoryAmount::unknown(),
-            device: MemoryAmount::unknown(),
-        }
+    /// Exact zero host and device bytes.
+    pub const ZERO: Self = Self::new(MemoryAmount::ZERO, MemoryAmount::ZERO);
+    /// Unknown host and device bytes.
+    pub const UNKNOWN: Self = Self::new(MemoryAmount::Unknown, MemoryAmount::Unknown);
+    /// Construct a host-only footprint (`device = Exact(0)`).
+    pub const fn host_only(host: MemoryAmount) -> Self {
+        Self::new(host, MemoryAmount::ZERO)
     }
-
-    /// Exactly zero host RAM and zero device VRAM.
-    #[must_use]
-    pub const fn zero() -> Self {
-        Self {
-            host: MemoryAmount::zero(),
-            device: MemoryAmount::zero(),
-        }
-    }
-
-    /// Explicit host RAM and device VRAM quantities.
-    #[must_use]
+    /// Construct a footprint with both host and device amounts.
     pub const fn new(host: MemoryAmount, device: MemoryAmount) -> Self {
         Self { host, device }
     }
-
-    /// Pure-CPU footprint: sets `host` and explicitly marks `device` as
-    /// [`MemoryAmount::zero`].
-    #[must_use]
-    pub const fn host_only(host: MemoryAmount) -> Self {
-        Self {
-            host,
-            device: MemoryAmount::zero(),
-        }
-    }
-
     /// Host RAM quantity.
-    #[must_use]
     pub const fn host(self) -> MemoryAmount {
         self.host
     }
-
-    /// Device memory (VRAM) quantity.
-    #[must_use]
+    /// Device (VRAM) quantity.
     pub const fn device(self) -> MemoryAmount {
         self.device
     }
-
-    /// Replace host RAM quantity.
-    #[must_use]
-    pub const fn with_host(mut self, host: MemoryAmount) -> Self {
-        self.host = host;
-        self
-    }
-
-    /// Replace device VRAM quantity.
-    #[must_use]
-    pub const fn with_device(mut self, device: MemoryAmount) -> Self {
-        self.device = device;
-        self
-    }
-
-    /// True when both host and device axes are unknown.
-    #[must_use]
-    pub const fn is_unknown(self) -> bool {
-        self.host.is_unknown() && self.device.is_unknown()
-    }
-
-    /// Co-resident sum across host and device independently.
-    #[must_use]
+    /// Saturating sum across host and device independently.
     pub const fn saturating_add(self, rhs: Self) -> Self {
-        Self {
-            host: self.host.saturating_add(rhs.host),
-            device: self.device.saturating_add(rhs.device),
-        }
+        Self::new(
+            self.host.saturating_add(rhs.host),
+            self.device.saturating_add(rhs.device),
+        )
     }
-
-    /// Sequential phase peak envelope across host and device independently.
-    #[must_use]
+    /// Componentwise maximum envelope.
     pub const fn max_envelope(self, rhs: Self) -> Self {
-        Self {
-            host: self.host.max_envelope(rhs.host),
-            device: self.device.max_envelope(rhs.device),
-        }
-    }
-
-    /// Scale both axes by `factor` concurrent lanes.
-    #[must_use]
-    pub const fn saturating_mul(self, factor: u64) -> Self {
-        Self {
-            host: self.host.saturating_mul(factor),
-            device: self.device.saturating_mul(factor),
-        }
+        Self::new(
+            self.host.max_envelope(rhs.host),
+            self.device.max_envelope(rhs.device),
+        )
     }
 }
 
-/// What allocations a plan's `upper_bound_bytes` fields cover.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum BoundScope {
-    /// No conservative upper bound is claimed (unknown or empirical estimate only).
-    #[default]
-    None,
-    /// Upper bounds cover allocations owned directly by the metric crate
-    /// (excluding allocator fragmentation, global thread pools, and opaque
-    /// third-party dependency scratch).
-    MetricOwned,
-    /// Upper bounds cover metric-owned allocations plus all modeled dependency
-    /// buffers for the operation (excluding OS page rounding, allocator arena
-    /// retention, and global driver/runtime pools).
-    AllKnownDependencies,
-}
-
-impl BoundScope {
-    /// Stable lowercase identifier for calibration logs.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::MetricOwned => "metric_owned",
-            Self::AllKnownDependencies => "all_known_dependencies",
-        }
-    }
-}
-
-/// Operation-specific, pre-allocation resource plan returned by `plan_*` APIs.
-///
-/// See the [module documentation](self) for the exact inclusive/exclusive
-/// lifetime rules of `prepare_peak`, `retained`, `eval_scratch`, `output`, and
-/// `context_init`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Phase-separated, metric-owned pre-allocation resource plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ResourcePlan {
     operation: OperationKind,
-    backend: Option<Backend>,
-    bound_scope: BoundScope,
+    context_init: MemoryFootprint,
     prepare_peak: MemoryFootprint,
     retained: MemoryFootprint,
     eval_scratch: MemoryFootprint,
     output: MemoryFootprint,
-    context_init: MemoryFootprint,
     wall_ms: Option<u64>,
-    cpu_ms: Option<u64>,
-    threading: Option<ThreadingInformation>,
     concurrency: u32,
+    max_scaling_threads: u16,
 }
 
 impl ResourcePlan {
-    /// Unknown plan for `operation` (zero heap allocations).
-    #[must_use]
+    /// Construct an unmodeled plan (all memory fields unknown).
     pub const fn unknown(operation: OperationKind) -> Self {
         Self {
             operation,
-            backend: None,
-            bound_scope: BoundScope::None,
-            prepare_peak: MemoryFootprint::unknown(),
-            retained: MemoryFootprint::unknown(),
-            eval_scratch: MemoryFootprint::unknown(),
-            output: MemoryFootprint::unknown(),
-            context_init: MemoryFootprint::unknown(),
+            context_init: MemoryFootprint::ZERO,
+            prepare_peak: MemoryFootprint::UNKNOWN,
+            retained: MemoryFootprint::UNKNOWN,
+            eval_scratch: MemoryFootprint::UNKNOWN,
+            output: MemoryFootprint::UNKNOWN,
             wall_ms: None,
-            cpu_ms: None,
-            threading: None,
             concurrency: 1,
+            max_scaling_threads: 1,
         }
     }
-
-    /// Start a pure-CPU plan for `operation` with explicit zero device VRAM and
-    /// zero one-time context init across all buckets; refine modeled host
-    /// buckets with `with_*` setters.
-    #[must_use]
-    pub const fn cpu(operation: OperationKind) -> Self {
+    /// Construct a modeled plan with zeroed phases.
+    pub const fn modeled(operation: OperationKind) -> Self {
         Self {
             operation,
-            backend: Some(Backend::Cpu),
-            bound_scope: BoundScope::None,
-            prepare_peak: MemoryFootprint::zero(),
-            retained: MemoryFootprint::zero(),
-            eval_scratch: MemoryFootprint::zero(),
-            output: MemoryFootprint::zero(),
-            context_init: MemoryFootprint::zero(),
+            context_init: MemoryFootprint::ZERO,
+            prepare_peak: MemoryFootprint::ZERO,
+            retained: MemoryFootprint::ZERO,
+            eval_scratch: MemoryFootprint::ZERO,
+            output: MemoryFootprint::ZERO,
             wall_ms: None,
-            cpu_ms: None,
-            threading: None,
             concurrency: 1,
+            max_scaling_threads: 1,
         }
     }
-
-    /// Set the compute backend this plan describes.
-    #[must_use]
-    pub const fn with_backend(mut self, backend: Backend) -> Self {
-        self.backend = Some(backend);
-        self
-    }
-
-    /// Declare what allocations the plan's conservative upper bounds cover.
-    #[must_use]
-    pub const fn with_bound_scope(mut self, scope: BoundScope) -> Self {
-        self.bound_scope = scope;
-        self
-    }
-
-    /// Set inclusive peak memory live during preparation/initialization.
-    #[must_use]
-    pub const fn with_prepare_peak(mut self, footprint: MemoryFootprint) -> Self {
-        self.prepare_peak = footprint;
-        self
-    }
-
-    /// Set persistent cache memory retained after preparation/initialization returns.
-    #[must_use]
-    pub const fn with_retained(mut self, footprint: MemoryFootprint) -> Self {
-        self.retained = footprint;
-        self
-    }
-
-    /// Set per-concurrent-call working/scratch memory (exclusive of `retained`,
-    /// `output`, and caller-owned input frames).
-    #[must_use]
-    pub const fn with_eval_scratch(mut self, footprint: MemoryFootprint) -> Self {
-        self.eval_scratch = footprint;
-        self
-    }
-
-    /// Set per-call owned output memory returned to the caller (`zero` for
-    /// zero-copy lending callbacks).
-    #[must_use]
-    pub const fn with_output(mut self, footprint: MemoryFootprint) -> Self {
-        self.output = footprint;
-        self
-    }
-
-    /// Set optional one-time per-process/per-device runtime initialization memory.
-    #[must_use]
-    pub const fn with_context_init(mut self, footprint: MemoryFootprint) -> Self {
-        self.context_init = footprint;
-        self
-    }
-
-    /// Set single-thread predicted wall-clock time in milliseconds.
-    #[must_use]
-    pub const fn with_wall_ms(mut self, wall_ms: u64) -> Self {
-        self.wall_ms = Some(wall_ms);
-        self
-    }
-
-    /// Set total predicted CPU time summed across all threads in milliseconds.
-    #[must_use]
-    pub const fn with_cpu_ms(mut self, cpu_ms: u64) -> Self {
-        self.cpu_ms = Some(cpu_ms);
-        self
-    }
-
-    /// Set the core-scaling model.
-    #[must_use]
-    pub const fn with_threading(mut self, threading: ThreadingInformation) -> Self {
-        self.threading = Some(threading);
-        self
-    }
-
-    /// Record the intended concurrency count (`>= 1`) from [`ResourceQuery::concurrency`].
-    #[must_use]
-    pub const fn with_concurrency(mut self, concurrency: u32) -> Self {
-        self.concurrency = if concurrency == 0 { 1 } else { concurrency };
-        self
-    }
-
-    /// Operation kind this plan describes.
-    #[must_use]
+    /// Planned operation kind.
     pub const fn operation(&self) -> OperationKind {
         self.operation
     }
-
-    /// Compute backend this plan describes, if known.
-    #[must_use]
-    pub const fn backend(&self) -> Option<Backend> {
-        self.backend
-    }
-
-    /// Scope of conservative upper bounds claimed by this plan.
-    #[must_use]
-    pub const fn bound_scope(&self) -> BoundScope {
-        self.bound_scope
-    }
-
-    /// Inclusive peak memory during preparation/initialization.
-    #[must_use]
-    pub const fn prepare_peak(&self) -> MemoryFootprint {
-        self.prepare_peak
-    }
-
-    /// Persistent memory retained after preparation/initialization returns.
-    #[must_use]
-    pub const fn retained(&self) -> MemoryFootprint {
-        self.retained
-    }
-
-    /// Per-call working/scratch memory (for 1 concurrent evaluation).
-    #[must_use]
-    pub const fn eval_scratch(&self) -> MemoryFootprint {
-        self.eval_scratch
-    }
-
-    /// Per-call caller-returned owned output memory (for 1 evaluation).
-    #[must_use]
-    pub const fn output(&self) -> MemoryFootprint {
-        self.output
-    }
-
-    /// One-time per-process or per-device initialization memory.
-    #[must_use]
+    /// One-time process/context initialization memory (charged once per process).
     pub const fn context_init(&self) -> MemoryFootprint {
         self.context_init
     }
-
-    /// Predicted wall-clock time in milliseconds (single-thread unless produced
-    /// by [`Self::at_cores`]).
-    #[must_use]
+    /// Peak working memory during preparation (inclusive of [`Self::retained`]).
+    pub const fn prepare_peak(&self) -> MemoryFootprint {
+        self.prepare_peak
+    }
+    /// Persistent reference/session cache retained after preparation.
+    pub const fn retained(&self) -> MemoryFootprint {
+        self.retained
+    }
+    /// Per-lane transient working memory for one evaluation or patch probe.
+    pub const fn eval_scratch(&self) -> MemoryFootprint {
+        self.eval_scratch
+    }
+    /// Per-lane owned output memory (`ZERO` for score-only or lending delivery).
+    pub const fn output(&self) -> MemoryFootprint {
+        self.output
+    }
+    /// Advisory reference wall time in milliseconds, if modeled.
     pub const fn wall_ms(&self) -> Option<u64> {
         self.wall_ms
     }
-
-    /// Predicted total CPU time in milliseconds.
-    #[must_use]
-    pub const fn cpu_ms(&self) -> Option<u64> {
-        self.cpu_ms
-    }
-
-    /// Core-scaling model, if known.
-    #[must_use]
-    pub const fn threading(&self) -> Option<ThreadingInformation> {
-        self.threading
-    }
-
-    /// Intended concurrency count recorded on this plan (`>= 1`).
-    #[must_use]
+    /// Concurrency lane count reflected in this plan.
     pub const fn concurrency(&self) -> u32 {
         self.concurrency
     }
-
-    /// Peak operation memory for `self.concurrency()` concurrent lanes:
-    /// `max(prepare_peak, retained + concurrency * (eval_scratch + output))`.
-    ///
-    /// Does not include one-time `context_init` or caller-owned input buffers.
-    #[must_use]
-    pub const fn operation_peak(&self) -> MemoryFootprint {
-        self.peak_for_concurrency(self.concurrency)
+    /// Threading scaling knee (`1` = serial, `>1` = parallel worker cap).
+    pub const fn max_scaling_threads(&self) -> u16 {
+        self.max_scaling_threads
     }
-
-    /// Peak operation memory for `concurrency` concurrent lanes sharing
-    /// `retained` once: `max(prepare_peak, retained + concurrency * (eval_scratch + output))`.
-    #[must_use]
-    pub const fn peak_for_concurrency(&self, concurrency: u32) -> MemoryFootprint {
-        let per_lane = self.eval_scratch.saturating_add(self.output);
-        let active = self
+    /// Set one-time process/context initialization memory.
+    pub const fn with_context_init(mut self, bytes: MemoryFootprint) -> Self {
+        self.context_init = bytes;
+        self
+    }
+    /// Set peak preparation memory (inclusive of `retained`).
+    pub const fn with_prepare_peak(mut self, bytes: MemoryFootprint) -> Self {
+        self.prepare_peak = bytes;
+        self
+    }
+    /// Set persistent retained cache memory.
+    pub const fn with_retained(mut self, bytes: MemoryFootprint) -> Self {
+        self.retained = bytes;
+        self
+    }
+    /// Set per-lane transient evaluation scratch memory.
+    pub const fn with_eval_scratch(mut self, bytes: MemoryFootprint) -> Self {
+        self.eval_scratch = bytes;
+        self
+    }
+    /// Set per-lane owned output memory.
+    pub const fn with_output(mut self, bytes: MemoryFootprint) -> Self {
+        self.output = bytes;
+        self
+    }
+    /// Set advisory wall time in milliseconds.
+    pub const fn with_wall_ms(mut self, ms: u64) -> Self {
+        self.wall_ms = Some(ms);
+        self
+    }
+    /// Set concurrency lane count.
+    pub const fn with_concurrency(mut self, lanes: u32) -> Self {
+        self.concurrency = if lanes == 0 { 1 } else { lanes };
+        self
+    }
+    /// Set parallel worker scaling knee (`1` = serial).
+    pub const fn with_max_scaling_threads(mut self, threads: u16) -> Self {
+        self.max_scaling_threads = if threads == 0 { 1 } else { threads };
+        self
+    }
+    /// Combined host bytes for `lanes` simultaneous evaluations.
+    pub const fn total_host_bytes_for_concurrency(&self, lanes: u32) -> MemoryAmount {
+        let per_lane = self.eval_scratch.host.saturating_add(self.output.host);
+        let eval_total = self
             .retained
-            .saturating_add(per_lane.saturating_mul(concurrency as u64));
-        self.prepare_peak.max_envelope(active)
+            .host
+            .saturating_add(per_lane.saturating_mul(lanes as u64));
+        self.prepare_peak.host.max_envelope(eval_total)
     }
-
-    /// Combined peak memory for preparing **one** reference (`prepare`) and
-    /// then running `concurrency` simultaneous warm evaluations (`eval`):
-    ///
-    /// `max(prepare.prepare_peak, prepare.retained + concurrency * (eval.eval_scratch + eval.output))`
-    ///
-    /// Charges `prepare.retained` once and never double-counts.
-    #[must_use]
-    pub const fn combine_warm(
-        prepare: &ResourcePlan,
-        eval: &ResourcePlan,
-        concurrency: u32,
-    ) -> MemoryFootprint {
-        let per_lane = eval.eval_scratch.saturating_add(eval.output);
-        let warm_peak = prepare
+    /// Combined device bytes for `lanes` simultaneous evaluations.
+    pub const fn total_device_bytes_for_concurrency(&self, lanes: u32) -> MemoryAmount {
+        let per_lane = self.eval_scratch.device.saturating_add(self.output.device);
+        let eval_total = self
             .retained
-            .saturating_add(per_lane.saturating_mul(concurrency as u64));
-        prepare.prepare_peak.max_envelope(warm_peak)
+            .device
+            .saturating_add(per_lane.saturating_mul(lanes as u64));
+        self.prepare_peak.device.max_envelope(eval_total)
     }
-
-    /// Combined peak memory for **one** parent reference (`parent_prepare`)
-    /// plus `concurrency` simultaneous prepared regions (`region_prepare`) and
-    /// region evaluations (`region_eval`).
-    #[must_use]
-    pub const fn combine_region(
-        parent_prepare: &ResourcePlan,
-        region_prepare: &ResourcePlan,
-        region_eval: &ResourcePlan,
-        concurrency: u32,
-    ) -> MemoryFootprint {
-        let per_region_active = region_prepare
+    /// Combined peak host bytes for preparing one reference and running `lanes`
+    /// simultaneous warm evaluations against it.
+    pub const fn combined_prepare_and_eval_host(
+        prep: &Self,
+        eval: &Self,
+        lanes: u32,
+    ) -> MemoryAmount {
+        let per_lane = eval.eval_scratch.host.saturating_add(eval.output.host);
+        let warm_peak = prep
             .retained
-            .saturating_add(region_eval.eval_scratch)
-            .saturating_add(region_eval.output);
-        let per_region_peak = region_prepare.prepare_peak.max_envelope(per_region_active);
-        let with_regions = parent_prepare
-            .retained
-            .saturating_add(per_region_peak.saturating_mul(concurrency as u64));
-        parent_prepare.prepare_peak.max_envelope(with_regions)
-    }
-
-    /// Combined peak memory for **one** parent reference (`parent_prepare`),
-    /// **one** incremental patch session (`session_prepare`), and an active
-    /// patch operation (`patch_op`).
-    #[must_use]
-    pub const fn combine_patch_session(
-        parent_prepare: &ResourcePlan,
-        session_prepare: &ResourcePlan,
-        patch_op: &ResourcePlan,
-    ) -> MemoryFootprint {
-        let session_active = session_prepare
-            .retained
-            .saturating_add(patch_op.eval_scratch)
-            .saturating_add(patch_op.output);
-        let session_peak = session_prepare.prepare_peak.max_envelope(session_active);
-        let with_session = parent_prepare.retained.saturating_add(session_peak);
-        parent_prepare.prepare_peak.max_envelope(with_session)
-    }
-
-    /// Rescale single-thread `wall_ms` for `cores` available CPU cores using
-    /// [`Self::threading`]. Mirrors `zencodec::estimate::ResourceEstimate::at_cores`.
-    #[must_use]
-    pub const fn at_cores(&self, cores: usize) -> Self {
-        let mut out = *self;
-        if let (Some(wall), Some(threading)) = (self.wall_ms, self.threading) {
-            let n = threading.effective_threads(cores);
-            let n = if n == 0 { 1 } else { n };
-            out.wall_ms = Some(wall / n);
-        }
-        out
-    }
-
-    /// Check `operation_peak().host()` against a host RAM byte ceiling.
-    #[must_use]
-    pub const fn fits_host_budget(&self, limit_bytes: u64) -> BudgetCheck {
-        self.operation_peak().host().fits(limit_bytes)
-    }
-
-    /// Check `operation_peak().device()` against a device VRAM byte ceiling.
-    #[must_use]
-    pub const fn fits_device_budget(&self, limit_bytes: u64) -> BudgetCheck {
-        self.operation_peak().device().fits(limit_bytes)
-    }
-
-    /// Verify internal structural invariants of this plan.
-    ///
-    /// Checks:
-    /// - Whenever both `prepare_peak` and `retained` are modeled on host or
-    ///   device, `prepare_peak >= retained` (inclusive preparation lifetime).
-    /// - Whenever `bound_scope != BoundScope::None`, at least one upper bound
-    ///   is present on `prepare_peak`, `retained`, `eval_scratch`, or `output`.
-    pub fn validate_invariants(&self) -> Result<(), &'static str> {
-        for (prep, ret) in [
-            (self.prepare_peak.host(), self.retained.host()),
-            (self.prepare_peak.device(), self.retained.device()),
-        ] {
-            if let (Some(p), Some(r)) = (prep.estimate_bytes(), ret.estimate_bytes())
-                && p < r
-            {
-                return Err("prepare_peak estimate must be >= retained estimate");
-            }
-            if let (Some(p), Some(r)) = (prep.upper_bound_bytes(), ret.upper_bound_bytes())
-                && p < r
-            {
-                return Err("prepare_peak upper bound must be >= retained upper bound");
-            }
-        }
-        if self.bound_scope != BoundScope::None {
-            let any_bound = [
-                self.prepare_peak,
-                self.retained,
-                self.eval_scratch,
-                self.output,
-            ]
-            .iter()
-            .any(|f| f.host().has_upper_bound() || f.device().has_upper_bound());
-            if !any_bound {
-                return Err("non-None bound_scope requires at least one upper bound");
-            }
-        }
-        Ok(())
+            .host
+            .saturating_add(per_lane.saturating_mul(lanes as u64));
+        prep.prepare_peak.host.max_envelope(warm_peak)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zenpixels::formats;
+/// Adaptive multiscale pyramid geometry shared across all phases of a metric.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ScaleLayout {
+    /// Maximum pyramid levels (`1..=16`).
+    pub max_scales: u8,
+    /// Adaptive cutoff: stop adding scale `k >= 1` once `min(w_{k-1}, h_{k-1}) < min_scale_dim` (`0` = fixed).
+    pub min_scale_dim: u16,
+    /// Minimum input clamp applied to `(w, h)` before scale 0 (`0` = none).
+    pub min_input_dim: u16,
+    /// Per-scale row alignment in pixels (`1`, `16` SIMD, `64` GPU 256B f32 pitch).
+    pub row_align_px: u16,
+}
 
-    #[test]
-    fn memory_amount_propagates_unknowns_and_orders_bounds() {
-        assert!(MemoryAmount::unknown().is_unknown());
-        assert!(MemoryAmount::zero().is_exact_zero());
-        assert_eq!(
-            MemoryAmount::bounded(200, 100).upper_bound_bytes(),
-            Some(200)
-        );
+impl ScaleLayout {
+    /// Single-scale unaligned layout.
+    pub const SINGLE: Self = Self::new(1, 0, 0, 1);
 
-        // Unknown + known stays unknown (never collapses to zero).
-        let sum = MemoryAmount::exact(64).saturating_add(MemoryAmount::unknown());
-        assert_eq!(sum.estimate_bytes(), None);
-        assert_eq!(sum.upper_bound_bytes(), None);
-
-        let est_plus_bound = MemoryAmount::estimate(64).saturating_add(MemoryAmount::exact(32));
-        assert_eq!(est_plus_bound.estimate_bytes(), Some(96));
-        assert_eq!(est_plus_bound.upper_bound_bytes(), None);
-
-        assert_eq!(
-            MemoryAmount::unknown().saturating_mul(0),
-            MemoryAmount::zero()
-        );
-        assert!(MemoryAmount::unknown().saturating_mul(2).is_unknown());
+    /// Construct a validated pyramid geometry descriptor.
+    pub const fn new(
+        max_scales: u8,
+        min_scale_dim: u16,
+        min_input_dim: u16,
+        row_align_px: u16,
+    ) -> Self {
+        Self {
+            max_scales: if max_scales == 0 {
+                1
+            } else if max_scales > 16 {
+                16
+            } else {
+                max_scales
+            },
+            min_scale_dim,
+            min_input_dim,
+            row_align_px: if row_align_px == 0 { 1 } else { row_align_px },
+        }
     }
 
-    #[test]
-    fn budget_check_distinguishes_bound_estimate_and_unknown() {
-        assert_eq!(MemoryAmount::unknown().fits(1000), BudgetCheck::Unknown);
-        assert_eq!(
-            MemoryAmount::estimate(500).fits(1000),
-            BudgetCheck::FitsEstimateOnly
+    #[inline]
+    const fn align(v: u64, align: u64) -> Option<u64> {
+        if align <= 1 {
+            return Some(v);
+        }
+        match v.checked_add(align - 1) {
+            Some(rem) => Some((rem / align) * align),
+            None => None,
+        }
+    }
+
+    /// Evaluate active-scale pixel areas and capped strip/tile areas for `(w, h)`.
+    pub const fn geometry(
+        self,
+        w: u64,
+        h: u64,
+        strip_rows: u16,
+        tile_cols: u16,
+    ) -> Option<ScaleGeometry> {
+        let floor = self.min_input_dim as u64;
+        let (mut cw, mut ch) = (
+            if w < floor { floor } else { w },
+            if h < floor { floor } else { h },
         );
-        assert_eq!(
-            MemoryAmount::estimate(1500).fits(1000),
-            BudgetCheck::ExceedsEstimate
+        let align = self.row_align_px as u64;
+        let Some(scale0_w) = Self::align(cw, align) else {
+            return None;
+        };
+        let scale0_h = ch;
+        let (mut scale_px, mut strip0_px, mut strip_all_px, mut active, mut k) =
+            ([0u64; 4], 0u64, 0u64, 0u8, 0u8);
+        while k < self.max_scales {
+            let (Some(aw), true) = (Self::align(cw, align), true) else {
+                return None;
+            };
+            let Some(px) = aw.checked_mul(ch) else {
+                return None;
+            };
+            let bucket = if k < 3 { k as usize } else { 3 };
+            let Some(sum) = scale_px[bucket].checked_add(px) else {
+                return None;
+            };
+            scale_px[bucket] = sum;
+            if strip_rows > 0 {
+                let sh = if ch < strip_rows as u64 {
+                    ch
+                } else {
+                    strip_rows as u64
+                };
+                let sw = if tile_cols > 0 {
+                    let tw = if cw < tile_cols as u64 {
+                        cw
+                    } else {
+                        tile_cols as u64
+                    };
+                    let Some(atw) = Self::align(tw, align) else {
+                        return None;
+                    };
+                    atw
+                } else {
+                    aw
+                };
+                let Some(spx) = sw.checked_mul(sh) else {
+                    return None;
+                };
+                if k == 0 {
+                    strip0_px = spx;
+                }
+                let Some(sa) = strip_all_px.checked_add(spx) else {
+                    return None;
+                };
+                strip_all_px = sa;
+            }
+            active += 1;
+            let min_dim = if cw < ch { cw } else { ch };
+            if self.min_scale_dim > 0 && min_dim < self.min_scale_dim as u64 {
+                break;
+            }
+            cw = cw.div_ceil(2);
+            ch = ch.div_ceil(2);
+            k += 1;
+        }
+        Some(ScaleGeometry {
+            scale0_w,
+            scale0_h,
+            scale_px,
+            strip0_px,
+            strip_all_px,
+            active_scales: active,
+        })
+    }
+}
+
+/// Evaluated adaptive pyramid & strip geometry for one `(width, height)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScaleGeometry {
+    /// Aligned scale-0 width in pixels.
+    pub scale0_w: u64,
+    /// Scale-0 height in pixels.
+    pub scale0_h: u64,
+    /// Active pixel areas `[scale0, scale1, scale2, sum(scale 3..)]`.
+    pub scale_px: [u64; 4],
+    /// Capped strip/tile pixel area at scale 0 (`0` if `strip_rows == 0`).
+    pub strip0_px: u64,
+    /// Capped strip/tile pixel area summed across all active scales.
+    pub strip_all_px: u64,
+    /// Number of active pyramid levels.
+    pub active_scales: u8,
+}
+
+impl ScaleGeometry {
+    /// Total aligned pixels across all active scales.
+    pub const fn total_pyramid_px(self) -> Option<u64> {
+        let Some(a) = self.scale_px[0].checked_add(self.scale_px[1]) else {
+            return None;
+        };
+        let Some(b) = a.checked_add(self.scale_px[2]) else {
+            return None;
+        };
+        b.checked_add(self.scale_px[3])
+    }
+}
+
+/// Non-negative algebraic memory law supporting adaptive multiscale pyramids,
+/// nonsymmetric per-scale plane counts (`[scale0, scale1, scale2, tail_3+]`),
+/// 1D row/column rings, capped strips/2D tiles, and parallel worker scaling.
+///
+/// Pixel byte rates use `q8` fixed point (`bytes_per_pixel * 256`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MemoryFormula {
+    /// Constant overhead in bytes.
+    pub fixed_bytes: u64,
+    /// `O(w_0)` row-streaming ring / fixed-height strip bytes per column.
+    pub per_col_bytes: u32,
+    /// `O(h_0)` column/vertical ring bytes per row.
+    pub per_row_bytes: u32,
+    /// Nonsymmetric per-scale `q8` bytes/pixel `[scale0, scale1, scale2, tail_3+]`.
+    pub scale_bpp_q8: [u32; 4],
+    /// Capped strip height in rows (`0` = unused).
+    pub strip_rows: u16,
+    /// Capped 2D tile width in columns (`0` = full-width row strip).
+    pub tile_cols: u16,
+    /// Scale-0 capped strip/tile `q8` bytes/pixel.
+    pub strip_scale0_bpp_q8: u32,
+    /// All-active-scales capped strip/tile `q8` bytes/pixel.
+    pub strip_all_bpp_q8: u32,
+    /// Per-extra-worker constant bytes (`threads > 1`).
+    pub worker_fixed_bytes: u64,
+    /// Per-extra-worker `O(w_0)` bytes (`threads > 1`).
+    pub worker_per_col_bytes: u32,
+    /// Per-extra-worker strip/tile `q8` bytes/pixel (`threads > 1`).
+    pub worker_strip_bpp_q8: u32,
+    /// Per-extra-worker active-pyramid `q8` bytes/pixel (`threads > 1`).
+    pub worker_px_bpp_q8: u32,
+    /// Conservative upper-bound percentage margin (`upper = est * (100 + pct)/100 + slack`).
+    pub bound_margin_pct: u16,
+    /// Conservative additive slack floor in bytes.
+    pub bound_slack_bytes: u64,
+}
+
+impl MemoryFormula {
+    /// Exact zero-byte formula.
+    pub const ZERO: Self = Self {
+        fixed_bytes: 0,
+        per_col_bytes: 0,
+        per_row_bytes: 0,
+        scale_bpp_q8: [0; 4],
+        strip_rows: 0,
+        tile_cols: 0,
+        strip_scale0_bpp_q8: 0,
+        strip_all_bpp_q8: 0,
+        worker_fixed_bytes: 0,
+        worker_per_col_bytes: 0,
+        worker_strip_bpp_q8: 0,
+        worker_px_bpp_q8: 0,
+        bound_margin_pct: 0,
+        bound_slack_bytes: 0,
+    };
+    /// Convert whole bytes/pixel to `q8` fixed point (`bpp * 256`).
+    pub const fn bpp(bytes_per_pixel: u32) -> u32 {
+        bytes_per_pixel.saturating_mul(256)
+    }
+    /// True if every coefficient and slack is zero.
+    pub const fn is_zero(&self) -> bool {
+        self.fixed_bytes == 0
+            && self.per_col_bytes == 0
+            && self.per_row_bytes == 0
+            && self.scale_bpp_q8[0] == 0
+            && self.scale_bpp_q8[1] == 0
+            && self.scale_bpp_q8[2] == 0
+            && self.scale_bpp_q8[3] == 0
+            && self.strip_scale0_bpp_q8 == 0
+            && self.strip_all_bpp_q8 == 0
+            && self.worker_fixed_bytes == 0
+            && self.worker_per_col_bytes == 0
+            && self.worker_strip_bpp_q8 == 0
+            && self.worker_px_bpp_q8 == 0
+            && self.bound_slack_bytes == 0
+    }
+    /// Set constant fixed bytes.
+    pub const fn with_fixed(mut self, bytes: u64) -> Self {
+        self.fixed_bytes = bytes;
+        self
+    }
+    /// Set 1D row (`O(w)`) and column (`O(h)`) byte rates.
+    pub const fn with_linear(mut self, per_col_bytes: u32, per_row_bytes: u32) -> Self {
+        self.per_col_bytes = per_col_bytes;
+        self.per_row_bytes = per_row_bytes;
+        self
+    }
+    /// Set scale-0 `q8` bytes/pixel.
+    pub const fn with_scale0_q8(mut self, bpp_q8: u32) -> Self {
+        self.scale_bpp_q8 = [bpp_q8, 0, 0, 0];
+        self
+    }
+    /// Set uniform `q8` bytes/pixel across all active pyramid scales.
+    pub const fn with_all_scales_q8(mut self, bpp_q8: u32) -> Self {
+        self.scale_bpp_q8 = [bpp_q8; 4];
+        self
+    }
+    /// Set nonsymmetric per-scale `q8` bytes/pixel `[scale0, scale1, scale2, tail_3+]`.
+    pub const fn with_scales_q8(mut self, scale_bpp_q8: [u32; 4]) -> Self {
+        self.scale_bpp_q8 = scale_bpp_q8;
+        self
+    }
+    /// Set capped strip/2D-tile geometry and `q8` byte rates.
+    pub const fn with_strip(
+        mut self,
+        strip_rows: u16,
+        tile_cols: u16,
+        strip_scale0_bpp_q8: u32,
+        strip_all_bpp_q8: u32,
+    ) -> Self {
+        self.strip_rows = strip_rows;
+        self.tile_cols = tile_cols;
+        self.strip_scale0_bpp_q8 = strip_scale0_bpp_q8;
+        self.strip_all_bpp_q8 = strip_all_bpp_q8;
+        self
+    }
+    /// Set per-extra-worker scaling terms for parallel thread execution (`threads > 1`).
+    pub const fn with_worker_scaling(
+        mut self,
+        fixed_bytes: u64,
+        per_col_bytes: u32,
+        strip_bpp_q8: u32,
+        px_bpp_q8: u32,
+    ) -> Self {
+        self.worker_fixed_bytes = fixed_bytes;
+        self.worker_per_col_bytes = per_col_bytes;
+        self.worker_strip_bpp_q8 = strip_bpp_q8;
+        self.worker_px_bpp_q8 = px_bpp_q8;
+        self
+    }
+    /// Set conservative upper-bound percentage margin and additive slack floor.
+    pub const fn with_bound(mut self, margin_pct: u16, slack_bytes: u64) -> Self {
+        self.bound_margin_pct = margin_pct;
+        self.bound_slack_bytes = slack_bytes;
+        self
+    }
+
+    #[inline]
+    const fn mul_q8(px: u64, bpp_q8: u32) -> Option<u64> {
+        let Some(prod) = (px as u128).checked_mul(bpp_q8 as u128) else {
+            return None;
+        };
+        let bytes = prod.div_ceil(256);
+        if bytes > u64::MAX as u128 {
+            None
+        } else {
+            Some(bytes as u64)
+        }
+    }
+
+    #[inline]
+    const fn add_q8(total: u64, px: u64, bpp_q8: u32) -> Option<u64> {
+        if bpp_q8 == 0 || px == 0 {
+            return Some(total);
+        }
+        match Self::mul_q8(px, bpp_q8) {
+            Some(s) => total.checked_add(s),
+            None => None,
+        }
+    }
+
+    /// Evaluate exact point estimate in bytes for `(w, h)` at `threads` (`>= 1`).
+    pub const fn eval_bytes(
+        &self,
+        layout: ScaleLayout,
+        w: u64,
+        h: u64,
+        threads: u16,
+    ) -> Option<u64> {
+        if self.is_zero() {
+            return Some(0);
+        }
+        let Some(g) = layout.geometry(w, h, self.strip_rows, self.tile_cols) else {
+            return None;
+        };
+        let (Some(c), Some(r)) = (
+            g.scale0_w.checked_mul(self.per_col_bytes as u64),
+            g.scale0_h.checked_mul(self.per_row_bytes as u64),
+        ) else {
+            return None;
+        };
+        let Some(t0) = self.fixed_bytes.checked_add(c) else {
+            return None;
+        };
+        let Some(mut total) = t0.checked_add(r) else {
+            return None;
+        };
+        let mut i = 0;
+        while i < 4 {
+            let Some(t) = Self::add_q8(total, g.scale_px[i], self.scale_bpp_q8[i]) else {
+                return None;
+            };
+            total = t;
+            i += 1;
+        }
+        let Some(t) = Self::add_q8(total, g.strip0_px, self.strip_scale0_bpp_q8) else {
+            return None;
+        };
+        let Some(t) = Self::add_q8(t, g.strip_all_px, self.strip_all_bpp_q8) else {
+            return None;
+        };
+        total = t;
+        let extra = threads.saturating_sub(1) as u64;
+        if extra > 0 {
+            let Some(wc) = g.scale0_w.checked_mul(self.worker_per_col_bytes as u64) else {
+                return None;
+            };
+            let Some(mut pw) = self.worker_fixed_bytes.checked_add(wc) else {
+                return None;
+            };
+            let strip_area = if g.strip_all_px > 0 {
+                g.strip_all_px
+            } else {
+                g.scale_px[0]
+            };
+            let Some(p) = Self::add_q8(pw, strip_area, self.worker_strip_bpp_q8) else {
+                return None;
+            };
+            pw = p;
+            if self.worker_px_bpp_q8 > 0 {
+                let Some(pyr) = g.total_pyramid_px() else {
+                    return None;
+                };
+                let Some(p) = Self::add_q8(pw, pyr, self.worker_px_bpp_q8) else {
+                    return None;
+                };
+                pw = p;
+            }
+            let Some(w_total) = pw.checked_mul(extra) else {
+                return None;
+            };
+            let Some(t) = total.checked_add(w_total) else {
+                return None;
+            };
+            total = t;
+        }
+        Some(total)
+    }
+
+    /// Evaluate typical estimate (at `est_threads`) and conservative upper bound
+    /// (at `bound_threads`).
+    pub const fn eval(
+        &self,
+        layout: ScaleLayout,
+        w: u64,
+        h: u64,
+        est_threads: u16,
+        bound_threads: u16,
+    ) -> Option<MemoryAmount> {
+        if self.is_zero() {
+            return Some(MemoryAmount::ZERO);
+        }
+        let (Some(est), Some(bnd_base)) = (
+            self.eval_bytes(layout, w, h, est_threads),
+            self.eval_bytes(layout, w, h, bound_threads),
+        ) else {
+            return None;
+        };
+        let margin = ((bnd_base as u128) * (self.bound_margin_pct as u128)).div_ceil(100);
+        let upper = (bnd_base as u128)
+            .saturating_add(margin)
+            .saturating_add(self.bound_slack_bytes as u128);
+        let upper_u64 = if upper > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            upper as u64
+        };
+        if self.bound_margin_pct == 0 && self.bound_slack_bytes == 0 && est == upper_u64 {
+            Some(MemoryAmount::Exact(est))
+        } else {
+            Some(MemoryAmount::bounded(est, upper_u64))
+        }
+    }
+}
+
+/// Complete, `const`-constructible cost profile for one discrete metric configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MetricCostProfile {
+    scale_layout: ScaleLayout,
+    min_size: (u32, u32),
+    max_dim: u32,
+    supports_thread_limit: bool,
+    max_scaling_threads: u16,
+    region_retains_parent_cache: bool,
+    patch_halo_px: u16,
+    context_init: MemoryFootprint,
+    prepare_peak_host: MemoryFormula,
+    retained_host: MemoryFormula,
+    eval_scratch_host: MemoryFormula,
+    prepare_peak_device: MemoryFormula,
+    retained_device: MemoryFormula,
+    eval_scratch_device: MemoryFormula,
+    packed_rgb8_delta: MemoryFormula,
+    packed_rgbf32_delta: MemoryFormula,
+    banded_planar_delta: MemoryFormula,
+    map_scratch_delta_host: MemoryFormula,
+    map_scratch_delta_device: MemoryFormula,
+    map_owned_output_bpp_q8: u32,
+    patch_session_prepare_peak_host: MemoryFormula,
+    patch_session_retained_host: MemoryFormula,
+    patch_scratch_host: MemoryFormula,
+    prepare_ns_per_px: u32,
+    eval_ns_per_px: u32,
+}
+
+impl MetricCostProfile {
+    /// Start a new zeroed cost profile for `scale_layout` and `min_size`.
+    pub const fn new(scale_layout: ScaleLayout, min_size: (u32, u32)) -> Self {
+        Self {
+            scale_layout,
+            min_size,
+            max_dim: 0,
+            supports_thread_limit: true,
+            max_scaling_threads: 1,
+            region_retains_parent_cache: false,
+            patch_halo_px: 0,
+            context_init: MemoryFootprint::ZERO,
+            prepare_peak_host: MemoryFormula::ZERO,
+            retained_host: MemoryFormula::ZERO,
+            eval_scratch_host: MemoryFormula::ZERO,
+            prepare_peak_device: MemoryFormula::ZERO,
+            retained_device: MemoryFormula::ZERO,
+            eval_scratch_device: MemoryFormula::ZERO,
+            packed_rgb8_delta: MemoryFormula::ZERO,
+            packed_rgbf32_delta: MemoryFormula::ZERO,
+            banded_planar_delta: MemoryFormula::ZERO,
+            map_scratch_delta_host: MemoryFormula::ZERO,
+            map_scratch_delta_device: MemoryFormula::ZERO,
+            map_owned_output_bpp_q8: 0,
+            patch_session_prepare_peak_host: MemoryFormula::ZERO,
+            patch_session_retained_host: MemoryFormula::ZERO,
+            patch_scratch_host: MemoryFormula::ZERO,
+            prepare_ns_per_px: 0,
+            eval_ns_per_px: 0,
+        }
+    }
+    /// Maximum supported dimension (`0` = overflow-checked only).
+    pub const fn with_max_dim(mut self, max_dim: u32) -> Self {
+        self.max_dim = max_dim;
+        self
+    }
+    /// Configure parallel worker scaling knee and whether `max_threads` caps are supported.
+    pub const fn with_threading(
+        mut self,
+        max_scaling_threads: u16,
+        supports_thread_limit: bool,
+    ) -> Self {
+        self.max_scaling_threads = if max_scaling_threads == 0 {
+            1
+        } else {
+            max_scaling_threads
+        };
+        self.supports_thread_limit = supports_thread_limit;
+        self
+    }
+    /// Configure one-time process/context initialization memory.
+    pub const fn with_context_init(mut self, init: MemoryFootprint) -> Self {
+        self.context_init = init;
+        self
+    }
+    /// Configure core host prepare-peak, retained, and warm-eval-scratch formulas.
+    pub const fn with_host_formulas(
+        mut self,
+        prepare_peak: MemoryFormula,
+        retained: MemoryFormula,
+        eval_scratch: MemoryFormula,
+    ) -> Self {
+        self.prepare_peak_host = prepare_peak;
+        self.retained_host = retained;
+        self.eval_scratch_host = eval_scratch;
+        self
+    }
+    /// Configure optional GPU device prepare-peak, retained, and warm-eval-scratch formulas.
+    pub const fn with_device_formulas(
+        mut self,
+        prepare_peak: MemoryFormula,
+        retained: MemoryFormula,
+        eval_scratch: MemoryFormula,
+    ) -> Self {
+        self.prepare_peak_device = prepare_peak;
+        self.retained_device = retained;
+        self.eval_scratch_device = eval_scratch;
+        self
+    }
+    /// Configure unpack deltas added on non-native input layouts.
+    pub const fn with_layout_deltas(
+        mut self,
+        packed_rgb8: MemoryFormula,
+        packed_rgbf32: MemoryFormula,
+        banded_planar: MemoryFormula,
+    ) -> Self {
+        self.packed_rgb8_delta = packed_rgb8;
+        self.packed_rgbf32_delta = packed_rgbf32;
+        self.banded_planar_delta = banded_planar;
+        self
+    }
+    /// Configure diagnostic map scratch deltas and owned output byte rate (`q8`).
+    pub const fn with_map_deltas(
+        mut self,
+        scratch_host: MemoryFormula,
+        scratch_device: MemoryFormula,
+        owned_output_bpp_q8: u32,
+    ) -> Self {
+        self.map_scratch_delta_host = scratch_host;
+        self.map_scratch_delta_device = scratch_device;
+        self.map_owned_output_bpp_q8 = owned_output_bpp_q8;
+        self
+    }
+    /// Configure incremental patch-session halo and host formulas.
+    pub const fn with_patch_formulas(
+        mut self,
+        halo_px: u16,
+        session_prepare_peak: MemoryFormula,
+        session_retained: MemoryFormula,
+        patch_scratch: MemoryFormula,
+    ) -> Self {
+        self.patch_halo_px = halo_px;
+        self.patch_session_prepare_peak_host = session_prepare_peak;
+        self.patch_session_retained_host = session_retained;
+        self.patch_scratch_host = patch_scratch;
+        self
+    }
+    /// Configure advisory wall-time rates in nanoseconds per pixel.
+    pub const fn with_wall_ns_per_px(mut self, prepare_ns: u32, eval_ns: u32) -> Self {
+        self.prepare_ns_per_px = prepare_ns;
+        self.eval_ns_per_px = eval_ns;
+        self
+    }
+    /// Pyramid geometry of this profile.
+    pub const fn scale_layout(&self) -> ScaleLayout {
+        self.scale_layout
+    }
+    /// Minimum `(width, height)` of this profile.
+    pub const fn min_size(&self) -> (u32, u32) {
+        self.min_size
+    }
+    /// Maximum dimension cap (`0` = unbounded).
+    pub const fn max_dim(&self) -> u32 {
+        self.max_dim
+    }
+    /// Threading config `(max_scaling_threads, supports_thread_limit)`.
+    pub const fn threading(&self) -> (u16, bool) {
+        (self.max_scaling_threads, self.supports_thread_limit)
+    }
+    /// One-time process/context initialization footprint.
+    pub const fn context_init(&self) -> MemoryFootprint {
+        self.context_init
+    }
+    /// Host formulas `(prepare_peak, retained, eval_scratch)`.
+    pub const fn host_formulas(&self) -> (MemoryFormula, MemoryFormula, MemoryFormula) {
+        (
+            self.prepare_peak_host,
+            self.retained_host,
+            self.eval_scratch_host,
+        )
+    }
+    /// Layout unpack deltas `(packed_rgb8, packed_rgbf32, banded_planar)`.
+    pub const fn layout_deltas(&self) -> (MemoryFormula, MemoryFormula, MemoryFormula) {
+        (
+            self.packed_rgb8_delta,
+            self.packed_rgbf32_delta,
+            self.banded_planar_delta,
+        )
+    }
+    /// Map deltas `(scratch_host, scratch_device, owned_output_bpp_q8)`.
+    pub const fn map_deltas(&self) -> (MemoryFormula, MemoryFormula, u32) {
+        (
+            self.map_scratch_delta_host,
+            self.map_scratch_delta_device,
+            self.map_owned_output_bpp_q8,
+        )
+    }
+    /// Advisory wall-time rates `(prepare_ns_per_px, eval_ns_per_px)`.
+    pub const fn wall_ns_per_px(&self) -> (u32, u32) {
+        (self.prepare_ns_per_px, self.eval_ns_per_px)
+    }
+    /// Derive a [`ReferenceMemory`] summary directly from this profile.
+    pub const fn reference_memory(&self, width: u32, height: u32) -> Option<ReferenceMemory> {
+        if width < self.min_size.0
+            || height < self.min_size.1
+            || (self.max_dim > 0 && (width > self.max_dim || height > self.max_dim))
+        {
+            return None;
+        }
+        let Some(ret) =
+            self.retained_host
+                .eval_bytes(self.scale_layout, width as u64, height as u64, 1)
+        else {
+            return None;
+        };
+        let scratch = self.eval_scratch_host.eval_bytes(
+            self.scale_layout,
+            width as u64,
+            height as u64,
+            self.max_scaling_threads,
         );
-        assert_eq!(
-            MemoryAmount::bounded(500, 900).fits(1000),
-            BudgetCheck::FitsBound
-        );
-        assert_eq!(
-            MemoryAmount::bounded(500, 1200).fits(1000),
-            BudgetCheck::ExceedsBound
-        );
+        Some(ReferenceMemory::new(ret, scratch))
     }
 
-    #[test]
-    fn combine_warm_charges_cache_once_and_scales_scratch() {
-        let prep = ResourcePlan::cpu(OperationKind::PrepareReference)
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_prepare_peak(MemoryFootprint::host_only(MemoryAmount::bounded(150, 180)))
-            .with_retained(MemoryFootprint::host_only(MemoryAmount::bounded(100, 110)));
-        let eval = ResourcePlan::cpu(OperationKind::WarmEvaluate)
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_eval_scratch(MemoryFootprint::host_only(MemoryAmount::bounded(40, 50)))
-            .with_output(MemoryFootprint::host_only(MemoryAmount::exact(10)));
-
-        prep.validate_invariants().unwrap();
-        eval.validate_invariants().unwrap();
-
-        // 1 concurrent eval: max(150, 100 + 1*50) = 150 est; max(180, 110 + 1*60) = 180 max
-        let c1 = ResourcePlan::combine_warm(&prep, &eval, 1);
-        assert_eq!(c1.host().estimate_bytes(), Some(150));
-        assert_eq!(c1.host().upper_bound_bytes(), Some(180));
-        assert!(c1.device().is_exact_zero());
-
-        // 4 concurrent evals: 100 + 4*50 = 300 est; 110 + 4*60 = 350 max (cache charged ONCE!)
-        let c4 = ResourcePlan::combine_warm(&prep, &eval, 4);
-        assert_eq!(c4.host().estimate_bytes(), Some(300));
-        assert_eq!(c4.host().upper_bound_bytes(), Some(350));
+    fn layout_delta(&self, spec: &FrameSpec) -> &MemoryFormula {
+        if spec.is_linear_srgb_f32_planar() {
+            if spec.storage() == StorageKind::Banded {
+                &self.banded_planar_delta
+            } else {
+                &MemoryFormula::ZERO
+            }
+        } else if matches!(spec.layout(), FrameLayoutSpec::Packed(f) if f.layout() == SampleLayout::RGB8)
+        {
+            &self.packed_rgb8_delta
+        } else {
+            &self.packed_rgbf32_delta
+        }
     }
 
-    #[test]
-    fn at_cores_matches_zencodec_scaling_semantics() {
-        let plan = ResourcePlan::cpu(OperationKind::Evaluate)
-            .with_wall_ms(1000)
-            .with_cpu_ms(1000)
-            .with_threading(ThreadingInformation::parallel(8));
-        assert_eq!(plan.at_cores(4).wall_ms(), Some(250));
-        assert_eq!(plan.at_cores(32).wall_ms(), Some(125));
-        assert_eq!(plan.at_cores(4).cpu_ms(), Some(1000));
+    fn effective_threads(&self, query: &ResourceQuery<'_>) -> MetricResult<(u16, u16)> {
+        if let Some(cap) = query.max_threads() {
+            if !self.supports_thread_limit && self.max_scaling_threads > 1 {
+                return fail(MetricError::new(ErrorKind::UnsupportedRequest));
+            }
+            let t = cap.get().min(self.max_scaling_threads as usize).max(1) as u16;
+            return Ok((t, t));
+        }
+        let bnd_t = self.max_scaling_threads.max(1);
+        #[cfg(feature = "std")]
+        let est_t = std::thread::available_parallelism()
+            .map_or(1, NonZeroUsize::get)
+            .min(bnd_t as usize)
+            .max(1) as u16;
+        #[cfg(not(feature = "std"))]
+        let est_t = bnd_t;
+        Ok((est_t, bnd_t))
     }
 
-    #[test]
-    fn frame_spec_uncompressed_bytes_and_planar_detection() {
-        let packed = FrameSpec::packed(64, 32, formats::RGB8_SRGB.clone());
-        assert_eq!(packed.uncompressed_bytes(), Some(64 * 32 * 3));
-        assert!(!packed.is_linear_srgb_f32_planar());
-
-        let planar = FrameSpec::planar_linear_rgb_f32(64, 32);
-        assert_eq!(planar.uncompressed_bytes(), Some(64 * 32 * 3 * 4));
-        assert!(planar.is_linear_srgb_f32_planar());
+    fn eval_fp(
+        &self,
+        h: &MemoryFormula,
+        d: &MemoryFormula,
+        w: u64,
+        ht: u64,
+        est_t: u16,
+        bnd_t: u16,
+    ) -> MetricResult<MemoryFootprint> {
+        let host = h
+            .eval(self.scale_layout, w, ht, est_t, bnd_t)
+            .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+        let dev = d
+            .eval(self.scale_layout, w, ht, est_t, bnd_t)
+            .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+        Ok(MemoryFootprint::new(host, dev))
     }
 
-    #[test]
-    fn unknown_plan_allocates_zero() {
-        let info = allocation_counter::measure(|| {
-            let p = ResourcePlan::unknown(OperationKind::Evaluate);
-            assert!(p.operation_peak().is_unknown());
-        });
-        assert_eq!(info.count_total, 0);
+    fn check_dims(
+        &self,
+        w: u32,
+        h: u32,
+        query: &ResourceQuery<'_>,
+        min: (u32, u32),
+    ) -> MetricResult<u64> {
+        if w == 0 || h == 0 {
+            return fail(MetricError::new(ErrorKind::InvalidInput));
+        }
+        if w < min.0 || h < min.1 {
+            return fail(MetricError::new(ErrorKind::TooSmall));
+        }
+        if self.max_dim > 0 && (w > self.max_dim || h > self.max_dim) {
+            return fail(MetricError::new(ErrorKind::Resource));
+        }
+        let px = u64::from(w)
+            .checked_mul(u64::from(h))
+            .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+        if query.max_pixels().is_some_and(|cap| px > cap) {
+            return fail(MetricError::new(ErrorKind::Resource));
+        }
+        Ok(px)
     }
+
+    fn eval_layout_delta(
+        &self,
+        spec: &FrameSpec,
+        w: u64,
+        ht: u64,
+    ) -> MetricResult<MemoryFootprint> {
+        let host = self
+            .layout_delta(spec)
+            .eval(ScaleLayout::SINGLE, w, ht, 1, 1)
+            .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+        Ok(MemoryFootprint::host_only(host))
+    }
+
+    fn eval_warm_scratch(
+        &self,
+        spec: &FrameSpec,
+        want_map: bool,
+        est_t: u16,
+        bnd_t: u16,
+    ) -> MetricResult<MemoryFootprint> {
+        let (w, h) = (u64::from(spec.width()), u64::from(spec.height()));
+        let unpack = self.eval_layout_delta(spec, w, h)?;
+        let mut s = self
+            .eval_fp(
+                &self.eval_scratch_host,
+                &self.eval_scratch_device,
+                w,
+                h,
+                est_t,
+                bnd_t,
+            )?
+            .saturating_add(unpack);
+        if want_map {
+            s = s.saturating_add(self.eval_fp(
+                &self.map_scratch_delta_host,
+                &self.map_scratch_delta_device,
+                w,
+                h,
+                est_t,
+                bnd_t,
+            )?);
+        }
+        Ok(s)
+    }
+
+    fn owned_output(
+        &self,
+        px: u64,
+        want_map: bool,
+        delivery: OutputDelivery,
+    ) -> MetricResult<MemoryFootprint> {
+        if want_map && delivery == OutputDelivery::Owned && self.map_owned_output_bpp_q8 > 0 {
+            let bytes = MemoryFormula::mul_q8(px, self.map_owned_output_bpp_q8)
+                .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+            Ok(MemoryFootprint::host_only(MemoryAmount::Exact(bytes)))
+        } else {
+            Ok(MemoryFootprint::ZERO)
+        }
+    }
+
+    fn wall_ms(px: u64, ns_per_px: u32) -> Option<u64> {
+        if ns_per_px == 0 {
+            return None;
+        }
+        let ms = (px as u128)
+            .saturating_mul(ns_per_px as u128)
+            .div_ceil(1_000_000)
+            .max(1);
+        Some(if ms > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            ms as u64
+        })
+    }
+
+    /// Evaluate a complete [`ResourcePlan`] for `op` against `query`.
+    #[track_caller]
+    pub fn plan(
+        &self,
+        op: OperationKind,
+        query: &ResourceQuery<'_>,
+        allowed_maps: &[&str],
+        bound_size: Option<(u32, u32)>,
+    ) -> MetricResult<ResourcePlan> {
+        let want_map = match query.map_request() {
+            MapRequest::None => false,
+            MapRequest::Named("") => return fail(MetricError::new(ErrorKind::InvalidConfig)),
+            MapRequest::Native if !allowed_maps.is_empty() => true,
+            MapRequest::Named(k) if allowed_maps.contains(&k) => true,
+            _ => return fail(MetricError::new(ErrorKind::NoMap)),
+        };
+        let (est_t, bnd_t) = self.effective_threads(query)?;
+        let lanes = query.concurrency().get().min(u32::MAX as usize) as u32;
+        let with_wall = |p: ResourcePlan, px: u64, ns: u32| match Self::wall_ms(px, ns) {
+            Some(ms) => p.with_wall_ms(ms),
+            None => p,
+        };
+
+        match op {
+            OperationKind::PrepareRegion { region } => {
+                let (pw, ph) = bound_size.unwrap_or_else(|| query.reference().size());
+                let px = self.check_dims(region.width, region.height, query, self.min_size)?;
+                if region.x.checked_add(region.width).is_none_or(|e| e > pw)
+                    || region.y.checked_add(region.height).is_none_or(|e| e > ph)
+                {
+                    return fail(MetricError::new(ErrorKind::DimensionMismatch));
+                }
+                if !self.region_retains_parent_cache {
+                    return Ok(ResourcePlan::modeled(op));
+                }
+                let (w, h) = (u64::from(region.width), u64::from(region.height));
+                let prep = self.eval_fp(
+                    &self.prepare_peak_host,
+                    &self.prepare_peak_device,
+                    w,
+                    h,
+                    est_t,
+                    bnd_t,
+                )?;
+                let ret = self.eval_fp(
+                    &self.retained_host,
+                    &self.retained_device,
+                    w,
+                    h,
+                    est_t,
+                    bnd_t,
+                )?;
+                Ok(with_wall(
+                    ResourcePlan::modeled(op)
+                        .with_prepare_peak(prep.max_envelope(ret))
+                        .with_retained(ret)
+                        .with_max_scaling_threads(bnd_t),
+                    px,
+                    self.prepare_ns_per_px,
+                ))
+            }
+            OperationKind::PrepareReference => {
+                let r = query.reference();
+                let px = self.check_dims(r.width(), r.height(), query, self.min_size)?;
+                let (w, h) = (u64::from(r.width()), u64::from(r.height()));
+                let unpack = self.eval_layout_delta(r, w, h)?;
+                let prep = self
+                    .eval_fp(
+                        &self.prepare_peak_host,
+                        &self.prepare_peak_device,
+                        w,
+                        h,
+                        est_t,
+                        bnd_t,
+                    )?
+                    .saturating_add(unpack);
+                let ret = self.eval_fp(
+                    &self.retained_host,
+                    &self.retained_device,
+                    w,
+                    h,
+                    est_t,
+                    bnd_t,
+                )?;
+                Ok(with_wall(
+                    ResourcePlan::modeled(op)
+                        .with_context_init(self.context_init)
+                        .with_prepare_peak(prep.max_envelope(ret))
+                        .with_retained(ret)
+                        .with_max_scaling_threads(bnd_t),
+                    px,
+                    self.prepare_ns_per_px,
+                ))
+            }
+            OperationKind::WarmEvaluate | OperationKind::WarmRegionEvaluate { .. } => {
+                let c = query.effective_candidate();
+                let px = self.check_dims(c.width(), c.height(), query, self.min_size)?;
+                if bound_size.is_some_and(|bs| bs != c.size()) {
+                    return fail(MetricError::new(ErrorKind::DimensionMismatch));
+                }
+                let scratch = self.eval_warm_scratch(c, want_map, est_t, bnd_t)?;
+                let out = self.owned_output(px, want_map, query.delivery())?;
+                Ok(with_wall(
+                    ResourcePlan::modeled(op)
+                        .with_eval_scratch(scratch)
+                        .with_output(out)
+                        .with_concurrency(lanes)
+                        .with_max_scaling_threads(bnd_t),
+                    px,
+                    self.eval_ns_per_px,
+                ))
+            }
+            OperationKind::Evaluate => {
+                let (r, c) = (query.reference(), query.effective_candidate());
+                let px = self.check_dims(r.width(), r.height(), query, self.min_size)?;
+                if r.size() != c.size() {
+                    return fail(MetricError::new(ErrorKind::DimensionMismatch));
+                }
+                let (w, h) = (u64::from(r.width()), u64::from(r.height()));
+                let r_unpack = self.eval_layout_delta(r, w, h)?;
+                let prep = self
+                    .eval_fp(
+                        &self.prepare_peak_host,
+                        &self.prepare_peak_device,
+                        w,
+                        h,
+                        est_t,
+                        bnd_t,
+                    )?
+                    .saturating_add(r_unpack);
+                let ret = self.eval_fp(
+                    &self.retained_host,
+                    &self.retained_device,
+                    w,
+                    h,
+                    est_t,
+                    bnd_t,
+                )?;
+                let eval_s = self.eval_warm_scratch(c, want_map, est_t, bnd_t)?;
+                let out = self.owned_output(px, want_map, query.delivery())?;
+                Ok(with_wall(
+                    ResourcePlan::modeled(op)
+                        .with_context_init(self.context_init)
+                        .with_eval_scratch(prep.max_envelope(ret.saturating_add(eval_s)))
+                        .with_output(out)
+                        .with_concurrency(lanes)
+                        .with_max_scaling_threads(bnd_t),
+                    px,
+                    self.prepare_ns_per_px.saturating_add(self.eval_ns_per_px),
+                ))
+            }
+            OperationKind::PreparePatchSession => {
+                let base = query.effective_candidate();
+                let px = self.check_dims(base.width(), base.height(), query, self.min_size)?;
+                if bound_size.is_some_and(|bs| bs != base.size()) {
+                    return fail(MetricError::new(ErrorKind::DimensionMismatch));
+                }
+                let (w, h) = (u64::from(base.width()), u64::from(base.height()));
+                let unpack = self.eval_layout_delta(base, w, h)?;
+                let prep = self
+                    .eval_fp(
+                        &self.patch_session_prepare_peak_host,
+                        &MemoryFormula::ZERO,
+                        w,
+                        h,
+                        1,
+                        1,
+                    )?
+                    .saturating_add(unpack);
+                let ret = self.eval_fp(
+                    &self.patch_session_retained_host,
+                    &MemoryFormula::ZERO,
+                    w,
+                    h,
+                    1,
+                    1,
+                )?;
+                Ok(with_wall(
+                    ResourcePlan::modeled(op)
+                        .with_prepare_peak(prep.max_envelope(ret))
+                        .with_retained(ret),
+                    px,
+                    self.prepare_ns_per_px,
+                ))
+            }
+            OperationKind::PatchProbe { region } => {
+                let patch = query.effective_candidate();
+                let px = self.check_dims(region.width, region.height, query, (1, 1))?;
+                let (fw, fh) = bound_size.unwrap_or_else(|| patch.size());
+                if region.x.checked_add(region.width).is_none_or(|e| e > fw)
+                    || region.y.checked_add(region.height).is_none_or(|e| e > fh)
+                    || patch.size() != (region.width, region.height)
+                {
+                    return fail(MetricError::new(ErrorKind::DimensionMismatch));
+                }
+                let halo2 = u64::from(self.patch_halo_px) * 2;
+                let hw = u64::from(region.width)
+                    .saturating_add(halo2)
+                    .min(u64::from(fw));
+                let hh = u64::from(region.height)
+                    .saturating_add(halo2)
+                    .min(u64::from(fh));
+                let unpack = self.eval_layout_delta(
+                    patch,
+                    u64::from(region.width),
+                    u64::from(region.height),
+                )?;
+                let scratch = self
+                    .eval_fp(&self.patch_scratch_host, &MemoryFormula::ZERO, hw, hh, 1, 1)?
+                    .saturating_add(unpack);
+                Ok(with_wall(
+                    ResourcePlan::modeled(op).with_eval_scratch(scratch),
+                    px.saturating_add(
+                        u64::from(self.patch_halo_px) * u64::from(self.patch_halo_px),
+                    ),
+                    self.eval_ns_per_px,
+                ))
+            }
+        }
+    }
+
+    /// Validate standard SDR RGB descriptors (`RGB8_SRGB`, `RGBF32_LINEAR`, or
+    /// 3-plane `LINEAR_SRGB` F32) and evaluate [`Self::plan`], tagging errors
+    /// with `family`.
+    #[track_caller]
+    pub fn plan_standard_rgb(
+        &self,
+        op: OperationKind,
+        query: &ResourceQuery<'_>,
+        allowed_maps: &[&str],
+        bound_size: Option<(u32, u32)>,
+        family: &'static str,
+    ) -> MetricResult<ResourcePlan> {
+        let tag = |e: whereat::At<MetricError>| {
+            e.map_error(|err| {
+                if err.metric().is_some() {
+                    err
+                } else {
+                    err.with_metric(family)
+                }
+            })
+        };
+        match op {
+            OperationKind::Evaluate => {
+                validate_standard_rgb_spec(query.reference(), self.min_size).map_err(tag)?;
+                validate_standard_rgb_spec(query.effective_candidate(), self.min_size)
+                    .map_err(tag)?;
+            }
+            OperationKind::PrepareReference => {
+                validate_standard_rgb_spec(query.reference(), self.min_size).map_err(tag)?;
+            }
+            OperationKind::WarmEvaluate
+            | OperationKind::WarmRegionEvaluate { .. }
+            | OperationKind::PreparePatchSession => {
+                validate_standard_rgb_spec(query.effective_candidate(), self.min_size)
+                    .map_err(tag)?;
+            }
+            OperationKind::PatchProbe { .. } => {
+                validate_standard_rgb_spec(query.effective_candidate(), (1, 1)).map_err(tag)?;
+            }
+            OperationKind::PrepareRegion { .. } => {}
+        }
+        self.plan(op, query, allowed_maps, bound_size).map_err(tag)
+    }
+}
+
+/// Validate that `spec` is one of the standard SDR RGB layouts accepted by most
+/// ZenPsyAPI metrics (`RGB8_SRGB` packed, `RGBF32_LINEAR` packed, or 3-plane
+/// full-resolution `LINEAR_SRGB` F32), with identity orientation, no HDR
+/// metadata, and non-zero dimensions `>= min_size`.
+#[track_caller]
+pub fn validate_standard_rgb_spec(spec: &FrameSpec, min_size: (u32, u32)) -> MetricResult<()> {
+    let (w, h) = spec.size();
+    if w == 0 || h == 0 {
+        return fail(MetricError::new(ErrorKind::InvalidInput));
+    }
+    if spec.orientation() != Orientation::Identity || spec.has_hdr() {
+        return fail(MetricError::new(ErrorKind::UnsupportedInput));
+    }
+    if w < min_size.0 || h < min_size.1 {
+        return fail(MetricError::new(ErrorKind::TooSmall));
+    }
+    let supported = match spec.layout() {
+        FrameLayoutSpec::Packed(fmt) => {
+            (fmt.layout() == SampleLayout::RGB8 && *fmt.color() == ColorSpace::SRGB)
+                || (fmt.layout() == SampleLayout::RGBF32 && *fmt.color() == ColorSpace::LINEAR_SRGB)
+        }
+        FrameLayoutSpec::Planar(_) => spec.is_linear_srgb_f32_planar(),
+    };
+    if !supported {
+        return fail(MetricError::new(ErrorKind::UnsupportedInput));
+    }
+    Ok(())
 }

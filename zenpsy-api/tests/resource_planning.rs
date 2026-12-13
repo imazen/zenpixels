@@ -1,440 +1,296 @@
 use core::num::NonZeroUsize;
-use zenpsy_api::zenpixels::{Orientation, PixelRect, PixelView, formats};
-use zenpsy_api::*;
+use zenpsy_api::zenpixels::{
+    ColorSpace, Orientation, PixelRect, PlaneFormat, PlaneRole, SampleType, formats,
+};
+use zenpsy_api::{
+    Direction, ErrorKind, EvalOpts, Evaluation, FrameSpec, FrameView, MemoryAmount,
+    MemoryFootprint, MemoryFormula, MetricCostProfile, MetricError, MetricId, MetricResult,
+    NoReferenceMetric, OperationKind, OutputDelivery, PairedNoReference, ResourcePlan,
+    ResourceQuery, ScaleLayout, Score, ScoreSpec, StorageKind, fail, implementation, plan_prepare,
+    plan_score, plan_score_image,
+};
 
-static SCORE_SPEC: ScoreSpec = ScoreSpec::new("demo", Direction::Lower).with_perfect(0.0);
-static MAP_SPEC: ScoreSpec = ScoreSpec::new("diffmap", Direction::Lower).with_perfect(0.0);
-
-#[derive(Clone, Default)]
-struct MinimalLegacyMetric;
-
-struct MinimalOut;
-impl Evaluation for MinimalOut {
-    fn scores(&self) -> impl Iterator<Item = Score<'_>> {
-        core::iter::once(Score::new(&SCORE_SPEC, 0.0))
-    }
-}
-
-impl Metric for MinimalLegacyMetric {
-    type Output = MinimalOut;
-    fn id(&self) -> MetricId {
-        MetricId::new("legacy", implementation!(1))
-    }
-    fn evaluate(
-        &mut self,
-        _r: &FrameView<'_>,
-        _c: &FrameView<'_>,
-        _o: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        Ok(MinimalOut)
-    }
-}
-
-#[derive(Clone, Default)]
-struct PlannedMetric;
-
-struct PlannedRef {
-    width: u32,
-    height: u32,
-}
-
-struct PlannedRegion {
-    width: u32,
-    height: u32,
-}
-
-struct PlannedSession {
-    width: u32,
-    height: u32,
-}
-
-fn px_bytes(w: u32, h: u32, bpp: u64) -> MetricResult<u64> {
-    u64::from(w)
-        .checked_mul(u64::from(h))
-        .and_then(|n| n.checked_mul(bpp))
-        .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))
-}
-
-fn check_map(query: &ResourceQuery<'_>) -> MetricResult<bool> {
-    match query.map_request() {
-        MapRequest::None => Ok(false),
-        MapRequest::Native | MapRequest::Named("diffmap") => Ok(true),
-        MapRequest::Named(_) => fail(MetricError::new(ErrorKind::NoMap)),
-        _ => fail(MetricError::new(ErrorKind::UnsupportedRequest)),
-    }
-}
-
-impl Metric for PlannedMetric {
-    type Output = MinimalOut;
-    fn id(&self) -> MetricId {
-        MetricId::new("planned", implementation!(1))
-    }
-    fn score_specs(&self) -> &[ScoreSpec] {
-        core::slice::from_ref(&SCORE_SPEC)
-    }
-    fn map_specs(&self) -> &[ScoreSpec] {
-        core::slice::from_ref(&MAP_SPEC)
-    }
-    fn min_size(&self) -> Option<(u32, u32)> {
-        Some((8, 8))
-    }
-    fn plan_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
-        let (w, h) = query.reference().size();
-        if w < 8 || h < 8 {
-            return fail(MetricError::new(ErrorKind::TooSmall));
-        }
-        let want_map = check_map(query)?;
-        let unpack = if query.reference().is_linear_srgb_f32_planar()
-            && query.reference().storage() != StorageKind::Banded
-        {
-            0
-        } else {
-            px_bytes(w, h, 12)?
-        };
-        let work = px_bytes(w, h, if want_map { 44 } else { 32 })?.saturating_add(unpack);
-        let out = if want_map && query.delivery() == OutputDelivery::Owned {
-            px_bytes(w, h, 4)?
-        } else {
-            0
-        };
-        Ok(ResourcePlan::cpu(OperationKind::Evaluate)
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_eval_scratch(MemoryFootprint::host_only(MemoryAmount::bounded(
-                work,
-                work.saturating_add(4096),
-            )))
-            .with_output(MemoryFootprint::host_only(MemoryAmount::exact(out)))
-            .with_wall_ms(10)
-            .with_cpu_ms(10)
-            .with_threading(ThreadingInformation::parallel(4))
-            .with_concurrency(query.concurrency().get().min(u32::MAX as usize) as u32))
-    }
-    fn evaluate(
-        &mut self,
-        _r: &FrameView<'_>,
-        _c: &FrameView<'_>,
-        _o: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        Ok(MinimalOut)
-    }
-}
-
-impl PrepareReference for PlannedMetric {
-    type Prepared = PlannedRef;
-    fn plan_prepare(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
-        let (w, h) = query.reference().size();
-        if w < 8 || h < 8 {
-            return fail(MetricError::new(ErrorKind::TooSmall));
-        }
-        let retained = px_bytes(w, h, 24)?;
-        let prep_peak = retained.saturating_add(px_bytes(w, h, 12)?);
-        Ok(ResourcePlan::cpu(OperationKind::PrepareReference)
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_prepare_peak(MemoryFootprint::host_only(MemoryAmount::bounded(
-                prep_peak,
-                prep_peak.saturating_add(4096),
-            )))
-            .with_retained(MemoryFootprint::host_only(MemoryAmount::bounded(
-                retained,
-                retained.saturating_add(1024),
-            ))))
-    }
-    fn warm_reference(&self, r: &FrameView<'_>, _o: EvalOpts<'_>) -> MetricResult<Self::Prepared> {
-        let (width, height) = r.size();
-        Ok(PlannedRef { width, height })
-    }
-}
-
-impl WarmReference for PlannedRef {
-    type Output = MinimalOut;
-    fn plan_eval(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
-        let want_map = check_map(query)?;
-        let scratch = px_bytes(self.width, self.height, if want_map { 28 } else { 16 })?;
-        let out = if want_map && query.delivery() == OutputDelivery::Owned {
-            px_bytes(self.width, self.height, 4)?
-        } else {
-            0
-        };
-        Ok(ResourcePlan::cpu(OperationKind::WarmEvaluate)
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_eval_scratch(MemoryFootprint::host_only(MemoryAmount::bounded(
-                scratch,
-                scratch.saturating_add(4096),
-            )))
-            .with_output(MemoryFootprint::host_only(MemoryAmount::exact(out)))
-            .with_concurrency(query.concurrency().get().min(u32::MAX as usize) as u32))
-    }
-    fn evaluate(&mut self, _c: &FrameView<'_>, _o: EvalOpts<'_>) -> MetricResult<Self::Output> {
-        Ok(MinimalOut)
-    }
-}
-
-impl PrepareRegion for PlannedRef {
-    type Region<'a> = PlannedRegion;
-    fn plan_region(
-        &self,
-        region: PixelRect,
-        _query: &ResourceQuery<'_>,
-    ) -> MetricResult<ResourcePlan> {
-        if region.width < 8 || region.height < 8 {
-            return fail(MetricError::new(ErrorKind::TooSmall));
-        }
-        // Borrowing parent zero-copy -> retained == 0!
-        Ok(ResourcePlan::cpu(OperationKind::PrepareRegion { region })
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_prepare_peak(MemoryFootprint::zero())
-            .with_retained(MemoryFootprint::zero()))
-    }
-    fn warm_region<'a>(&'a self, r: PixelRect, _o: EvalOpts<'_>) -> MetricResult<Self::Region<'a>> {
-        Ok(PlannedRegion {
-            width: r.width,
-            height: r.height,
-        })
-    }
-}
-
-impl WarmReference for PlannedRegion {
-    type Output = MinimalOut;
-    fn plan_eval(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
-        let want_map = check_map(query)?;
-        let scratch = px_bytes(self.width, self.height, if want_map { 28 } else { 16 })?;
-        Ok(ResourcePlan::cpu(OperationKind::WarmEvaluate)
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_eval_scratch(MemoryFootprint::host_only(MemoryAmount::exact(scratch))))
-    }
-    fn evaluate(&mut self, _c: &FrameView<'_>, _o: EvalOpts<'_>) -> MetricResult<Self::Output> {
-        Ok(MinimalOut)
-    }
-}
-
-impl PreparePatchSession for PlannedRef {
-    type Session<'a> = PlannedSession;
-    fn plan_patch_session(&self, _query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
-        let ret = px_bytes(self.width, self.height, 24)?;
-        Ok(ResourcePlan::cpu(OperationKind::PreparePatchSession)
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_prepare_peak(MemoryFootprint::host_only(MemoryAmount::exact(ret + 4096)))
-            .with_retained(MemoryFootprint::host_only(MemoryAmount::exact(ret))))
-    }
-    fn warm_patch_session<'a>(
-        &'a self,
-        _b: &FrameView<'_>,
-        _o: EvalOpts<'_>,
-    ) -> MetricResult<Self::Session<'a>> {
-        Ok(PlannedSession {
-            width: self.width,
-            height: self.height,
-        })
-    }
-}
-
-impl PatchSession for PlannedSession {
-    type Output = MinimalOut;
-    fn plan_patch(
-        &self,
-        region: PixelRect,
-        _query: &ResourceQuery<'_>,
-    ) -> MetricResult<ResourcePlan> {
-        let scratch = px_bytes(region.width, region.height, 32)?;
-        Ok(ResourcePlan::cpu(OperationKind::PatchProbe { region })
-            .with_bound_scope(BoundScope::MetricOwned)
-            .with_eval_scratch(MemoryFootprint::host_only(MemoryAmount::exact(scratch))))
-    }
-    fn with_current(
-        &self,
-        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
-    ) -> MetricResult<()> {
-        consumer(&EvaluationRef::new(&MinimalOut))
-    }
-    fn reset_candidate(
-        &mut self,
-        _baseline: &FrameView<'_>,
-        _opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        Ok(MinimalOut)
-    }
-    fn probe_patch(
-        &mut self,
-        _region: PixelRect,
-        _patch: &FrameView<'_>,
-        _opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        let _ = (self.width, self.height);
-        Ok(MinimalOut)
-    }
-    fn apply_patch(
-        &mut self,
-        _region: PixelRect,
-        _patch: &FrameView<'_>,
-        _opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        Ok(MinimalOut)
-    }
+fn planar_spec(w: u32, h: u32) -> FrameSpec {
+    FrameSpec::planar(
+        w,
+        h,
+        &[
+            PlaneFormat::new(PlaneRole::R, SampleType::F32),
+            PlaneFormat::new(PlaneRole::G, SampleType::F32),
+            PlaneFormat::new(PlaneRole::B, SampleType::F32),
+        ],
+    )
+    .with_color(ColorSpace::LINEAR_SRGB)
 }
 
 #[test]
-fn legacy_metric_defaults_to_unknown_without_breaking_0_1_contract() {
-    let spec = FrameSpec::packed(32, 32, formats::RGB8_SRGB.clone());
-    let plan = plan_score(&MinimalLegacyMetric, &ResourceQuery::new(spec)).unwrap();
-    assert_eq!(plan.operation(), OperationKind::Evaluate);
-    assert!(plan.operation_peak().is_unknown());
-    assert_eq!(plan.bound_scope(), BoundScope::None);
-    assert_eq!(plan.fits_host_budget(u64::MAX), BudgetCheck::Unknown);
+fn adaptive_multiscale_and_nonsymmetric_scale_weights() {
+    // Adaptive 2-scale layout like butteraugli/margarine (scale 1 active iff min(w,h) >= 15)
+    let layout = ScaleLayout::new(2, 15, 0, 16);
+    let g_small = layout.geometry(14, 14, 0, 0).unwrap();
+    assert_eq!(g_small.active_scales, 1);
+    assert_eq!(g_small.scale_px[0], 16 * 14);
+    assert_eq!(g_small.scale_px[1], 0);
+
+    let g_two = layout.geometry(15, 15, 0, 0).unwrap();
+    assert_eq!(g_two.active_scales, 2);
+    assert_eq!(g_two.scale_px[0], 16 * 15);
+    assert_eq!(g_two.scale_px[1], 16 * 8);
+
+    // Nonsymmetric per-scale byte rates (e.g. scale 0 = 88 B/px, scale 1.. = 64 B/px)
+    let cvvdp_layout = ScaleLayout::new(16, 8, 0, 1);
+    let f = MemoryFormula::ZERO.with_scales_q8([
+        MemoryFormula::bpp(88),
+        MemoryFormula::bpp(64),
+        MemoryFormula::bpp(64),
+        MemoryFormula::bpp(64),
+    ]);
+    let g = cvvdp_layout.geometry(1024, 768, 0, 0).unwrap();
+    let expected = g.scale_px[0] * 88 + (g.scale_px[1] + g.scale_px[2] + g.scale_px[3]) * 64;
+    assert_eq!(f.eval_bytes(cvvdp_layout, 1024, 768, 1), Some(expected));
 }
 
 #[test]
-fn checked_planning_refuses_bad_geometry_orientation_and_limits_pre_alloc() {
-    let bad_zero = ResourceQuery::new(FrameSpec::packed(0, 16, formats::RGB8_SRGB.clone()));
-    assert_eq!(
-        plan_score(&PlannedMetric, &bad_zero)
-            .unwrap_err()
-            .error()
-            .kind(),
-        ErrorKind::InvalidInput
+fn strip_and_tile_streaming_caps_by_scale_height() {
+    // 2-scale 168-row strip layout (like margarine)
+    let layout = ScaleLayout::new(2, 15, 0, 16);
+    let f = MemoryFormula::ZERO.with_strip(168, 0, 0, MemoryFormula::bpp(140));
+    // At h = 96: neither scale is capped (scale0 = 96, scale1 = 48)
+    let b96 = f.eval_bytes(layout, 256, 96, 1).unwrap();
+    assert_eq!(b96, (256 * 96 + 128 * 48) * 140);
+    // At h = 384 vs h = 768: BOTH scales saturate at 168 rows => IDENTICAL bytes!
+    let b384 = f.eval_bytes(layout, 512, 384, 1).unwrap();
+    let b768 = f.eval_bytes(layout, 512, 768, 1).unwrap();
+    assert_eq!(b384, b768);
+
+    // 2D tile cap (tile_cols = 256) saturates across BOTH width and height!
+    let tiled = MemoryFormula::ZERO.with_strip(128, 256, MemoryFormula::bpp(64), 0);
+    let t1 = tiled.eval_bytes(ScaleLayout::SINGLE, 512, 512, 1).unwrap();
+    let t2 = tiled
+        .eval_bytes(ScaleLayout::SINGLE, 2048, 2048, 1)
+        .unwrap();
+    assert_eq!(t1, t2);
+    assert_eq!(t1, 256 * 128 * 64);
+}
+
+#[test]
+fn serial_vs_parallel_thread_scaling_and_concurrency() {
+    const PROFILE: MetricCostProfile =
+        MetricCostProfile::new(ScaleLayout::new(2, 15, 0, 16), (8, 8))
+            .with_threading(6, true)
+            .with_host_formulas(
+                MemoryFormula::ZERO
+                    .with_all_scales_q8(MemoryFormula::bpp(56))
+                    .with_bound(15, 64 * 1024),
+                MemoryFormula::ZERO
+                    .with_all_scales_q8(MemoryFormula::bpp(48))
+                    .with_bound(10, 16 * 1024),
+                MemoryFormula::ZERO
+                    .with_all_scales_q8(MemoryFormula::bpp(80))
+                    .with_worker_scaling(0, 0, 0, MemoryFormula::bpp(16))
+                    .with_bound(15, 64 * 1024),
+            )
+            .with_layout_deltas(
+                MemoryFormula::ZERO.with_scale0_q8(MemoryFormula::bpp(15)),
+                MemoryFormula::ZERO.with_scale0_q8(MemoryFormula::bpp(24)),
+                MemoryFormula::ZERO.with_scale0_q8(MemoryFormula::bpp(24)),
+            )
+            .with_map_deltas(
+                MemoryFormula::ZERO.with_scale0_q8(MemoryFormula::bpp(4)),
+                MemoryFormula::ZERO,
+                MemoryFormula::bpp(4),
+            );
+
+    let spec = planar_spec(256, 256);
+    let q_serial = ResourceQuery::new(spec.clone()).with_max_threads(NonZeroUsize::new(1).unwrap());
+    let q_par = ResourceQuery::new(spec.clone()).with_max_threads(NonZeroUsize::new(4).unwrap());
+    let p_serial = PROFILE
+        .plan_standard_rgb(
+            OperationKind::WarmEvaluate,
+            &q_serial,
+            &["diffmap"],
+            Some((256, 256)),
+            "demo",
+        )
+        .unwrap();
+    let p_par = PROFILE
+        .plan_standard_rgb(
+            OperationKind::WarmEvaluate,
+            &q_par,
+            &["diffmap"],
+            Some((256, 256)),
+            "demo",
+        )
+        .unwrap();
+    assert!(
+        p_par.eval_scratch().host().estimate_bytes().unwrap()
+            > p_serial.eval_scratch().host().estimate_bytes().unwrap()
     );
 
-    let bad_orient = ResourceQuery::new(
-        FrameSpec::packed(32, 32, formats::RGB8_SRGB.clone())
-            .with_orientation(Orientation::Rotate90),
-    );
-    assert_eq!(
-        plan_score(&PlannedMetric, &bad_orient)
-            .unwrap_err()
-            .error()
-            .kind(),
-        ErrorKind::UnsupportedInput
-    );
-
-    let bad_dims = ResourceQuery::new(FrameSpec::packed(32, 32, formats::RGB8_SRGB.clone()))
-        .with_candidate(FrameSpec::packed(16, 32, formats::RGB8_SRGB.clone()));
-    assert_eq!(
-        plan_score(&PlannedMetric, &bad_dims)
-            .unwrap_err()
-            .error()
-            .kind(),
-        ErrorKind::DimensionMismatch
+    // Packed RGB8 pays unpack delta; planar F32 pays 0
+    let rgb8 = FrameSpec::packed(256, 256, formats::RGB8_SRGB.clone());
+    let p_rgb8 = PROFILE
+        .plan_standard_rgb(
+            OperationKind::WarmEvaluate,
+            &ResourceQuery::new(rgb8).with_max_threads(NonZeroUsize::new(1).unwrap()),
+            &["diffmap"],
+            Some((256, 256)),
+            "demo",
+        )
+        .unwrap();
+    assert!(
+        p_rgb8.eval_scratch().host().estimate_bytes().unwrap()
+            > p_serial.eval_scratch().host().estimate_bytes().unwrap()
     );
 
-    let over_cap = ResourceQuery::new(FrameSpec::packed(32, 32, formats::RGB8_SRGB.clone()))
-        .with_max_pixels(100);
+    // Owned map allocates output; lending does not
+    let p_own = PROFILE
+        .plan_standard_rgb(
+            OperationKind::WarmEvaluate,
+            &ResourceQuery::new(spec.clone())
+                .with_map("diffmap")
+                .with_delivery(OutputDelivery::Owned),
+            &["diffmap"],
+            Some((256, 256)),
+            "demo",
+        )
+        .unwrap();
+    let p_lend = PROFILE
+        .plan_standard_rgb(
+            OperationKind::WarmEvaluate,
+            &ResourceQuery::new(spec.clone())
+                .with_map("diffmap")
+                .with_delivery(OutputDelivery::Lending),
+            &["diffmap"],
+            Some((256, 256)),
+            "demo",
+        )
+        .unwrap();
+    assert_eq!(p_own.output().host().estimate_bytes(), Some(256 * 256 * 4));
+    assert_eq!(p_lend.output().host().estimate_bytes(), Some(0));
+
+    // Combined prepare + 4 concurrent warm evals charges retained once + 4 * scratch
+    let prep = PROFILE
+        .plan_standard_rgb(
+            OperationKind::PrepareReference,
+            &q_serial,
+            &["diffmap"],
+            None,
+            "demo",
+        )
+        .unwrap();
+    let c1 = ResourcePlan::combined_prepare_and_eval_host(&prep, &p_serial, 1)
+        .upper_bound_bytes()
+        .unwrap();
+    let c4 = ResourcePlan::combined_prepare_and_eval_host(&prep, &p_serial, 4)
+        .upper_bound_bytes()
+        .unwrap();
+    assert!(c4 > c1);
+
+    // Zero-copy PrepareRegion returns 0 retained and 0 prepare_peak
+    let reg = PixelRect::new(0, 0, 64, 64);
+    let p_reg = PROFILE
+        .plan_standard_rgb(
+            OperationKind::PrepareRegion { region: reg },
+            &q_serial,
+            &["diffmap"],
+            Some((256, 256)),
+            "demo",
+        )
+        .unwrap();
+    assert_eq!(p_reg.prepare_peak(), MemoryFootprint::ZERO);
+    assert_eq!(p_reg.retained(), MemoryFootprint::ZERO);
+
+    // Overflow & invalid orientation refused
+    let huge = FrameSpec::packed(u32::MAX, u32::MAX, formats::RGB8_SRGB.clone());
     assert_eq!(
-        plan_score(&PlannedMetric, &over_cap)
+        PROFILE
+            .plan_standard_rgb(
+                OperationKind::Evaluate,
+                &ResourceQuery::new(huge),
+                &[],
+                None,
+                "demo"
+            )
             .unwrap_err()
             .error()
             .kind(),
         ErrorKind::Resource
     );
-
-    let bad_map =
-        ResourceQuery::new(FrameSpec::packed(32, 32, formats::RGB8_SRGB.clone())).with_map("bogus");
+    let rot = spec.with_orientation(Orientation::Rotate90);
     assert_eq!(
-        plan_score(&PlannedMetric, &bad_map)
+        PROFILE
+            .plan_standard_rgb(
+                OperationKind::Evaluate,
+                &ResourceQuery::new(rot),
+                &[],
+                None,
+                "demo"
+            )
             .unwrap_err()
             .error()
             .kind(),
-        ErrorKind::NoMap
+        ErrorKind::UnsupportedInput
     );
 }
 
+#[derive(Clone)]
+struct DummyNr;
+struct DummyOut(f64);
+static SPEC: ScoreSpec = ScoreSpec::new("nr", Direction::Higher).with_perfect(1.0);
+impl Evaluation for DummyOut {
+    fn scores(&self) -> impl Iterator<Item = Score<'_>> {
+        core::iter::once(Score::new(&SPEC, self.0))
+    }
+}
+impl NoReferenceMetric for DummyNr {
+    type Output = DummyOut;
+    fn id(&self) -> MetricId {
+        MetricId::new("nr", implementation!(1))
+    }
+    fn plan_image_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        let px = query.reference().pixels().unwrap_or(0);
+        Ok(ResourcePlan::modeled(OperationKind::Evaluate)
+            .with_eval_scratch(MemoryFootprint::host_only(MemoryAmount::bounded(
+                px * 12,
+                px * 16,
+            )))
+            .with_output(MemoryFootprint::host_only(MemoryAmount::exact(64))))
+    }
+    fn evaluate_image(&mut self, _: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<DummyOut> {
+        fail(MetricError::new(ErrorKind::UnsupportedRequest))
+    }
+}
+
 #[test]
-fn typed_and_erased_planning_agree_across_prepare_warm_region_and_patch() {
-    let buf = vec![0u8; 32 * 32 * 3];
-    let frame = FrameView::Packed(PixelView::new(&buf, 32, 32, 96, &formats::RGB8_SRGB).unwrap());
-    let spec = FrameSpec::from_frame(&frame);
-    let q_score = ResourceQuery::new(spec.clone());
-    let q_map_owned = ResourceQuery::new(spec.clone()).with_map("diffmap");
-    let q_map_lend = ResourceQuery::new(spec.clone())
-        .with_map("diffmap")
-        .with_lending();
-    let q_conc = ResourceQuery::new(spec.clone()).with_concurrency(NonZeroUsize::new(4).unwrap());
+fn paired_no_reference_and_free_plan_functions() {
+    let spec =
+        FrameSpec::packed(64, 64, formats::RGB8_SRGB.clone()).with_storage(StorageKind::Contiguous);
+    let q = ResourceQuery::new(spec);
+    let p_nr = plan_score_image(&DummyNr, &q).unwrap();
+    assert_eq!(
+        p_nr.eval_scratch().host().estimate_bytes(),
+        Some(64 * 64 * 12)
+    );
 
-    let typed_prep = plan_prepare(&PlannedMetric, &q_score).unwrap();
-    let typed_ref = prepare_reference(&PlannedMetric, &frame, EvalOpts::new()).unwrap();
-    let typed_eval_owned = typed_ref.plan_score(&q_map_owned).unwrap();
-    let typed_eval_lend = typed_ref.plan_score(&q_map_lend).unwrap();
-    assert!(typed_eval_lend.output().host().is_exact_zero());
-    assert_eq!(
-        typed_eval_owned.output().host().estimate_bytes(),
-        Some(32 * 32 * 4)
-    );
-    assert!(typed_eval_owned.retained().host().is_exact_zero());
+    let paired = PairedNoReference::new(DummyNr);
+    let p_cold = plan_score(&paired, &q).unwrap();
+    assert!(p_cold.eval_scratch().host().estimate_bytes().unwrap() >= 64 * 64 * 12);
+    let p_prep = plan_prepare(&paired, &q).unwrap();
+    assert_eq!(p_prep.retained().host().estimate_bytes(), Some(64));
+}
 
-    let rect = PixelRect::new(0, 0, 16, 16);
-    let typed_reg_prep = typed_ref.plan_region(rect, &q_score).unwrap();
-    let typed_reg = typed_ref.prepare_region(rect, EvalOpts::new()).unwrap();
-    let typed_reg_eval = typed_reg
-        .plan_score(&ResourceQuery::new(typed_reg.bound_frame_spec()))
-        .unwrap();
-
-    let typed_sess_prep = typed_ref.plan_patch_session(&q_score).unwrap();
-    let typed_sess = typed_ref
-        .prepare_patch_session(&frame, EvalOpts::new())
-        .unwrap();
-    let patch_q = ResourceQuery::new(FrameSpec::packed(16, 16, formats::RGB8_SRGB.clone()));
-    let typed_patch = typed_sess.plan_patch(rect, &patch_q).unwrap();
-
-    // Erased path behind Box<dyn DynPrepareReference>
-    let erased: Box<dyn DynPrepareReference> = Box::new(
-        Erased::new(PlannedMetric)
-            .enable_sync()
-            .enable_region()
-            .enable_patch(),
+#[test]
+fn unknown_amount_never_pretends_to_be_zero() {
+    assert_eq!(MemoryAmount::Unknown.estimate_bytes(), None);
+    assert_eq!(MemoryAmount::Unknown.upper_bound_bytes(), None);
+    assert!(
+        MemoryAmount::Unknown
+            .saturating_add(MemoryAmount::exact(10))
+            .is_unknown()
     );
-    assert_eq!(
-        plan_score(&*erased, &q_conc).unwrap(),
-        plan_score(&PlannedMetric, &q_conc).unwrap()
-    );
-    assert_eq!(erased.plan_prepare_erased(&q_score).unwrap(), typed_prep);
-
-    let erased_ref = erased
-        .warm_reference_erased(&frame, EvalOpts::new())
-        .unwrap();
-    assert_eq!(
-        erased_ref.plan_eval(&q_map_owned).unwrap(),
-        typed_eval_owned
-    );
-    assert_eq!(erased_ref.plan_eval(&q_map_lend).unwrap(), typed_eval_lend);
-    assert_eq!(
-        erased_ref
-            .plan_region_erased(rect, &q_score)
-            .unwrap()
-            .unwrap(),
-        typed_reg_prep
-    );
-    let erased_reg = erased_ref
-        .warm_region_erased(rect, EvalOpts::new())
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        erased_reg
-            .plan_eval(&ResourceQuery::new(typed_reg.bound_frame_spec()))
-            .unwrap(),
-        typed_reg_eval
-    );
-    assert_eq!(
-        erased_ref
-            .plan_patch_session_erased(&q_score)
-            .unwrap()
-            .unwrap(),
-        typed_sess_prep
-    );
-    let erased_sess = erased_ref
-        .warm_patch_session_erased(&frame, EvalOpts::new())
-        .unwrap()
-        .unwrap();
-    assert_eq!(erased_sess.plan_patch(rect, &patch_q).unwrap(), typed_patch);
-
-    // Combine helpers charge parent cache once
-    let warm_c4 = ResourcePlan::combine_warm(&typed_prep, &typed_eval_lend, 4);
-    assert_eq!(
-        warm_c4.host().estimate_bytes(),
-        Some(
-            typed_prep.retained().host().estimate_bytes().unwrap()
-                + 4 * typed_eval_lend
-                    .eval_scratch()
-                    .host()
-                    .estimate_bytes()
-                    .unwrap()
-        )
-    );
+    assert_eq!(MemoryAmount::Unknown.saturating_mul(0), MemoryAmount::ZERO);
+    let plan = ResourcePlan::unknown(OperationKind::Evaluate);
+    assert!(plan.total_host_bytes_for_concurrency(1).is_unknown());
+    assert!(plan.total_device_bytes_for_concurrency(1).is_unknown());
 }

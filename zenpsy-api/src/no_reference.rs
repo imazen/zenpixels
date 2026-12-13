@@ -1,6 +1,6 @@
 //! Single-image (no-reference) quality metrics and pair adapter.
 use crate::FrameView;
-use crate::resource::{MemoryFootprint, OperationKind, ResourcePlan, ResourceQuery};
+use crate::resource::{OperationKind, ResourcePlan, ResourceQuery};
 use crate::{
     EvalOpts, Evaluation, MapRequest, Metric, MetricId, MetricResult, PrepareReference, Score,
     ScoreSpec, WarmReference, score_image,
@@ -141,29 +141,18 @@ impl<M: NoReferenceMetric> Metric for PairedNoReference<M> {
             .eval_scratch()
             .saturating_add(r_plan.output())
             .max_envelope(r_plan.output().saturating_add(c_plan.eval_scratch()));
-        let mut plan = ResourcePlan::unknown(OperationKind::Evaluate)
-            .with_bound_scope(if r_plan.bound_scope() == c_plan.bound_scope() {
-                r_plan.bound_scope()
-            } else {
-                crate::resource::BoundScope::None
-            })
-            .with_prepare_peak(MemoryFootprint::zero())
-            .with_retained(MemoryFootprint::zero())
+        let mut plan = ResourcePlan::modeled(OperationKind::Evaluate)
             .with_eval_scratch(peak_scratch)
             .with_output(r_plan.output().saturating_add(c_plan.output()))
             .with_context_init(r_plan.context_init().max_envelope(c_plan.context_init()))
-            .with_concurrency(query.concurrency().get().min(u32::MAX as usize) as u32);
-        if let Some(b) = c_plan.backend().or_else(|| r_plan.backend()) {
-            plan = plan.with_backend(b);
-        }
+            .with_concurrency(query.concurrency().get().min(u32::MAX as usize) as u32)
+            .with_max_scaling_threads(
+                r_plan
+                    .max_scaling_threads()
+                    .max(c_plan.max_scaling_threads()),
+            );
         if let (Some(rw), Some(cw)) = (r_plan.wall_ms(), c_plan.wall_ms()) {
             plan = plan.with_wall_ms(rw.saturating_add(cw));
-        }
-        if let (Some(rc), Some(cc)) = (r_plan.cpu_ms(), c_plan.cpu_ms()) {
-            plan = plan.with_cpu_ms(rc.saturating_add(cc));
-        }
-        if let Some(t) = c_plan.threading().or_else(|| r_plan.threading()) {
-            plan = plan.with_threading(t);
         }
         Ok(plan)
     }
@@ -199,24 +188,13 @@ where
         let r_plan = self.0.plan_image_resources(&ref_query)?;
         let retained = r_plan.output();
         let prep_peak = r_plan.eval_scratch().saturating_add(retained);
-        let mut plan = ResourcePlan::unknown(OperationKind::PrepareReference)
-            .with_bound_scope(r_plan.bound_scope())
+        let mut plan = ResourcePlan::modeled(OperationKind::PrepareReference)
             .with_prepare_peak(prep_peak)
             .with_retained(retained)
-            .with_eval_scratch(MemoryFootprint::zero())
-            .with_output(MemoryFootprint::zero())
-            .with_context_init(r_plan.context_init());
-        if let Some(b) = r_plan.backend() {
-            plan = plan.with_backend(b);
-        }
+            .with_context_init(r_plan.context_init())
+            .with_max_scaling_threads(r_plan.max_scaling_threads());
         if let Some(w) = r_plan.wall_ms() {
             plan = plan.with_wall_ms(w);
-        }
-        if let Some(c) = r_plan.cpu_ms() {
-            plan = plan.with_cpu_ms(c);
-        }
-        if let Some(t) = r_plan.threading() {
-            plan = plan.with_threading(t);
         }
         Ok(plan)
     }
@@ -239,25 +217,14 @@ impl<M: NoReferenceMetric> WarmReference for PairedReference<M> {
     fn plan_eval(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
         let cand_query = query.with_reference_spec(query.effective_candidate().clone());
         let c_plan = self.metric.plan_image_resources(&cand_query)?;
-        let mut plan = ResourcePlan::unknown(OperationKind::WarmEvaluate)
-            .with_bound_scope(c_plan.bound_scope())
-            .with_prepare_peak(MemoryFootprint::zero())
-            .with_retained(MemoryFootprint::zero())
+        let mut plan = ResourcePlan::modeled(OperationKind::WarmEvaluate)
             .with_eval_scratch(c_plan.eval_scratch())
             .with_output(c_plan.output())
             .with_context_init(c_plan.context_init())
-            .with_concurrency(query.concurrency().get().min(u32::MAX as usize) as u32);
-        if let Some(b) = c_plan.backend() {
-            plan = plan.with_backend(b);
-        }
+            .with_concurrency(query.concurrency().get().min(u32::MAX as usize) as u32)
+            .with_max_scaling_threads(c_plan.max_scaling_threads());
         if let Some(w) = c_plan.wall_ms() {
             plan = plan.with_wall_ms(w);
-        }
-        if let Some(c) = c_plan.cpu_ms() {
-            plan = plan.with_cpu_ms(c);
-        }
-        if let Some(t) = c_plan.threading() {
-            plan = plan.with_threading(t);
         }
         Ok(plan)
     }

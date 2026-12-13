@@ -9,15 +9,15 @@
 
 ## summary
 #
-#   inherent methods                           31
-#   trait roster entries (type × trait)        23
+#   inherent methods                           36
+#   trait roster entries (type × trait)        21
 #   conditional trait impls (verbatim)          2
 #
 # per-module pub lines:
 #   (root)                           25
-#   resource                          6
+#   resource                         11
 
-## items (31 lines)
+## items (36 lines)
 
 pub fn Backend::assert_fields_are_eq(&self)
 pub fn Erased<M, erased::Caps<S, R, K>>::plan_prepare_erased(&self, &resource::ResourceQuery<'_>) -> MetricResult<resource::ResourcePlan>
@@ -44,14 +44,19 @@ pub fn Implementation::assert_fields_are_eq(&self)
 pub fn MapGrid::assert_fields_are_eq(&self)
 pub fn MapRequest<'a>::assert_fields_are_eq(&self)
 pub fn MetricId::assert_fields_are_eq(&self)
-pub fn resource::ComputeEnvironment::assert_fields_are_eq(&self)
+pub fn resource::FrameLayoutSpec::assert_fields_are_eq(&self)
+pub fn resource::FrameSpec::assert_fields_are_eq(&self)
 pub fn resource::MemoryAmount::assert_fields_are_eq(&self)
 pub fn resource::MemoryFootprint::assert_fields_are_eq(&self)
+pub fn resource::MemoryFormula::assert_fields_are_eq(&self)
+pub fn resource::MetricCostProfile::assert_fields_are_eq(&self)
 pub fn resource::OperationKind::assert_fields_are_eq(&self)
+pub fn resource::PlanarLayoutSpec::assert_fields_are_eq(&self)
 pub fn resource::ResourcePlan::assert_fields_are_eq(&self)
-pub fn resource::ThreadingInformation::assert_fields_are_eq(&self)
+pub fn resource::ScaleGeometry::assert_fields_are_eq(&self)
+pub fn resource::ScaleLayout::assert_fields_are_eq(&self)
 
-## trait impls (23 types)
+## trait impls (21 types)
 
 Backend: TrivialClone
 Direction: TrivialClone
@@ -65,16 +70,14 @@ MapView<'a>: TrivialClone
 PatchDecision: TrivialClone
 ReferenceMemory: TrivialClone
 Score<'a>: TrivialClone
-resource::BoundScope: TrivialClone
-resource::BudgetCheck: TrivialClone
-resource::ComputeEnvironment: TrivialClone
 resource::MemoryAmount: TrivialClone
 resource::MemoryFootprint: TrivialClone
+resource::MemoryFormula: TrivialClone
+resource::MetricCostProfile: TrivialClone
 resource::OperationKind: TrivialClone
 resource::OutputDelivery: TrivialClone
-resource::ResourcePlan: TrivialClone
-resource::SimdTier: TrivialClone
+resource::ScaleGeometry: TrivialClone
+resource::ScaleLayout: TrivialClone
 resource::StorageKind: TrivialClone
-resource::ThreadingInformation: TrivialClone
 impl<M: PrepareReference, S: SyncFactory<M, R, K>, R: Regions<PreparedReference<<M as PrepareReference>::Prepared>> + 'static, K: PatchSessions<PreparedReference<<M as PrepareReference>::Prepared>> + 'static> DynPrepareReference for Erased<M, erased::Caps<S, R, K>> where <M as Metric>::Output: 'static
 impl<P: WarmReference, S, R: Regions<P>, K: PatchSessions<P>> DynWarmReference for Erased<P, erased::Caps<S, R, K>> where <P as WarmReference>::Output: 'static

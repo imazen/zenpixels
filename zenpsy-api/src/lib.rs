@@ -193,9 +193,9 @@ pub use metric::{
 pub use no_reference::{NoReferenceMetric, PairedEvaluation, PairedNoReference, PairedReference};
 pub use patch::{PatchDecision, PatchSession, PreparePatchSession, PreparedPatchSession};
 pub use resource::{
-    BoundScope, BudgetCheck, ComputeEnvironment, FrameLayoutSpec, FrameSpec, MemoryAmount,
-    MemoryFootprint, OperationKind, OutputDelivery, PlanarLayoutSpec, ResourcePlan, ResourceQuery,
-    SimdTier, StorageKind, ThreadingInformation,
+    FrameLayoutSpec, FrameSpec, MemoryAmount, MemoryFootprint, MemoryFormula, MetricCostProfile,
+    OperationKind, OutputDelivery, PlanarLayoutSpec, ResourcePlan, ResourceQuery, ScaleGeometry,
+    ScaleLayout, StorageKind, validate_standard_rgb_spec,
 };
 pub use whereat;
 pub use zenpixels;

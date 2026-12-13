@@ -8,250 +8,96 @@
 
 ## summary
 #
-#   pub modules                                 6
-#   pub types (struct/enum/trait/alias)        42
-#   pub consts/statics                          4
-#   free functions                             41
-#   inherent methods                           56
-#   struct fields                             156
-#   enum variants                              29
-#   trait roster entries (type × trait)       210
-#   auto-trait-complete types                  40
+#   pub modules                                 5
+#   pub types (struct/enum/trait/alias)        18
+#   pub consts/statics                          2
+#   free functions                             44
+#   inherent methods                           30
+#   struct fields                              50
+#   enum variants                               7
+#   trait roster entries (type × trait)        75
+#   auto-trait-complete types                  16
 #
 # per-module pub lines:
-#   (root)                           39
-#   calibration                     223
+#   (root)                           38
+#   calibration                      69
 #   fixtures                         29
 #   pulse                            15
-#   resource                         28
+#   resource                          5
 
-## items (329 lines)
+## items (151 lines)
 
 pub mod zenpsy_testkit
 pub mod calibration
-#[non_exhaustive] pub enum calibration::CalibrationError
-pub calibration::CalibrationError::ExternalRunnerFailed
-pub calibration::CalibrationError::ExternalRunnerFailed::exit_code: core::option::Option<i32>
-pub calibration::CalibrationError::ExternalRunnerFailed::stderr: alloc::string::String
-pub calibration::CalibrationError::InsufficientSamples
-pub calibration::CalibrationError::InsufficientSamples::found: usize
-pub calibration::CalibrationError::InsufficientSamples::needed: usize
-pub calibration::CalibrationError::Io(alloc::string::String)
-pub calibration::CalibrationError::Json
-pub calibration::CalibrationError::Json::detail: alloc::string::String
-pub calibration::CalibrationError::Json::line: usize
-pub calibration::CalibrationError::MetricError(alloc::string::String)
-pub calibration::CalibrationError::SchemaMismatch
-pub calibration::CalibrationError::SchemaMismatch::found: alloc::string::String
-pub calibration::CalibrationError::SchemaMismatch::line: usize
-pub calibration::CalibrationError::UnsupportedPlatform(&'static str)
-pub enum calibration::CalibrationPhase
-pub calibration::CalibrationPhase::ColdEval
-pub calibration::CalibrationPhase::PreparePeak
-pub calibration::CalibrationPhase::Retained
-pub calibration::CalibrationPhase::WarmEvalAdditional
-pub calibration::CalibrationPhase::WarmEvalTotal
-pub enum calibration::MemoryAxis
-pub calibration::MemoryAxis::Device
-pub calibration::MemoryAxis::Host
-pub enum calibration::SampleStatus
-pub calibration::SampleStatus::Cancelled
-pub calibration::SampleStatus::Ok
-pub calibration::SampleStatus::ProbeUnavailable
-pub calibration::SampleStatus::Refused
-pub calibration::SampleStatus::Refused::error_kind: alloc::string::String
-pub struct calibration::AffineMemoryModel
-pub calibration::AffineMemoryModel::bytes_per_pixel: f64
-pub calibration::AffineMemoryModel::intercept_bytes: f64
-pub fn calibration::AffineMemoryModel::predict_bytes(&self, u64) -> u64
 pub struct calibration::BoundMiss
-pub calibration::BoundMiss::axis: calibration::MemoryAxis
-pub calibration::BoundMiss::metric_id: alloc::string::String
+pub calibration::BoundMiss::bound_bytes: u64
+pub calibration::BoundMiss::mode: alloc::string::String
 pub calibration::BoundMiss::observed_bytes: u64
-pub calibration::BoundMiss::overflow_bytes: u64
-pub calibration::BoundMiss::phase: calibration::CalibrationPhase
-pub calibration::BoundMiss::ratio: f64
-pub calibration::BoundMiss::reported_bound_bytes: u64
-pub calibration::BoundMiss::sample_index: usize
-pub struct calibration::BoundValidationReport
-pub calibration::BoundValidationReport::checked_bounds: usize
-pub calibration::BoundValidationReport::misses: alloc::vec::Vec<calibration::BoundMiss>
-pub calibration::BoundValidationReport::passed_bounds: usize
-pub calibration::BoundValidationReport::unavailable_observations: usize
-pub calibration::BoundValidationReport::unknown_bounds: usize
-pub fn calibration::BoundValidationReport::is_clean(&self) -> bool
-pub struct calibration::CalibrationPanel
-pub calibration::CalibrationPanel::samples: alloc::vec::Vec<calibration::CalibrationSample>
-pub fn calibration::CalibrationPanel::evaluate_reported_estimates(&self, core::option::Option<&str>, calibration::CalibrationPhase) -> calibration::EstimateAccuracyReport
-pub fn calibration::CalibrationPanel::fit_and_validate_holdout(&self, &str, calibration::CalibrationPhase, usize) -> core::result::Result<calibration::HoldoutCalibrationReport, calibration::CalibrationError>
-pub fn calibration::CalibrationPanel::from_jsonl(&str) -> core::result::Result<Self, calibration::CalibrationError>
-pub fn calibration::CalibrationPanel::new() -> Self
-pub fn calibration::CalibrationPanel::push(&mut self, calibration::CalibrationSample)
-pub fn calibration::CalibrationPanel::read_file(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, calibration::CalibrationError>
-pub fn calibration::CalibrationPanel::to_jsonl(&self) -> core::result::Result<alloc::string::String, calibration::CalibrationError>
-pub fn calibration::CalibrationPanel::validate_bounds(&self) -> calibration::BoundValidationReport
-pub fn calibration::CalibrationPanel::write_file(&self, impl core::convert::AsRef<std::path::Path>) -> core::result::Result<(), calibration::CalibrationError>
-pub struct calibration::CalibrationSample
-pub calibration::CalibrationSample::hardware: calibration::HardwareSnapshot
-pub calibration::CalibrationSample::input: calibration::InputSnapshot
-pub calibration::CalibrationSample::limits: calibration::ObservationLimits
-pub calibration::CalibrationSample::observations: calibration::PhaseObservations
-pub calibration::CalibrationSample::operation: calibration::OperationSnapshot
-pub calibration::CalibrationSample::reported_eval: core::option::Option<calibration::ReportedPlanSnapshot>
-pub calibration::CalibrationSample::reported_prepare: core::option::Option<calibration::ReportedPlanSnapshot>
-pub calibration::CalibrationSample::runner: calibration::RunnerIdentity
-pub calibration::CalibrationSample::schema_version: alloc::string::String
-pub calibration::CalibrationSample::status: calibration::SampleStatus
-pub struct calibration::CaptureConfig
-pub calibration::CaptureConfig::delivery: zenpsy_api::resource::OutputDelivery
-pub calibration::CaptureConfig::env: zenpsy_api::resource::ComputeEnvironment
-pub calibration::CaptureConfig::format_label: alloc::string::String
-pub calibration::CaptureConfig::map_key: core::option::Option<alloc::string::String>
-pub calibration::CaptureConfig::runner: calibration::RunnerIdentity
-pub calibration::CaptureConfig::split_group: core::option::Option<alloc::string::String>
-pub struct calibration::ConservativeBoundModel
-pub calibration::ConservativeBoundModel::base: calibration::AffineMemoryModel
-pub calibration::ConservativeBoundModel::fixed_margin_bytes: u64
-pub calibration::ConservativeBoundModel::safety_multiplier: f64
-pub fn calibration::ConservativeBoundModel::predict_bound_bytes(&self, u64) -> u64
-pub struct calibration::EstimateAccuracyReport
-pub calibration::EstimateAccuracyReport::max_abs_rel_err: f64
-pub calibration::EstimateAccuracyReport::max_underestimate_ratio: f64
-pub calibration::EstimateAccuracyReport::median_abs_rel_err: f64
-pub calibration::EstimateAccuracyReport::p95_abs_rel_err: f64
-pub calibration::EstimateAccuracyReport::sample_count: usize
-pub calibration::EstimateAccuracyReport::underestimate_count: usize
-pub struct calibration::ExternalRunRequest
-pub calibration::ExternalRunRequest::concurrencies: alloc::vec::Vec<u32>
-pub calibration::ExternalRunRequest::extra: serde_json::value::Value
-pub calibration::ExternalRunRequest::include_maps: bool
-pub calibration::ExternalRunRequest::metrics: alloc::vec::Vec<alloc::string::String>
-pub calibration::ExternalRunRequest::schema_version: alloc::string::String
-pub calibration::ExternalRunRequest::sizes: alloc::vec::Vec<(u32, u32)>
-pub fn calibration::ExternalRunRequest::new(alloc::vec::Vec<(u32, u32)>) -> Self
-pub struct calibration::ExternalRunner
-pub fn calibration::ExternalRunner::arg(self, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn calibration::ExternalRunner::args<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
-pub fn calibration::ExternalRunner::args_slice(&self) -> &[alloc::string::String]
-pub fn calibration::ExternalRunner::env(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn calibration::ExternalRunner::env_vars(&self) -> &[(alloc::string::String, alloc::string::String)]
-pub fn calibration::ExternalRunner::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn calibration::ExternalRunner::program(&self) -> &str
-pub fn calibration::ExternalRunner::run(&self, &calibration::ExternalRunRequest) -> core::result::Result<calibration::CalibrationPanel, calibration::CalibrationError>
-pub struct calibration::HardwareSnapshot
-pub calibration::HardwareSnapshot::arch: alloc::string::String
-pub calibration::HardwareSnapshot::cpu_cores: usize
-pub calibration::HardwareSnapshot::device_name: core::option::Option<alloc::string::String>
-pub calibration::HardwareSnapshot::os: alloc::string::String
-pub calibration::HardwareSnapshot::simd_tier: alloc::string::String
-pub calibration::HardwareSnapshot::total_device_bytes: core::option::Option<u64>
-pub calibration::HardwareSnapshot::total_ram_bytes: core::option::Option<u64>
-pub fn calibration::HardwareSnapshot::from_env(zenpsy_api::resource::ComputeEnvironment) -> Self
-pub struct calibration::HoldoutCalibrationReport
-pub calibration::HoldoutCalibrationReport::bound_model: calibration::ConservativeBoundModel
-pub calibration::HoldoutCalibrationReport::estimate_model: calibration::AffineMemoryModel
-pub calibration::HoldoutCalibrationReport::holdout_bound_misses: alloc::vec::Vec<calibration::BoundMiss>
-pub calibration::HoldoutCalibrationReport::holdout_count: usize
-pub calibration::HoldoutCalibrationReport::holdout_estimate_accuracy: calibration::EstimateAccuracyReport
-pub calibration::HoldoutCalibrationReport::holdout_max_bound_utilization: f64
-pub calibration::HoldoutCalibrationReport::metric_id: alloc::string::String
-pub calibration::HoldoutCalibrationReport::phase: calibration::CalibrationPhase
-pub calibration::HoldoutCalibrationReport::train_count: usize
-pub calibration::HoldoutCalibrationReport::train_estimate_accuracy: calibration::EstimateAccuracyReport
-pub struct calibration::InputSnapshot
-pub calibration::InputSnapshot::format_label: alloc::string::String
-pub calibration::InputSnapshot::height: u32
-pub calibration::InputSnapshot::layout: alloc::string::String
-pub calibration::InputSnapshot::pixels: u64
-pub calibration::InputSnapshot::storage: alloc::string::String
-pub calibration::InputSnapshot::uncompressed_bytes: core::option::Option<u64>
-pub calibration::InputSnapshot::width: u32
-pub fn calibration::InputSnapshot::from_spec(&zenpsy_api::resource::FrameSpec, impl core::convert::Into<alloc::string::String>) -> Self
-pub struct calibration::MemoryAmountSnapshot
-pub calibration::MemoryAmountSnapshot::estimate_bytes: core::option::Option<u64>
-pub calibration::MemoryAmountSnapshot::upper_bound_bytes: core::option::Option<u64>
-pub struct calibration::MemoryFootprintSnapshot
-pub calibration::MemoryFootprintSnapshot::device: calibration::MemoryAmountSnapshot
-pub calibration::MemoryFootprintSnapshot::host: calibration::MemoryAmountSnapshot
-pub struct calibration::ObservationLimits
-pub calibration::ObservationLimits::allocator_arena_retention_caveat: bool
-pub calibration::ObservationLimits::notes: alloc::vec::Vec<alloc::string::String>
-pub calibration::ObservationLimits::probe_kind: alloc::string::String
-pub calibration::ObservationLimits::rss_monotonic_hwm_caveat: bool
-pub calibration::ObservationLimits::sees_device_vram: bool
-pub calibration::ObservationLimits::sees_heap_live_bytes: bool
-pub calibration::ObservationLimits::sees_process_rss: bool
-pub fn calibration::ObservationLimits::proc_self_status() -> Self
-pub fn calibration::ObservationLimits::tracking_allocator() -> Self
-pub fn calibration::ObservationLimits::unavailable(impl core::convert::Into<alloc::string::String>) -> Self
-pub struct calibration::OperationSnapshot
-pub calibration::OperationSnapshot::concurrency: u32
-pub calibration::OperationSnapshot::delivery: alloc::string::String
-pub calibration::OperationSnapshot::kind: alloc::string::String
-pub calibration::OperationSnapshot::map_key: core::option::Option<alloc::string::String>
-pub calibration::OperationSnapshot::maps_requested: bool
-pub calibration::OperationSnapshot::max_threads: core::option::Option<usize>
-pub calibration::OperationSnapshot::split_group: core::option::Option<alloc::string::String>
-pub struct calibration::PhaseMeasurement
-pub calibration::PhaseMeasurement::hwm_delta_bytes: core::option::Option<u64>
-pub calibration::PhaseMeasurement::peak_device_bytes: core::option::Option<u64>
-pub calibration::PhaseMeasurement::peak_host_bytes: core::option::Option<u64>
-pub calibration::PhaseMeasurement::rss_after_bytes: core::option::Option<u64>
-pub calibration::PhaseMeasurement::rss_before_bytes: core::option::Option<u64>
-pub calibration::PhaseMeasurement::wall_ms: core::option::Option<f64>
-pub struct calibration::PhaseObservations
-pub calibration::PhaseObservations::cold_eval: core::option::Option<calibration::PhaseMeasurement>
-pub calibration::PhaseObservations::prepare: core::option::Option<calibration::PhaseMeasurement>
-pub calibration::PhaseObservations::retained: core::option::Option<calibration::RetainedMeasurement>
-pub calibration::PhaseObservations::warm_eval: core::option::Option<calibration::WarmEvalMeasurement>
-pub struct calibration::ProcMemoryCounters
-pub calibration::ProcMemoryCounters::vm_hwm_bytes: core::option::Option<u64>
-pub calibration::ProcMemoryCounters::vm_rss_bytes: core::option::Option<u64>
-pub struct calibration::ProcSelfStatusProbe
-pub struct calibration::ReportedPlanSnapshot
-pub calibration::ReportedPlanSnapshot::backend: alloc::string::String
-pub calibration::ReportedPlanSnapshot::bound_scope: alloc::string::String
-pub calibration::ReportedPlanSnapshot::concurrency: u32
-pub calibration::ReportedPlanSnapshot::context_init: calibration::MemoryFootprintSnapshot
-pub calibration::ReportedPlanSnapshot::cpu_ms: core::option::Option<u64>
-pub calibration::ReportedPlanSnapshot::eval_scratch: calibration::MemoryFootprintSnapshot
-pub calibration::ReportedPlanSnapshot::operation: alloc::string::String
-pub calibration::ReportedPlanSnapshot::operation_peak: calibration::MemoryFootprintSnapshot
-pub calibration::ReportedPlanSnapshot::output: calibration::MemoryFootprintSnapshot
-pub calibration::ReportedPlanSnapshot::prepare_peak: calibration::MemoryFootprintSnapshot
-pub calibration::ReportedPlanSnapshot::retained: calibration::MemoryFootprintSnapshot
-pub calibration::ReportedPlanSnapshot::wall_ms: core::option::Option<u64>
-pub struct calibration::RetainedMeasurement
-pub calibration::RetainedMeasurement::live_device_bytes: core::option::Option<u64>
-pub calibration::RetainedMeasurement::live_host_bytes: core::option::Option<u64>
-pub calibration::RetainedMeasurement::rss_delta_bytes: core::option::Option<i64>
-pub struct calibration::RunnerIdentity
-pub calibration::RunnerIdentity::backend: alloc::string::String
-pub calibration::RunnerIdentity::config_label: alloc::string::String
-pub calibration::RunnerIdentity::crate_version: alloc::string::String
-pub calibration::RunnerIdentity::feature_flags: alloc::vec::Vec<alloc::string::String>
-pub calibration::RunnerIdentity::metric_id: alloc::string::String
-pub struct calibration::WarmEvalMeasurement
-pub calibration::WarmEvalMeasurement::after_release_scratch_host_bytes: core::option::Option<u64>
-pub calibration::WarmEvalMeasurement::concurrency: u32
-pub calibration::WarmEvalMeasurement::peak_additional_device_bytes: core::option::Option<u64>
-pub calibration::WarmEvalMeasurement::peak_additional_host_bytes: core::option::Option<u64>
-pub calibration::WarmEvalMeasurement::peak_total_device_bytes: core::option::Option<u64>
-pub calibration::WarmEvalMeasurement::peak_total_host_bytes: core::option::Option<u64>
-pub calibration::WarmEvalMeasurement::wall_ms_per_eval: core::option::Option<f64>
-pub const calibration::CALIBRATION_SCHEMA_VERSION: &str
+pub calibration::BoundMiss::phase: &'static str
+pub calibration::BoundMiss::size: (u32, u32)
+pub struct calibration::ByteSample
+pub calibration::ByteSample::bytes: u64
+pub calibration::ByteSample::height: u32
+pub calibration::ByteSample::width: u32
+pub struct calibration::CalibrationGrid
+pub calibration::CalibrationGrid::diff_sizes: alloc::vec::Vec<(u32, u32)>
+pub calibration::CalibrationGrid::holdout: alloc::vec::Vec<(u32, u32)>
+pub calibration::CalibrationGrid::train: alloc::vec::Vec<(u32, u32)>
+pub fn calibration::CalibrationGrid::standard((u32, u32), u32) -> Self
+pub struct calibration::CalibrationReport
+pub calibration::CalibrationReport::context_init_bytes: u64
+pub calibration::CalibrationReport::eval_fit: calibration::FitMetrics
+pub calibration::CalibrationReport::holdout: calibration::HoldoutReport
+pub calibration::CalibrationReport::name: alloc::string::String
+pub calibration::CalibrationReport::prepare_fit: calibration::FitMetrics
+pub calibration::CalibrationReport::profile: zenpsy_api::resource::MetricCostProfile
+pub calibration::CalibrationReport::retained_fit: calibration::FitMetrics
+pub struct calibration::CalibrationSpec
+pub calibration::CalibrationSpec::fit_config: calibration::FitConfig
+pub calibration::CalibrationSpec::map_key: core::option::Option<alloc::string::String>
+pub calibration::CalibrationSpec::max_dim: u32
+pub calibration::CalibrationSpec::max_scaling_threads: u16
+pub calibration::CalibrationSpec::min_size: (u32, u32)
+pub calibration::CalibrationSpec::name: alloc::string::String
+pub calibration::CalibrationSpec::native_planar: bool
+pub calibration::CalibrationSpec::scale_layout: zenpsy_api::resource::ScaleLayout
+pub calibration::CalibrationSpec::supports_thread_limit: bool
+pub fn calibration::CalibrationSpec::new(impl core::convert::Into<alloc::string::String>, zenpsy_api::resource::ScaleLayout, (u32, u32)) -> Self
+pub struct calibration::FitConfig
+pub calibration::FitConfig::candidate_strip_rows: alloc::vec::Vec<u16>
+pub calibration::FitConfig::candidate_tile_cols: alloc::vec::Vec<u16>
+pub calibration::FitConfig::min_slack_bytes: u64
+pub calibration::FitConfig::rel_floor_bytes: f64
+pub calibration::FitConfig::safety_margin_pct: u16
+pub struct calibration::FitMetrics
+pub calibration::FitMetrics::active_terms: usize
+pub calibration::FitMetrics::max_abs_rel_err: f64
+pub calibration::FitMetrics::max_bound_util: f64
+pub calibration::FitMetrics::median_abs_rel_err: f64
+pub struct calibration::FitResult
+pub calibration::FitResult::formula: zenpsy_api::resource::MemoryFormula
+pub calibration::FitResult::train: calibration::FitMetrics
+pub struct calibration::HoldoutReport
+pub calibration::HoldoutReport::checked: usize
+pub calibration::HoldoutReport::max_bound_util: f64
+pub calibration::HoldoutReport::median_abs_rel_err: f64
+pub calibration::HoldoutReport::misses: alloc::vec::Vec<calibration::BoundMiss>
+pub calibration::HoldoutReport::passed: usize
+pub fn calibration::HoldoutReport::is_clean(&self) -> bool
 pub trait calibration::MemoryProbe
 pub fn calibration::MemoryProbe::begin_window(&mut self)
-pub fn calibration::MemoryProbe::limits(&self) -> calibration::ObservationLimits
 pub fn calibration::MemoryProbe::live_device_bytes(&self) -> core::option::Option<u64>
 pub fn calibration::MemoryProbe::live_host_bytes(&self) -> core::option::Option<u64>
 pub fn calibration::MemoryProbe::window_peak_device_bytes(&self) -> core::option::Option<u64>
 pub fn calibration::MemoryProbe::window_peak_host_bytes(&self) -> core::option::Option<u64>
-pub fn calibration::measure_cold_sample<M, P>(&mut M, &zenpsy_api::frame::FrameView<'_>, &zenpsy_api::frame::FrameView<'_>, &calibration::CaptureConfig, &mut P) -> core::result::Result<calibration::CalibrationSample, calibration::CalibrationError> where M: zenpsy_api::metric::Metric, P: calibration::MemoryProbe
-pub fn calibration::measure_prepared_concurrent_sample<M, P>(&M, &zenpsy_api::frame::FrameView<'_>, &zenpsy_api::frame::FrameView<'_>, u32, &calibration::CaptureConfig, &mut P) -> core::result::Result<calibration::CalibrationSample, calibration::CalibrationError> where M: zenpsy_api::metric::PrepareReference, <M as zenpsy_api::metric::PrepareReference>::Prepared: core::marker::Sync, P: calibration::MemoryProbe
-pub fn calibration::measure_prepared_sample<M, P>(&M, &zenpsy_api::frame::FrameView<'_>, &zenpsy_api::frame::FrameView<'_>, &calibration::CaptureConfig, &mut P) -> core::result::Result<calibration::CalibrationSample, calibration::CalibrationError> where M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe
-pub fn calibration::parse_proc_status_memory(&str) -> calibration::ProcMemoryCounters
-pub fn calibration::read_proc_self_memory() -> core::option::Option<calibration::ProcMemoryCounters>
+pub fn calibration::calibrate_prepared_metric<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&M, &calibration::CalibrationSpec, &mut P) -> core::result::Result<calibration::CalibrationReport, alloc::string::String>
+pub fn calibration::emit_rust_formula(&zenpsy_api::resource::MemoryFormula) -> alloc::string::String
+pub fn calibration::emit_rust_profile(&zenpsy_api::resource::MetricCostProfile, &str) -> alloc::string::String
+pub fn calibration::fit_memory_formula(&[calibration::ByteSample], zenpsy_api::resource::ScaleLayout, &calibration::FitConfig) -> calibration::FitResult
+pub fn calibration::fit_worker_scaling(zenpsy_api::resource::MemoryFormula, zenpsy_api::resource::ScaleLayout, &[(u32, u32, u16, u64)]) -> zenpsy_api::resource::MemoryFormula
+pub fn calibration::measure_context_init<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&M, (u32, u32), &mut P) -> core::result::Result<u64, alloc::string::String>
+pub fn calibration::verify_live_metric_plans<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&mut M, &calibration::CalibrationSpec, &mut P) -> core::result::Result<calibration::HoldoutReport, alloc::string::String>
+pub fn calibration::verify_profile_on_holdout<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&M, &zenpsy_api::resource::MetricCostProfile, &calibration::CalibrationSpec, &[(u32, u32)], &mut P) -> core::result::Result<calibration::HoldoutReport, alloc::string::String>
 pub mod fixtures
 #[non_exhaustive] pub enum fixtures::PlanarColor
 pub fixtures::PlanarColor::Bt2020Hlg
@@ -299,30 +145,6 @@ pub fn pulse::check_metric_pulse<M: zenpsy_api::metric::Metric>(impl core::ops::
 pub fn pulse::check_prepare_and_score_pulse<M: zenpsy_api::metric::PrepareReference>(impl core::ops::function::FnMut() -> M, &MetricProfile, pulse::Limits) -> Conformance
 pub fn pulse::check_region_pulse<M: zenpsy_api::metric::PrepareReference>(impl core::ops::function::FnMut() -> M, &MetricProfile, pulse::Limits) -> Conformance where <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::metric::PrepareRegion
 pub mod resource
-pub mod resource::orchestrator
-#[non_exhaustive] pub enum resource::orchestrator::AdmissionDecision
-pub resource::orchestrator::AdmissionDecision::AdmitEmptyBoxOverflow
-pub resource::orchestrator::AdmissionDecision::AdmitWithinBudget
-pub resource::orchestrator::AdmissionDecision::Defer
-pub resource::orchestrator::AdmissionDecision::HardRefused
-pub struct resource::orchestrator::BoxAdmissionPolicy
-pub resource::orchestrator::BoxAdmissionPolicy::allow_empty_box_overflow: bool
-pub resource::orchestrator::BoxAdmissionPolicy::cores: u32
-pub resource::orchestrator::BoxAdmissionPolicy::device_budget_bytes: core::option::Option<u64>
-pub resource::orchestrator::BoxAdmissionPolicy::host_budget_bytes: u64
-pub resource::orchestrator::BoxAdmissionPolicy::require_conservative_bounds: bool
-pub fn resource::orchestrator::BoxAdmissionPolicy::evaluate(&self, resource::orchestrator::InFlightUsage, &zenpsy_api::resource::ResourcePlan, u64, u32) -> resource::orchestrator::AdmissionDecision
-pub struct resource::orchestrator::EagerBatchAccounting
-pub resource::orchestrator::EagerBatchAccounting::combined_peak: zenpsy_api::resource::MemoryFootprint
-pub resource::orchestrator::EagerBatchAccounting::metric_session_peak: zenpsy_api::resource::MemoryFootprint
-pub resource::orchestrator::EagerBatchAccounting::queued_inputs_host_bytes: u64
-pub const fn resource::orchestrator::EagerBatchAccounting::check_host_budget(&self, u64) -> zenpsy_api::resource::BudgetCheck
-pub fn resource::orchestrator::EagerBatchAccounting::compute(&[zenpsy_api::resource::FrameSpec], &zenpsy_api::resource::ResourcePlan, &zenpsy_api::resource::ResourcePlan, u32) -> core::option::Option<Self>
-pub struct resource::orchestrator::InFlightUsage
-pub resource::orchestrator::InFlightUsage::device_bytes: u64
-pub resource::orchestrator::InFlightUsage::host_bytes: u64
-pub resource::orchestrator::InFlightUsage::jobs: usize
-pub resource::orchestrator::InFlightUsage::threads: u32
 pub struct Failure
 pub Failure::check: &'static str
 pub Failure::detail: alloc::string::String
@@ -338,7 +160,7 @@ pub fn MetricProfile::with_regions(self, alloc::vec::Vec<zenpixels::layout::Pixe
 pub fn MetricProfile::with_sample_size(self, (u32, u32)) -> Self
 pub fn MetricProfile::with_scalar_keys(self, &'static [&'static str]) -> Self
 pub fn assert_conformance(Conformance)
-pub fn check_erased_resource_plan<M>(M, &MetricProfile) -> Conformance where M: zenpsy_api::metric::PrepareReference + core::clone::Clone + 'static, <M as zenpsy_api::metric::Metric>::Output: 'static [also: resource]
+pub fn check_erased_resource_plan(&dyn zenpsy_api::erased::DynPrepareReference, &MetricProfile) -> Conformance [also: resource]
 pub fn check_identity_and_scores<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_input_admission<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_maps_and_score_only<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
@@ -357,45 +179,21 @@ pub fn check_regions<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile
 pub fn check_resource_plan<M: zenpsy_api::metric::Metric>(&M, &MetricProfile) -> Conformance [also: resource]
 pub type Conformance = core::result::Result<(), Failure>
 
-## trait impls (40 types)
+## trait impls (16 types)
 
-Failure: Clone, Debug, Display, Error
-MetricProfile: Clone, Debug, Default
-calibration::AffineMemoryModel: Clone, Copy, Debug, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::BoundMiss: Clone, Debug, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::BoundValidationReport: Clone, Debug, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::CalibrationError: Clone, Debug, Display, Error
-calibration::CalibrationPanel: Clone, Debug, Default, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::CalibrationPhase: Clone, Copy, Debug, Eq, Hash, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::CalibrationSample: Clone, Debug, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::CaptureConfig: Clone, Debug
-calibration::ConservativeBoundModel: Clone, Copy, Debug, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::EstimateAccuracyReport: Clone, Debug, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::ExternalRunRequest: Clone, Debug, Eq, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::ExternalRunner: Clone, Debug
-calibration::HardwareSnapshot: Clone, Debug, Eq, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::HoldoutCalibrationReport: Clone, Debug, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::InputSnapshot: Clone, Debug, Eq, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::MemoryAmountSnapshot: Clone, Copy, Debug, Default, Eq, From<zenpsy_api::resource::MemoryAmount>, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::MemoryAxis: Clone, Copy, Debug, Eq, Hash, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::MemoryFootprintSnapshot: Clone, Copy, Debug, Default, Eq, From<zenpsy_api::resource::MemoryFootprint>, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::ObservationLimits: Clone, Debug, Eq, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::OperationSnapshot: Clone, Debug, Eq, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::PhaseMeasurement: Clone, Debug, Default, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::PhaseObservations: Clone, Debug, Default, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::ProcMemoryCounters: Clone, Copy, Debug, Eq, PartialEq
-calibration::ProcSelfStatusProbe: Clone, Debug, Default, calibration::MemoryProbe
-calibration::ReportedPlanSnapshot: Clone, Debug, Eq, From<&zenpsy_api::resource::ResourcePlan>, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::RetainedMeasurement: Clone, Debug, Default, Eq, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::RunnerIdentity: Clone, Debug, Eq, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::SampleStatus: Clone, Debug, Eq, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-calibration::WarmEvalMeasurement: Clone, Debug, Default, PartialEq, serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
-fixtures::OwnedPackedFrame: Clone
-fixtures::OwnedPlanarFrame: Clone
-fixtures::PlanarColor: Clone, Copy, Debug
-pulse::Case: Clone, Copy, Debug, Eq, PartialEq
-pulse::Limits: Clone, Copy, Debug, Default
-resource::orchestrator::AdmissionDecision: Clone, Copy, Debug, Eq, PartialEq
-resource::orchestrator::BoxAdmissionPolicy: Clone, Copy, Debug, Eq, PartialEq
-resource::orchestrator::EagerBatchAccounting: Clone, Copy, Debug, Eq, PartialEq
-resource::orchestrator::InFlightUsage: Clone, Copy, Debug, Default, Eq, PartialEq
+Failure: Clone, Debug, Display, Error, Forget, Move
+MetricProfile: Clone, Debug, Default, Forget, Move
+calibration::BoundMiss: Clone, Debug, Forget, Move
+calibration::ByteSample: Clone, Copy, Debug, Forget, Move
+calibration::CalibrationGrid: Clone, Debug, Forget, Move
+calibration::CalibrationReport: Clone, Debug, Forget, Move
+calibration::CalibrationSpec: Clone, Debug, Forget, Move
+calibration::FitConfig: Clone, Debug, Default, Forget, Move
+calibration::FitMetrics: Clone, Copy, Debug, Forget, Move
+calibration::FitResult: Clone, Copy, Debug, Forget, Move
+calibration::HoldoutReport: Clone, Debug, Forget, Move
+fixtures::OwnedPackedFrame: Clone, Forget, Move
+fixtures::OwnedPlanarFrame: Clone, Forget, Move
+fixtures::PlanarColor: Clone, Copy, Debug, Forget, Move
+pulse::Case: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+pulse::Limits: Clone, Copy, Debug, Default, Forget, Move
