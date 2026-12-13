@@ -4,7 +4,8 @@ use core::fmt;
 use how_far::{Complete, NoPulse, Pulse, Stop};
 use whereat::ResultAtExt as _;
 
-use crate::frame::FrameBinding;
+use crate::frame::{FrameBinding, admit_spec_query};
+use crate::resource::{FrameSpec, OperationKind, ResourcePlan, ResourceQuery};
 use crate::{EvaluationRef, FrameView};
 use zenpixels::PixelRect;
 /// Controls whether a scoring call computes spatial error maps (heatmaps).
@@ -204,6 +205,14 @@ pub trait Metric {
     fn min_size(&self) -> Option<(u32, u32)> {
         None
     }
+    /// Pre-allocation resource plan for one-shot [`Self::evaluate`].
+    ///
+    /// Default returns an unknown plan. Implementations that model their
+    /// footprint return host/device estimates and/or conservative bounds
+    /// without allocating pixel buffers.
+    fn plan_resources(&self, _query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        Ok(ResourcePlan::unknown(OperationKind::Evaluate))
+    }
     /// Native implementation hook. Use [`score`] for checked admission/output.
     fn evaluate(
         &mut self,
@@ -224,6 +233,15 @@ pub trait PrepareReference: Metric {
     /// Full wrapper/cache memory estimate; `None` means unknown.
     fn reference_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
         None
+    }
+    /// Pre-allocation resource plan for [`Self::warm_reference`].
+    ///
+    /// Default returns an unknown plan. `prepare_peak` is inclusive of
+    /// `retained`; `eval_scratch` and `output` are normally zero on prepare
+    /// plans because candidate evaluation is planned via
+    /// [`WarmReference::plan_eval`].
+    fn plan_prepare(&self, _query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        Ok(ResourcePlan::unknown(OperationKind::PrepareReference))
     }
     /// Native preparation hook; use [`prepare_reference`] for checked calls.
     fn warm_reference(
@@ -248,6 +266,14 @@ pub trait WarmReference {
     }
     /// Release reusable scratch without discarding persistent reference work.
     fn release_scratch(&mut self) {}
+    /// Pre-allocation resource plan for evaluating one candidate against this
+    /// already-prepared reference.
+    ///
+    /// `retained` must be zero so the parent cache (already charged once by
+    /// [`PrepareReference::plan_prepare`]) is never double-counted.
+    fn plan_eval(&self, _query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        Ok(ResourcePlan::unknown(OperationKind::WarmEvaluate))
+    }
     /// Native candidate hook; checked wrappers also bind input interpretation.
     fn evaluate(
         &mut self,
@@ -307,6 +333,19 @@ pub trait PrepareRegion: WarmReference {
     /// Region-specific memory estimate, or unknown.
     fn region_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
         None
+    }
+    /// Pre-allocation resource plan for [`Self::warm_region`].
+    ///
+    /// `retained` reports only incremental persistent state owned by the
+    /// region itself (`zero` when borrowing the parent cache zero-copy).
+    fn plan_region(
+        &self,
+        region: PixelRect,
+        _query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        Ok(ResourcePlan::unknown(OperationKind::PrepareRegion {
+            region,
+        }))
     }
     /// Native parent-slicing hook; checked callers use
     /// [`PreparedReference::prepare_region`] for bounds and phase validation.
@@ -444,6 +483,22 @@ impl<P: WarmReference> PreparedReference<P> {
     pub fn size(&self) -> (u32, u32) {
         self.binding.size()
     }
+    /// Pre-allocation [`FrameSpec`] describing the bound reference geometry,
+    /// layout, and color interpretation.
+    pub fn bound_frame_spec(&self) -> FrameSpec {
+        self.binding.to_frame_spec()
+    }
+    /// Pre-allocation resource plan for scoring a candidate against this
+    /// prepared reference. Validates candidate dimensions, format, orientation,
+    /// and query limits against the bound reference before calling
+    /// [`WarmReference::plan_eval`].
+    #[track_caller]
+    pub fn plan_score(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        let cand = query.effective_candidate();
+        admit_spec_query(cand, query)?;
+        self.binding.admit_spec(cand)?;
+        self.inner.plan_eval(query).at()
+    }
     /// Score `candidate` against this prepared reference.
     ///
     /// Validates candidate dimensions, format, orientation, limits, and
@@ -557,6 +612,17 @@ impl<P: WarmReference> PreparedReference<P> {
     }
 }
 impl<P: PrepareRegion> PreparedReference<P> {
+    /// Pre-allocation resource plan for [`Self::prepare_region`], checking
+    /// region bounds, subsampling geometry, and pixel limits first.
+    #[track_caller]
+    pub fn plan_region(
+        &self,
+        region: PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        self.binding.admit_region_rect(region, query)?;
+        self.inner.plan_region(region, query).at()
+    }
     /// Create a region scorer for `region` that borrows this prepared reference
     /// without recopying the reference pixels.
     ///
@@ -585,6 +651,9 @@ impl<P: WarmReference> WarmReference for PreparedReference<P> {
     }
     fn release_scratch(&mut self) {
         self.inner.release_scratch()
+    }
+    fn plan_eval(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        Self::plan_score(self, query)
     }
     fn evaluate(
         &mut self,
@@ -625,6 +694,13 @@ impl<P: PrepareRegion> PrepareRegion for PreparedReference<P> {
     fn region_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
         self.inner.region_memory(w, h)
     }
+    fn plan_region(
+        &self,
+        region: PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        Self::plan_region(self, region, query)
+    }
     fn warm_region<'a>(
         &'a self,
         region: PixelRect,
@@ -633,6 +709,46 @@ impl<P: PrepareRegion> PrepareRegion for PreparedReference<P> {
         self.prepare_region(region, opts)
     }
 }
+/// Checked pre-allocation resource plan for [`prepare_reference`].
+///
+/// Validates non-zero dimensions, identity orientation, pixel limits, and map
+/// keys before invoking [`PrepareReference::plan_prepare`].
+#[track_caller]
+pub fn plan_prepare<M: PrepareReference + ?Sized>(
+    metric: &M,
+    query: &ResourceQuery<'_>,
+) -> MetricResult<ResourcePlan> {
+    admit_spec_query(query.reference(), query)?;
+    metric.plan_prepare(query).at()
+}
+/// Checked pre-allocation resource plan for one-shot [`score`].
+///
+/// Validates non-zero matching reference/candidate dimensions, identity
+/// orientation, pixel limits, and map keys before invoking
+/// [`Metric::plan_resources`].
+#[track_caller]
+pub fn plan_score<M: Metric + ?Sized>(
+    metric: &M,
+    query: &ResourceQuery<'_>,
+) -> MetricResult<ResourcePlan> {
+    admit_spec_query(query.reference(), query)?;
+    let cand = query.effective_candidate();
+    admit_spec_query(cand, query)?;
+    if query.reference().size() != cand.size() {
+        return fail(MetricError::new(ErrorKind::DimensionMismatch));
+    }
+    metric.plan_resources(query).at()
+}
+/// Checked pre-allocation resource plan for [`score_image`].
+#[track_caller]
+pub fn plan_score_image<M: crate::NoReferenceMetric + ?Sized>(
+    metric: &M,
+    query: &ResourceQuery<'_>,
+) -> MetricResult<ResourcePlan> {
+    admit_spec_query(query.reference(), query)?;
+    metric.plan_image_resources(query).at()
+}
+
 /// Precompute reusable work for `reference` so you can score many candidates
 /// against it quickly.
 ///

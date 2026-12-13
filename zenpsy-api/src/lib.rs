@@ -157,6 +157,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 mod erased;
 mod error;
 mod eval;
@@ -168,6 +170,7 @@ mod maps;
 mod metric;
 mod no_reference;
 mod patch;
+pub mod resource;
 pub use enough::StopReason;
 pub use erased::{
     DynMetric, DynNoReferenceMetric, DynPatchSession, DynPrepareReference, DynWarmReference,
@@ -184,9 +187,15 @@ pub use identity::{Backend, Implementation, MetricId};
 pub use maps::{MapGrid, MapView};
 pub use metric::{
     EvalOpts, MapRequest, Metric, PrepareReference, PrepareRegion, PreparedReference,
-    ReferenceMemory, WarmReference, prepare_reference, score, score_image,
+    ReferenceMemory, WarmReference, plan_prepare, plan_score, plan_score_image, prepare_reference,
+    score, score_image,
 };
 pub use no_reference::{NoReferenceMetric, PairedEvaluation, PairedNoReference, PairedReference};
 pub use patch::{PatchDecision, PatchSession, PreparePatchSession, PreparedPatchSession};
+pub use resource::{
+    BoundScope, BudgetCheck, ComputeEnvironment, FrameLayoutSpec, FrameSpec, MemoryAmount,
+    MemoryFootprint, OperationKind, OutputDelivery, PlanarLayoutSpec, ResourcePlan, ResourceQuery,
+    SimdTier, StorageKind, ThreadingInformation,
+};
 pub use whereat;
 pub use zenpixels;

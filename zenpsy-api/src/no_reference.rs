@@ -1,8 +1,9 @@
 //! Single-image (no-reference) quality metrics and pair adapter.
 use crate::FrameView;
+use crate::resource::{MemoryFootprint, OperationKind, ResourcePlan, ResourceQuery};
 use crate::{
-    EvalOpts, Evaluation, Metric, MetricId, MetricResult, PrepareReference, Score, ScoreSpec,
-    WarmReference, score_image,
+    EvalOpts, Evaluation, MapRequest, Metric, MetricId, MetricResult, PrepareReference, Score,
+    ScoreSpec, WarmReference, score_image,
 };
 use alloc::{format, sync::Arc, vec::Vec};
 
@@ -38,6 +39,10 @@ pub trait NoReferenceMetric {
     /// configuration. `None` means unknown, dynamic, or `(1, 1)`.
     fn min_size(&self) -> Option<(u32, u32)> {
         None
+    }
+    /// Pre-allocation resource plan for single-image [`Self::evaluate_image`].
+    fn plan_image_resources(&self, _query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        Ok(ResourcePlan::unknown(OperationKind::Evaluate))
     }
     /// Score one image; use [`crate::score_image`] for checked calls.
     fn evaluate_image(
@@ -126,6 +131,42 @@ impl<M: NoReferenceMetric> Metric for PairedNoReference<M> {
     fn min_size(&self) -> Option<(u32, u32)> {
         self.0.min_size()
     }
+    fn plan_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        // Reference is scored score-only, then candidate with caller's requested maps.
+        let ref_query = query.clone().with_map_request(MapRequest::None);
+        let cand_query = query.with_reference_spec(query.effective_candidate().clone());
+        let r_plan = self.0.plan_image_resources(&ref_query)?;
+        let c_plan = self.0.plan_image_resources(&cand_query)?;
+        let peak_scratch = r_plan
+            .eval_scratch()
+            .saturating_add(r_plan.output())
+            .max_envelope(r_plan.output().saturating_add(c_plan.eval_scratch()));
+        let mut plan = ResourcePlan::unknown(OperationKind::Evaluate)
+            .with_bound_scope(if r_plan.bound_scope() == c_plan.bound_scope() {
+                r_plan.bound_scope()
+            } else {
+                crate::resource::BoundScope::None
+            })
+            .with_prepare_peak(MemoryFootprint::zero())
+            .with_retained(MemoryFootprint::zero())
+            .with_eval_scratch(peak_scratch)
+            .with_output(r_plan.output().saturating_add(c_plan.output()))
+            .with_context_init(r_plan.context_init().max_envelope(c_plan.context_init()))
+            .with_concurrency(query.concurrency().get().min(u32::MAX as usize) as u32);
+        if let Some(b) = c_plan.backend().or_else(|| r_plan.backend()) {
+            plan = plan.with_backend(b);
+        }
+        if let (Some(rw), Some(cw)) = (r_plan.wall_ms(), c_plan.wall_ms()) {
+            plan = plan.with_wall_ms(rw.saturating_add(cw));
+        }
+        if let (Some(rc), Some(cc)) = (r_plan.cpu_ms(), c_plan.cpu_ms()) {
+            plan = plan.with_cpu_ms(rc.saturating_add(cc));
+        }
+        if let Some(t) = c_plan.threading().or_else(|| r_plan.threading()) {
+            plan = plan.with_threading(t);
+        }
+        Ok(plan)
+    }
     fn evaluate(
         &mut self,
         r: &FrameView<'_>,
@@ -153,6 +194,32 @@ where
     M::Output: 'static,
 {
     type Prepared = PairedReference<M>;
+    fn plan_prepare(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        let ref_query = query.clone().with_map_request(MapRequest::None);
+        let r_plan = self.0.plan_image_resources(&ref_query)?;
+        let retained = r_plan.output();
+        let prep_peak = r_plan.eval_scratch().saturating_add(retained);
+        let mut plan = ResourcePlan::unknown(OperationKind::PrepareReference)
+            .with_bound_scope(r_plan.bound_scope())
+            .with_prepare_peak(prep_peak)
+            .with_retained(retained)
+            .with_eval_scratch(MemoryFootprint::zero())
+            .with_output(MemoryFootprint::zero())
+            .with_context_init(r_plan.context_init());
+        if let Some(b) = r_plan.backend() {
+            plan = plan.with_backend(b);
+        }
+        if let Some(w) = r_plan.wall_ms() {
+            plan = plan.with_wall_ms(w);
+        }
+        if let Some(c) = r_plan.cpu_ms() {
+            plan = plan.with_cpu_ms(c);
+        }
+        if let Some(t) = r_plan.threading() {
+            plan = plan.with_threading(t);
+        }
+        Ok(plan)
+    }
     fn warm_reference(
         &self,
         r: &FrameView<'_>,
@@ -169,6 +236,31 @@ where
 }
 impl<M: NoReferenceMetric> WarmReference for PairedReference<M> {
     type Output = PairedEvaluation<M::Output>;
+    fn plan_eval(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        let cand_query = query.with_reference_spec(query.effective_candidate().clone());
+        let c_plan = self.metric.plan_image_resources(&cand_query)?;
+        let mut plan = ResourcePlan::unknown(OperationKind::WarmEvaluate)
+            .with_bound_scope(c_plan.bound_scope())
+            .with_prepare_peak(MemoryFootprint::zero())
+            .with_retained(MemoryFootprint::zero())
+            .with_eval_scratch(c_plan.eval_scratch())
+            .with_output(c_plan.output())
+            .with_context_init(c_plan.context_init())
+            .with_concurrency(query.concurrency().get().min(u32::MAX as usize) as u32);
+        if let Some(b) = c_plan.backend() {
+            plan = plan.with_backend(b);
+        }
+        if let Some(w) = c_plan.wall_ms() {
+            plan = plan.with_wall_ms(w);
+        }
+        if let Some(c) = c_plan.cpu_ms() {
+            plan = plan.with_cpu_ms(c);
+        }
+        if let Some(t) = c_plan.threading() {
+            plan = plan.with_threading(t);
+        }
+        Ok(plan)
+    }
     fn evaluate(&mut self, d: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
         let candidate = score_image(&mut self.metric, d, opts)?;
         Ok(PairedEvaluation {

@@ -108,6 +108,10 @@ pub trait DynPrepareReference: Metric<Output = ErasedEvaluation> {
     }
     /// Full retained-reference/candidate-scratch estimate, or unknown.
     fn reference_memory_erased(&self, width: u32, height: u32) -> Option<ReferenceMemory>;
+    /// Pre-allocation resource plan for preparing a reference behind `dyn`.
+    fn plan_prepare_erased(&self, _query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        Ok(ResourcePlan::unknown(OperationKind::PrepareReference))
+    }
     /// Prepare an owned cache that outlives the factory and input.
     fn warm_reference_erased(
         &self,
@@ -140,6 +144,15 @@ pub trait DynWarmReference: WarmReference<Output = ErasedEvaluation> {
     fn region_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
         None
     }
+    /// Pre-allocation resource plan for preparing a region behind `dyn`.
+    /// Returns `None` when region support was not enabled on this wrapper.
+    fn plan_region_erased(
+        &self,
+        _region: zenpixels::PixelRect,
+        _query: &ResourceQuery<'_>,
+    ) -> Option<MetricResult<ResourcePlan>> {
+        None
+    }
     /// Borrow a checked native parent-cache slice; `None` means the capability
     /// was not selected. Invalid requests return `Some(Err(..))` when supported.
     fn warm_region_erased<'a>(
@@ -155,6 +168,14 @@ pub trait DynWarmReference: WarmReference<Output = ErasedEvaluation> {
     }
     /// Advisory spatial influence radius around a modified patch, if known.
     fn patch_halo_pixels(&self) -> Option<u32> {
+        None
+    }
+    /// Pre-allocation resource plan for initializing a patch session behind
+    /// `dyn`. Returns `None` when patch-session support was not enabled.
+    fn plan_patch_session_erased(
+        &self,
+        _query: &ResourceQuery<'_>,
+    ) -> Option<MetricResult<ResourcePlan>> {
         None
     }
     /// Start a checked incremental patch session borrowing this reference;
@@ -297,6 +318,9 @@ where
     fn min_size(&self) -> Option<(u32, u32)> {
         self.inner.min_size()
     }
+    fn plan_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        self.inner.plan_resources(query)
+    }
     fn evaluate(
         &mut self,
         r: &FrameView<'_>,
@@ -316,6 +340,9 @@ where
     }
     fn release_scratch(&mut self) {
         self.inner.release_scratch()
+    }
+    fn plan_eval(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        self.inner.plan_eval(query)
     }
     fn evaluate(&mut self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
         self.inner.evaluate(d, o).map(ErasedEvaluation::new)
@@ -350,6 +377,13 @@ where
     }
     fn release_scratch(&mut self) {
         self.inner.release_scratch()
+    }
+    fn plan_patch(
+        &self,
+        region: zenpixels::PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        self.inner.plan_patch(region, query)
     }
     fn with_current(
         &self,
@@ -422,6 +456,9 @@ where
     fn reference_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
         self.inner.reference_memory(w, h)
     }
+    fn plan_prepare(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        self.inner.plan_prepare(query)
+    }
     fn warm_reference(&self, r: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Prepared> {
         self.inner.warm_reference(r, o).map(|inner| Erased {
             inner,
@@ -439,6 +476,13 @@ where
         Self: 'a;
     fn region_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
         self.inner.region_memory(w, h)
+    }
+    fn plan_region(
+        &self,
+        region: zenpixels::PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        self.inner.plan_region(region, query)
     }
     fn warm_region<'a>(
         &'a self,
@@ -462,6 +506,9 @@ where
     fn patch_halo_pixels(&self) -> Option<u32> {
         self.inner.patch_halo_pixels()
     }
+    fn plan_patch_session(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        self.inner.plan_patch_session(query)
+    }
     fn warm_patch_session<'a>(
         &'a self,
         baseline: &FrameView<'_>,
@@ -482,6 +529,13 @@ trait Regions<P: WarmReference> {
     fn memory(_p: &P, _w: u32, _h: u32) -> Option<ReferenceMemory> {
         None
     }
+    fn plan(
+        _p: &P,
+        _r: zenpixels::PixelRect,
+        _q: &ResourceQuery<'_>,
+    ) -> Option<MetricResult<ResourcePlan>> {
+        None
+    }
     fn region<'a>(
         _p: &'a P,
         _r: zenpixels::PixelRect,
@@ -498,6 +552,13 @@ where
     const SUPPORTED: bool = true;
     fn memory(p: &P, w: u32, h: u32) -> Option<ReferenceMemory> {
         p.region_memory(w, h)
+    }
+    fn plan(
+        p: &P,
+        r: zenpixels::PixelRect,
+        q: &ResourceQuery<'_>,
+    ) -> Option<MetricResult<ResourcePlan>> {
+        Some(p.plan_region(r, q))
     }
     fn region<'a>(
         p: &'a P,
@@ -523,6 +584,9 @@ trait PatchSessions<P: WarmReference> {
     fn halo(_p: &P) -> Option<u32> {
         None
     }
+    fn plan(_p: &P, _q: &ResourceQuery<'_>) -> Option<MetricResult<ResourcePlan>> {
+        None
+    }
     fn session<'a>(
         _p: &'a P,
         _baseline: &FrameView<'_>,
@@ -542,6 +606,9 @@ where
     }
     fn halo(p: &P) -> Option<u32> {
         p.patch_halo_pixels()
+    }
+    fn plan(p: &P, q: &ResourceQuery<'_>) -> Option<MetricResult<ResourcePlan>> {
+        Some(p.plan_patch_session(q))
     }
     fn session<'a>(
         p: &'a P,
@@ -569,6 +636,13 @@ where
     fn region_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
         R::memory(&self.inner, w, h)
     }
+    fn plan_region_erased(
+        &self,
+        r: zenpixels::PixelRect,
+        q: &ResourceQuery<'_>,
+    ) -> Option<MetricResult<ResourcePlan>> {
+        R::plan(&self.inner, r, q)
+    }
     fn warm_region_erased<'a>(
         &'a self,
         r: zenpixels::PixelRect,
@@ -581,6 +655,12 @@ where
     }
     fn patch_halo_pixels(&self) -> Option<u32> {
         K::halo(&self.inner)
+    }
+    fn plan_patch_session_erased(
+        &self,
+        q: &ResourceQuery<'_>,
+    ) -> Option<MetricResult<ResourcePlan>> {
+        K::plan(&self.inner, q)
     }
     fn warm_patch_session_erased<'a>(
         &'a self,
@@ -651,6 +731,9 @@ where
     fn reference_memory_erased(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
         self.inner.reference_memory(w, h)
     }
+    fn plan_prepare_erased(&self, q: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        plan_prepare(&self.inner, q)
+    }
     fn warm_reference_erased(
         &self,
         r: &FrameView<'_>,
@@ -692,6 +775,9 @@ where
     fn min_size(&self) -> Option<(u32, u32)> {
         self.inner.min_size()
     }
+    fn plan_image_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        self.inner.plan_image_resources(query)
+    }
     fn evaluate_image(&mut self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
         self.inner.evaluate_image(d, o).map(ErasedEvaluation::new)
     }
@@ -715,6 +801,9 @@ impl<M: Metric + ?Sized> Metric for Box<M> {
     fn min_size(&self) -> Option<(u32, u32)> {
         (**self).min_size()
     }
+    fn plan_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        (**self).plan_resources(query)
+    }
     fn evaluate(
         &mut self,
         r: &FrameView<'_>,
@@ -731,6 +820,9 @@ impl<P: WarmReference + ?Sized> WarmReference for Box<P> {
     }
     fn release_scratch(&mut self) {
         (**self).release_scratch()
+    }
+    fn plan_eval(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        (**self).plan_eval(query)
     }
     fn evaluate(&mut self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
         (**self).evaluate(d, o)
@@ -751,6 +843,13 @@ impl<S: PatchSession + ?Sized> PatchSession for Box<S> {
     }
     fn release_scratch(&mut self) {
         (**self).release_scratch()
+    }
+    fn plan_patch(
+        &self,
+        region: zenpixels::PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        (**self).plan_patch(region, query)
     }
     fn with_current(
         &self,
@@ -814,6 +913,9 @@ impl<M: PrepareReference + ?Sized> PrepareReference for Box<M> {
     fn reference_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
         (**self).reference_memory(w, h)
     }
+    fn plan_prepare(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        (**self).plan_prepare(query)
+    }
     fn warm_reference(&self, r: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Prepared> {
         (**self).warm_reference(r, o)
     }
@@ -825,6 +927,13 @@ impl<P: PrepareRegion + ?Sized> PrepareRegion for Box<P> {
         Self: 'a;
     fn region_memory(&self, w: u32, h: u32) -> Option<ReferenceMemory> {
         (**self).region_memory(w, h)
+    }
+    fn plan_region(
+        &self,
+        region: zenpixels::PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        (**self).plan_region(region, query)
     }
     fn warm_region<'a>(
         &'a self,
@@ -844,6 +953,9 @@ impl<P: PreparePatchSession + ?Sized> PreparePatchSession for Box<P> {
     }
     fn patch_halo_pixels(&self) -> Option<u32> {
         (**self).patch_halo_pixels()
+    }
+    fn plan_patch_session(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        (**self).plan_patch_session(query)
     }
     fn warm_patch_session<'a>(
         &'a self,
@@ -869,6 +981,9 @@ impl<M: NoReferenceMetric + ?Sized> NoReferenceMetric for Box<M> {
     }
     fn min_size(&self) -> Option<(u32, u32)> {
         (**self).min_size()
+    }
+    fn plan_image_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        (**self).plan_image_resources(query)
     }
     fn evaluate_image(&mut self, d: &FrameView<'_>, o: EvalOpts<'_>) -> MetricResult<Self::Output> {
         (**self).evaluate_image(d, o)

@@ -1150,6 +1150,8 @@ dependencies = [
  "how-far",
  "how-far-along",
  "how-far-really",
+ "serde",
+ "serde_json",
  "whereat",
  "zenpixels",
  "zenpsy-api",

@@ -205,6 +205,7 @@ impl Metric for MeanAbsDiff {
 | Single-image (no-reference) metrics | `zenpsy_api::score_image(&mut metric, &image, opts)` or wrap in `PairedNoReference` for pair callers |
 | Per-pixel error heatmaps | `EvalOpts::new().with_native_map()` or `.with_map("key")`, then `eval.primary_map()` / `MapView` |
 | Cancellation, timeouts, or pixel/thread caps | `EvalOpts::new().with_pulse(pulse)` (using `how_far::Pulse`), `.with_max_pixels(n)`, `.with_max_threads(n)` |
+| Pre-allocation RAM/VRAM/time planning | `plan_score`, `plan_prepare`, `PreparedReference::plan_score` / `plan_region` / `plan_patch_session`, `ResourcePlan::combine_warm`, `at_cores` (see [docs/zenpsy-resource-planning.md](../docs/zenpsy-resource-planning.md)) |
 | Encoder block-level optimization loops | `PreparedReference::prepare_region` (independent local tiles) or `PreparedReference::prepare_patch_session` (`probe_patch`, `apply_patch`, `try_patch` for full-frame incremental updates across patch borders) |
 
 ## Features
