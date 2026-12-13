@@ -9,6 +9,7 @@ exclude = [
     "benchmarks/transpose-shootout",
     "cms-contract",
     "tools/icc-collapse-no-db",
+    "examples/zenpsy-examples",
 ]
 resolver = "2"
 

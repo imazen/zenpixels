@@ -1,63 +1,82 @@
-# zenpsy-api [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![MSRV](https://img.shields.io/badge/MSRV-1.88-52525b?style=flat-square)](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/Cargo.toml) [![license](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue?style=flat-square)](#license--support)
+# zenpsy-api [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenpsy-api?style=flat-square)](https://crates.io/crates/zenpsy-api) [![docs.rs](https://img.shields.io/docsrs/zenpsy-api/latest?style=flat-square)](https://docs.rs/zenpsy-api/latest/zenpsy_api/) [![MSRV](https://img.shields.io/badge/MSRV-1.88-52525b?style=flat-square)](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/Cargo.toml) [![license](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue?style=flat-square)](#license--support)
 
 Shared Rust traits for still-image quality metrics — full-reference scorers that
-compare a candidate image to its original (like SSIMULACRA2, Butteraugli, PSNR,
-or Zensim) and no-reference scorers that judge a single image alone.
+compare a candidate image to its original (like Butteraugli, Zensim, SSIMULACRA2,
+or PSNR) and no-reference scorers that judge a single image alone.
 
 `zenpsy-api` contains **no metric math of its own**. Libraries, encoders, and
-benchmarks depend on this small trait crate so callers can swap metric
-implementations freely. Applications pair it with a metric crate implementing
-these traits (adapters are landing across `zensim`, `fast-ssim2`, `butteraugli`,
-and others, or you can write your own in ~30 lines below).
+benchmarks depend on this small trait crate so callers can swap metrics without
+changing scoring code. Applications pair it with a metric adapter (`butteraugli`,
+`zensim`, `fast-ssim2`, or a custom implementation in ~30 lines below).
 
-`no_std + alloc` by default · `#![forbid(unsafe_code)]` · Rust 1.88+ (edition 2024) · re-exports [`zenpixels`](https://github.com/imazen/zenpixels) 0.6 at `zenpsy_api::zenpixels`.
+`no_std + alloc` by default · `#![forbid(unsafe_code)]` · Rust 1.88+ (edition 2024) · re-exports [`zenpixels`](https://github.com/imazen/zenpixels) 0.6 at `zenpsy_api::zenpixels` and `how_far` at `zenpsy_api::how_far`.
 
-## Quick start (calling a metric)
+## Quick start: score frames with any metric
 
-Add `zenpsy-api` (plus your metric crate) to `Cargo.toml`. Because `zenpsy-api`
-re-exports `zenpixels`, you don't need to pin `zenpixels` separately unless you
-want to.
+Add `zenpsy-api` (plus your chosen metric crate). Because `zenpsy-api` re-exports
+`zenpixels`, you don't need to depend on `zenpixels` separately unless you want to.
 
 ```toml
 [dependencies]
 zenpsy-api = "0.1"
+almost-enough = "0.4" # optional: cross-thread cancellation token (`Stopper`)
 ```
 
-### Compare candidates against an original image
-
-Decode your images to RGB8 bytes first (tightly packed `R, G, B, R, G, B, ...`,
-length `width * height * 3`; use `PixelView::new` if rows have stride padding).
-Wrap each buffer in `FrameView` and call `zenpsy_api::score`:
+Wrap decoded buffers in `FrameView`, then call the checked free functions
+`zenpsy_api::score` (one-shot) or `zenpsy_api::prepare_reference` (precompute
+reference once for many candidates). Chain `EvalOpts` for thread caps,
+cooperative cancellation, and opt-in diagnostic heatmaps (full compiling sample
+in [`examples/zenpsy-examples/examples/generic_scoring.rs`](https://github.com/imazen/zenpixels/blob/main/examples/zenpsy-examples/examples/generic_scoring.rs)):
 
 ```rust,ignore
 use std::error::Error;
+use std::num::NonZeroUsize;
+use almost_enough::Stopper;
+use zenpsy_api::how_far::StopOnly;
 use zenpsy_api::zenpixels::{PixelView, formats};
-use zenpsy_api::{ErrorKind, EvalOpts, Evaluation, FrameView, Metric, score};
+use zenpsy_api::{
+    ErrorKind, EvalOpts, Evaluation, FrameView, Metric, PrepareReference, is_stopped,
+    prepare_reference, score,
+};
 
-fn compare_candidates(
-    metric: &mut impl Metric,
+fn score_many<M: Metric + PrepareReference>(
+    metric: &mut M,
     orig_rgb: &[u8],
     candidates: &[&[u8]],
     w: u32,
     h: u32,
+    want_map: bool,
+    stop: &Stopper,
 ) -> Result<(), Box<dyn Error>> {
     let reference = FrameView::from(PixelView::from_bytes(orig_rgb, w, h, &formats::RGB8_SRGB)?);
 
-    for (i, bytes) in candidates.iter().enumerate() {
-        let candidate = FrameView::from(PixelView::from_bytes(bytes, w, h, &formats::RGB8_SRGB)?);
+    let pulse = StopOnly::new(stop.clone());
+    let base = EvalOpts::new()
+        .with_pulse(&pulse)                             // cooperative cancellation
+        .with_max_threads(NonZeroUsize::new(2).unwrap()); // advisory worker cap
 
-        match score(metric, &reference, &candidate, EvalOpts::new()) {
+    // Precompute reference analysis once; use `score(metric, &reference, &cand, opts)`
+    // directly for one-shot calls or metrics that only implement `Metric`.
+    let mut prepared = prepare_reference(metric, &reference, base)?;
+    let opts = if want_map { base.with_native_map() } else { base };
+
+    for (i, bytes) in candidates.iter().enumerate() {
+        let cand = FrameView::from(PixelView::from_bytes(bytes, w, h, &formats::RGB8_SRGB)?);
+        match prepared.score(&cand, opts) {
             Ok(eval) => {
-                // `Evaluation` must be in scope to call `primary_score()`.
+                // `Evaluation` must be in scope for `primary_score()` / `primary_map()`.
                 let primary = eval.primary_score().expect("checked scoring guarantees >= 1 score");
-                match primary.loss() {
-                    Some(loss) => println!("candidate {i}: {} = {:.4} (loss {loss:.4})", primary.spec.key(), primary.value),
-                    None => println!("candidate {i}: {} = {:.4}", primary.spec.key(), primary.value),
+                println!(
+                    "candidate {i}: {} = {:.4} (loss={:?})",
+                    primary.spec.key(), primary.value, primary.loss(),
+                );
+                if let Some(map) = eval.primary_map() {
+                    let center = map.loss_at(map.width() / 2, map.height() / 2);
+                    println!("  map '{}' ({}x{}), center loss={center:?}", map.spec.key(), map.width(), map.height());
                 }
             }
-            Err(err) if err.error().kind() == ErrorKind::DimensionMismatch => {
-                eprintln!("candidate {i} skipped: wrong dimensions");
-            }
+            Err(err) if is_stopped(&err) => return Err("cancelled".into()),
+            Err(err) if err.error().kind() == ErrorKind::DimensionMismatch => continue,
             Err(err) => return Err(err.into()),
         }
     }
@@ -65,24 +84,133 @@ fn compare_candidates(
 }
 ```
 
-### Faster loops with `prepare_reference`
+## Swapping in a concrete metric
 
-If your metric also implements `PrepareReference`, precompute reference work
-once instead of repeating it for every candidate:
+### Butteraugli (`butteraugli`, feature `zenpsy`)
 
-```rust,ignore
-use zenpsy_api::{EvalOpts, Evaluation, FrameView, PrepareReference, prepare_reference};
+Enable `butteraugli`'s `zenpsy` feature (`default-features = false` drops
+`imgref`/`rgb`) and pass `butteraugli::ButteraugliMetric` into the same
+`prepare_reference` / `score` flow (full compiling sample in
+[`examples/zenpsy-examples/examples/butteraugli_adapter.rs`](https://github.com/imazen/zenpixels/blob/main/examples/zenpsy-examples/examples/butteraugli_adapter.rs)):
 
-let mut prepared = prepare_reference(&metric, &reference, EvalOpts::new())?;
-for candidate in &candidate_views {
-    let eval = prepared.score(candidate, EvalOpts::new())?;
-    let primary = eval.primary_score().unwrap();
-    println!("{} = {:.4} (loss {:?})", primary.spec.key(), primary.value, primary.loss());
-}
+```toml
+[dependencies]
+zenpsy-api = "0.1"
+butteraugli = { version = "0.10", default-features = false, features = ["rayon", "zenpsy"] }
 ```
 
-If a metric only implements `Metric` (not `PrepareReference`), calling
-`score(&mut metric, &reference, &candidate, opts)` in a loop works everywhere.
+```rust,ignore
+use butteraugli::{ButteraugliMetric, ButteraugliParams, Numerics};
+use zenpsy_api::zenpixels::{PixelView, formats};
+use zenpsy_api::{EvalOpts, Evaluation, FrameView, prepare_reference};
+
+// Configure Butteraugli-specific knobs via `ButteraugliParams`.
+// Note: through `zenpsy-api`, per-pixel diffmap generation is controlled per call
+// by `EvalOpts` (score-only by default, ignoring `ButteraugliParams::with_compute_diffmap`).
+let params = ButteraugliParams::new()
+    .with_intensity_target(250.0)        // HDR display peak in nits (default: 80.0)
+    .with_numerics(Numerics::LibjxlExact) // default: Numerics::Fast
+    .with_single_resolution(false);      // true skips half-scale pyramid
+let metric = ButteraugliMetric::with_params(params);
+
+let ref_frame = FrameView::from(PixelView::from_bytes(&orig, w, h, &formats::RGB8_SRGB)?);
+let dist_frame = FrameView::from(PixelView::from_bytes(&dist, w, h, &formats::RGB8_SRGB)?);
+
+let mut prepared = prepare_reference(&metric, &ref_frame, EvalOpts::new())?;
+let eval = prepared.score(
+    &dist_frame,
+    EvalOpts::new().with_map(ButteraugliMetric::MAP_KEY), // "butteraugli.diffmap"
+)?;
+
+let max = eval.primary_score().unwrap();         // key: "butteraugli_max"
+let p3  = eval.score("butteraugli_pnorm3").unwrap();
+let map = eval.map(ButteraugliMetric::MAP_KEY).unwrap();
+println!("max={:.4} pnorm3={:.4} map={}x{}", max.value, p3.value, map.width(), map.height());
+```
+
+### Other adapters
+
+- **`zensim`** (feature `zenpsy`): [`zensim`](https://github.com/imazen/zensim) implements `Metric` and `PrepareReference` directly on `zensim::Zensim` (or via `zensim::zenpsy::ZenpsyMetric`; primary score `"zensim"`, map key `zensim::zenpsy::MAP_KEY` = `"zensim.diffmap"`).
+- **`fast-ssim2`** (feature `zenpsy`): [`fast-ssim2`](https://github.com/imazen/fast-ssim2) exposes `fast_ssim2::zenpsy::Ssimulacra2` implementing `Metric`, `PrepareReference`, `PrepareRegion`, and `PreparePatchSession` (primary score `"ssimulacra2"`, map key `fast_ssim2::zenpsy::MAP_KEY` = `"diffmap"`).
+
+## Non-sRGB, ICC, wide-gamut, and alpha inputs
+
+`zenpsy-api` metrics accept only the exact color space and layout they declare
+(for example BT.709 `RGB8_SRGB` or linear BT.709 `RGBF32_LINEAR` for Butteraugli)
+and **refuse** ICC profiles, wide-gamut primaries, alpha, or pending EXIF
+rotations with `ErrorKind::UnsupportedInput`.
+
+For arbitrary inputs (Display P3, Adobe RGB, ICC-tagged `RGBA16`, CMYK), refuse
+unknown/untagged color spaces explicitly and convert via
+[`zenpixels-convert`](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md)
+with the pure-Rust `cms-lcms` backend first (full compiling sample in
+[`examples/zenpsy-examples/examples/cms_convert.rs`](https://github.com/imazen/zenpixels/blob/main/examples/zenpsy-examples/examples/cms_convert.rs)):
+
+```toml
+[dependencies]
+zenpsy-api = "0.1"
+zenpixels-convert = { version = "0.6", features = ["cms-lcms"] }
+```
+
+```rust,ignore
+use std::error::Error;
+use zenpixels_convert::{
+    AlphaMode, AlphaPolicy, Color, ColorServices, ColorSpace, ConvertExt, ConvertPolicy, Lcms,
+    PixelBuf, PixelView, Primaries, Transfer, formats,
+};
+use zenpsy_api::{EvalOpts, Evaluation, FrameView, score};
+
+fn require_known_color(color: &ColorSpace) -> Result<(), &'static str> {
+    match color {
+        ColorSpace::Untagged { .. } => Err("refusing untagged frame: declare a color space"),
+        ColorSpace::Rgb { primaries, transfer, .. }
+            if matches!(primaries, Primaries::Unknown) || matches!(transfer, Transfer::Unknown) =>
+        {
+            Err("refusing RGB frame with unknown primaries or transfer")
+        }
+        ColorSpace::RgbCustom { transfer, .. } | ColorSpace::Gray { transfer, .. }
+            if matches!(transfer, Transfer::Unknown) =>
+        {
+            Err("refusing frame with unknown transfer function")
+        }
+        ColorSpace::Cmyk { icc: None, .. } => Err("refusing CMYK frame without an ICC profile"),
+        _ => Ok(()),
+    }
+}
+
+fn to_linear_bt709(
+    view: &PixelView<'_>,
+    cms_policy: &ConvertPolicy,
+    matte_policy: &ConvertPolicy,
+) -> Result<PixelBuf, Box<dyn Error>> {
+    require_known_color(view.format().color())?;
+    if view.format().color().alpha() != AlphaMode::None {
+        // Step 1: CMS-convert color channels to linear BT.709 keeping alpha.
+        let linear_rgba = view.convert_to(&formats::RGBAF32_LINEAR, cms_policy)?;
+        // Step 2: Composite alpha onto an explicit linear matte.
+        Ok(linear_rgba.convert_to(&formats::RGBF32_LINEAR, matte_policy)?)
+    } else {
+        Ok(view.convert_to(&formats::RGBF32_LINEAR, cms_policy)?)
+    }
+}
+
+// `with_icc_substitution(false)` ensures ICC profiles are evaluated by Lcms, never ignored.
+let services = ColorServices::with_cms_binding(Lcms::binding());
+let cms_policy = ConvertPolicy::working_linear()
+    .with_color_services(&services)
+    .with_icc_substitution(false);
+let matte_policy =
+    ConvertPolicy::working_linear().with_alpha(AlphaPolicy::CompositeOnto(Color::BLACK));
+
+let ref_linear = to_linear_bt709(&ref_buf.as_view(), &cms_policy, &matte_policy)?;
+let dist_linear = to_linear_bt709(&dist_buf.as_view(), &cms_policy, &matte_policy)?;
+let eval = score(
+    &mut metric,
+    &FrameView::from(ref_linear.as_view()),
+    &FrameView::from(dist_linear.as_view()),
+    EvalOpts::new(),
+)?;
+```
 
 ## Three things worth knowing up front
 
@@ -93,23 +221,17 @@ If a metric only implements `Metric` (not `PrepareReference`), calling
    (`Metric::evaluate` and `PrepareReference::warm_reference` are the raw hooks
    that metric crates implement.)
 2. **Every metric keeps its own scale; `Score::loss()` gives a consistent direction.**
-   Higher is better for metrics like SSIMULACRA2 and PSNR; lower is better for
+   Higher is better for metrics like SSIMULACRA2 and Zensim; lower is better for
    Butteraugli and MSE. `score.value` always keeps the metric's original units.
    `score.loss()` converts a score into a non-negative, lower-is-better distance
-   from the metric's `perfect` value (`value - perfect` for `Lower`,
-   `perfect - value` for `Higher`, clamped to `>= 0.0`). `0.0` matches the
-   metric's perfect score, **not** a `[0, 1]` range and **not** comparable
-   across different metrics. It returns `None` when the metric has no finite
-   perfect value (such as PSNR, where identical is `∞`), `Direction::Unordered`,
-   or a non-finite score.
+   from the metric's `perfect` value (`0.0` = perfect, **not** `[0, 1]` and
+   **not** comparable across different metrics; `None` when no finite perfect
+   value exists, e.g. PSNR).
 3. **No silent color conversions or auto-rotation, and typed errors.**
    `FrameView` preserves exact pixel layout (`PixelView` for interleaved RGB,
    `PlanarView` for separate channel planes), row strides, and color space.
-   Unsupported formats or pending EXIF rotations fail with a typed `MetricError`
-   (wrapped in `whereat::At<MetricError>` for file/line traces — use
-   `err.error().kind()` to branch on `ErrorKind`, and `?` into `Box<dyn Error>`
-   works directly). Use [`zenpixels-convert`](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md)
-   if you need to convert color spaces or apply EXIF orientation first.
+   Unsupported formats or pending EXIF rotations fail with `whereat::At<MetricError>`
+   — branch on `err.error().kind()` or `zenpsy_api::is_stopped(&err)`.
 
 ## Implementing a metric
 
@@ -226,11 +348,7 @@ Apache-2.0 OR MIT
 
 **Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving
 
-Sustainably maintained by [Imazen](https://www.imazen.io). Need our
-dual-licensed `zen*` codecs or imaging servers in closed-source or SaaS
-projects? One [All Products Pack](https://www.imazen.io/pricing)
-commercial-permissive license covers all of them (starting at $1 for qualifying
-startups/OSS).
+Sustainably maintained by [Imazen](https://www.imazen.io). Our business, for the last 15 years, has been entirely focused on providing reliable OSS libraries, tools, and imaging servers to developers. Need our dual-licensed `zen*` codecs or imaging servers in closed-source or SaaS projects? One [All Products Pack](https://www.imazen.io/pricing) commercial-permissive license covers all of them (starting at $1 for qualifying startups/OSS).
 
 ## Part of the Imazen Ecosystem
 
