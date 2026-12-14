@@ -34,17 +34,23 @@
 //! traits your metric implements.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+pub mod calibration;
 mod checks;
 pub mod fixtures;
 mod prepared;
 pub mod pulse;
+pub mod resource;
 pub use checks::{
-    check_identity_and_scores, check_input_admission, check_maps_and_score_only, check_metric,
-    check_no_reference,
+    check_cue_model, check_identity_and_scores, check_input_admission, check_map_semantics,
+    check_maps_and_score_only, check_metric, check_no_reference,
 };
 pub use prepared::{
     check_patch_session, check_prepare_region, check_prepared, check_prepared_erased,
     check_prepared_reference, check_prepared_reference_with_cold, check_regions,
+};
+pub use resource::{
+    check_erased_resource_plan, check_patch_resource_plan, check_prepared_resource_plan,
+    check_region_resource_plan, check_resource_plan,
 };
 use zenpixels::PixelRect;
 /// A named conformance failure describing which check failed and which test

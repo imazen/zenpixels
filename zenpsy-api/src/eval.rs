@@ -14,8 +14,95 @@ pub enum Direction {
     /// No quality ordering is defined.
     Unordered,
 }
-/// Describes the meaning of a score or heatmap: its key, direction, unit, and
-/// identical-pair value.
+/// Mathematical linearity and compression regime of a scalar score or loss.
+///
+/// Encoders inspect `ScoreScale` to choose the right scalar output for each
+/// optimization role:
+/// - Outer multiplicative quant-field loops need degree-1 homogeneous
+///   [`Self::PerceptualDistance`] or [`Self::LinearEnergy`] scales so block
+///   update ratios `tile_dist / target` remain stable across quality levels.
+/// - Regional Lagrangian rate-distortion search (`ΔD + λ · ΔR`) needs
+///   [`Self::LinearEnergy`] so fixed `λ` does not drift as a concave
+///   psychophysical curve's slope `|df/dE|` steepens near perfection or
+///   flattens at heavy distortion.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ScoreScale {
+    /// Linearity or psychophysical compression is not declared (`0.1.0` default).
+    #[default]
+    Unspecified,
+    /// Concave, sub-linear, or saturating human-calibrated perceptual score
+    /// (such as SSIMULACRA2 `(-∞, 100]`, ColorVideoVDP JOD `[0, 10]`, or PSNR dB).
+    Psychophysical,
+    /// Approximately degree-1 homogeneous perceptual distance in quantization
+    /// step (such as Butteraugli `d` or Margarine `d`).
+    PerceptualDistance,
+    /// Pre-compression additive or Minkowski distortion energy (such as
+    /// `ssimulacra2.weighted_sum`, `cvvdp.distortion`, or MSE) whose regional
+    /// deltas compose linearly with bit cost `λ · ΔR`.
+    LinearEnergy,
+}
+/// How spatial [`crate::MapView`] cell magnitudes scale with image dimensions.
+///
+/// Spatial error maps fall into two physically distinct normalization classes:
+/// - [`Self::Density`] (intensive): cell losses are `O(1)` local distortion
+///   densities independent of total frame area `W × H` (`mean(map) ≈ E`).
+/// - [`Self::AdditiveShare`] (extensive): cell losses are Euler attribution
+///   shares whose **sum** over all active cells equals frame energy `E`
+///   (`Σ_cell loss(c) ≈ E`, so `mean(map) ≈ E / (W × H)` on 1:1 maps).
+///   Block-averaging an `AdditiveShare` map without multiplying by the pure
+///   geometric ratio `(W × H) / A_cell` shrinks tile distortion by `W × H`
+///   (`65,536×` at `256×256`, `8.3×10^6×` at 4K). Call
+///   [`crate::MapView::density_loss_at`] or
+///   [`crate::MapView::visit_rect_densities`] to normalize cleanly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MapNormalization {
+    /// Spatial normalization is not declared (`0.1.0` default).
+    #[default]
+    Unspecified,
+    /// Intensive per-pixel or per-cell distortion density (`O(1)` independent of `W × H`).
+    Density,
+    /// Extensive additive attribution share (`Σ_cell loss(c) ≈ E`).
+    AdditiveShare,
+    /// Diagnostic or component field (such as reference masking `M(x)`,
+    /// `detail_loss`, or `artifact`) not normalized as a scalar density or share.
+    DiagnosticField,
+}
+/// Canonical [`MapNormalization::DiagnosticField`] key for directional detail
+/// or texture loss (blur, smoothing, contrast erasure).
+pub const DIAGNOSTIC_DETAIL_LOSS_KEY: &str = "detail_loss";
+/// Canonical [`MapNormalization::DiagnosticField`] key for directional added
+/// artifact energy (ringing, blocking, overshoot, false edges).
+pub const DIAGNOSTIC_ARTIFACT_KEY: &str = "artifact";
+/// Canonical [`MapNormalization::DiagnosticField`] key for reference-only
+/// perceptual masking or local activity adaptation fields.
+pub const DIAGNOSTIC_MASKING_KEY: &str = "masking";
+/// Dominant spatial pooling norm used to aggregate a spatial error map into
+/// its associated scalar score.
+///
+/// Codecs inspecting a metric's map descriptor use `SpatialPooling` to choose
+/// matching tile-level reduction without string-matching metric keys:
+/// - [`Self::Mean`] / [`Self::Lp`]: use [`crate::MapView::mean_rect_density`]
+///   or `L_p` pooling via [`crate::MapView::visit_rect_densities`].
+/// - [`Self::Max`]: use [`crate::MapView::max_rect_density`] so localized peak
+///   spikes (e.g. `butteraugli` max-norm) are not diluted across an entire
+///   `16×16` macroblock or `64×64` superblock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SpatialPooling {
+    /// Dominant spatial pooling norm is not declared (`0.1.0` default).
+    #[default]
+    Unspecified,
+    /// Arithmetic mean / `L_1` pooling across spatial cells.
+    Mean,
+    /// Minkowski `L_p` pooling with exponent `p` (e.g. `Lp(3)`, `Lp(4)`, `Lp(16)`).
+    Lp(u8),
+    /// Peak / `L_∞` maximum pooling across spatial cells.
+    Max,
+}
+/// Describes the meaning of a score or heatmap: its key, direction, unit,
+/// identical-pair value, linearity regime, and spatial normalization.
 ///
 /// `zenpsy-api` does not force metrics onto a shared 0–100 scale. Instead,
 /// callers inspect `ScoreSpec` (or call [`ScoreSpec::loss`] / [`Score::loss`])
@@ -33,6 +120,12 @@ pub struct ScoreSpec {
     perfect: Option<f64>,
     /// Whether positive infinity is valid. NaN is never valid.
     positive_infinity: bool,
+    /// Scalar linearity and psychophysical compression regime.
+    scale: ScoreScale,
+    /// Spatial map area-scaling normalization when used on a [`crate::MapView`].
+    map_normalization: MapNormalization,
+    /// Dominant spatial pooling norm aggregating cells into the scalar score.
+    spatial_pooling: SpatialPooling,
 }
 impl ScoreSpec {
     /// Declare a scalar without an assumed identity value or range.
@@ -51,6 +144,9 @@ impl ScoreSpec {
             unit: Cow::Borrowed(unit),
             perfect: None,
             positive_infinity: false,
+            scale: ScoreScale::Unspecified,
+            map_normalization: MapNormalization::Unspecified,
+            spatial_pooling: SpatialPooling::Unspecified,
         }
     }
     /// Replace the stable identifier, including a name computed at runtime.
@@ -77,6 +173,34 @@ impl ScoreSpec {
     /// Whether positive infinity is accepted as a scalar value.
     pub const fn positive_infinity(&self) -> bool {
         self.positive_infinity
+    }
+    /// Linearity and psychophysical compression regime of this scalar.
+    pub const fn scale(&self) -> ScoreScale {
+        self.scale
+    }
+    /// Spatial map scaling normalization when this descriptor labels a [`crate::MapView`].
+    pub const fn map_normalization(&self) -> MapNormalization {
+        self.map_normalization
+    }
+    /// Dominant spatial pooling norm used to aggregate this map into a scalar.
+    pub const fn spatial_pooling(&self) -> SpatialPooling {
+        self.spatial_pooling
+    }
+    /// Declare the linearity regime of this scalar in `const` / `static` contexts.
+    pub const fn with_scale(mut self, scale: ScoreScale) -> Self {
+        self.scale = scale;
+        self
+    }
+    /// Declare whether spatial map cells are intensive densities or extensive
+    /// additive shares in `const` / `static` contexts.
+    pub const fn with_map_normalization(mut self, normalization: MapNormalization) -> Self {
+        self.map_normalization = normalization;
+        self
+    }
+    /// Declare the dominant spatial pooling norm in `const` / `static` contexts.
+    pub const fn with_spatial_pooling(mut self, pooling: SpatialPooling) -> Self {
+        self.spatial_pooling = pooling;
+        self
     }
     /// Configure infinity independently of any identical-pair value.
     pub const fn with_positive_infinity(mut self, allowed: bool) -> Self {
@@ -202,6 +326,20 @@ pub trait Evaluation {
         });
         out
     }
+    /// First scalar marked [`ScoreScale::LinearEnergy`] with a finite loss, if any.
+    ///
+    /// Regional rate-distortion loops prefer this over a concave
+    /// [`ScoreScale::Psychophysical`] headline score so Lagrangian deltas
+    /// `ΔE + λ · ΔR` remain locally linear across quality tiers.
+    fn linear_energy_score<'a>(&'a self) -> Option<Score<'a>> {
+        let mut out = None;
+        self.visit_scores(&mut |s| {
+            if out.is_none() && s.spec.scale() == ScoreScale::LinearEnergy && s.loss().is_some() {
+                out = Some(s);
+            }
+        });
+        out
+    }
     /// Find a native map by exact key without allocating.
     fn map<'a>(&'a self, key: &str) -> Option<crate::MapView<'a>> {
         let mut out = None;
@@ -262,6 +400,17 @@ impl<'a> EvaluationRef<'a> {
         let mut found = None;
         self.visit_scores(|s| {
             if found.is_none() {
+                found = Some(s);
+            }
+        });
+        found
+    }
+    /// Return the first scalar marked [`ScoreScale::LinearEnergy`] with a finite
+    /// loss without allocating, if any.
+    pub fn linear_energy_score(self) -> Option<Score<'a>> {
+        let mut found = None;
+        self.visit_scores(|s| {
+            if found.is_none() && s.spec.scale() == ScoreScale::LinearEnergy && s.loss().is_some() {
                 found = Some(s);
             }
         });

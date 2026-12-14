@@ -1,4 +1,5 @@
 //! Borrowed image input views ([`FrameView`]) for packed and planar pixels.
+use crate::resource::{FrameLayoutSpec, FrameSpec, ResourceQuery};
 use crate::{ErrorKind, EvalOpts, MetricError, MetricResult, fail};
 use alloc::vec::Vec;
 use zenpixels::{
@@ -114,6 +115,33 @@ impl<'a> From<zenpixels::ImageSignalView<'a>> for FrameView<'a> {
             zenpixels::ImageSignalView::Planar(p) => Self::Planar(p),
         }
     }
+}
+
+#[track_caller]
+pub(crate) fn admit_query_geometry(w: u32, h: u32, query: &ResourceQuery<'_>) -> MetricResult<()> {
+    if w == 0 || h == 0 {
+        return fail(MetricError::new(ErrorKind::InvalidInput));
+    }
+    let px = u64::from(w) * u64::from(h);
+    if query.max_pixels().is_some_and(|n| px > n) {
+        return fail(MetricError::new(ErrorKind::Resource));
+    }
+    if query.map_request().is_invalid() {
+        return fail(MetricError::new(ErrorKind::InvalidConfig));
+    }
+    Ok(())
+}
+
+#[track_caller]
+pub(crate) fn admit_spec_query(spec: &FrameSpec, query: &ResourceQuery<'_>) -> MetricResult<()> {
+    admit_query_geometry(spec.width(), spec.height(), query)?;
+    if !spec.orientation().is_identity() {
+        return fail(
+            MetricError::new(ErrorKind::UnsupportedInput)
+                .with_message("normalize pending orientation before scoring"),
+        );
+    }
+    Ok(())
 }
 
 #[track_caller]
@@ -262,6 +290,172 @@ impl FrameBinding {
 
     pub(crate) fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    pub(crate) fn to_frame_spec(&self) -> FrameSpec {
+        let (w, h) = self.size;
+        match &self.kind {
+            Binding::Packed(fmt) => FrameSpec::packed(w, h, fmt.clone()),
+            Binding::Planar {
+                planes,
+                origin,
+                chroma,
+                color,
+                matrix,
+                range,
+                alpha,
+            } => {
+                let mut fmts = [PlaneFormat::new(PlaneRole::Y, SampleType::U8); 4];
+                let mut spec = if planes.len() <= 4 {
+                    for (i, p) in planes.iter().enumerate() {
+                        fmts[i] = p.format;
+                    }
+                    FrameSpec::planar(w, h, &fmts[..planes.len()])
+                } else {
+                    let v: Vec<PlaneFormat> = planes.iter().map(|p| p.format).collect();
+                    FrameSpec::planar(w, h, &v)
+                };
+                spec = spec.with_chroma_siting(*chroma).with_crop_origin(*origin);
+                if let Some(c) = color {
+                    spec = spec.with_color(c.clone());
+                }
+                if let Some(m) = matrix {
+                    spec = spec.with_matrix(*m);
+                }
+                if let Some(r) = range {
+                    spec = spec.with_range(*r);
+                }
+                if let Some(a) = alpha {
+                    spec = spec.with_alpha(*a);
+                }
+                spec
+            }
+        }
+    }
+
+    #[track_caller]
+    pub(crate) fn admit_spec(&self, spec: &FrameSpec) -> MetricResult<()> {
+        if !spec.orientation().is_identity() {
+            return fail(
+                MetricError::new(ErrorKind::UnsupportedInput)
+                    .with_message("normalize pending orientation before scoring"),
+            );
+        }
+        if self.size != spec.size() {
+            return fail(MetricError::new(ErrorKind::DimensionMismatch));
+        }
+        match (&self.kind, spec.layout()) {
+            (Binding::Packed(f), FrameLayoutSpec::Packed(v)) if f == v => Ok(()),
+            (
+                Binding::Planar {
+                    planes,
+                    chroma,
+                    color,
+                    matrix,
+                    range,
+                    alpha,
+                    ..
+                },
+                FrameLayoutSpec::Planar(v),
+            ) => {
+                if planes.len() != v.planes().len()
+                    || *chroma != v.chroma_siting()
+                    || color.as_ref() != v.color()
+                    || *matrix != v.matrix_coefficients()
+                    || *range != v.signal_range()
+                    || *alpha != v.alpha_mode()
+                    || planes.iter().zip(v.planes()).any(|(b, p)| b.format != *p)
+                {
+                    return fail(MetricError::new(ErrorKind::UnsupportedInput));
+                }
+                if planes
+                    .iter()
+                    .zip(v.planes())
+                    .any(|(b, p)| b.phase != phase(*p, v.crop_origin()))
+                {
+                    return fail(MetricError::new(ErrorKind::UnsupportedInput));
+                }
+                Ok(())
+            }
+            _ => fail(MetricError::new(ErrorKind::UnsupportedInput)),
+        }
+    }
+
+    #[track_caller]
+    pub(crate) fn admit_region_rect(
+        &self,
+        r: PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<()> {
+        admit_query_geometry(r.width, r.height, query)?;
+        if r.x.checked_add(r.width).is_none_or(|x| x > self.size.0)
+            || r.y.checked_add(r.height).is_none_or(|y| y > self.size.1)
+        {
+            return fail(MetricError::new(ErrorKind::DimensionMismatch));
+        }
+        if let Binding::Planar { planes, origin, .. } = &self.kind {
+            let overflow = || whereat::at(MetricError::new(ErrorKind::DimensionMismatch));
+            let new_origin = (
+                origin.0.checked_add(r.x).ok_or_else(overflow)?,
+                origin.1.checked_add(r.y).ok_or_else(overflow)?,
+            );
+            for b in planes.iter() {
+                b.format
+                    .cropped_plane_dimensions(PixelRect::new(
+                        new_origin.0,
+                        new_origin.1,
+                        r.width,
+                        r.height,
+                    ))
+                    .ok_or_else(overflow)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[track_caller]
+    pub(crate) fn admit_patch_query(
+        &self,
+        r: PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<()> {
+        admit_query_geometry(r.width, r.height, query)?;
+        if r.x.checked_add(r.width).is_none_or(|x| x > self.size.0)
+            || r.y.checked_add(r.height).is_none_or(|y| y > self.size.1)
+        {
+            return fail(MetricError::new(ErrorKind::DimensionMismatch));
+        }
+        let patch_spec = query.effective_candidate();
+        if !patch_spec.orientation().is_identity() {
+            return fail(
+                MetricError::new(ErrorKind::UnsupportedInput)
+                    .with_message("normalize pending orientation before scoring"),
+            );
+        }
+        if patch_spec.size() != (r.width, r.height) {
+            return fail(MetricError::new(ErrorKind::DimensionMismatch));
+        }
+        if let Binding::Planar { planes, .. } = &self.kind {
+            for b in planes.iter() {
+                let (sx, sy) = b.format.subsampling_divisors();
+                if sx > 1 || sy > 1 {
+                    let sx_u = u32::from(sx);
+                    let sy_u = u32::from(sy);
+                    let x_end = r.x + r.width;
+                    let y_end = r.y + r.height;
+                    let aligned = r.x.is_multiple_of(sx_u)
+                        && r.y.is_multiple_of(sy_u)
+                        && (x_end.is_multiple_of(sx_u) || x_end == self.size.0)
+                        && (y_end.is_multiple_of(sy_u) || y_end == self.size.1);
+                    if !aligned {
+                        return fail(MetricError::new(ErrorKind::InvalidInput).with_message(
+                            "subsampled patch region must align to chroma grid or frame edge",
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     #[track_caller]

@@ -12,7 +12,7 @@
 #   pub modules                                 1
 #   pub types (struct/enum/trait/alias)         5
 #   free functions                              5
-#   inherent methods                            3
+#   inherent methods                            4
 #   struct fields                               3
 #   enum variants                               5
 #   trait roster entries (type × trait)         1
@@ -21,9 +21,9 @@
 #
 # per-module pub lines:
 #   (root)                            1
-#   helpers                          21
+#   helpers                          22
 
-## items (22 lines)
+## items (23 lines)
 
 pub mod helpers
 #[non_exhaustive] pub enum helpers::RgbData
@@ -34,6 +34,7 @@ pub helpers::RgbInput::LinearPacked(&'v zenpixels::pixel::view::PixelView<'p>)
 pub helpers::RgbInput::LinearPlanar(&'v zenpixels::planar::PlanarView<'p>)
 pub helpers::RgbInput::Srgb(&'v zenpixels::pixel::view::PixelView<'p>)
 pub struct helpers::Assessment
+pub fn helpers::Assessment::from_maps(alloc::vec::Vec<helpers::MapData>) -> MetricResult<Self>
 pub fn helpers::Assessment::new(&[ScoreSpec], alloc::vec::Vec<f64>, alloc::vec::Vec<helpers::MapData>) -> MetricResult<Self>
 #[non_exhaustive] pub struct helpers::ExtractedRgb
 pub helpers::ExtractedRgb::data: helpers::RgbData

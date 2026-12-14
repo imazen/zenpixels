@@ -12,7 +12,7 @@
 #   pub types (struct/enum/trait/alias)       134
 #   pub consts/statics                        275
 #   free functions                            117
-#   inherent methods                          404
+#   inherent methods                          406
 #   struct fields                             136
 #   enum variants                             233
 #   re-exports                                186
@@ -30,7 +30,7 @@
 #   error                            23
 #   gainmap                         105
 #   gamut                            11
-#   icc_profiles                     10
+#   icc_profiles                     12
 #   measure                          34
 #   negotiate                        11
 #   oklab                             9
@@ -44,7 +44,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1277 lines)
+## items (1279 lines)
 
 pub mod zenpixels_convert
 pub use AlignedSamples
@@ -548,7 +548,9 @@ pub icc_profiles::SynthesizedIcc::NotNeeded
 pub icc_profiles::SynthesizedIcc::Profile(alloc::borrow::Cow<'static, [u8]>)
 pub icc_profiles::SynthesizedIcc::Unsupported
 pub fn icc_profiles::SynthesizedIcc::for_cicp(zenpixels::cicp::Cicp) -> Self
+pub fn icc_profiles::SynthesizedIcc::for_cicp_explicit(zenpixels::cicp::Cicp) -> Self
 pub fn icc_profiles::SynthesizedIcc::for_gray_cicp(zenpixels::cicp::Cicp) -> Self
+pub fn icc_profiles::SynthesizedIcc::for_gray_cicp_explicit(zenpixels::cicp::Cicp) -> Self
 pub const icc_profiles::ADOBE_RGB: &[u8]
 pub const icc_profiles::DISPLAY_P3_V2: &[u8]
 pub const icc_profiles::DISPLAY_P3_V4: &[u8]

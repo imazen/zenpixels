@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                            1
-#   trait roster entries (type × trait)         3
+#   trait roster entries (type × trait)         6
 #
 # per-module pub lines:
 #   pulse                             1
@@ -19,8 +19,11 @@
 
 pub fn pulse::Case::assert_fields_are_eq(&self)
 
-## trait impls (3 types)
+## trait impls (6 types)
 
+calibration::ByteSample: TrivialClone
+calibration::FitMetrics: TrivialClone
+calibration::FitResult: TrivialClone
 fixtures::PlanarColor: TrivialClone
 pulse::Case: TrivialClone
 pulse::Limits: TrivialClone

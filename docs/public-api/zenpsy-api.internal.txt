@@ -9,16 +9,19 @@
 
 ## summary
 #
-#   inherent methods                           22
-#   trait roster entries (type × trait)        12
+#   inherent methods                           40
+#   trait roster entries (type × trait)        29
 #   conditional trait impls (verbatim)          2
 #
 # per-module pub lines:
-#   (root)                           22
+#   (root)                           26
+#   cues                              3
+#   resource                         11
 
-## items (22 lines)
+## items (40 lines)
 
 pub fn Backend::assert_fields_are_eq(&self)
+pub fn Erased<M, erased::Caps<S, R, K>>::plan_prepare_erased(&self, &resource::ResourceQuery<'_>) -> MetricResult<resource::ResourcePlan>
 pub fn Erased<M, erased::Caps<S, R, K>>::reference_memory_erased(&self, u32, u32) -> core::option::Option<ReferenceMemory>
 pub fn Erased<M, erased::Caps<S, R, K>>::supports_patch_sessions(&self) -> bool
 pub fn Erased<M, erased::Caps<S, R, K>>::supports_regions(&self) -> bool
@@ -30,6 +33,8 @@ pub fn Erased<M, erased::Caps<S, R, P>>::enable_region(self) -> Erased<M, erased
 pub fn Erased<M, erased::Caps<S, R, P>>::enable_sync(self) -> Erased<M, erased::Caps<erased::Enabled, R, P>>
 pub fn Erased<P, erased::Caps<S, R, K>>::patch_halo_pixels(&self) -> core::option::Option<u32>
 pub fn Erased<P, erased::Caps<S, R, K>>::patch_session_memory(&self) -> core::option::Option<ReferenceMemory>
+pub fn Erased<P, erased::Caps<S, R, K>>::plan_patch_session_erased(&self, &resource::ResourceQuery<'_>) -> core::option::Option<MetricResult<resource::ResourcePlan>>
+pub fn Erased<P, erased::Caps<S, R, K>>::plan_region_erased(&self, zenpixels::layout::PixelRect, &resource::ResourceQuery<'_>) -> core::option::Option<MetricResult<resource::ResourcePlan>>
 pub fn Erased<P, erased::Caps<S, R, K>>::region_memory(&self, u32, u32) -> core::option::Option<ReferenceMemory>
 pub fn Erased<P, erased::Caps<S, R, K>>::supports_patch_sessions(&self) -> bool
 pub fn Erased<P, erased::Caps<S, R, K>>::supports_regions(&self) -> bool
@@ -40,8 +45,23 @@ pub fn Implementation::assert_fields_are_eq(&self)
 pub fn MapGrid::assert_fields_are_eq(&self)
 pub fn MapRequest<'a>::assert_fields_are_eq(&self)
 pub fn MetricId::assert_fields_are_eq(&self)
+pub fn SpatialPooling::assert_fields_are_eq(&self)
+pub fn cues::CueKind::assert_fields_are_eq(&self)
+pub fn cues::CueSpec::assert_fields_are_eq(&self)
+pub fn cues::RegionKind::assert_fields_are_eq(&self)
+pub fn resource::FrameLayoutSpec::assert_fields_are_eq(&self)
+pub fn resource::FrameSpec::assert_fields_are_eq(&self)
+pub fn resource::MemoryAmount::assert_fields_are_eq(&self)
+pub fn resource::MemoryFootprint::assert_fields_are_eq(&self)
+pub fn resource::MemoryFormula::assert_fields_are_eq(&self)
+pub fn resource::MetricCostProfile::assert_fields_are_eq(&self)
+pub fn resource::OperationKind::assert_fields_are_eq(&self)
+pub fn resource::PlanarLayoutSpec::assert_fields_are_eq(&self)
+pub fn resource::ResourcePlan::assert_fields_are_eq(&self)
+pub fn resource::ScaleGeometry::assert_fields_are_eq(&self)
+pub fn resource::ScaleLayout::assert_fields_are_eq(&self)
 
-## trait impls (12 types)
+## trait impls (29 types)
 
 Backend: TrivialClone
 Direction: TrivialClone
@@ -50,10 +70,27 @@ EvalOpts<'a>: TrivialClone
 EvaluationRef<'a>: TrivialClone
 Implementation: TrivialClone
 MapGrid: TrivialClone
+MapNormalization: TrivialClone
 MapRequest<'a>: TrivialClone
 MapView<'a>: TrivialClone
 PatchDecision: TrivialClone
 ReferenceMemory: TrivialClone
 Score<'a>: TrivialClone
+ScoreScale: TrivialClone
+SpatialPooling: TrivialClone
+cues::CueKind: TrivialClone
+cues::CueScale: TrivialClone
+cues::CueView<'a>: TrivialClone
+cues::RegionKind: TrivialClone
+cues::SemanticRegion: TrivialClone
+resource::MemoryAmount: TrivialClone
+resource::MemoryFootprint: TrivialClone
+resource::MemoryFormula: TrivialClone
+resource::MetricCostProfile: TrivialClone
+resource::OperationKind: TrivialClone
+resource::OutputDelivery: TrivialClone
+resource::ScaleGeometry: TrivialClone
+resource::ScaleLayout: TrivialClone
+resource::StorageKind: TrivialClone
 impl<M: PrepareReference, S: SyncFactory<M, R, K>, R: Regions<PreparedReference<<M as PrepareReference>::Prepared>> + 'static, K: PatchSessions<PreparedReference<<M as PrepareReference>::Prepared>> + 'static> DynPrepareReference for Erased<M, erased::Caps<S, R, K>> where <M as Metric>::Output: 'static
 impl<P: WarmReference, S, R: Regions<P>, K: PatchSessions<P>> DynWarmReference for Erased<P, erased::Caps<S, R, K>> where <P as WarmReference>::Output: 'static
