@@ -339,45 +339,156 @@ static SRGB8_TO_LINEAR: [f32; 256] = [
     0.938685728, 0.947306537, 0.955973353, 0.964686248, 0.97344529, 0.98225055, 0.991102097, 1.0,
 ];
 
+fn linear_rgb_transform(
+    color: &ColorSpace,
+    has_hdr: bool,
+    hdr_anchor: Option<zenpixels::DiffuseWhite>,
+) -> MetricResult<(Option<[[f32; 3]; 3]>, f32)> {
+    let ColorSpace::Rgb {
+        primaries,
+        transfer: zenpixels::Transfer::Linear,
+        range: zenpixels::SignalRange::Full,
+        alpha: zenpixels::AlphaMode::None,
+        diffuse_white,
+        ..
+    } = color
+    else {
+        return fail(MetricError::new(ErrorKind::UnsupportedInput));
+    };
+    let scale = match (hdr_anchor, *diffuse_white) {
+        (None, Some(_)) => return fail(MetricError::new(ErrorKind::UnsupportedInput)),
+        (None, None) if has_hdr => return fail(MetricError::new(ErrorKind::UnsupportedInput)),
+        (None, None) | (Some(_), None) => 1.0,
+        (Some(anchor), Some(dw)) => dw.nits() / anchor.nits(),
+    };
+    let gamut = if *primaries == zenpixels::Primaries::Bt709 {
+        None
+    } else {
+        Some(
+            primaries
+                .gamut_matrix_to(zenpixels::Primaries::Bt709)
+                .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::UnsupportedInput)))?,
+        )
+    };
+    Ok((gamut, scale))
+}
+
+#[inline]
+fn apply_linear_transform(px: [f32; 3], gamut: Option<[[f32; 3]; 3]>, scale: f32) -> [f32; 3] {
+    let [r, g, b] = match gamut {
+        Some(m) => [
+            m[0][0] * px[0] + m[0][1] * px[1] + m[0][2] * px[2],
+            m[1][0] * px[0] + m[1][1] * px[1] + m[1][2] * px[2],
+            m[2][0] * px[0] + m[2][1] * px[1] + m[2][2] * px[2],
+        ],
+        None => px,
+    };
+    if scale != 1.0 {
+        [r * scale, g * scale, b * scale]
+    } else {
+        [r, g, b]
+    }
+}
+
 fn extract_linear_rgb(
     v: &FrameView<'_>,
     o: EvalOpts<'_>,
     minimum: (u32, u32),
+    hdr_anchor: Option<zenpixels::DiffuseWhite>,
 ) -> MetricResult<(usize, usize, Vec<[f32; 3]>)> {
-    let rgb = extract_rgb(v, o, minimum)?;
-    let n = rgb
-        .w
-        .checked_mul(rgb.h)
+    admit(v, o)?;
+    let (w, h) = v.size();
+    if w < minimum.0 || h < minimum.1 {
+        return fail(MetricError::new(ErrorKind::TooSmall));
+    }
+    let has_hdr = !v.hdr().is_empty();
+    let (w_us, h_us) = (w as usize, h as usize);
+    let n = w_us
+        .checked_mul(h_us)
         .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
     let mut out = reserved(n)?;
-    match rgb.data {
-        RgbData::Srgb(bytes) => {
-            for px in bytes.as_chunks::<3>().0 {
-                out.push([
-                    SRGB8_TO_LINEAR[px[0] as usize],
-                    SRGB8_TO_LINEAR[px[1] as usize],
-                    SRGB8_TO_LINEAR[px[2] as usize],
-                ]);
+    match v {
+        FrameView::Packed(p) if p.format() == &formats::RGB8_SRGB && !has_hdr => {
+            for y in 0..h {
+                for px in p.row(y).as_chunks::<3>().0.iter().take(w_us) {
+                    out.push([
+                        SRGB8_TO_LINEAR[px[0] as usize],
+                        SRGB8_TO_LINEAR[px[1] as usize],
+                        SRGB8_TO_LINEAR[px[2] as usize],
+                    ]);
+                }
             }
         }
-        RgbData::Linear(vals) => {
-            for px in vals.as_chunks::<3>().0 {
-                out.push(*px);
+        FrameView::Packed(p) if p.format().layout() == zenpixels::SampleLayout::RGBF32 => {
+            let (gamut, scale) = linear_rgb_transform(p.format().color(), has_hdr, hdr_anchor)?;
+            for y in 0..h {
+                for b in p.row(y).as_chunks::<12>().0.iter().take(w_us) {
+                    let px = [
+                        f32::from_ne_bytes([b[0], b[1], b[2], b[3]]),
+                        f32::from_ne_bytes([b[4], b[5], b[6], b[7]]),
+                        f32::from_ne_bytes([b[8], b[9], b[10], b[11]]),
+                    ];
+                    if !px[0].is_finite() || !px[1].is_finite() || !px[2].is_finite() {
+                        return fail(MetricError::new(ErrorKind::InvalidInput));
+                    }
+                    out.push(apply_linear_transform(px, gamut, scale));
+                }
             }
         }
+        FrameView::Planar(p)
+            if p.planes().len() == 3
+                && p.matrix_coefficients().is_none()
+                && p.effective_range()
+                    .is_none_or(|r| r == zenpixels::SignalRange::Full)
+                && p.effective_alpha()
+                    .is_none_or(|a| a == zenpixels::AlphaMode::None)
+                && p.planes().iter().enumerate().all(|(i, pl)| {
+                    pl.width() == w
+                        && pl.height() == h
+                        && pl.format()
+                            == PlaneFormat::new(
+                                [PlaneRole::R, PlaneRole::G, PlaneRole::B][i],
+                                SampleType::F32,
+                            )
+                }) =>
+        {
+            let Some(color) = p.color() else {
+                return fail(MetricError::new(ErrorKind::UnsupportedInput));
+            };
+            let (gamut, scale) = linear_rgb_transform(color, has_hdr, hdr_anchor)?;
+            let planes = p.planes();
+            for y in 0..h {
+                let (rb, gb, bb) = (planes[0].row(y), planes[1].row(y), planes[2].row(y));
+                for x in 0..w_us {
+                    let s = x * 4;
+                    let px = [
+                        f32::from_ne_bytes([rb[s], rb[s + 1], rb[s + 2], rb[s + 3]]),
+                        f32::from_ne_bytes([gb[s], gb[s + 1], gb[s + 2], gb[s + 3]]),
+                        f32::from_ne_bytes([bb[s], bb[s + 1], bb[s + 2], bb[s + 3]]),
+                    ];
+                    if !px[0].is_finite() || !px[1].is_finite() || !px[2].is_finite() {
+                        return fail(MetricError::new(ErrorKind::InvalidInput));
+                    }
+                    out.push(apply_linear_transform(px, gamut, scale));
+                }
+            }
+        }
+        _ => return fail(MetricError::new(ErrorKind::UnsupportedInput)),
     }
-    Ok((rgb.w, rgb.h, out))
+    Ok((w_us, h_us, out))
 }
 
 /// Low-ceremony wrapper turning a plain linear-RGB scoring function into a
-/// [`Metric`] + [`PrepareReference`] supporting `RGB8_SRGB`, `RGBF32_LINEAR`,
-/// and 3-plane `LINEAR_SRGB` inputs with zero `whereat`/`how-far` boilerplate.
+/// [`Metric`] + [`PrepareReference`] supporting `RGB8_SRGB`, linear `RGBF32`,
+/// and 3-plane linear `F32` inputs (and optional linear HDR via
+/// [`Self::with_linear_hdr`]) with zero `whereat`/`how-far` boilerplate.
 #[derive(Clone)]
 pub struct SimpleRgbMetric<F> {
     family: &'static str,
     spec: [ScoreSpec; 1],
     min_size: (u32, u32),
     symmetric: bool,
+    hdr_diffuse_white: Option<zenpixels::DiffuseWhite>,
     score_fn: F,
 }
 impl<F> SimpleRgbMetric<F>
@@ -385,14 +496,25 @@ where
     F: Fn(usize, usize, &[[f32; 3]], &[[f32; 3]]) -> f64 + Clone + Send + Sync + 'static,
 {
     /// Wrap a closure `(width, height, ref_linear_rgb, cand_linear_rgb) -> f64`.
+    /// Defaults to SDR-only (rejecting HDR metadata and `DiffuseWhite` anchors).
     pub fn new(family: &'static str, spec: ScoreSpec, score_fn: F) -> Self {
         Self {
             family,
             spec: [spec],
             min_size: (1, 1),
             symmetric: false,
+            hdr_diffuse_white: None,
             score_fn,
         }
+    }
+    /// Opt into linear-light HDR inputs anchored at `diffuse_white` (e.g.
+    /// [`zenpixels::DiffuseWhite::BT2408`]). Accepts linear `RGBF32` / 3-plane
+    /// `F32` frames with HDR metadata and/or `DiffuseWhite`, normalizing samples
+    /// so `1.0` equals `diffuse_white` in linear BT.709 primaries. Non-linear
+    /// HDR transfers (`Pq`, `Hlg`) remain refused with [`ErrorKind::UnsupportedInput`].
+    pub const fn with_linear_hdr(mut self, diffuse_white: zenpixels::DiffuseWhite) -> Self {
+        self.hdr_diffuse_white = Some(diffuse_white);
+        self
     }
     /// Declare whether the metric is symmetric under swapping inputs.
     pub const fn with_symmetric(mut self, symmetric: bool) -> Self {
@@ -409,6 +531,7 @@ where
 pub struct SimpleRgbPrepared<F> {
     spec: [ScoreSpec; 1],
     min_size: (u32, u32),
+    hdr_diffuse_white: Option<zenpixels::DiffuseWhite>,
     w: usize,
     h: usize,
     reference: Vec<[f32; 3]>,
@@ -420,10 +543,14 @@ where
 {
     type Output = Assessment;
     fn id(&self) -> MetricId {
-        MetricId::new(
+        let id = MetricId::new(
             self.family,
             Implementation::new(self.family, env!("CARGO_PKG_VERSION"), 1),
-        )
+        );
+        match self.hdr_diffuse_white {
+            Some(dw) => id.with_config("hdr_diffuse_white_nits", alloc::format!("{}", dw.nits())),
+            None => id,
+        }
     }
     fn score_specs(&self) -> &[ScoreSpec] {
         &self.spec
@@ -443,8 +570,10 @@ where
         if opts.diagnostics() {
             return fail(MetricError::new(ErrorKind::NoMap));
         }
-        let (rw, rh, r) = extract_linear_rgb(reference, opts, self.min_size)?;
-        let (cw, ch, c) = extract_linear_rgb(candidate, opts, self.min_size)?;
+        let (rw, rh, r) =
+            extract_linear_rgb(reference, opts, self.min_size, self.hdr_diffuse_white)?;
+        let (cw, ch, c) =
+            extract_linear_rgb(candidate, opts, self.min_size, self.hdr_diffuse_white)?;
         if (rw, rh) != (cw, ch) {
             return fail(MetricError::new(ErrorKind::DimensionMismatch));
         }
@@ -462,10 +591,12 @@ where
         reference: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Prepared> {
-        let (w, h, reference) = extract_linear_rgb(reference, opts, self.min_size)?;
+        let (w, h, reference) =
+            extract_linear_rgb(reference, opts, self.min_size, self.hdr_diffuse_white)?;
         Ok(SimpleRgbPrepared {
             spec: self.spec.clone(),
             min_size: self.min_size,
+            hdr_diffuse_white: self.hdr_diffuse_white,
             w,
             h,
             reference,
@@ -499,7 +630,8 @@ where
         if opts.diagnostics() {
             return fail(MetricError::new(ErrorKind::NoMap));
         }
-        let (cw, ch, c) = extract_linear_rgb(candidate, opts, self.min_size)?;
+        let (cw, ch, c) =
+            extract_linear_rgb(candidate, opts, self.min_size, self.hdr_diffuse_white)?;
         if (cw, ch) != (self.w, self.h) {
             return fail(MetricError::new(ErrorKind::DimensionMismatch));
         }
