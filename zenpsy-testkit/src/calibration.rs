@@ -248,8 +248,8 @@ fn solve_nnls(cols: &[Vec<f64>], y: &[f64], weights: &[f64]) -> Vec<f64> {
                 continue;
             }
             let mut g = 0.0;
-            for i in 0..n {
-                g += aw[j][i] * aw[k][i];
+            for (&a, &b) in aw[j][..n].iter().zip(&aw[k][..n]) {
+                g += a * b;
             }
             gram[j][k] = g;
             gram[k][j] = g;

@@ -41,8 +41,8 @@ mod prepared;
 pub mod pulse;
 pub mod resource;
 pub use checks::{
-    check_identity_and_scores, check_input_admission, check_maps_and_score_only, check_metric,
-    check_no_reference,
+    check_cue_model, check_identity_and_scores, check_input_admission, check_map_semantics,
+    check_maps_and_score_only, check_metric, check_no_reference,
 };
 pub use prepared::{
     check_patch_session, check_prepare_region, check_prepared, check_prepared_erased,

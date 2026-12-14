@@ -913,3 +913,257 @@ fn patch_session_splice_oracle_passes_faithful_and_catches_noop_session() {
         err.detail
     );
 }
+
+struct ShareSemanticsMock {
+    bad_share_scale: bool,
+}
+struct ShareSemanticsOut {
+    headline: f64,
+    energy: f64,
+    map: Vec<f32>,
+    w: u32,
+    h: u32,
+}
+static SHARE_SEM_SPECS: [ScoreSpec; 2] = [
+    ScoreSpec::new("sem.jod", Direction::Higher)
+        .with_perfect(10.0)
+        .with_scale(ScoreScale::Psychophysical),
+    ScoreSpec::new("sem.energy", Direction::Lower)
+        .with_perfect(0.0)
+        .with_scale(ScoreScale::LinearEnergy),
+];
+static SHARE_SEM_MAP: ScoreSpec = ScoreSpec::new("diffmap", Direction::Lower)
+    .with_perfect(0.0)
+    .with_map_normalization(MapNormalization::AdditiveShare);
+
+impl Evaluation for ShareSemanticsOut {
+    fn scores(&self) -> impl Iterator<Item = Score<'_>> {
+        [
+            Score::new(&SHARE_SEM_SPECS[0], self.headline),
+            Score::new(&SHARE_SEM_SPECS[1], self.energy),
+        ]
+        .into_iter()
+    }
+    fn maps(&self) -> impl Iterator<Item = MapView<'_>> {
+        (!self.map.is_empty())
+            .then(|| MapView::from_f32(&SHARE_SEM_MAP, &self.map, self.w, self.h).unwrap())
+            .into_iter()
+    }
+}
+impl Metric for ShareSemanticsMock {
+    type Output = ShareSemanticsOut;
+    fn id(&self) -> MetricId {
+        MetricId::new("share-sem", Implementation::new("mock", "0.1", 0))
+    }
+    fn score_specs(&self) -> &[ScoreSpec] {
+        &SHARE_SEM_SPECS
+    }
+    fn map_specs(&self) -> &[ScoreSpec] {
+        core::slice::from_ref(&SHARE_SEM_MAP)
+    }
+    fn evaluate(
+        &mut self,
+        r: &FrameView<'_>,
+        d: &FrameView<'_>,
+        o: EvalOpts<'_>,
+    ) -> MetricResult<ShareSemanticsOut> {
+        admission(r, o, false)?;
+        admission(d, o, false)?;
+        let (w, h) = r.size();
+        let npix = (w as usize) * (h as usize);
+        let mut map = Vec::with_capacity(if o.diagnostics() { npix } else { 0 });
+        let mut energy = 0.0f64;
+        let factor = if self.bad_share_scale {
+            1.0
+        } else {
+            1.0 / (npix as f64)
+        };
+        for y in 0..h {
+            let rr = row(r, y)?;
+            let dr = row(d, y)?;
+            for (rp, dp) in rr.iter().zip(dr.iter()) {
+                let err = (0..3).map(|c| (rp[c] - dp[c]).abs()).sum::<f64>() / 3.0;
+                energy += err / (npix as f64);
+                if o.diagnostics() {
+                    map.push((err * factor) as f32);
+                }
+            }
+        }
+        Ok(ShareSemanticsOut {
+            headline: (10.0 - energy).max(0.0),
+            energy,
+            map,
+            w,
+            h,
+        })
+    }
+}
+
+#[test]
+fn check_map_semantics_verifies_partition_conservation_and_additive_share() {
+    let p = profile()
+        .with_primary_map(Some("diffmap"))
+        .with_scalar_keys(&["sem.jod", "sem.energy"]);
+    assert_conformance(check_map_semantics(
+        &mut ShareSemanticsMock {
+            bad_share_scale: false,
+        },
+        &p,
+    ));
+    let err = check_map_semantics(
+        &mut ShareSemanticsMock {
+            bad_share_scale: true,
+        },
+        &p,
+    )
+    .expect_err("density values mislabeled as AdditiveShare must fail check_map_semantics");
+    assert_eq!(err.check, "map_semantics");
+    assert!(
+        err.detail.contains("AdditiveShare"),
+        "unexpected error detail: {}",
+        err.detail
+    );
+}
+
+#[derive(Default)]
+struct CueModelMock {
+    empty_id: bool,
+    emit_nan: bool,
+    ignore_orientation: bool,
+    ignore_pulse: bool,
+}
+
+static CUE_MOCK_SPEC: zenpsy_api::cues::CueSpec =
+    zenpsy_api::cues::CueSpec::new(zenpsy_api::cues::CueKind::Saliency)
+        .with_scale(zenpsy_api::cues::CueScale::UnitInterval);
+
+struct CueModelMockOut {
+    w: u32,
+    h: u32,
+    grid: MapGrid,
+    values: Vec<f32>,
+    regions: Vec<zenpsy_api::cues::SemanticRegion>,
+}
+
+impl zenpsy_api::cues::CueEvaluation for CueModelMockOut {
+    fn cues(&self) -> impl Iterator<Item = zenpsy_api::cues::CueView<'_>> {
+        core::iter::once(
+            zenpsy_api::cues::CueView::from_f32(
+                &CUE_MOCK_SPEC,
+                &self.values,
+                self.w,
+                self.h,
+                self.grid,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn regions(&self) -> &[zenpsy_api::cues::SemanticRegion] {
+        &self.regions
+    }
+}
+
+impl zenpsy_api::cues::CueModel for CueModelMock {
+    type Output = CueModelMockOut;
+
+    fn id(&self) -> MetricId {
+        if self.empty_id {
+            MetricId::new("", Implementation::new("mock", "0.1", 0))
+        } else {
+            MetricId::new("cue_mock", Implementation::new("mock", "0.1", 0))
+        }
+    }
+
+    fn cue_specs(&self) -> &[zenpsy_api::cues::CueSpec] {
+        core::slice::from_ref(&CUE_MOCK_SPEC)
+    }
+
+    fn min_size(&self) -> Option<(u32, u32)> {
+        Some((8, 8))
+    }
+
+    fn analyze(&mut self, frame: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        if !self.ignore_pulse {
+            opts.checkpoint()?;
+        }
+        if !self.ignore_orientation {
+            let ok = match frame {
+                FrameView::Packed(p) => p.orientation().is_identity(),
+                FrameView::Planar(p) => p.orientation().is_identity(),
+                _ => false,
+            };
+            if !ok {
+                return fail(MetricError::new(ErrorKind::UnsupportedInput));
+            }
+        }
+        let (w, h) = frame.size();
+        let grid = MapGrid::new(w, h)?;
+        let mut values = vec![0.5f32; (w as usize) * (h as usize)];
+        if self.emit_nan {
+            values[0] = f32::NAN;
+        }
+        let region = zenpsy_api::cues::SemanticRegion::from_unit(
+            zenpsy_api::cues::RegionKind::Subject,
+            [0.2, 0.2, 0.8, 0.8],
+            0.9,
+        );
+        Ok(CueModelMockOut {
+            w,
+            h,
+            grid,
+            values,
+            regions: vec![region],
+        })
+    }
+}
+
+#[test]
+fn check_cue_model_passes_valid_models_and_catches_defects() {
+    assert_conformance(check_cue_model(&mut CueModelMock::default()));
+
+    // PrecomputedCues passes check_cue_model out of the box too.
+    let grid = MapGrid::new(32, 32).unwrap();
+    let mut pre = zenpsy_api::cues::PrecomputedCues::new(32, 32)
+        .with_cue_f32(CUE_MOCK_SPEC.clone(), 32, 32, grid, vec![0.4f32; 32 * 32])
+        .unwrap();
+    assert_conformance(check_cue_model(&mut pre));
+
+    // Broken models are caught cleanly.
+    assert_eq!(
+        check_cue_model(&mut CueModelMock {
+            empty_id: true,
+            ..Default::default()
+        })
+        .unwrap_err()
+        .check,
+        "cue_model"
+    );
+    assert_eq!(
+        check_cue_model(&mut CueModelMock {
+            emit_nan: true,
+            ..Default::default()
+        })
+        .unwrap_err()
+        .check,
+        "cue_model"
+    );
+    assert_eq!(
+        check_cue_model(&mut CueModelMock {
+            ignore_orientation: true,
+            ..Default::default()
+        })
+        .unwrap_err()
+        .check,
+        "cue_model"
+    );
+    assert_eq!(
+        check_cue_model(&mut CueModelMock {
+            ignore_pulse: true,
+            ..Default::default()
+        })
+        .unwrap_err()
+        .check,
+        "cue_model"
+    );
+}

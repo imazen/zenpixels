@@ -11,7 +11,7 @@
 #   pub modules                                 5
 #   pub types (struct/enum/trait/alias)        18
 #   pub consts/statics                          2
-#   free functions                             44
+#   free functions                             46
 #   inherent methods                           30
 #   struct fields                              54
 #   enum variants                               7
@@ -19,13 +19,13 @@
 #   auto-trait-complete types                  16
 #
 # per-module pub lines:
-#   (root)                           38
+#   (root)                           40
 #   calibration                      73
 #   fixtures                         29
 #   pulse                            15
 #   resource                          5
 
-## items (155 lines)
+## items (157 lines)
 
 pub mod zenpsy_testkit
 pub mod calibration
@@ -164,9 +164,11 @@ pub fn MetricProfile::with_regions(self, alloc::vec::Vec<zenpixels::layout::Pixe
 pub fn MetricProfile::with_sample_size(self, (u32, u32)) -> Self
 pub fn MetricProfile::with_scalar_keys(self, &'static [&'static str]) -> Self
 pub fn assert_conformance(Conformance)
+pub fn check_cue_model<M: zenpsy_api::cues::CueModel>(&mut M) -> Conformance
 pub fn check_erased_resource_plan(&dyn zenpsy_api::erased::DynPrepareReference, &MetricProfile) -> Conformance [also: resource]
 pub fn check_identity_and_scores<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_input_admission<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
+pub fn check_map_semantics<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_maps_and_score_only<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_metric<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_no_reference<M: zenpsy_api::no_reference::NoReferenceMetric>(&mut M, &MetricProfile) -> Conformance

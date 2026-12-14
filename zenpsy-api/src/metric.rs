@@ -260,6 +260,17 @@ pub trait PrepareReference: Metric {
 pub trait WarmReference {
     /// Same native assessment as the corresponding cold metric.
     type Output: Evaluation;
+    /// Fixed scalar output descriptors emitted by this prepared reference, when
+    /// known ahead of evaluation. Empty means dynamic or undeclared.
+    fn score_specs(&self) -> &[ScoreSpec] {
+        &[]
+    }
+    /// Common native diagnostic map descriptors available on request from this
+    /// prepared reference, when known ahead of evaluation. Empty means no
+    /// declared maps or dynamic maps.
+    fn map_specs(&self) -> &[ScoreSpec] {
+        &[]
+    }
     /// Whether repeated evaluations with identical inputs/configuration agree.
     fn is_deterministic(&self) -> bool {
         false
@@ -483,6 +494,16 @@ impl<P: WarmReference> PreparedReference<P> {
     pub fn size(&self) -> (u32, u32) {
         self.binding.size()
     }
+    /// Fixed scalar output descriptors emitted by this prepared reference, when
+    /// declared by the underlying [`WarmReference`].
+    pub fn score_specs(&self) -> &[ScoreSpec] {
+        self.inner.score_specs()
+    }
+    /// Common native diagnostic map descriptors available on request from this
+    /// prepared reference, when declared by the underlying [`WarmReference`].
+    pub fn map_specs(&self) -> &[ScoreSpec] {
+        self.inner.map_specs()
+    }
     /// Pre-allocation [`FrameSpec`] describing the bound reference geometry,
     /// layout, and color interpretation.
     pub fn bound_frame_spec(&self) -> FrameSpec {
@@ -646,6 +667,12 @@ impl<P: PrepareRegion> PreparedReference<P> {
 }
 impl<P: WarmReference> WarmReference for PreparedReference<P> {
     type Output = P::Output;
+    fn score_specs(&self) -> &[ScoreSpec] {
+        self.inner.score_specs()
+    }
+    fn map_specs(&self) -> &[ScoreSpec] {
+        self.inner.map_specs()
+    }
     fn is_deterministic(&self) -> bool {
         self.inner.is_deterministic()
     }
