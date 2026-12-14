@@ -1,0 +1,18 @@
+[package]
+name = "zenpsy-py"
+version = "0.1.1"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/imazen/zenpixels"
+description = "Python bindings for zenpsy-api image quality metrics, spatial maps, and visual cues"
+
+[lib]
+name = "_zenpsy"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
+numpy = "0.30.0"
+zenpsy-api = { path = "../../zenpsy-api", features = ["std", "implementer-helpers"] }
+zenpixels = { path = "../../zenpixels", features = ["std", "icc"] }

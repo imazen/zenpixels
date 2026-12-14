@@ -10,6 +10,8 @@ exclude = [
     "cms-contract",
     "tools/icc-collapse-no-db",
     "examples/zenpsy-examples",
+    "python/zenpixels-py",
+    "python/zenpsy-py",
 ]
 resolver = "2"
 
