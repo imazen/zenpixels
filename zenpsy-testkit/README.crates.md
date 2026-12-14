@@ -81,6 +81,7 @@ Add whichever of these match the optional traits your metric implements:
 | `PrepareRegion` (`Prepared: Sync`) | `check_regions(&m, &profile)` | Concurrent tile scoring from a shared prepared reference, bounds/overflow rejections, and smaller region memory estimates |
 | `PreparePatchSession` | `check_patch_session(&m, &profile, max_abs_delta)` | `probe_patch` is read-only, `try_patch` rollback restores state, `apply_patch` matches full-frame scoring within `max_abs_delta` (e.g. `1e-5` for float drift), and `reset_candidate` restores baseline |
 | Cancellation / progress (`how-far`) | `pulse::check_metric_pulse`, `check_prepare_and_score_pulse`, `check_region_pulse` | Runs one discovery pass to find every checkpoint, then replays stopping at each checkpoint with `Cancelled` and `TimedOut` |
+| Resource planning & calibration | `check_resource_plan`, `check_prepared_resource_plan`, `check_region_resource_plan`, `check_patch_resource_plan`, `check_erased_resource_plan`, `calibration::*` | Verifies pre-allocation bounds/invariants, cache-charged-once semantics, concurrent scratch scaling, orchestrator admission helpers, `zenpsy-cal-v1` JSONL capture/replay, `ExternalRunner`, and offline holdout validation |
 
 ### Example: testing `PrepareReference` and cancellation
 

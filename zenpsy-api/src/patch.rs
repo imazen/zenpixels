@@ -8,8 +8,9 @@
 //!
 //! For independent local tile scoring without full-frame state, see
 //! [`crate::PrepareRegion`].
-use crate::frame::FrameBinding;
+use crate::frame::{FrameBinding, admit_spec_query};
 use crate::metric::{admit, operation, validate};
+use crate::resource::{FrameSpec, OperationKind, ResourcePlan, ResourceQuery};
 use crate::{
     ErrorKind, EvalOpts, Evaluation, EvaluationRef, FrameView, MetricError, MetricResult,
     PreparedReference, ReferenceMemory, WarmReference, fail,
@@ -52,6 +53,15 @@ pub trait PreparePatchSession: WarmReference {
         None
     }
 
+    /// Pre-allocation resource plan for [`Self::warm_patch_session`].
+    ///
+    /// `retained` reports committed candidate state owned by the session,
+    /// excluding the parent reference cache already charged by
+    /// [`crate::PrepareReference::plan_prepare`].
+    fn plan_patch_session(&self, _query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        Ok(ResourcePlan::unknown(OperationKind::PreparePatchSession))
+    }
+
     /// Native session initialization hook; checked callers use
     /// [`PreparedReference::prepare_patch_session`].
     fn warm_patch_session<'a>(
@@ -92,6 +102,18 @@ pub trait PatchSession {
 
     /// Release transient patch scratch without discarding committed state.
     fn release_scratch(&mut self) {}
+
+    /// Pre-allocation resource plan for probing or applying a dirty rectangle
+    /// at `region` against this live patch session.
+    ///
+    /// `retained` must be zero so committed session state is not double-counted.
+    fn plan_patch(
+        &self,
+        region: PixelRect,
+        _query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        Ok(ResourcePlan::unknown(OperationKind::PatchProbe { region }))
+    }
 
     /// Borrow the current committed full-frame evaluation without recomputing.
     /// Invoke `consumer` exactly once on success.
@@ -198,6 +220,23 @@ impl<S: PatchSession> PreparedPatchSession<S> {
     /// Bound full-frame dimensions in storage pixels.
     pub fn size(&self) -> (u32, u32) {
         self.binding.size()
+    }
+
+    /// Pre-allocation [`FrameSpec`] describing the bound full frame.
+    pub fn bound_frame_spec(&self) -> FrameSpec {
+        self.binding.to_frame_spec()
+    }
+
+    /// Pre-allocation resource plan for probing or applying a patch at `region`,
+    /// checking bounds, subsampling alignment, and query limits first.
+    #[track_caller]
+    pub fn plan_patch(
+        &self,
+        region: PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        self.binding.admit_patch_query(region, query)?;
+        self.inner.plan_patch(region, query).at()
     }
 
     /// Whether repeated identical sequences produce bit-identical results.
@@ -417,6 +456,13 @@ impl<S: PatchSession> PatchSession for PreparedPatchSession<S> {
     fn release_scratch(&mut self) {
         Self::release_scratch(self)
     }
+    fn plan_patch(
+        &self,
+        region: PixelRect,
+        query: &ResourceQuery<'_>,
+    ) -> MetricResult<ResourcePlan> {
+        Self::plan_patch(self, region, query)
+    }
     fn with_current(
         &self,
         consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
@@ -487,6 +533,16 @@ impl<P: PreparePatchSession> PreparedReference<P> {
         self.inner().patch_halo_pixels()
     }
 
+    /// Pre-allocation resource plan for [`Self::prepare_patch_session`],
+    /// checking the baseline descriptor against the bound reference first.
+    #[track_caller]
+    pub fn plan_patch_session(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        let base = query.effective_candidate();
+        admit_spec_query(base, query)?;
+        self.binding().admit_spec(base)?;
+        self.inner().plan_patch_session(query).at()
+    }
+
     /// Start a checked incremental patch session initialized from `baseline`.
     #[track_caller]
     pub fn prepare_patch_session(
@@ -517,6 +573,9 @@ impl<P: PreparePatchSession> PreparePatchSession for PreparedReference<P> {
     }
     fn patch_halo_pixels(&self) -> Option<u32> {
         Self::patch_halo_pixels(self)
+    }
+    fn plan_patch_session(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
+        Self::plan_patch_session(self, query)
     }
     fn warm_patch_session<'a>(
         &'a self,

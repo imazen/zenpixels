@@ -8,24 +8,100 @@
 
 ## summary
 #
-#   pub modules                                 3
-#   pub types (struct/enum/trait/alias)         8
+#   pub modules                                 5
+#   pub types (struct/enum/trait/alias)        18
 #   pub consts/statics                          2
-#   free functions                             26
-#   inherent methods                           22
-#   struct fields                               7
+#   free functions                             44
+#   inherent methods                           30
+#   struct fields                              54
 #   enum variants                               7
-#   trait roster entries (type × trait)        21
-#   auto-trait-complete types                   7
+#   trait roster entries (type × trait)        43
+#   auto-trait-complete types                  16
 #
 # per-module pub lines:
-#   (root)                           31
+#   (root)                           38
+#   calibration                      73
 #   fixtures                         29
 #   pulse                            15
+#   resource                          5
 
-## items (75 lines)
+## items (155 lines)
 
 pub mod zenpsy_testkit
+pub mod calibration
+pub struct calibration::BoundMiss
+pub calibration::BoundMiss::bound_bytes: u64
+pub calibration::BoundMiss::mode: alloc::string::String
+pub calibration::BoundMiss::observed_bytes: u64
+pub calibration::BoundMiss::phase: &'static str
+pub calibration::BoundMiss::size: (u32, u32)
+pub struct calibration::ByteSample
+pub calibration::ByteSample::bytes: u64
+pub calibration::ByteSample::height: u32
+pub calibration::ByteSample::width: u32
+pub struct calibration::CalibrationGrid
+pub calibration::CalibrationGrid::diff_sizes: alloc::vec::Vec<(u32, u32)>
+pub calibration::CalibrationGrid::holdout: alloc::vec::Vec<(u32, u32)>
+pub calibration::CalibrationGrid::train: alloc::vec::Vec<(u32, u32)>
+pub fn calibration::CalibrationGrid::standard((u32, u32), u32) -> Self
+pub struct calibration::CalibrationReport
+pub calibration::CalibrationReport::cold_eval_fit: core::option::Option<calibration::FitMetrics>
+pub calibration::CalibrationReport::context_init_bytes: u64
+pub calibration::CalibrationReport::eval_fit: calibration::FitMetrics
+pub calibration::CalibrationReport::holdout: calibration::HoldoutReport
+pub calibration::CalibrationReport::name: alloc::string::String
+pub calibration::CalibrationReport::prepare_fit: calibration::FitMetrics
+pub calibration::CalibrationReport::profile: zenpsy_api::resource::MetricCostProfile
+pub calibration::CalibrationReport::retained_fit: calibration::FitMetrics
+pub struct calibration::CalibrationSpec
+pub calibration::CalibrationSpec::calibrate_cold: bool
+pub calibration::CalibrationSpec::fit_config: calibration::FitConfig
+pub calibration::CalibrationSpec::map_key: core::option::Option<alloc::string::String>
+pub calibration::CalibrationSpec::max_dim: u32
+pub calibration::CalibrationSpec::max_scaling_threads: u16
+pub calibration::CalibrationSpec::min_size: (u32, u32)
+pub calibration::CalibrationSpec::name: alloc::string::String
+pub calibration::CalibrationSpec::native_planar: bool
+pub calibration::CalibrationSpec::parallel_min_pixels: u64
+pub calibration::CalibrationSpec::scale_layout: zenpsy_api::resource::ScaleLayout
+pub calibration::CalibrationSpec::supports_thread_limit: bool
+pub calibration::CalibrationSpec::worker_cap_bytes: u64
+pub fn calibration::CalibrationSpec::new(impl core::convert::Into<alloc::string::String>, zenpsy_api::resource::ScaleLayout, (u32, u32)) -> Self
+pub struct calibration::FitConfig
+pub calibration::FitConfig::candidate_strip_rows: alloc::vec::Vec<u16>
+pub calibration::FitConfig::candidate_tile_cols: alloc::vec::Vec<u16>
+pub calibration::FitConfig::min_slack_bytes: u64
+pub calibration::FitConfig::rel_floor_bytes: f64
+pub calibration::FitConfig::safety_margin_pct: u16
+pub struct calibration::FitMetrics
+pub calibration::FitMetrics::active_terms: usize
+pub calibration::FitMetrics::max_abs_rel_err: f64
+pub calibration::FitMetrics::max_bound_util: f64
+pub calibration::FitMetrics::median_abs_rel_err: f64
+pub struct calibration::FitResult
+pub calibration::FitResult::formula: zenpsy_api::resource::MemoryFormula
+pub calibration::FitResult::train: calibration::FitMetrics
+pub struct calibration::HoldoutReport
+pub calibration::HoldoutReport::checked: usize
+pub calibration::HoldoutReport::max_bound_util: f64
+pub calibration::HoldoutReport::median_abs_rel_err: f64
+pub calibration::HoldoutReport::misses: alloc::vec::Vec<calibration::BoundMiss>
+pub calibration::HoldoutReport::passed: usize
+pub fn calibration::HoldoutReport::is_clean(&self) -> bool
+pub trait calibration::MemoryProbe
+pub fn calibration::MemoryProbe::begin_window(&mut self)
+pub fn calibration::MemoryProbe::live_device_bytes(&self) -> core::option::Option<u64>
+pub fn calibration::MemoryProbe::live_host_bytes(&self) -> core::option::Option<u64>
+pub fn calibration::MemoryProbe::window_peak_device_bytes(&self) -> core::option::Option<u64>
+pub fn calibration::MemoryProbe::window_peak_host_bytes(&self) -> core::option::Option<u64>
+pub fn calibration::calibrate_prepared_metric<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&mut M, &calibration::CalibrationSpec, &mut P) -> core::result::Result<calibration::CalibrationReport, alloc::string::String>
+pub fn calibration::emit_rust_formula(&zenpsy_api::resource::MemoryFormula) -> alloc::string::String
+pub fn calibration::emit_rust_profile(&zenpsy_api::resource::MetricCostProfile, &str) -> alloc::string::String
+pub fn calibration::fit_memory_formula(&[calibration::ByteSample], zenpsy_api::resource::ScaleLayout, &calibration::FitConfig) -> calibration::FitResult
+pub fn calibration::fit_worker_scaling(zenpsy_api::resource::MemoryFormula, zenpsy_api::resource::ScaleLayout, &[(u32, u32, u16, u64)]) -> zenpsy_api::resource::MemoryFormula
+pub fn calibration::measure_context_init<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&M, (u32, u32), &mut P) -> core::result::Result<u64, alloc::string::String>
+pub fn calibration::verify_live_metric_plans<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&mut M, &calibration::CalibrationSpec, &mut P) -> core::result::Result<calibration::HoldoutReport, alloc::string::String>
+pub fn calibration::verify_profile_on_holdout<M: zenpsy_api::metric::PrepareReference, P: calibration::MemoryProbe>(&mut M, &zenpsy_api::resource::MetricCostProfile, &calibration::CalibrationSpec, &[(u32, u32)], &mut P) -> core::result::Result<calibration::HoldoutReport, alloc::string::String>
 pub mod fixtures
 #[non_exhaustive] pub enum fixtures::PlanarColor
 pub fixtures::PlanarColor::Bt2020Hlg
@@ -72,6 +148,7 @@ pub fn pulse::check_checkpoints<E: core::fmt::Debug>(pulse::Limits, impl core::o
 pub fn pulse::check_metric_pulse<M: zenpsy_api::metric::Metric>(impl core::ops::function::FnMut() -> M, &MetricProfile, pulse::Limits) -> Conformance
 pub fn pulse::check_prepare_and_score_pulse<M: zenpsy_api::metric::PrepareReference>(impl core::ops::function::FnMut() -> M, &MetricProfile, pulse::Limits) -> Conformance
 pub fn pulse::check_region_pulse<M: zenpsy_api::metric::PrepareReference>(impl core::ops::function::FnMut() -> M, &MetricProfile, pulse::Limits) -> Conformance where <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::metric::PrepareRegion
+pub mod resource
 pub struct Failure
 pub Failure::check: &'static str
 pub Failure::detail: alloc::string::String
@@ -87,24 +164,38 @@ pub fn MetricProfile::with_regions(self, alloc::vec::Vec<zenpixels::layout::Pixe
 pub fn MetricProfile::with_sample_size(self, (u32, u32)) -> Self
 pub fn MetricProfile::with_scalar_keys(self, &'static [&'static str]) -> Self
 pub fn assert_conformance(Conformance)
+pub fn check_erased_resource_plan(&dyn zenpsy_api::erased::DynPrepareReference, &MetricProfile) -> Conformance [also: resource]
 pub fn check_identity_and_scores<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_input_admission<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_maps_and_score_only<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_metric<M: zenpsy_api::metric::Metric>(&mut M, &MetricProfile) -> Conformance
 pub fn check_no_reference<M: zenpsy_api::no_reference::NoReferenceMetric>(&mut M, &MetricProfile) -> Conformance
+pub fn check_patch_resource_plan<M>(&M, &MetricProfile) -> Conformance where M: zenpsy_api::metric::PrepareReference, <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession [also: resource]
 pub fn check_patch_session<M>(&M, &MetricProfile, f64) -> Conformance where M: zenpsy_api::metric::PrepareReference, <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession
 pub fn check_prepare_region<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile) -> Conformance where <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::metric::PrepareRegion + core::marker::Sync
 pub fn check_prepared<M: zenpsy_api::metric::PrepareReference>(&mut M, &MetricProfile) -> Conformance
 pub fn check_prepared_erased(&dyn zenpsy_api::erased::DynPrepareReference, &MetricProfile) -> Conformance
 pub fn check_prepared_reference<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile) -> Conformance
 pub fn check_prepared_reference_with_cold<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile, impl core::ops::function::FnMut(&zenpsy_api::frame::FrameView<'_>, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<<M as zenpsy_api::metric::Metric>::Output>) -> Conformance
+pub fn check_prepared_resource_plan<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile) -> Conformance [also: resource]
+pub fn check_region_resource_plan<M>(&M, &MetricProfile) -> Conformance where M: zenpsy_api::metric::PrepareReference, <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::metric::PrepareRegion [also: resource]
 pub fn check_regions<M: zenpsy_api::metric::PrepareReference>(&M, &MetricProfile) -> Conformance where <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::metric::PrepareRegion + core::marker::Sync
+pub fn check_resource_plan<M: zenpsy_api::metric::Metric>(&M, &MetricProfile) -> Conformance [also: resource]
 pub type Conformance = core::result::Result<(), Failure>
 
-## trait impls (7 types)
+## trait impls (16 types)
 
 Failure: Clone, Debug, Display, Error
 MetricProfile: Clone, Debug, Default
+calibration::BoundMiss: Clone, Debug
+calibration::ByteSample: Clone, Copy, Debug
+calibration::CalibrationGrid: Clone, Debug
+calibration::CalibrationReport: Clone, Debug
+calibration::CalibrationSpec: Clone, Debug
+calibration::FitConfig: Clone, Debug, Default
+calibration::FitMetrics: Clone, Copy, Debug
+calibration::FitResult: Clone, Copy, Debug
+calibration::HoldoutReport: Clone, Debug
 fixtures::OwnedPackedFrame: Clone
 fixtures::OwnedPlanarFrame: Clone
 fixtures::PlanarColor: Clone, Copy, Debug
