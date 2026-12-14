@@ -7,11 +7,13 @@ use numpy::ndarray::ArrayD;
 use numpy::{IntoPyArray, PyReadonlyArrayDyn, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
 
 use zenpixels::{
     ColorSpace, Orientation, PixelBuf, PixelFormat as ZenPixelFormat, PixelRect, PlanarBuf,
     PlaneBuf, PlaneFormat, PlaneRole, RenderingIntent, SampleLayout, SampleType,
 };
+use zenpsy_api::convert::{to_linear_bt709, to_srgb8};
 use zenpsy_api::cues::{
     CueEvaluation as ZenCueEvaluation, CueKind, CueModel, CueScale, CueSpec, CueView as ZenCueView,
     PrecomputedCues as ZenPrecomputedCues, RegionKind, SemanticRegion as ZenSemanticRegion,
@@ -23,8 +25,8 @@ use zenpsy_api::resource::{
     ResourceQuery, ScaleLayout,
 };
 use zenpsy_api::{
-    Direction, ErrorKind, EvalOpts, Evaluation as ZenEvaluation, EvaluationRef, FrameView, MapGrid,
-    MapNormalization, MapRequest, MapView as ZenMapView, Metric, MetricError, MetricId,
+    Backend, Direction, ErrorKind, EvalOpts, Evaluation as ZenEvaluation, EvaluationRef, FrameView,
+    MapGrid, MapNormalization, MapRequest, MapView as ZenMapView, Metric, MetricError, MetricId,
     MetricResult, PatchSession as ZenPatchSession, PreparePatchSession, PrepareReference,
     PrepareRegion, PreparedPatchSession, PreparedReference as ZenPreparedReference, ScoreScale,
     ScoreSpec as ZenScoreSpec, SpatialPooling, WarmReference, fail, implementation,
@@ -295,12 +297,15 @@ impl CoercedFrame {
 }
 
 fn coerce_to_numpy<'py>(py: Python<'py>, obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    // Support PyTorch tensors cleanly via detach().cpu().numpy()
+    // Support PyTorch CPU/CUDA/MPS tensors cleanly via detach().cpu().contiguous().numpy()
     if obj.hasattr("detach")? && obj.hasattr("cpu")? && obj.hasattr("numpy")? {
-        return obj
-            .call_method0("detach")?
-            .call_method0("cpu")?
-            .call_method0("numpy");
+        let cpu = obj.call_method0("detach")?.call_method0("cpu")?;
+        let contig = if cpu.hasattr("contiguous")? {
+            cpu.call_method0("contiguous")?
+        } else {
+            cpu
+        };
+        return contig.call_method0("numpy");
     }
     let np = py.import("numpy")?;
     let ndarray_cls = np.getattr("ndarray")?;
@@ -1334,19 +1339,518 @@ impl ZenPatchSession for BuiltInPatchSession {
 // Bidirectional Python -> Rust Callbacks (PyMetric & PyCueModel)
 // ============================================================================
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PyInputFormat {
+    Passthrough,
+    LinearBt709,
+    Srgb8,
+}
+
+impl PyInputFormat {
+    fn parse(opt: Option<&str>) -> PyResult<Self> {
+        let Some(s) = opt else {
+            return Ok(Self::Passthrough);
+        };
+        match s.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "linear_bt709" => Ok(Self::LinearBt709),
+            "srgb8" => Ok(Self::Srgb8),
+            other => Err(PyValueError::new_err(format!(
+                "unknown input_format: {other:?} (expected None, 'linear_bt709', or 'srgb8')"
+            ))),
+        }
+    }
+
+    const fn as_str(self) -> Option<&'static str> {
+        match self {
+            Self::Passthrough => None,
+            Self::LinearBt709 => Some("linear_bt709"),
+            Self::Srgb8 => Some("srgb8"),
+        }
+    }
+}
+
+fn parse_backend(s: &str) -> PyResult<Backend> {
+    let norm = s.trim().to_ascii_lowercase();
+    let api = norm.split(':').next().unwrap_or("");
+    match api {
+        "cpu" => Ok(Backend::Cpu),
+        "cuda" => Ok(Backend::gpu("cuda")),
+        "mps" => Ok(Backend::gpu("mps")),
+        "metal" => Ok(Backend::gpu("metal")),
+        "wgpu" => Ok(Backend::gpu("wgpu")),
+        "rocm" => Ok(Backend::gpu("rocm")),
+        "vulkan" => Ok(Backend::gpu("vulkan")),
+        "opencl" => Ok(Backend::gpu("opencl")),
+        "xpu" => Ok(Backend::gpu("xpu")),
+        "directml" => Ok(Backend::gpu("directml")),
+        "gpu" => Ok(Backend::gpu("gpu")),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown backend: {s:?} (expected 'cpu' or a GPU backend such as 'cuda', 'mps', 'wgpu', 'metal')"
+        ))),
+    }
+}
+
+fn backend_str(b: Backend) -> &'static str {
+    match b {
+        Backend::Cpu => "cpu",
+        Backend::Gpu { api, .. } => api,
+        _ => "unknown",
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct JxlSteeringCfg {
+    scale: f64,
+    exponent: f64,
+    block_p_norm: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct JxlTargetCfg {
+    scale: f64,
+    exponent: f64,
+}
+
+fn extract_dict_f64(dict: &Bound<'_, PyDict>, key: &str, ctx: &str) -> PyResult<f64> {
+    let val = dict
+        .get_item(key)?
+        .ok_or_else(|| PyValueError::new_err(format!("{ctx} missing required key {key:?}")))?;
+    let f: f64 = val.extract()?;
+    if !f.is_finite() {
+        return Err(PyValueError::new_err(format!(
+            "{ctx}.{key} must be finite, got {f}"
+        )));
+    }
+    Ok(f)
+}
+
+fn parse_jxl_steering(obj: Option<&Bound<'_, PyDict>>) -> PyResult<Option<JxlSteeringCfg>> {
+    let Some(dict) = obj else {
+        return Ok(None);
+    };
+    for (k, _) in dict.iter() {
+        let key: String = k.extract()?;
+        if !matches!(key.as_str(), "scale" | "exponent" | "block_p_norm") {
+            return Err(PyValueError::new_err(format!(
+                "unknown jxl_steering key: {key:?}"
+            )));
+        }
+    }
+    let scale = extract_dict_f64(dict, "scale", "jxl_steering")?;
+    let exponent = extract_dict_f64(dict, "exponent", "jxl_steering")?;
+    let block_p_norm = extract_dict_f64(dict, "block_p_norm", "jxl_steering")?;
+    if scale <= 0.0 || exponent <= 0.0 || block_p_norm < 1.0 {
+        return Err(PyValueError::new_err(
+            "jxl_steering requires scale > 0, exponent > 0, and block_p_norm >= 1",
+        ));
+    }
+    Ok(Some(JxlSteeringCfg {
+        scale,
+        exponent,
+        block_p_norm,
+    }))
+}
+
+fn parse_jxl_target(obj: Option<&Bound<'_, PyDict>>) -> PyResult<Option<JxlTargetCfg>> {
+    let Some(dict) = obj else {
+        return Ok(None);
+    };
+    for (k, _) in dict.iter() {
+        let key: String = k.extract()?;
+        if !matches!(key.as_str(), "scale" | "exponent") {
+            return Err(PyValueError::new_err(format!(
+                "unknown jxl_target key: {key:?}"
+            )));
+        }
+    }
+    let scale = extract_dict_f64(dict, "scale", "jxl_target")?;
+    let exponent = extract_dict_f64(dict, "exponent", "jxl_target")?;
+    if scale <= 0.0 || exponent <= 0.0 {
+        return Err(PyValueError::new_err(
+            "jxl_target requires scale > 0 and exponent > 0",
+        ));
+    }
+    Ok(Some(JxlTargetCfg { scale, exponent }))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CallableHints {
+    pass_want_map_kw: bool,
+    pass_want_score_kw: bool,
+    pass_map_keys_kw: bool,
+    pass_want_map_pos3: bool,
+    fallback_try: bool,
+}
+
+fn inspect_callable_hints(py: Python<'_>, func: &Bound<'_, PyAny>) -> CallableHints {
+    let inspect = match py.import("inspect") {
+        Ok(m) => m,
+        Err(_) => {
+            return CallableHints {
+                pass_want_map_kw: false,
+                pass_want_score_kw: false,
+                pass_map_keys_kw: false,
+                pass_want_map_pos3: false,
+                fallback_try: true,
+            };
+        }
+    };
+    let target = if let Ok(fwd) = func.getattr("forward")
+        && fwd.is_callable()
+    {
+        fwd
+    } else {
+        func.clone()
+    };
+    let Ok(sig) = inspect.call_method1("signature", (&target,)) else {
+        return CallableHints {
+            pass_want_map_kw: false,
+            pass_want_score_kw: false,
+            pass_map_keys_kw: false,
+            pass_want_map_pos3: false,
+            fallback_try: true,
+        };
+    };
+    let Ok(params) = sig.getattr("parameters") else {
+        return CallableHints {
+            pass_want_map_kw: false,
+            pass_want_score_kw: false,
+            pass_map_keys_kw: false,
+            pass_want_map_pos3: false,
+            fallback_try: true,
+        };
+    };
+    let Ok(values) = params.call_method0("values") else {
+        return CallableHints {
+            pass_want_map_kw: false,
+            pass_want_score_kw: false,
+            pass_map_keys_kw: false,
+            pass_want_map_pos3: false,
+            fallback_try: true,
+        };
+    };
+    let Ok(iter) = values.try_iter() else {
+        return CallableHints {
+            pass_want_map_kw: false,
+            pass_want_score_kw: false,
+            pass_map_keys_kw: false,
+            pass_want_map_pos3: false,
+            fallback_try: true,
+        };
+    };
+    let mut has_var_kw = false;
+    let mut has_var_pos = false;
+    let mut positional_count = 0usize;
+    let mut has_want_map = false;
+    let mut has_want_score = false;
+    let mut has_map_keys = false;
+
+    for item in iter.flatten() {
+        let name: String = item
+            .getattr("name")
+            .and_then(|n| n.extract())
+            .unwrap_or_default();
+        let kind_name: String = item
+            .getattr("kind")
+            .and_then(|k| k.getattr("name"))
+            .and_then(|n| n.extract())
+            .unwrap_or_default();
+        match kind_name.as_str() {
+            "POSITIONAL_ONLY" => positional_count += 1,
+            "POSITIONAL_OR_KEYWORD" => {
+                positional_count += 1;
+                if name == "want_map" {
+                    has_want_map = true;
+                } else if name == "want_score" {
+                    has_want_score = true;
+                } else if name == "map_keys" {
+                    has_map_keys = true;
+                }
+            }
+            "KEYWORD_ONLY" => {
+                if name == "want_map" {
+                    has_want_map = true;
+                } else if name == "want_score" {
+                    has_want_score = true;
+                } else if name == "map_keys" {
+                    has_map_keys = true;
+                }
+            }
+            "VAR_POSITIONAL" => has_var_pos = true,
+            "VAR_KEYWORD" => has_var_kw = true,
+            _ => {}
+        }
+    }
+
+    let pass_want_map_kw = has_var_kw || has_want_map;
+    let pass_want_score_kw = has_var_kw || has_want_score;
+    let pass_map_keys_kw = has_var_kw || has_map_keys;
+    let pass_want_map_pos3 = !pass_want_map_kw
+        && !pass_want_score_kw
+        && !pass_map_keys_kw
+        && (positional_count >= 3 || has_var_pos);
+    CallableHints {
+        pass_want_map_kw,
+        pass_want_score_kw,
+        pass_map_keys_kw,
+        pass_want_map_pos3,
+        fallback_try: false,
+    }
+}
+
+fn convert_frame_for_py<'a>(
+    frame: &FrameView<'a>,
+    input_format: PyInputFormat,
+    opts: EvalOpts<'_>,
+) -> MetricResult<Option<zenpsy_api::convert::ConvertedFrame<'a>>> {
+    match input_format {
+        PyInputFormat::Passthrough => Ok(None),
+        PyInputFormat::LinearBt709 => Ok(Some(to_linear_bt709(frame, None, opts)?)),
+        PyInputFormat::Srgb8 => Ok(Some(to_srgb8(frame, opts)?)),
+    }
+}
+
+fn extract_scalar_f64(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
+    if let Ok(v) = obj.extract::<f64>() {
+        return Ok(v);
+    }
+    if obj.hasattr("item")? {
+        return obj.call_method0("item")?.extract::<f64>();
+    }
+    Err(PyTypeError::new_err(
+        "metric score must be a float or scalar tensor",
+    ))
+}
+
+type RawPyMap = (String, Vec<f32>, u32, u32);
+type ParsedPyMetricOut = (Option<f64>, Vec<RawPyMap>);
+
+struct InvokeFlags<'a> {
+    want_map: bool,
+    want_score: bool,
+    map_keys: Option<&'a [&'a str]>,
+}
+
+fn invoke_py_metric<'py>(
+    py: Python<'py>,
+    func: &Py<PyAny>,
+    hints: CallableHints,
+    ref_or_state: &Bound<'py, PyAny>,
+    cand_np: &Bound<'py, PyAny>,
+    flags: InvokeFlags<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let InvokeFlags {
+        want_map,
+        want_score,
+        map_keys,
+    } = flags;
+    let build_map_keys_obj = |py: Python<'py>| -> PyResult<Py<PyAny>> {
+        match map_keys {
+            Some(ks) => Ok(PyList::new(py, ks)?.into_any().unbind()),
+            None => Ok(py.None()),
+        }
+    };
+
+    if hints.pass_want_map_kw || hints.pass_want_score_kw || hints.pass_map_keys_kw {
+        let kwargs = PyDict::new(py);
+        if hints.pass_want_map_kw {
+            kwargs.set_item("want_map", want_map)?;
+        }
+        if hints.pass_want_score_kw {
+            kwargs.set_item("want_score", want_score)?;
+        }
+        if hints.pass_map_keys_kw {
+            kwargs.set_item("map_keys", build_map_keys_obj(py)?)?;
+        }
+        return Ok(func
+            .call(py, (ref_or_state, cand_np), Some(&kwargs))?
+            .into_bound(py));
+    }
+
+    if hints.pass_want_map_pos3 {
+        return Ok(func
+            .call1(py, (ref_or_state, cand_np, want_map))?
+            .into_bound(py));
+    }
+
+    if hints.fallback_try {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("want_map", want_map)?;
+        kwargs.set_item("want_score", want_score)?;
+        kwargs.set_item("map_keys", build_map_keys_obj(py)?)?;
+        match func.call(py, (ref_or_state, cand_np), Some(&kwargs)) {
+            Ok(res) => return Ok(res.into_bound(py)),
+            Err(err) if err.is_instance_of::<PyTypeError>(py) => {}
+            Err(err) => return Err(err),
+        }
+        match func.call1(py, (ref_or_state, cand_np, want_map)) {
+            Ok(res) => return Ok(res.into_bound(py)),
+            Err(err) if err.is_instance_of::<PyTypeError>(py) => {}
+            Err(err) => return Err(err),
+        }
+    }
+
+    Ok(func.call1(py, (ref_or_state, cand_np))?.into_bound(py))
+}
+
+fn parse_py_metric_return(
+    py: Python<'_>,
+    bound: &Bound<'_, PyAny>,
+    metric_name: &str,
+    default_map_key: &str,
+) -> PyResult<ParsedPyMetricOut> {
+    if let Ok((score_obj, map_obj)) = bound.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>() {
+        let score_opt = if score_obj.is_none() {
+            None
+        } else {
+            Some(extract_scalar_f64(&score_obj)?)
+        };
+        let maps = if map_obj.is_none() {
+            Vec::new()
+        } else if let Ok(dict) = map_obj.cast::<PyDict>() {
+            let mut out = Vec::with_capacity(dict.len());
+            for (k, v) in dict.iter() {
+                let key: String = k.extract()?;
+                let (vals, mw, mh) = extract_2d_f32(py, &v)?;
+                out.push((key, vals, mw, mh));
+            }
+            out
+        } else {
+            let (vals, mw, mh) = extract_2d_f32(py, &map_obj)?;
+            vec![(default_map_key.to_owned(), vals, mw, mh)]
+        };
+        return Ok((score_opt, maps));
+    }
+
+    if let Ok(val) = extract_scalar_f64(bound) {
+        return Ok((Some(val), Vec::new()));
+    }
+
+    Err(PyTypeError::new_err(format!(
+        "PyMetric({metric_name}) callable must return float, (float | None, 2d_array_or_tensor), or (float | None, dict[str, 2d_array_or_tensor])"
+    )))
+}
+
 struct RustPyMetric {
     name: String,
-    func: Py<PyAny>,
+    evaluate_fn: Py<PyAny>,
+    prepare_fn: Option<Py<PyAny>>,
+    hints: CallableHints,
     score_spec: ZenScoreSpec,
     map_spec: ZenScoreSpec,
+    backend: Backend,
+    symmetric: bool,
+    input_format: PyInputFormat,
+    jxl_steering: Option<JxlSteeringCfg>,
+    jxl_target: Option<JxlTargetCfg>,
+}
+
+struct RustPyPrepared {
+    name: String,
+    evaluate_fn: Py<PyAny>,
+    hints: CallableHints,
+    state: Py<PyAny>,
+    score_spec: ZenScoreSpec,
+    map_spec: ZenScoreSpec,
+    input_format: PyInputFormat,
 }
 
 impl Metric for RustPyMetric {
     type Output = Assessment;
 
     fn id(&self) -> MetricId {
-        MetricId::new("py_metric", implementation!(1))
+        let mut id = MetricId::new("py_metric", implementation!(1))
+            .with_backend(self.backend)
+            .with_config("py.name", &self.name);
+        if let Some(st) = self.jxl_steering {
+            id = id
+                .with_config("jxl.steering.scale", st.scale)
+                .with_config("jxl.steering.exponent", st.exponent)
+                .with_config("jxl.steering.block_p_norm", st.block_p_norm);
+        }
+        if let Some(tg) = self.jxl_target {
+            id = id
+                .with_config("jxl.target.scale", tg.scale)
+                .with_config("jxl.target.exponent", tg.exponent);
+        }
+        id
     }
+
+    fn score_specs(&self) -> &[ZenScoreSpec] {
+        std::slice::from_ref(&self.score_spec)
+    }
+
+    fn map_specs(&self) -> &[ZenScoreSpec] {
+        std::slice::from_ref(&self.map_spec)
+    }
+
+    fn is_symmetric(&self) -> bool {
+        self.symmetric
+    }
+
+    fn evaluate(
+        &mut self,
+        reference: &FrameView<'_>,
+        candidate: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        let mut prep_opts = EvalOpts::new().with_pulse(opts.pulse());
+        if let Some(mp) = opts.max_pixels() {
+            prep_opts = prep_opts.with_max_pixels(mp);
+        }
+        if let Some(mt) = opts.max_threads() {
+            prep_opts = prep_opts.with_max_threads(mt);
+        }
+        let mut prepared = self.warm_reference(reference, prep_opts)?;
+        prepared.evaluate(candidate, opts)
+    }
+}
+
+impl PrepareReference for RustPyMetric {
+    type Prepared = RustPyPrepared;
+
+    fn warm_reference(
+        &self,
+        reference: &FrameView<'_>,
+        opts: EvalOpts<'_>,
+    ) -> MetricResult<Self::Prepared> {
+        opts.checkpoint()?;
+        let converted = convert_frame_for_py(reference, self.input_format, opts)?;
+        let ref_view = match &converted {
+            Some(c) => c.as_view(),
+            None => reference.clone(),
+        };
+
+        let state_res: PyResult<(Py<PyAny>, Py<PyAny>)> = Python::attach(|py| {
+            let ref_np = frame_view_to_numpy(py, &ref_view)?;
+            let state = if let Some(ref pfn) = self.prepare_fn {
+                pfn.call1(py, (ref_np,))?
+            } else {
+                ref_np.unbind()
+            };
+            Ok((state, self.evaluate_fn.clone_ref(py)))
+        });
+
+        let (state, evaluate_fn) = state_res.map_err(|e| {
+            zenpsy_api::whereat::at(
+                MetricError::new(ErrorKind::Internal).with_message(e.to_string()),
+            )
+        })?;
+
+        Ok(RustPyPrepared {
+            name: self.name.clone(),
+            evaluate_fn,
+            hints: self.hints,
+            state,
+            score_spec: self.score_spec.clone(),
+            map_spec: self.map_spec.clone(),
+            input_format: self.input_format,
+        })
+    }
+}
+
+impl WarmReference for RustPyPrepared {
+    type Output = Assessment;
 
     fn score_specs(&self) -> &[ZenScoreSpec] {
         std::slice::from_ref(&self.score_spec)
@@ -1358,62 +1862,83 @@ impl Metric for RustPyMetric {
 
     fn evaluate(
         &mut self,
-        reference: &FrameView<'_>,
         candidate: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
         opts.checkpoint()?;
-        let (w, h) = reference.size();
-        let want_map = opts.diagnostics();
-        let map_spec = self.map_spec.clone();
-        let score_spec = self.score_spec.clone();
-        let func_ref = &self.func;
-        let metric_name = self.name.as_str();
+        let (w, h) = candidate.size();
+        let converted = convert_frame_for_py(candidate, self.input_format, opts)?;
+        let cand_view = match &converted {
+            Some(c) => c.as_view(),
+            None => candidate.clone(),
+        };
 
-        type PyMetricOut = (f64, Option<(Vec<f32>, u32, u32)>);
-        let py_res: PyResult<PyMetricOut> = Python::attach(|py| {
-            let ref_np = frame_view_to_numpy(py, reference)?;
-            let cand_np = frame_view_to_numpy(py, candidate)?;
-            let result = func_ref.call1(py, (ref_np, cand_np, want_map))?;
-            let bound = result.bind(py);
-            if let Ok((val, map_obj)) = bound.extract::<(f64, Bound<'_, PyAny>)>() {
-                let map_opt = if map_obj.is_none() {
-                    None
-                } else {
-                    Some(extract_2d_f32(py, &map_obj)?)
-                };
-                Ok((val, map_opt))
-            } else if let Ok(val) = bound.extract::<f64>() {
-                Ok((val, None))
-            } else {
-                Err(PyTypeError::new_err(format!(
-                    "PyMetric({metric_name}) callable must return float or (float, 2d_array_or_tensor)"
-                )))
-            }
+        let want_map = opts.diagnostics();
+        let want_score = !opts.skip_scores();
+        let map_keys_vec: Option<Vec<&str>> = match opts.map_request() {
+            MapRequest::None => None,
+            MapRequest::Native => Some(vec![self.map_spec.key()]),
+            MapRequest::Named(k) => Some(vec![k]),
+            MapRequest::NamedSet(ks) => Some(ks.to_vec()),
+            _ => Some(vec![self.map_spec.key()]),
+        };
+
+        let py_res: PyResult<ParsedPyMetricOut> = Python::attach(|py| {
+            let cand_np = frame_view_to_numpy(py, &cand_view)?;
+            let bound = invoke_py_metric(
+                py,
+                &self.evaluate_fn,
+                self.hints,
+                self.state.bind(py),
+                &cand_np,
+                InvokeFlags {
+                    want_map,
+                    want_score,
+                    map_keys: map_keys_vec.as_deref(),
+                },
+            )?;
+            parse_py_metric_return(py, &bound, &self.name, self.map_spec.key())
         });
 
-        let (scalar, map_opt) = py_res.map_err(|e| {
+        let (scalar_opt, raw_maps) = py_res.map_err(|e| {
             zenpsy_api::whereat::at(
                 MetricError::new(ErrorKind::Internal).with_message(e.to_string()),
             )
         })?;
 
-        let maps = if let Some((vals, mw, mh)) = map_opt {
+        let mut maps = Vec::with_capacity(raw_maps.len());
+        for (key, vals, mw, mh) in raw_maps {
             let cell_w = w.div_ceil(mw).max(1);
             let cell_h = h.div_ceil(mh).max(1);
             let grid = MapGrid::new(w, h)?.with_cells(0, 0, cell_w, cell_h)?;
-            vec![MapData::new(
-                map_spec,
+            let spec = if key == self.map_spec.key() {
+                self.map_spec.clone()
+            } else {
+                self.map_spec.clone().with_key(key)
+            };
+            maps.push(MapData::new(
+                spec,
                 vals,
                 (mw as usize, mh as usize),
                 mw as usize,
                 grid,
-            )?]
-        } else {
-            Vec::new()
-        };
+            )?);
+        }
 
-        Assessment::new(&[score_spec], vec![scalar], maps)
+        match scalar_opt {
+            Some(scalar) => {
+                Assessment::new(std::slice::from_ref(&self.score_spec), vec![scalar], maps)
+            }
+            None => {
+                if !opts.skip_scores() {
+                    return fail(
+                        MetricError::new(ErrorKind::Internal)
+                            .with_message("PyMetric returned None score without skip_scores"),
+                    );
+                }
+                Assessment::from_maps(maps)
+            }
+        }
     }
 }
 
@@ -1669,6 +2194,16 @@ impl PyMapView {
     #[getter]
     fn height(&self) -> u32 {
         self.height
+    }
+
+    #[getter]
+    fn cell_size(&self) -> (u32, u32) {
+        (self.grid.cell_width(), self.grid.cell_height())
+    }
+
+    #[getter]
+    fn input_size(&self) -> (u32, u32) {
+        (self.grid.input_width(), self.grid.input_height())
     }
 
     #[getter]
@@ -2000,9 +2535,34 @@ impl PyPsnr {
 #[pyclass(name = "PyMetric", module = "zenpsy")]
 pub struct PyMetricWrapper {
     name: String,
-    func: Py<PyAny>,
+    evaluate_fn: Py<PyAny>,
+    prepare_fn: Option<Py<PyAny>>,
+    hints: CallableHints,
     score_spec: ZenScoreSpec,
     map_spec: ZenScoreSpec,
+    backend: Backend,
+    symmetric: bool,
+    input_format: PyInputFormat,
+    jxl_steering: Option<JxlSteeringCfg>,
+    jxl_target: Option<JxlTargetCfg>,
+}
+
+impl PyMetricWrapper {
+    fn to_rust(&self, py: Python<'_>) -> RustPyMetric {
+        RustPyMetric {
+            name: self.name.clone(),
+            evaluate_fn: self.evaluate_fn.clone_ref(py),
+            prepare_fn: self.prepare_fn.as_ref().map(|f| f.clone_ref(py)),
+            hints: self.hints,
+            score_spec: self.score_spec.clone(),
+            map_spec: self.map_spec.clone(),
+            backend: self.backend,
+            symmetric: self.symmetric,
+            input_format: self.input_format,
+            jxl_steering: self.jxl_steering,
+            jxl_target: self.jxl_target,
+        }
+    }
 }
 
 #[pymethods]
@@ -2010,31 +2570,54 @@ impl PyMetricWrapper {
     #[new]
     #[pyo3(signature = (
         name,
-        r#fn,
+        evaluate_fn,
         *,
+        prepare_fn = None,
         direction = "lower",
         perfect = Some(0.0),
-        scale = "linear_energy",
+        scale = "psychophysical",
+        map_key = "diffmap",
         map_normalization = "density",
         spatial_pooling = "mean",
+        backend = "cpu",
+        jxl_steering = None,
+        jxl_target = None,
+        symmetric = false,
+        input_format = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
+        py: Python<'_>,
         name: String,
-        r#fn: Py<PyAny>,
+        evaluate_fn: Py<PyAny>,
+        prepare_fn: Option<Py<PyAny>>,
         direction: &str,
         perfect: Option<f64>,
         scale: &str,
+        map_key: &str,
         map_normalization: &str,
         spatial_pooling: &str,
+        backend: &str,
+        jxl_steering: Option<&Bound<'_, PyDict>>,
+        jxl_target: Option<&Bound<'_, PyDict>>,
+        symmetric: bool,
+        input_format: Option<&str>,
     ) -> PyResult<Self> {
         if name.trim().is_empty() {
             return Err(PyValueError::new_err("PyMetric name must not be empty"));
+        }
+        if map_key.trim().is_empty() {
+            return Err(PyValueError::new_err("PyMetric map_key must not be empty"));
         }
         let dir = parse_direction(direction)?;
         let sc = parse_score_scale(scale)?;
         let norm = parse_map_norm(map_normalization)?;
         let pool = parse_spatial_pooling(spatial_pooling)?;
+        let parsed_backend = parse_backend(backend)?;
+        let parsed_steering = parse_jxl_steering(jxl_steering)?;
+        let parsed_target = parse_jxl_target(jxl_target)?;
+        let parsed_input_format = PyInputFormat::parse(input_format)?;
+        let hints = inspect_callable_hints(py, evaluate_fn.bind(py));
 
         let mut score_spec = ZenScoreSpec::new("py", dir)
             .with_key(name.clone())
@@ -2047,8 +2630,8 @@ impl PyMetricWrapper {
             score_spec = score_spec.with_perfect(p);
         }
 
-        let mut map_spec = ZenScoreSpec::new("py.map", dir)
-            .with_key(format!("{name}.map"))
+        let mut map_spec = ZenScoreSpec::new("diffmap", dir)
+            .with_key(map_key.to_owned())
             .with_scale(sc)
             .with_map_normalization(norm)
             .with_spatial_pooling(pool);
@@ -2058,15 +2641,121 @@ impl PyMetricWrapper {
 
         Ok(Self {
             name,
-            func: r#fn,
+            evaluate_fn,
+            prepare_fn,
+            hints,
             score_spec,
             map_spec,
+            backend: parsed_backend,
+            symmetric,
+            input_format: parsed_input_format,
+            jxl_steering: parsed_steering,
+            jxl_target: parsed_target,
         })
     }
 
     #[getter]
     fn name(&self) -> &str {
         &self.name
+    }
+
+    #[getter]
+    fn evaluate_fn(&self, py: Python<'_>) -> Py<PyAny> {
+        self.evaluate_fn.clone_ref(py)
+    }
+
+    #[getter]
+    fn prepare_fn(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.prepare_fn.as_ref().map(|f| f.clone_ref(py))
+    }
+
+    #[getter]
+    fn direction(&self) -> &'static str {
+        direction_str(self.score_spec.direction())
+    }
+
+    #[getter]
+    fn perfect(&self) -> Option<f64> {
+        self.score_spec.perfect()
+    }
+
+    #[getter]
+    fn scale(&self) -> &'static str {
+        score_scale_str(self.score_spec.scale())
+    }
+
+    #[getter]
+    fn map_key(&self) -> &str {
+        self.map_spec.key()
+    }
+
+    #[getter]
+    fn map_normalization(&self) -> &'static str {
+        map_norm_str(self.map_spec.map_normalization())
+    }
+
+    #[getter]
+    fn spatial_pooling(&self) -> String {
+        spatial_pooling_str(self.map_spec.spatial_pooling())
+    }
+
+    #[getter]
+    fn backend(&self) -> &'static str {
+        backend_str(self.backend)
+    }
+
+    #[getter]
+    fn symmetric(&self) -> bool {
+        self.symmetric
+    }
+
+    #[getter]
+    fn is_symmetric(&self) -> bool {
+        self.symmetric
+    }
+
+    #[getter]
+    fn input_format(&self) -> Option<&'static str> {
+        self.input_format.as_str()
+    }
+
+    #[getter]
+    fn jxl_steering(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
+        let Some(st) = self.jxl_steering else {
+            return Ok(None);
+        };
+        let d = PyDict::new(py);
+        d.set_item("scale", st.scale)?;
+        d.set_item("exponent", st.exponent)?;
+        d.set_item("block_p_norm", st.block_p_norm)?;
+        Ok(Some(d.unbind()))
+    }
+
+    #[getter]
+    fn jxl_target(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
+        let Some(tg) = self.jxl_target else {
+            return Ok(None);
+        };
+        let d = PyDict::new(py);
+        d.set_item("scale", tg.scale)?;
+        d.set_item("exponent", tg.exponent)?;
+        Ok(Some(d.unbind()))
+    }
+
+    fn metric_id_config(&self, py: Python<'_>) -> Vec<(String, String)> {
+        let id = self.to_rust(py).id();
+        id.config()
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn metric_id_backend(&self, py: Python<'_>) -> &'static str {
+        backend_str(self.to_rust(py).id().implementation().backend())
+    }
+
+    fn metric_id_str(&self, py: Python<'_>) -> String {
+        self.to_rust(py).id().to_string()
     }
 
     fn score_specs(&self) -> Vec<PyScoreSpec> {
@@ -2082,25 +2771,36 @@ impl PyMetricWrapper {
     }
 
     fn __repr__(&self) -> String {
-        format!("PyMetric({:?})", self.name)
+        format!("PyMetric({:?}, backend={:?})", self.name, self.backend())
     }
+}
+
+enum PreparedInner {
+    BuiltIn(ZenPreparedReference<BuiltInPrepared>),
+    Py(ZenPreparedReference<RustPyPrepared>),
 }
 
 #[pyclass(name = "PreparedReference", module = "zenpsy")]
 pub struct PyPreparedReference {
-    inner: ZenPreparedReference<BuiltInPrepared>,
+    inner: PreparedInner,
 }
 
 #[pymethods]
 impl PyPreparedReference {
     #[getter]
     fn size(&self) -> (u32, u32) {
-        self.inner.size()
+        match &self.inner {
+            PreparedInner::BuiltIn(p) => p.size(),
+            PreparedInner::Py(p) => p.size(),
+        }
     }
 
     fn score_specs(&self) -> Vec<PyScoreSpec> {
-        self.inner
-            .score_specs()
+        let specs = match &self.inner {
+            PreparedInner::BuiltIn(p) => p.score_specs(),
+            PreparedInner::Py(p) => p.score_specs(),
+        };
+        specs
             .iter()
             .cloned()
             .map(|inner| PyScoreSpec { inner })
@@ -2108,33 +2808,53 @@ impl PyPreparedReference {
     }
 
     fn map_specs(&self) -> Vec<PyScoreSpec> {
-        self.inner
-            .map_specs()
+        let specs = match &self.inner {
+            PreparedInner::BuiltIn(p) => p.map_specs(),
+            PreparedInner::Py(p) => p.map_specs(),
+        };
+        specs
             .iter()
             .cloned()
             .map(|inner| PyScoreSpec { inner })
             .collect()
     }
 
-    #[pyo3(signature = (candidate, *, native_map = false, map_key = None, max_threads = None))]
+    #[pyo3(signature = (candidate, *, native_map = false, map_key = None, map_keys = None, skip_scores = false, max_threads = None))]
+    #[allow(clippy::too_many_arguments)]
     fn score(
         &mut self,
         py: Python<'_>,
         candidate: &Bound<'_, PyAny>,
         native_map: bool,
         map_key: Option<String>,
+        map_keys: Option<Vec<String>>,
+        skip_scores: bool,
         max_threads: Option<usize>,
     ) -> PyResult<PyEvaluation> {
         let cand = coerce_frame(py, candidate)?;
-        let opts_base = build_eval_opts(native_map, map_key.as_deref(), max_threads)?;
-        let eval = self
-            .inner
-            .score(&cand.as_view(), opts_base)
-            .map_err(to_py_val_err)?;
-        Ok(PyEvaluation::from_zen(&eval))
+        let key_refs: Option<Vec<&str>> = map_keys
+            .as_ref()
+            .map(|ks| ks.iter().map(String::as_str).collect());
+        let opts = build_eval_opts(
+            native_map,
+            map_key.as_deref(),
+            key_refs.as_deref(),
+            skip_scores,
+            max_threads,
+        )?;
+        match &mut self.inner {
+            PreparedInner::BuiltIn(p) => {
+                let eval = p.score(&cand.as_view(), opts).map_err(to_py_val_err)?;
+                Ok(PyEvaluation::from_zen(&eval))
+            }
+            PreparedInner::Py(p) => {
+                let eval = p.score(&cand.as_view(), opts).map_err(to_py_val_err)?;
+                Ok(PyEvaluation::from_zen(&eval))
+            }
+        }
     }
 
-    #[pyo3(signature = (x, y, width, height, tile_candidate, *, native_map = false, map_key = None, max_threads = None))]
+    #[pyo3(signature = (x, y, width, height, tile_candidate, *, native_map = false, map_key = None, map_keys = None, skip_scores = false, max_threads = None))]
     #[allow(clippy::too_many_arguments)]
     fn score_region(
         &self,
@@ -2146,16 +2866,31 @@ impl PyPreparedReference {
         tile_candidate: &Bound<'_, PyAny>,
         native_map: bool,
         map_key: Option<String>,
+        map_keys: Option<Vec<String>>,
+        skip_scores: bool,
         max_threads: Option<usize>,
     ) -> PyResult<PyEvaluation> {
+        let PreparedInner::BuiltIn(ref inner) = self.inner else {
+            return Err(PyTypeError::new_err(
+                "PyMetric does not implement PrepareRegion",
+            ));
+        };
         let cand = coerce_frame(py, tile_candidate)?;
         let rect = PixelRect::new(x, y, width, height);
-        let prep_opts = build_eval_opts(false, None, max_threads)?;
-        let mut reg = self
-            .inner
+        let prep_opts = build_eval_opts(false, None, None, false, max_threads)?;
+        let mut reg = inner
             .prepare_region(rect, prep_opts)
             .map_err(to_py_val_err)?;
-        let score_opts = build_eval_opts(native_map, map_key.as_deref(), max_threads)?;
+        let key_refs: Option<Vec<&str>> = map_keys
+            .as_ref()
+            .map(|ks| ks.iter().map(String::as_str).collect());
+        let score_opts = build_eval_opts(
+            native_map,
+            map_key.as_deref(),
+            key_refs.as_deref(),
+            skip_scores,
+            max_threads,
+        )?;
         let eval = reg
             .score(&cand.as_view(), score_opts)
             .map_err(to_py_val_err)?;
@@ -2169,10 +2904,14 @@ impl PyPreparedReference {
         baseline: &Bound<'_, PyAny>,
         max_threads: Option<usize>,
     ) -> PyResult<PyPatchSession> {
+        let PreparedInner::BuiltIn(ref inner) = self.inner else {
+            return Err(PyTypeError::new_err(
+                "PyMetric does not implement PreparePatchSession",
+            ));
+        };
         let base_frame = coerce_frame(py, baseline)?;
-        let opts = build_eval_opts(false, None, max_threads)?;
-        let session = self
-            .inner
+        let opts = build_eval_opts(false, None, None, false, max_threads)?;
+        let session = inner
             .prepare_patch_session(&base_frame.as_view(), opts)
             .map_err(to_py_val_err)?;
         Ok(PyPatchSession { inner: session })
@@ -2215,7 +2954,7 @@ impl PyPatchSession {
         let patch_frame = coerce_frame(py, patch)?;
         let (pw, ph) = patch_frame.as_view().size();
         let rect = PixelRect::new(x, y, pw, ph);
-        let opts = build_eval_opts(native_map, map_key.as_deref(), None)?;
+        let opts = build_eval_opts(native_map, map_key.as_deref(), None, false, None)?;
         let eval = self
             .inner
             .probe_patch(rect, &patch_frame.as_view(), opts)
@@ -2236,7 +2975,7 @@ impl PyPatchSession {
         let patch_frame = coerce_frame(py, patch)?;
         let (pw, ph) = patch_frame.as_view().size();
         let rect = PixelRect::new(x, y, pw, ph);
-        let opts = build_eval_opts(native_map, map_key.as_deref(), None)?;
+        let opts = build_eval_opts(native_map, map_key.as_deref(), None, false, None)?;
         let eval = self
             .inner
             .apply_patch(rect, &patch_frame.as_view(), opts)
@@ -2614,13 +3353,25 @@ impl PyCueModelWrapper {
 fn build_eval_opts<'a>(
     native_map: bool,
     map_key: Option<&'a str>,
+    map_keys: Option<&'a [&'a str]>,
+    skip_scores: bool,
     max_threads: Option<usize>,
 ) -> PyResult<EvalOpts<'a>> {
+    if map_key.is_some() && map_keys.is_some() {
+        return Err(PyValueError::new_err(
+            "pass either map_key or map_keys, not both",
+        ));
+    }
     let mut opts = EvalOpts::new();
-    if let Some(k) = map_key {
+    if let Some(keys) = map_keys {
+        opts = opts.with_maps(keys);
+    } else if let Some(k) = map_key {
         opts = opts.with_map(k);
     } else if native_map {
         opts = opts.with_native_map();
+    }
+    if skip_scores {
+        opts = opts.with_skip_scores(true);
     }
     if let Some(t) = max_threads {
         let nz = NonZeroUsize::new(t)
@@ -2644,7 +3395,8 @@ fn resolve_builtin_metric(obj: &Bound<'_, PyAny>) -> Option<BuiltInKind> {
 
 /// Checked one-shot full-reference scoring over any built-in metric or PyMetric.
 #[pyfunction]
-#[pyo3(signature = (metric, reference, candidate, *, native_map = false, map_key = None, max_threads = None))]
+#[pyo3(signature = (metric, reference, candidate, *, native_map = false, map_key = None, map_keys = None, skip_scores = false, max_threads = None))]
+#[allow(clippy::too_many_arguments)]
 fn score(
     py: Python<'_>,
     metric: &Bound<'_, PyAny>,
@@ -2652,11 +3404,22 @@ fn score(
     candidate: &Bound<'_, PyAny>,
     native_map: bool,
     map_key: Option<String>,
+    map_keys: Option<Vec<String>>,
+    skip_scores: bool,
     max_threads: Option<usize>,
 ) -> PyResult<PyEvaluation> {
     let ref_frame = coerce_frame(py, reference)?;
     let cand_frame = coerce_frame(py, candidate)?;
-    let opts = build_eval_opts(native_map, map_key.as_deref(), max_threads)?;
+    let key_refs: Option<Vec<&str>> = map_keys
+        .as_ref()
+        .map(|ks| ks.iter().map(String::as_str).collect());
+    let opts = build_eval_opts(
+        native_map,
+        map_key.as_deref(),
+        key_refs.as_deref(),
+        skip_scores,
+        max_threads,
+    )?;
 
     if let Some(kind) = resolve_builtin_metric(metric) {
         let mut m = BuiltInMetric::new(kind);
@@ -2666,12 +3429,7 @@ fn score(
     }
 
     if let Ok(py_m) = metric.extract::<PyRef<'_, PyMetricWrapper>>() {
-        let mut rust_m = RustPyMetric {
-            name: py_m.name.clone(),
-            func: py_m.func.clone_ref(py),
-            score_spec: py_m.score_spec.clone(),
-            map_spec: py_m.map_spec.clone(),
-        };
+        let mut rust_m = py_m.to_rust(py);
         let eval = zen_score(
             &mut rust_m,
             &ref_frame.as_view(),
@@ -2697,15 +3455,26 @@ fn prepare_reference(
     max_threads: Option<usize>,
 ) -> PyResult<PyPreparedReference> {
     let ref_frame = coerce_frame(py, reference)?;
-    let opts = build_eval_opts(false, None, max_threads)?;
-    let kind = resolve_builtin_metric(metric).ok_or_else(|| {
-        PyTypeError::new_err(
-            "prepare_reference requires a PrepareReference metric (MeanAbsDiff, Mse, or Psnr)",
-        )
-    })?;
-    let m = BuiltInMetric::new(kind);
-    let prepared = zen_prepare_reference(&m, &ref_frame.as_view(), opts).map_err(to_py_val_err)?;
-    Ok(PyPreparedReference { inner: prepared })
+    let opts = build_eval_opts(false, None, None, false, max_threads)?;
+    if let Some(kind) = resolve_builtin_metric(metric) {
+        let m = BuiltInMetric::new(kind);
+        let prepared =
+            zen_prepare_reference(&m, &ref_frame.as_view(), opts).map_err(to_py_val_err)?;
+        return Ok(PyPreparedReference {
+            inner: PreparedInner::BuiltIn(prepared),
+        });
+    }
+    if let Ok(py_m) = metric.extract::<PyRef<'_, PyMetricWrapper>>() {
+        let rust_m = py_m.to_rust(py);
+        let prepared =
+            zen_prepare_reference(&rust_m, &ref_frame.as_view(), opts).map_err(to_py_val_err)?;
+        return Ok(PyPreparedReference {
+            inner: PreparedInner::Py(prepared),
+        });
+    }
+    Err(PyTypeError::new_err(
+        "prepare_reference requires MeanAbsDiff, Mse, Psnr, or PyMetric",
+    ))
 }
 
 /// Pre-allocation resource plan for prepare_reference.
@@ -2726,12 +3495,6 @@ fn plan_prepare(
         Some(f) => resolve_format_arg(f)?,
         None => ZenPixelFormat::RGB8_SRGB,
     };
-    let kind = resolve_builtin_metric(metric).ok_or_else(|| {
-        PyTypeError::new_err(
-            "plan_prepare requires a PrepareReference metric (MeanAbsDiff, Mse, or Psnr)",
-        )
-    })?;
-    let m = BuiltInMetric::new(kind);
     let mut query = ResourceQuery::new(FrameSpec::packed(width, height, fmt));
     if let Some(ref k) = map_key {
         query = query.with_map_request(MapRequest::Named(k.as_str()));
@@ -2746,8 +3509,20 @@ fn plan_prepare(
     let lanes = NonZeroUsize::new(concurrency)
         .ok_or_else(|| PyValueError::new_err("concurrency must be >= 1"))?;
     query = query.with_concurrency(lanes);
-    let plan = zen_plan_prepare(&m, &query).map_err(to_py_val_err)?;
-    Ok(PyResourcePlan { inner: plan })
+
+    if let Some(kind) = resolve_builtin_metric(metric) {
+        let m = BuiltInMetric::new(kind);
+        let plan = zen_plan_prepare(&m, &query).map_err(to_py_val_err)?;
+        return Ok(PyResourcePlan { inner: plan });
+    }
+    if let Ok(py_m) = metric.extract::<PyRef<'_, PyMetricWrapper>>() {
+        let rust_m = py_m.to_rust(metric.py());
+        let plan = zen_plan_prepare(&rust_m, &query).map_err(to_py_val_err)?;
+        return Ok(PyResourcePlan { inner: plan });
+    }
+    Err(PyTypeError::new_err(
+        "plan_prepare requires MeanAbsDiff, Mse, Psnr, or PyMetric",
+    ))
 }
 
 /// Pre-allocation resource plan for one-shot score.
@@ -2789,12 +3564,7 @@ fn plan_score(
         return Ok(PyResourcePlan { inner: plan });
     }
     if let Ok(py_m) = metric.extract::<PyRef<'_, PyMetricWrapper>>() {
-        let rust_m = RustPyMetric {
-            name: py_m.name.clone(),
-            func: py_m.func.clone_ref(metric.py()),
-            score_spec: py_m.score_spec.clone(),
-            map_spec: py_m.map_spec.clone(),
-        };
+        let rust_m = py_m.to_rust(metric.py());
         let plan = zen_plan_score(&rust_m, &query).map_err(to_py_val_err)?;
         return Ok(PyResourcePlan { inner: plan });
     }
@@ -2813,7 +3583,7 @@ fn analyze_cues(
     max_threads: Option<usize>,
 ) -> PyResult<PyCueEvaluation> {
     let coerced = coerce_frame(py, frame)?;
-    let opts = build_eval_opts(false, None, max_threads)?;
+    let opts = build_eval_opts(false, None, None, false, max_threads)?;
 
     if let Ok(pre) = cue_model.extract::<PyRef<'_, PyPrecomputedCues>>() {
         let mut model = pre.inner.clone();

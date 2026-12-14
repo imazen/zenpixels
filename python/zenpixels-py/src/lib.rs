@@ -955,6 +955,7 @@ impl PyFrame {
         let arr = tensor
             .call_method0("detach")?
             .call_method0("cpu")?
+            .call_method0("contiguous")?
             .call_method0("numpy")?;
 
         let detected_planar = match planar {

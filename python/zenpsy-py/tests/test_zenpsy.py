@@ -314,7 +314,7 @@ def test_bidirectional_pytorch_nn_module_metric_and_cue_model():
     assert ev_dist.linear_energy_score().key == "tiny_conv_l2"
     pmap = ev_dist.primary_map()
     assert pmap is not None
-    assert pmap.key == "tiny_conv_l2.map"
+    assert pmap.key == "diffmap"
     assert math.isclose(pmap.mean_rect_density(0, 0, 32, 32), ev_dist.primary_score().value, rel_tol=1e-5)
 
     # Rust checked admission still guards the Python callback (non-identity orientation refused!)
@@ -353,3 +353,278 @@ def test_prepared_region_and_psnr_map_refusal():
     with pytest.raises(ValueError):
         score(Psnr(), ref_f, cand_f, native_map=True)
 
+
+
+def test_py_metric_prepare_reference_and_skip_scores():
+    ref_np, cand1_np = make_test_pair(32, 32)
+    cand2_np = np.clip(ref_np.astype(np.int16) + 12, 0, 255).astype(np.uint8)
+    ref_f = Frame.from_numpy(ref_np, format=PixelFormat.RGB8_SRGB)
+    cand1_f = Frame.from_numpy(cand1_np, format=PixelFormat.RGB8_SRGB)
+    cand2_f = Frame.from_numpy(cand2_np, format=PixelFormat.RGB8_SRGB)
+
+    prep_calls = []
+    seen_flags = []
+
+    def prepare_fn(r):
+        prep_calls.append(r.shape)
+        return r.astype(np.float32) / 255.0
+
+    def evaluate_fn(ref_state, cand, *, want_score=True, map_keys=None):
+        seen_flags.append((want_score, list(map_keys) if map_keys is not None else None))
+        c = cand.astype(np.float32) / 255.0
+        err = np.mean(np.abs(ref_state - c), axis=2)  # (H, W)
+        scalar = float(err.mean()) if want_score else None
+        if map_keys is not None:
+            return scalar, err
+        return scalar
+
+    m = PyMetric(
+        "prep_mad",
+        evaluate_fn,
+        prepare_fn=prepare_fn,
+        direction="lower",
+        perfect=0.0,
+        scale="linear_energy",
+        map_key="diffmap",
+        map_normalization="density",
+        spatial_pooling="mean",
+    )
+
+    prep = prepare_reference(m, ref_f)
+    assert prep.size == (32, 32)
+    assert len(prep_calls) == 1
+
+    # Score two different distorted frames reusing the same prepared reference!
+    e1 = prep.score(cand1_f)
+    e2 = prep.score(cand2_f, native_map=True)
+    assert len(prep_calls) == 1  # prepare_fn called ONLY once!
+    assert e1.primary_score().value > 0.0
+    assert e1.primary_map() is None
+    assert e2.primary_score().value > 0.0
+    assert e2.primary_map() is not None
+    assert e2.primary_map().key == "diffmap"
+
+    # Map-only evaluation (skip_scores=True -> want_score=False -> Assessment::from_maps)
+    e_map_only = prep.score(cand1_f, map_key="diffmap", skip_scores=True)
+    assert len(prep_calls) == 1
+    assert e_map_only.primary_score() is None
+    assert e_map_only.scores() == []
+    m_only = e_map_only.primary_map()
+    assert m_only is not None
+    assert m_only.key == "diffmap"
+    assert math.isclose(m_only.mean_rect_density(0, 0, 32, 32), e1.primary_score().value, rel_tol=1e-5)
+
+    assert seen_flags == [
+        (True, None),
+        (True, ["diffmap"]),
+        (False, ["diffmap"]),
+    ]
+
+    # Cold one-shot score also works with prepare_fn and matches prepared score
+    cold1 = score(m, ref_f, cand1_f)
+    assert len(prep_calls) == 2
+    assert math.isclose(cold1.primary_score().value, e1.primary_score().value, rel_tol=1e-12)
+
+    # Plain 2-arg callable without prepare_fn still works for both cold and prepared scoring
+    plain_m = PyMetric("plain_2arg", lambda r, c: float(np.mean(np.abs(r.astype(np.float32) - c.astype(np.float32)))))
+    plain_prep = prepare_reference(plain_m, ref_f)
+    p_warm = plain_prep.score(cand1_f)
+    p_cold = score(plain_m, ref_f, cand1_f)
+    assert math.isclose(p_warm.primary_score().value, p_cold.primary_score().value, rel_tol=1e-12)
+
+
+def test_py_metric_named_set_and_downsampled_block_grid():
+    ref_np, cand_np = make_test_pair(48, 64)  # H=48, W=64 -> H/8=6, W/8=8
+    ref_f = Frame.from_numpy(ref_np, format=PixelFormat.RGB8_SRGB)
+    cand_f = Frame.from_numpy(cand_np, format=PixelFormat.RGB8_SRGB)
+
+    def eval_multi(ref, cand, *, want_score=True, map_keys=None):
+        diff = np.abs(ref.astype(np.float32) - cand.astype(np.float32)).mean(axis=2)  # (48, 64)
+        # Native 8x8 block grid: (H/8, W/8) = (6, 8)
+        block_map = diff.reshape(6, 8, 8, 8).mean(axis=(1, 3)).astype(np.float32)
+        detail_map = (block_map * 0.6).astype(np.float32)
+        artifact_map = (block_map * 0.4).astype(np.float32)
+        scalar = float(block_map.mean()) if want_score else None
+        if map_keys is None:
+            return scalar
+        out = {}
+        for k in map_keys:
+            if k == "diffmap":
+                out[k] = block_map
+            elif k == "detail_loss":
+                out[k] = detail_map
+            elif k == "artifact":
+                out[k] = artifact_map
+        return scalar, out
+
+    m = PyMetric(
+        "block_multi",
+        eval_multi,
+        direction="lower",
+        perfect=0.0,
+        scale="perceptual_distance",
+        map_key="diffmap",
+        map_normalization="density",
+        spatial_pooling="lp(2)",
+    )
+
+    ev = score(m, ref_f, cand_f, map_keys=["diffmap", "detail_loss", "artifact"], skip_scores=True)
+    assert ev.primary_score() is None
+    assert len(ev.maps()) == 3
+
+    dm = ev.map("diffmap")
+    dl = ev.map("detail_loss")
+    art = ev.map("artifact")
+    assert dm is not None and dl is not None and art is not None
+
+    # Native (H/8, W/8) = (6, 8) grid preserved with (8, 8) cell step over (64, 48) input!
+    assert (dm.width, dm.height) == (8, 6)
+    assert dm.cell_size == (8, 8)
+    assert dm.input_size == (64, 48)
+    assert dm.normalization == "density"
+    assert dm.spatial_pooling == "lp(2)"
+    assert dm.to_numpy().shape == (6, 8)
+    assert math.isclose(dl.mean_rect_density(0, 0, 64, 48), 0.6 * dm.mean_rect_density(0, 0, 64, 48), rel_tol=1e-5)
+    assert math.isclose(art.mean_rect_density(0, 0, 64, 48), 0.4 * dm.mean_rect_density(0, 0, 64, 48), rel_tol=1e-5)
+
+    # Requesting an unknown map key must fail cleanly via zenpsy-api validation
+    with pytest.raises(ValueError):
+        score(m, ref_f, cand_f, map_keys=["diffmap", "nonexistent"])
+
+
+def test_py_metric_input_format_conversion_and_metadata():
+    # 1. input_format="linear_bt709" converts sRGB u8 via zenpsy_api::convert::to_linear_bt709
+    mid_srgb = np.full((16, 16, 3), 128, dtype=np.uint8)
+    bright_srgb = np.full((16, 16, 3), 255, dtype=np.uint8)
+    seen_dtypes = []
+    seen_means = []
+
+    def linear_eval(r, c):
+        seen_dtypes.append((r.dtype, c.dtype))
+        seen_means.append((float(r.mean()), float(c.mean())))
+        return float(np.mean(np.abs(r - c)))
+
+    m_lin = PyMetric("lin_metric", linear_eval, input_format="linear_bt709")
+    ev_lin = score(
+        m_lin,
+        Frame.from_numpy(mid_srgb, format=PixelFormat.RGB8_SRGB),
+        Frame.from_numpy(bright_srgb, format=PixelFormat.RGB8_SRGB),
+    )
+    assert seen_dtypes == [(np.dtype("float32"), np.dtype("float32"))]
+    # sRGB 128/255 ≈ 0.50196 -> linear BT.709 ≈ 0.21586; 255/255 -> 1.0
+    assert math.isclose(seen_means[0][0], 0.21586, abs_tol=2e-3)
+    assert math.isclose(seen_means[0][1], 1.0, abs_tol=1e-5)
+    assert math.isclose(ev_lin.primary_score().value, 1.0 - seen_means[0][0], abs_tol=1e-4)
+
+    # 2. input_format="srgb8" converts linear f32 via zenpsy_api::convert::to_srgb8
+    lin_mid = np.full((16, 16, 3), 0.21586, dtype=np.float32)
+    lin_one = np.full((16, 16, 3), 1.0, dtype=np.float32)
+    srgb_seen = []
+
+    def srgb_eval(r, c):
+        srgb_seen.append((r.dtype, int(r[0, 0, 0]), int(c[0, 0, 0])))
+        return float(np.mean(np.abs(r.astype(np.float32) - c.astype(np.float32))))
+
+    m_srgb = PyMetric("srgb_metric", srgb_eval, input_format="srgb8")
+    ev_srgb = score(
+        m_srgb,
+        Frame.from_numpy(lin_mid, format=PixelFormat.RGBF32_LINEAR),
+        Frame.from_numpy(lin_one, format=PixelFormat.RGBF32_LINEAR),
+    )
+    assert srgb_seen[0][0] == np.dtype("uint8")
+    assert abs(srgb_seen[0][1] - 128) <= 1
+    assert srgb_seen[0][2] == 255
+    assert ev_srgb.primary_score().value > 120.0
+
+    # 3. Backend::gpu, symmetric, jxl_steering, and jxl_target metadata on MetricId
+    m_meta = PyMetric(
+        "gpu_steered",
+        lambda r, c: 0.0,
+        backend="cuda",
+        symmetric=True,
+        jxl_steering={"scale": 12.5, "exponent": 0.5, "block_p_norm": 4.0},
+        jxl_target={"scale": 2.25, "exponent": 0.9},
+        input_format="linear_bt709",
+    )
+    assert m_meta.backend == "cuda"
+    assert m_meta.metric_id_backend() == "cuda"
+    assert "cuda" in m_meta.metric_id_str()
+    assert m_meta.symmetric is True
+    assert m_meta.is_symmetric is True
+    assert m_meta.input_format == "linear_bt709"
+    assert m_meta.jxl_steering == {"scale": 12.5, "exponent": 0.5, "block_p_norm": 4.0}
+    assert m_meta.jxl_target == {"scale": 2.25, "exponent": 0.9}
+    cfg = dict(m_meta.metric_id_config())
+    assert cfg["py.name"] == "gpu_steered"
+    assert cfg["jxl.steering.scale"] == "12.5"
+    assert cfg["jxl.steering.exponent"] == "0.5"
+    assert cfg["jxl.steering.block_p_norm"] == "4"
+    assert cfg["jxl.target.scale"] == "2.25"
+    assert cfg["jxl.target.exponent"] == "0.9"
+
+    # Also verify mps and wgpu backend parsing
+    assert PyMetric("mps_m", lambda r, c: 0.0, backend="mps").metric_id_backend() == "mps"
+    assert PyMetric("wgpu_m", lambda r, c: 0.0, backend="wgpu").metric_id_backend() == "wgpu"
+
+
+def test_pytorch_prepared_module_tensor_map_and_noncontiguous():
+    torch.manual_seed(11)
+
+    class PreparedConvMetric(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.conv = nn.Conv2d(3, 4, kernel_size=3, padding=1, bias=False)
+            self.prep_count = 0
+
+        def prepare(self, ref_np):
+            self.prep_count += 1
+            with torch.no_grad():
+                x = torch.from_numpy(ref_np).permute(2, 0, 1).unsqueeze(0).float()
+                return self.conv(x)
+
+        def forward(self, ref_feat, cand_np, *, want_score=True, map_keys=None):
+            with torch.no_grad():
+                y = torch.from_numpy(cand_np).permute(2, 0, 1).unsqueeze(0).float()
+                cand_feat = self.conv(y)
+                # Downsample 4x4 via avg_pool2d and make non-contiguous via transpose+transpose
+                diff = (ref_feat - cand_feat).pow(2).mean(dim=1, keepdim=True)
+                pooled = torch.nn.functional.avg_pool2d(diff, kernel_size=4, stride=4).squeeze(0).squeeze(0)
+                non_contig = pooled.t().contiguous().t()  # non-contiguous stride view!
+                assert not non_contig.is_contiguous()
+                scalar = pooled.mean() if want_score else None
+                if map_keys is not None:
+                    return scalar, non_contig
+                return scalar
+
+    mod = PreparedConvMetric()
+    m = PyMetric(
+        "torch_prepared_conv",
+        mod,
+        prepare_fn=mod.prepare,
+        direction="lower",
+        perfect=0.0,
+        scale="linear_energy",
+        map_key="diffmap",
+        map_normalization="density",
+        spatial_pooling="mean",
+        input_format="linear_bt709",
+    )
+
+    ref_np, cand_np = make_test_pair(32, 32)
+    ref_f = Frame.from_numpy(ref_np, format=PixelFormat.RGB8_SRGB)
+    cand_f = Frame.from_numpy(cand_np, format=PixelFormat.RGB8_SRGB)
+
+    prep = prepare_reference(m, ref_f)
+    assert mod.prep_count == 1
+    ev_score = prep.score(cand_f, native_map=True)
+    ev_map_only = prep.score(cand_f, map_key="diffmap", skip_scores=True)
+    assert mod.prep_count == 1
+
+    assert ev_score.primary_score().value > 0.0
+    m1 = ev_score.primary_map()
+    m2 = ev_map_only.primary_map()
+    assert (m1.width, m1.height) == (8, 8)
+    assert m1.cell_size == (4, 4)
+    assert m1.input_size == (32, 32)
+    assert ev_map_only.primary_score() is None
+    assert np.allclose(m1.to_numpy(), m2.to_numpy(), atol=1e-6)
