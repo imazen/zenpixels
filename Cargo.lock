@@ -362,9 +362,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "lcms"
-version = "0.1.0"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8de867803140d83c557688c039ccaff25686520cab310d93ed5c620d8509b629"
+checksum = "c2252c0bcb7c3cee058bc64a6f795920a5fa922acbb69d15edb309eabe45622d"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "allocation-counter",
  "archmage",

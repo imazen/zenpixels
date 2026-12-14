@@ -1,9 +1,10 @@
 # <img src="https://raw.githubusercontent.com/imazen/zenpixels/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> zenpixels-convert
 
 <!-- crates.io:skip-start -->
-[![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/zenpixels-convert?style=flat-square)](https://crates.io/crates/zenpixels-convert)
 [![docs.rs](https://img.shields.io/docsrs/zenpixels-convert/latest?style=flat-square)](https://docs.rs/zenpixels-convert/latest/zenpixels_convert/)
+[![deps.rs](https://deps.rs/crate/zenpixels-convert/latest/status.svg?style=flat-square)](https://deps.rs/crate/zenpixels-convert)
 [![MSRV](https://img.shields.io/badge/MSRV-1.89-52525b?style=flat-square)](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/Cargo.toml)
 [![crates.io downloads](https://img.shields.io/crates/d/zenpixels-convert?style=flat-square)](https://crates.io/crates/zenpixels-convert)
 <!-- crates.io:skip-end -->
@@ -184,6 +185,20 @@ or per-policy via `ConvertPolicy::with_accelerators(Accelerators::WEB_HDR)`.
 
 Rust 1.89, edition 2024. `#![forbid(unsafe_code)]`; supports `no_std + alloc`
 (disable default `std` feature).
+
+## Status
+
+`zenpixels-convert` is at `0.6.2` (Tier 1 — Core Production, evolving 0.6 API)
+covering pixel conversion, HDR tone mapping, ISO 21496-1 gain maps, planar
+YCbCr/RGB reconstruction and capture, EXIF orientation, and pluggable ICC/CMS
+backends over `zenpixels 0.6`.
+
+### Production Supply Chain
+
+Non-dev `[dependencies]` (`#![forbid(unsafe_code)]`, `no_std + alloc`):
+- **Imazen-maintained (9 default + 1 optional):** `zenpixels`, `linear-srgb`, `garb`, `archmage`, `magetypes`, `magemath`, `enough`, `how-far`, `whereat`, and optional `lcms` (`cms-lcms`).
+- **Audited external (default):** `bytemuck` (POD casting & fallible heap allocs), `libm` (Rust-lang `no_std` math), `once_cell` (`default-features = false, features = ["race", "alloc"]` — used for lock-free `no_std` `OnceBox` caches where `std::sync::OnceLock` is unavailable), plus transitive `num-traits`, `safe_unaligned_simd`, and compile-time proc-macro crates (`archmage-macros`, `bytemuck_derive`, `syn`, `quote`, `proc-macro2`, `unicode-ident`).
+- **Optional feature deps (default-off):** `lz4_flex` (`icc-db`, safe LZ4 decode/encode), `moxcms` + `pxfm` (`cms-moxcms`, BSD-3-Clause OR Apache-2.0), `rgb` (`rgb-08`), `imgref` (`imgref-1`).
 
 ## License & Support
 **Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving

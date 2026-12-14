@@ -91,7 +91,7 @@ assert_eq!(view.row(0), &[10, 20, 30, 40, 50, 60]);
 zenpixels = "0.6.0"
 
 # Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (curated re-exports of zenpixels core types)
-zenpixels-convert = "0.6.1"
+zenpixels-convert = "0.6.2"
 
 # Shared traits for still-image quality metrics (SSIMULACRA2, Butteraugli, PSNR, Zensim, custom scorers)
 zenpsy-api = "0.1.1"
