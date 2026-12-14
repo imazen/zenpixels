@@ -1,0 +1,18 @@
+[package]
+name = "zenpixels-py"
+version = "0.6.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/imazen/zenpixels"
+description = "Python bindings for zenpixels and zenpixels-convert"
+
+[lib]
+name = "_zenpixels"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
+numpy = "0.30.0"
+zenpixels = { path = "../../zenpixels", features = ["std", "icc"] }
+zenpixels-convert = { path = "../../zenpixels-convert", features = ["cms-lcms", "gainmap", "hdr-transfers", "oklab"] }
