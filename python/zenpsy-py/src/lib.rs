@@ -1352,19 +1352,20 @@ impl PyInputFormat {
             return Ok(Self::Passthrough);
         };
         match s.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "passthrough" => Ok(Self::Passthrough),
             "linear_bt709" => Ok(Self::LinearBt709),
             "srgb8" => Ok(Self::Srgb8),
             other => Err(PyValueError::new_err(format!(
-                "unknown input_format: {other:?} (expected None, 'linear_bt709', or 'srgb8')"
+                "unknown input_format: {other:?} (expected 'passthrough', 'linear_bt709', or 'srgb8')"
             ))),
         }
     }
 
-    const fn as_str(self) -> Option<&'static str> {
+    const fn as_str(self) -> &'static str {
         match self {
-            Self::Passthrough => None,
-            Self::LinearBt709 => Some("linear_bt709"),
-            Self::Srgb8 => Some("srgb8"),
+            Self::Passthrough => "passthrough",
+            Self::LinearBt709 => "linear_bt709",
+            Self::Srgb8 => "srgb8",
         }
     }
 }
@@ -2715,7 +2716,7 @@ impl PyMetricWrapper {
     }
 
     #[getter]
-    fn input_format(&self) -> Option<&'static str> {
+    fn input_format(&self) -> &'static str {
         self.input_format.as_str()
     }
 

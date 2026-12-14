@@ -1,6 +1,10 @@
 import math
+import runpy
+from pathlib import Path
+
 import numpy as np
 import pytest
+from types import SimpleNamespace
 import torch
 import torch.nn as nn
 from PIL import Image
@@ -628,3 +632,322 @@ def test_pytorch_prepared_module_tensor_map_and_noncontiguous():
     assert m1.input_size == (32, 32)
     assert ev_map_only.primary_score() is None
     assert np.allclose(m1.to_numpy(), m2.to_numpy(), atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "example", sorted((Path(__file__).resolve().parents[1] / "examples").glob("*.py")),
+    ids=lambda path: path.stem,
+)
+def test_example(example):
+    runpy.run_path(str(example), run_name="__main__")
+
+
+@pytest.mark.parametrize("metric", [MeanAbsDiff(), Mse(), Psnr()])
+def test_public_score_metadata_and_warm_parity(metric):
+    a, b = make_test_pair()
+    fmt = "RGB8_SRGB"
+    prepared = prepare_reference(metric, (a, fmt))
+    assert repr(metric).endswith("()")
+    [spec] = metric.score_specs()
+    assert prepared.score_specs()[0].key == spec.key
+    assert [m.key for m in prepared.map_specs()] == [m.key for m in metric.map_specs()]
+    evaluation = prepared.score((b, fmt), native_map=bool(metric.map_specs()))
+    value = evaluation.score(spec.key)
+    assert value.key == spec.key
+    for attr in ("direction", "unit", "perfect", "scale", "map_normalization", "spatial_pooling"):
+        assert getattr(spec, attr) == getattr(value, attr)
+    assert spec.key in repr(spec) and spec.key in repr(value)
+    assert "Evaluation" in repr(evaluation)
+    assert len(evaluation.scores()) == 1 and evaluation.score("missing") is None
+    if view := evaluation.primary_map():
+        assert view.key in repr(view)
+        assert view.max_rect_density(0, 0, 32, 32) >= value.value
+        with pytest.raises(ValueError):
+            view.mean_rect_density(100, 0, 1, 1)
+
+
+@pytest.mark.parametrize("direction,scale,norm,pool,backend", [
+    ("higher", "psychophysical", "diagnostic_field", "max", "metal"),
+    ("unordered", "unspecified", "unspecified", "unspecified", "vulkan"),
+    ("lower", "linear_energy", "additive_share", "lp(4)", "rocm"),
+    ("lower", "perceptual_distance", "density", "mean", "opencl"),
+    ("lower", "linear_energy", "density", "mean", "xpu"),
+    ("lower", "linear_energy", "density", "mean", "directml"),
+    ("lower", "linear_energy", "density", "mean", "gpu"),
+])
+def test_python_metric_metadata(direction, scale, norm, pool, backend):
+    def evaluate(r, c, want_map=False, want_score=True, map_keys=None):
+        delta = np.abs(r.astype(np.float32) - c).mean(axis=2)
+        return delta.mean() if want_score else None, delta if want_map else None
+
+    m = PyMetric(
+        "metric", evaluate, direction=direction, scale=scale, map_normalization=norm,
+        spatial_pooling=pool, backend=backend, perfect=None, input_format="passthrough",
+    )
+    assert m.evaluate_fn is evaluate and m.prepare_fn is None
+    assert m.input_format == "passthrough"
+    assert m.name == "metric" and "metric" in repr(m)
+    assert m.direction == direction and m.scale == scale and m.perfect is None
+    assert m.map_key == "diffmap" and m.map_normalization == norm and m.spatial_pooling == pool
+    assert m.backend == backend and not m.symmetric
+    assert m.jxl_steering is None and m.jxl_target is None
+    assert score(m, (np.zeros((4, 4, 3), "u1"), "RGB8_SRGB"),
+                    (np.ones((4, 4, 3), "u1"), "RGB8_SRGB")).primary_score().value == 1.0
+    assert m.score_specs()[0].direction == direction
+    assert m.map_specs()[0].map_normalization == norm
+    data, _ = make_test_pair()
+    prepared = prepare_reference(m, (data, "RGB8_SRGB"))
+    assert prepared.score_specs()[0].key == m.name
+    assert prepared.map_specs()[0].key == m.map_key
+
+
+@pytest.mark.parametrize("options,message", [
+    ({"direction": "invalid"}, "direction"), ({"scale": "invalid"}, "score scale"),
+    ({"map_normalization": "invalid"}, "map normalization"),
+    ({"spatial_pooling": "lp(0)"}, "spatial pooling"), ({"backend": "invalid"}, "backend"),
+    ({"input_format": "invalid"}, "input_format"), ({"perfect": float("nan")}, "perfect"),
+    ({"map_key": ""}, "map_key"), ({"jxl_steering": {"invalid": 1}}, "unknown jxl_steering"),
+    ({"jxl_steering": {}}, "missing required key"),
+    ({"jxl_steering": {"scale": -1, "exponent": 1, "block_p_norm": 2}}, "requires scale"),
+    ({"jxl_target": {"invalid": 1}}, "unknown jxl_target"),
+    ({"jxl_target": {"scale": float("inf"), "exponent": 1}}, "must be finite"),
+    ({"jxl_target": {"scale": 1, "exponent": 0}}, "requires scale"),
+])
+def test_invalid_metric_metadata(options, message):
+    with pytest.raises(ValueError, match=message):
+        PyMetric("invalid", lambda a, b: 0.0, **options)
+
+
+def test_invalid_requests_and_patch_map_parity():
+    a, b = (Frame.from_numpy(data, format="RGB8_SRGB") for data in make_test_pair())
+    for metric in (Mse(), MeanAbsDiff()):
+        prepared = prepare_reference(metric, a)
+        session = prepared.prepare_patch_session(b)
+        patch = a.crop(0, 0, 8, 8)
+        changed = b.to_numpy()
+        changed[:8, :8] = patch.to_numpy()
+        expect = score(metric, a, (changed, a.format), native_map=True)
+        probed = session.probe_patch(0, 0, patch, native_map=True)
+        applied = session.apply_patch(0, 0, patch, native_map=True)
+        for evaluation in (probed, applied):
+            np.testing.assert_array_equal(evaluation.primary_map().to_numpy(), expect.primary_map().to_numpy())
+        with pytest.raises(ValueError):
+            session.probe_patch(30, 30, patch)
+    prepared = prepare_reference(PyMetric("scalar", lambda a, b: 0), a)
+    for method, args in ((prepared.score_region, (0, 0, 2, 2, b)), (prepared.prepare_patch_session, (b,))):
+        with pytest.raises(TypeError, match="does not implement"):
+            method(*args)
+    with pytest.raises(ValueError, match="either map_key or map_keys"):
+        score(Mse(), a, b, map_key="mse.share", map_keys=["mse.share"])
+    with pytest.raises(ValueError, match="max_threads"):
+        score(Mse(), a, b, max_threads=0)
+    for func in (plan_prepare, plan_score):
+        with pytest.raises(ValueError, match="concurrency"):
+            func(Mse(), 8, 8, concurrency=0)
+        with pytest.raises(ValueError, match="max_threads"):
+            func(Mse(), 8, 8, max_threads=0, map_key="mse.share")
+        with pytest.raises(TypeError, match="metric|requires"):
+            func(object(), 8, 8)
+        plan = func(Mse(), 8, 8, native_map=True, max_threads=2)
+        assert plan.eval_scratch_host_bytes is not None
+        assert plan.prepare_peak_host_bytes is not None
+        assert plan.operation in repr(plan)
+        assert plan.total_host_bytes_for_concurrency(0) <= plan.total_host_bytes_for_concurrency(1)
+    for func, args in (
+        (score, (object(), a, b)), (prepare_reference, (object(), a)), (analyze_cues, (object(), a)),
+    ):
+        with pytest.raises(TypeError):
+            func(*args)
+
+
+@pytest.mark.parametrize("kind,scale,region", [
+    ("person_matte", "probability_mass", "person"), ("subject_matte", "log_density", "focus"),
+    ("text_mask", "unbounded_energy", "pet"), ("depth", "unit_interval", "product"),
+])
+def test_cue_metadata_and_return_protocols(kind, scale, region):
+    pre = PrecomputedCues(8, 6).with_cue(kind, scale, np.ones((3, 4)), key="custom")
+    pre = pre.with_region(region, (0, 0, 75, 75), 0.75, coord_space="percent", core_bbox=(0, 0, 50, 50))
+    pre = pre.with_region("face", (0, 0, 6, 4), 0.75, coord_space="pixels", core_bbox=(0, 0, 4, 3))
+    frame = (np.ones((6, 8, 3), "u1"), "RGB8_SRGB")
+    assert pre.input_size == (8, 6)
+    assert pre.plan_cues(8, 6, format=PixelFormat.RGB8_SRGB).operation == "analyze_cues"
+    model = PyCueModel("precomputed", lambda rgb: pre, kind=kind, scale=scale)
+    assert model.name == "precomputed" and model.name in repr(model)
+    result = analyze_cues(model, frame)
+    assert len(result.cues()) == 1 and "CueEvaluation" in repr(result)
+    cue = result.cue_by_key("custom")
+    assert cue.kind == kind and cue.key == "custom" and cue.scale == scale
+    assert kind in repr(cue)
+    r, pixel_region = result.regions()
+    assert r.kind == region and r.bbox == (0, 0, 0.75, 0.75) and r.confidence == 0.75
+    assert pixel_region.core_bbox == (0, 0, 0.5, 0.5)
+    assert region in repr(r)
+    assert result.cue("custom").key == cue.key
+    assert result.cue("unknown") is None
+    grid_model = PyCueModel("grid", lambda rgb: (cue.to_numpy(), [r]))
+    grid = analyze_cues(grid_model, frame)
+    np.testing.assert_array_equal(grid.cue("saliency").to_numpy(), cue.to_numpy())
+    assert grid.regions()[0].bbox == r.bbox
+
+
+@pytest.mark.parametrize("result,message", [
+    ((None, None), "None score"), ("wrong", "callable must return"),
+    ((1.0, np.zeros((0, 3))), "non-zero|empty"), ((1.0, np.zeros((3, 2, 1))), "2D"),
+])
+def test_bad_metric_output(result, message):
+    reference = (np.zeros((4, 6, 3), "u1"), "RGB8_SRGB")
+    with pytest.raises(ValueError, match=message):
+        score(PyMetric("bad", lambda a, b: result), reference, reference)
+    with pytest.raises(ValueError, match="callable must return"):
+        analyze_cues(PyCueModel("bad", lambda x: object()), reference)
+
+
+@pytest.mark.parametrize("name", [
+    "BGR8_SRGB", "BGRA8_SRGB", "GRAYA8_SRGB", "GRAY16_SRGB", "GRAYF32_LINEAR",
+    "RGB16_DISPLAY_P3", "RGBA16_DISPLAY_P3", "RGB16_BT2100_HLG_1000",
+    "RGB16_BT2100_HLG_SCENE", "RGBF32_SRGB", "RGBAF32_SRGB", "RGBAF32_LINEAR",
+])
+def test_passthrough_callback_receives_original_sample_layout(name):
+    fmt = PixelFormat.from_name(name)
+    dtype = {"u8": "u1", "u16": "u2", "f32": "f4"}[fmt.sample_type]
+    shape = (4, 10, fmt.channels) if fmt.channels > 1 else (4, 10)
+    pixels = np.arange(np.prod(shape), dtype=dtype).reshape(shape)[:, ::-2]
+
+    def evaluate(ref, cand):
+        np.testing.assert_array_equal(ref, pixels)
+        np.testing.assert_array_equal(ref, cand)
+        assert ref.dtype == pixels.dtype
+        return 0.0
+
+    metric = PyMetric("passthrough", evaluate)
+    assert metric.input_format == "passthrough"
+    assert score(metric, (pixels, fmt), (pixels, name)).primary_score().value == 0
+
+
+def test_strided_planar_and_pillow_source():
+    data = np.linspace(0, 1, 3 * 6 * 8, dtype=np.float32).reshape(3, 6, 8)[:, ::-2, ::2]
+    source = Frame.from_numpy(data, format="RGBF32_LINEAR", planar=True)
+
+    def planar(ref, cand):
+        assert not np.shares_memory(ref, data)
+        np.testing.assert_array_equal(ref, data)
+        np.testing.assert_array_equal(cand, data)
+        return 0.0
+
+    assert score(PyMetric("planar", planar), source, (data, source.format)).primary_score().value == 0
+    for arr in (
+        np.arange(24, dtype=np.uint8).reshape(4, 6),
+        np.arange(24, dtype=np.uint16).reshape(4, 6) * 512,
+        np.zeros((4, 6, 4), dtype=np.uint8),
+    ):
+        image = Image.fromarray(arr)
+        image.info["icc_profile"] = b""
+        metric = PyMetric("pillow", lambda r, c: float(np.any(r != c)))
+        assert score(metric, image, Frame.from_pil(image)).primary_score().value == 0
+
+
+def test_icc_inputs_preserve_samples_until_explicit_conversion():
+    original = np.full((4, 6, 3), (52, 128, 93), dtype=np.uint8)
+    icc = zenpixels.builtin_icc_profile("display_p3")
+    tagged = PixelFormat.RGB8_SRGB.with_icc(icc)
+    frame = Frame.from_numpy(original, format=tagged)
+    image = Image.fromarray(original)
+    image.info["icc_profile"] = icc
+    def evaluate(ref, cand):
+        np.testing.assert_array_equal(ref, original)
+        np.testing.assert_array_equal(ref, cand)
+        return 0.0
+
+    metric = PyMetric("pixels", evaluate)
+    assert score(metric, frame, (original, tagged)).primary_score().value == 0
+    assert score(metric, frame, image).primary_score().value == 0
+    linear = PyMetric("linear", evaluate, input_format="linear_bt709")
+    with pytest.raises(ValueError, match="configured CmsBackend"):
+        score(linear, frame, image)
+
+
+def test_bad_frame_admission():
+    a = np.zeros((4, 6, 3), "u1")
+    valid = (a, "RGB8_SRGB")
+    meta = Frame.from_numpy(a, format=valid[1]).__zenpixels_meta__()
+    for overrides, message in (
+        ({"orientation": 9}, "EXIF orientation"),
+        ({"is_planar": True}, "3-channel f32"),
+        ({"is_planar": True, "format_name": "RGBF32_LINEAR"}, "float32 array"),
+        ({"is_planar": True, "format_name": "RGBF32_LINEAR", "array": a.astype("f4")}, "requires shape"),
+        ({"is_planar": True, "format_name": "RGBF32_LINEAR", "array": np.zeros((3, 0, 2), "f4")}, "non-zero"),
+    ):
+        image = SimpleNamespace(__zenpixels_meta__=lambda: dict(meta, **overrides))
+        with pytest.raises(ValueError, match=message):
+            score(Mse(), image, valid)
+    for image, message in (
+        ((a.astype("f4"), "RGB8_SRGB"), "dtype"),
+        ((a[:0], "RGB8_SRGB"), "non-zero"),
+        ((a[..., :2], "RGB8_SRGB"), "array shape"),
+        ((a, "invalid"), "format"),
+        (Image.new("P", (6, 4)), "unsupported PIL"),
+        (Image.new("CMYK", (6, 4)), "without icc_profile"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            score(Mse(), image, valid)
+    for value in ((a, object()), (a.tolist(), valid[1])):
+        with pytest.raises(TypeError):
+            score(Mse(), value, valid)
+
+
+def test_metric_callback_without_inspectable_signature():
+    a = (np.zeros((4, 6, 3), "u1"), "RGB8_SRGB")
+
+    class Scalar:
+        def item(self):
+            return 0.25
+
+    # Python cannot inspect some extension callables. Exercise the keyword,
+    # positional diagnostics and two-argument fallbacks with the same score.
+    def kwargs(r, c, **flags):
+        assert flags == {"want_map": False, "want_score": True, "map_keys": None}
+        return Scalar()
+
+    def positional(r, c, diagnostics, /):
+        assert diagnostics is False
+        return Scalar()
+
+    def two(r, c):
+        return Scalar()
+
+    for callback in (kwargs, positional, two):
+        callback.__signature__ = "opaque signature"
+        assert score(PyMetric("opaque", callback), a, a).primary_score().value == 0.25
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("evaluation failed")
+
+    broken.__signature__ = "opaque signature"
+    with pytest.raises(ValueError, match="evaluation failed"):
+        score(PyMetric("bad_eval", broken), a, a, max_threads=2)
+    with pytest.raises(ValueError, match="evaluation failed"):
+        prepare_reference(PyMetric("bad_prep", two, prepare_fn=broken), a)
+
+
+def test_resource_plans_and_invalid_cue_specs():
+    metric = PyMetric("scalar", lambda a, b: 0)
+    frame = (np.zeros((4, 6, 3), "u1"), "RGB8_SRGB")
+    for func in (plan_prepare, plan_score):
+        plan = func(metric, 6, 4, map_key="diffmap", max_threads=2, concurrency=2)
+        assert plan.wall_ms is None and plan.retained_host_bytes is None
+        with pytest.raises(ValueError):
+            func(metric, 0, 4, native_map=True)
+    with pytest.raises(ValueError, match="name"):
+        PyMetric("", lambda a, b: 0)
+    with pytest.raises(ValueError, match="name"):
+        PyCueModel("", lambda a: a)
+    with pytest.raises(ValueError, match="cue scale"):
+        PyCueModel("bad_scale", lambda a: a, scale="invalid")
+    with pytest.raises(ValueError):
+        PrecomputedCues(0, 4)
+    with pytest.raises(ValueError, match="coord_space"):
+        PrecomputedCues(6, 4).with_region("face", (0, 0, 1, 1), 1, coord_space="invalid")
+    with pytest.raises(ValueError, match="region kind"):
+        PrecomputedCues(6, 4).with_region("invalid", (0, 0, 1, 1), 1)
+    with pytest.raises(ValueError, match="callable must return"):
+        analyze_cues(PyCueModel("bad_output", lambda rgb: ()), frame)
