@@ -1,4 +1,4 @@
-# zenpsy-testkit [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![MSRV](https://img.shields.io/badge/MSRV-1.88-52525b?style=flat-square)](https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/Cargo.toml) [![license](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue?style=flat-square)](#license--support)
+# zenpsy-testkit [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenpsy-testkit?style=flat-square)](https://crates.io/crates/zenpsy-testkit) [![docs.rs](https://img.shields.io/docsrs/zenpsy-testkit/latest?style=flat-square)](https://docs.rs/zenpsy-testkit/latest/zenpsy_testkit/) [![deps.rs](https://deps.rs/crate/zenpsy-testkit/latest/status.svg?style=flat-square)](https://deps.rs/crate/zenpsy-testkit) [![MSRV](https://img.shields.io/badge/MSRV-1.88-52525b?style=flat-square)](https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/Cargo.toml) [![license](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue?style=flat-square)](#license--support)
 
 Ready-made conformance test suite for crates implementing
 [`zenpsy-api`](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md)
@@ -80,6 +80,8 @@ Add whichever of these match the optional traits your metric implements:
 | `PreparePatchSession` | `check_patch_session(&m, &profile, max_abs_delta)` | `probe_patch` is read-only, `try_patch` rollback restores state, `apply_patch` matches full-frame scoring within `max_abs_delta` (e.g. `1e-5` for float drift), and `reset_candidate` restores baseline |
 | Cancellation / progress (`how-far`) | `pulse::check_metric_pulse`, `check_prepare_and_score_pulse`, `check_region_pulse` | Runs one discovery pass to find every checkpoint, then replays stopping at each checkpoint with `Cancelled` and `TimedOut` |
 | Resource planning & calibration | `check_resource_plan`, `check_prepared_resource_plan`, `check_region_resource_plan`, `check_patch_resource_plan`, `check_erased_resource_plan`, `calibration::*` | Verifies pre-allocation bounds/invariants, cache-charged-once semantics, concurrent scratch scaling, orchestrator admission helpers, `zenpsy-cal-v1` JSONL capture/replay, `ExternalRunner`, and offline holdout validation |
+| Spatial map normalization & pooling | `check_map_semantics(&mut m, &profile)` | Verifies `ScoreScale`, `MapNormalization` (`Density` vs `AdditiveShare`), `SpatialPooling`, tile-partition conservation via `MapView::visit_rect_densities`, and `AdditiveShare` energy-sum agreement |
+| Visual cues / salience (`cues::CueModel`) | `check_cue_model(&mut model, min_size)` | Verifies unique `CueSpec` keys, honest `MapGrid` bounds, finite active samples (`ProbabilityMass >= 0`), tile-partition conservation, non-identity `Orientation` refusal, and `how_far::Pulse` cancellation |
 
 ### Example: testing `PrepareReference` and cancellation
 
@@ -112,7 +114,13 @@ See the [rustdoc](https://docs.rs/zenpsy-testkit) for synthetic test fixtures
 
 ## Status
 
-`zenpsy-testkit` is at `0.1.0` with an evolving API.
+`zenpsy-testkit` is at `0.1.1` with an evolving API.
+
+### Production Supply Chain
+
+Non-dev `[dependencies]` (`#![forbid(unsafe_code)]`, `std`, intended for `[dev-dependencies]`):
+- **Imazen-maintained (6 direct + 1 transitive):** `zenpsy-api`, `zenpixels`, `how-far`, `how-far-along`, `how-far-really`, `whereat` (plus transitive `enough`).
+- **Audited external:** `bytemuck` (POD casting & fallible allocs), `critical-section` (via `how-far-along`), and compile-time `bytemuck_derive` (`proc-macro2`, `quote`, `syn`, `unicode-ident`).
 
 ## License & Support
 
@@ -130,10 +138,10 @@ startups/OSS).
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · [ultrahdr] |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] |
 | Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
 | Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
-| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zenpsy-api] · **zenpsy-testkit** · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
 | Rust foundations | [archmage] · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
 | Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
 
@@ -151,7 +159,6 @@ startups/OSS).
 [jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
 [zentiff]: https://github.com/imazen/zenextras
-[ultrahdr]: https://github.com/imazen/ultrahdr
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif
 [zenavif-serialize]: https://github.com/imazen/zenavif
@@ -166,8 +173,7 @@ startups/OSS).
 [zensally]: https://github.com/imazen/zensally
 [zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
-[zenpixels-convert]: https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md
-[zenpsy-api]: https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md
+[zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
 [zenyuv]: https://github.com/imazen/zenjpeg

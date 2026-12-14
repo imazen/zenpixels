@@ -8,6 +8,34 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+## [zenpsy-0.1.1] - 2026-12-14
+
+Additive, semver-compatible `0.1.1` release for `zenpsy-api` and `zenpsy-testkit` (`202/202` `cargo semver-checks` pass against `0.1.0`). `zenpixels` remains at `0.6.0` and `zenpixels-convert` remains at `0.6.1`.
+
+#### zenpsy-api 0.1.1
+
+- **Pre-allocation resource planning (`zenpsy_api::resource`, `#197` `3a227b9`):**
+  - Added `SimdTier`, `ComputeEnvironment`, `ThreadingInformation`, `FrameSpec`, `ResourceQuery`, `MemoryAmount`, `MemoryFootprint`, `BoundScope`, `BudgetCheck`, `OperationKind` (including `AnalyzeCues`), `OutputDelivery`, and phase-separated `ResourcePlan` (`context_init`, `prepare_peak`, `retained`, `eval_scratch`, `output`, `combine_warm`, `at_cores`).
+  - Added `no_std`, `const`-constructible algebraic cost modeling (`ScaleLayout`, `MemoryFormula` with `with_worker_limits`, `MetricCostProfile` with `with_cold_eval`) and defaulted `plan_*` hooks across `Metric`, `NoReferenceMetric`, `PrepareReference`, `WarmReference`, `PrepareRegion`, `PreparePatchSession`, `PatchSession`, and `Erased` / `Dyn*` wrappers, plus checked free functions `plan_score`, `plan_prepare`, and `plan_image`.
+- **Spatial map normalization, pooling & zero-alloc spec discovery (`#199` `7359945`):**
+  - Added `ScoreScale` (`Unspecified`, `Psychophysical`, `LinearEnergy`), `MapNormalization` (`Unspecified`, `Density`, `AdditiveShare`, `DiagnosticField`), and `SpatialPooling` (`Unspecified`, `Mean`, `Lp(u8)`, `Max`) with `const` `ScoreSpec` builders (`with_scale`, `with_map_normalization`, `with_spatial_pooling`).
+  - Added `Evaluation::linear_energy_score()` / `EvaluationRef::linear_energy_score()` and zero-allocation defaulted `WarmReference::{score_specs, map_specs}` forwarded through `PreparedReference`, `Erased`, `Box<P>`, and `PairedReference::map_specs`.
+  - Added geometry-honest `MapGrid::{clipped_cell_rect, clipped_cell_area}` and `MapView::{visit_rect_densities, mean_rect_density, max_rect_density, cue_weighted_mean_rect_density}` conserving partition energy across arbitrary, subsampled, or negatively-offset tile grids.
+- **Visual cues & salience dependency injection (`zenpsy_api::cues`, `#199` `7359945`):**
+  - Added `CueKind`, `CueScale` (`UnitInterval`, `ProbabilityMass`, `LogDensity`, `UnboundedEnergy`), `CueSpec`, `CueView`, `RegionKind`, `SemanticRegion`, `CueEvaluation`, `CueModel`, `PrepareCueModel`, `PrecomputedCues` (`Send + Sync` external/PyTorch handoff carrier), `ErasedCueModel` / `DynCueModel`, `analyze_cues`, and `CueModel::plan_cues` / `PrepareCueModel::plan_cues`.
+- **Docs & CI-verified examples (`#198` `4071862`, `#197`, `#199`):**
+  - Expanded crate docs and `zenpsy-api/README.md` with generic scoring, Butteraugli adapter, and `zenpixels-convert` CMS conversion guides backed by compiling `examples/zenpsy-examples`.
+  - Added architecture guides `docs/zenpsy-resource-planning.md`, `docs/zenpsy-map-and-codec-contract.md`, and `docs/zenpsy-cues-and-pytorch-bridge.md`.
+
+#### zenpsy-testkit 0.1.1
+
+- **Resource-planning conformance & calibration harness (`#197` `3a227b9`):**
+  - Added `check_resource_plan`, `check_prepared_resource_plan`, `check_region_resource_plan`, `check_patch_resource_plan`, and `check_erased_resource_plan` verifying pre-allocation bounds, cache-charged-once semantics, concurrent scratch scaling, and orchestrator admission invariants.
+  - Added `zenpsy_testkit::calibration` (`zenpsy-cal-v1` JSONL capture/replay, Linux `/proc/self/status` probe, `MemoryProbe`, `ExternalRunner`, 2D relative-error weighted NNLS `MetricCostProfile` fitter with odd/unaligned holdout validation and Rust `const` emission, with zero `serde` dependency).
+- **Spatial map & visual-cue conformance (`#199` `7359945`):**
+  - Added `check_map_semantics` (partition conservation and `AdditiveShare` energy-sum agreement) and `check_cue_model` (unique keys, grid bounds, active finiteness, orientation refusal, and `how_far::Pulse` cancellation).
+  - Bumped `zenpsy-api` dependency floor from `0.1.0` to `0.1.1` and cleaned up a `clippy::needless_range_loop` lint in `calibration.rs`.
+
 ## [0.6.1] - 2026-12-09
 
 #### zenpixels-convert 0.6.1
