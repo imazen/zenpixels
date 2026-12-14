@@ -1,7 +1,7 @@
 # <img src="https://raw.githubusercontent.com/imazen/zenpixels/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> zenpixels
 
 <!-- crates.io:skip-start -->
-[![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/zenpixels?style=flat-square)](https://crates.io/crates/zenpixels)
 [![docs.rs](https://img.shields.io/docsrs/zenpixels/latest?style=flat-square)](https://docs.rs/zenpixels/latest/zenpixels/)
 [![deps.rs](https://deps.rs/crate/zenpixels/latest/status.svg?style=flat-square)](https://deps.rs/crate/zenpixels)
@@ -91,13 +91,13 @@ assert_eq!(view.row(0), &[10, 20, 30, 40, 50, 60]);
 zenpixels = "0.6.0"
 
 # Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (curated re-exports of zenpixels core types)
-zenpixels-convert = "0.6.0"
+zenpixels-convert = "0.6.1"
 
 # Shared traits for still-image quality metrics (SSIMULACRA2, Butteraugli, PSNR, Zensim, custom scorers)
-zenpsy-api = "0.1.0"
+zenpsy-api = "0.1.1"
 
 # Conformance test suite for crates implementing zenpsy-api (dev-dependency)
-zenpsy-testkit = "0.1.0"
+zenpsy-testkit = "0.1.1"
 ```
 
 See [`zenpsy-api/README.md`](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md) and [`zenpsy-testkit/README.md`](https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md) for quick-start guides and conformance testing.

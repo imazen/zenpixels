@@ -1,20 +1,14 @@
-# zenpsy-api [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenpsy-api?style=flat-square)](https://crates.io/crates/zenpsy-api) [![docs.rs](https://img.shields.io/docsrs/zenpsy-api/latest?style=flat-square)](https://docs.rs/zenpsy-api/latest/zenpsy_api/) [![MSRV](https://img.shields.io/badge/MSRV-1.88-52525b?style=flat-square)](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/Cargo.toml) [![license](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue?style=flat-square)](#license--support)
+# zenpsy-api [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenpixels/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/zenpixels/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenpsy-api?style=flat-square)](https://crates.io/crates/zenpsy-api) [![docs.rs](https://img.shields.io/docsrs/zenpsy-api/latest?style=flat-square)](https://docs.rs/zenpsy-api/latest/zenpsy_api/) [![deps.rs](https://deps.rs/crate/zenpsy-api/latest/status.svg?style=flat-square)](https://deps.rs/crate/zenpsy-api) [![MSRV](https://img.shields.io/badge/MSRV-1.88-52525b?style=flat-square)](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/Cargo.toml) [![license](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue?style=flat-square)](#license--support)
 
-Shared Rust traits for still-image quality metrics — full-reference scorers that
-compare a candidate image to its original (like Butteraugli, Zensim, SSIMULACRA2,
-or PSNR) and no-reference scorers that judge a single image alone.
+Shared Rust traits for still-image quality metrics — full-reference scorers comparing a candidate to its original (Butteraugli, Zensim, SSIMULACRA2, PSNR) and no-reference scorers judging a single image alone.
 
-`zenpsy-api` contains **no metric math of its own**. Libraries, encoders, and
-benchmarks depend on this small trait crate so callers can swap metrics without
-changing scoring code. Applications pair it with a metric adapter (`butteraugli`,
-`zensim`, `fast-ssim2`, or a custom implementation in ~30 lines below).
+`zenpsy-api` contains **no metric math of its own**. Libraries, encoders, and benchmarks depend on this small trait crate so callers can swap metrics without changing scoring code; applications pair it with an adapter (`butteraugli`, `zensim`, `fast-ssim2`, or a custom ~30-line impl below).
 
 `no_std + alloc` by default · `#![forbid(unsafe_code)]` · Rust 1.88+ (edition 2024) · re-exports [`zenpixels`](https://github.com/imazen/zenpixels) 0.6 at `zenpsy_api::zenpixels` and `how_far` at `zenpsy_api::how_far`.
 
 ## Quick start: score frames with any metric
 
-Add `zenpsy-api` (plus your chosen metric crate). Because `zenpsy-api` re-exports
-`zenpixels`, you don't need to depend on `zenpixels` separately unless you want to.
+Add `zenpsy-api` (plus your chosen metric crate; `zenpixels` is re-exported).
 
 ```toml
 [dependencies]
@@ -22,11 +16,7 @@ zenpsy-api = "0.1"
 almost-enough = "0.4" # optional: cross-thread cancellation token (`Stopper`)
 ```
 
-Wrap decoded buffers in `FrameView`, then call the checked free functions
-`zenpsy_api::score` (one-shot) or `zenpsy_api::prepare_reference` (precompute
-reference once for many candidates). Chain `EvalOpts` for thread caps,
-cooperative cancellation, and opt-in diagnostic heatmaps (full compiling sample
-in [`examples/zenpsy-examples/examples/generic_scoring.rs`](https://github.com/imazen/zenpixels/blob/main/examples/zenpsy-examples/examples/generic_scoring.rs)):
+Wrap decoded buffers in `FrameView`, then call `zenpsy_api::score` (one-shot) or `zenpsy_api::prepare_reference` (precompute reference once). Chain `EvalOpts` for thread caps, cooperative cancellation, and opt-in heatmaps (full compiling sample in [`examples/zenpsy-examples/examples/generic_scoring.rs`](https://github.com/imazen/zenpixels/blob/main/examples/zenpsy-examples/examples/generic_scoring.rs)):
 
 ```rust,ignore
 use std::error::Error;
@@ -40,39 +30,22 @@ use zenpsy_api::{
 };
 
 fn score_many<M: Metric + PrepareReference>(
-    metric: &mut M,
-    orig_rgb: &[u8],
-    candidates: &[&[u8]],
-    w: u32,
-    h: u32,
-    want_map: bool,
-    stop: &Stopper,
+    metric: &mut M, orig_rgb: &[u8], candidates: &[&[u8]],
+    w: u32, h: u32, want_map: bool, stop: &Stopper,
 ) -> Result<(), Box<dyn Error>> {
     let reference = FrameView::from(PixelView::from_bytes(orig_rgb, w, h, &formats::RGB8_SRGB)?);
-
     let pulse = StopOnly::new(stop.clone());
-    let base = EvalOpts::new()
-        .with_pulse(&pulse)                             // cooperative cancellation
-        .with_max_threads(NonZeroUsize::new(2).unwrap()); // advisory worker cap
-
-    // Precompute reference analysis once; use `score(metric, &reference, &cand, opts)`
-    // directly for one-shot calls or metrics that only implement `Metric`.
+    let base = EvalOpts::new().with_pulse(&pulse).with_max_threads(NonZeroUsize::new(2).unwrap());
     let mut prepared = prepare_reference(metric, &reference, base)?;
     let opts = if want_map { base.with_native_map() } else { base };
-
     for (i, bytes) in candidates.iter().enumerate() {
         let cand = FrameView::from(PixelView::from_bytes(bytes, w, h, &formats::RGB8_SRGB)?);
         match prepared.score(&cand, opts) {
             Ok(eval) => {
-                // `Evaluation` must be in scope for `primary_score()` / `primary_map()`.
                 let primary = eval.primary_score().expect("checked scoring guarantees >= 1 score");
-                println!(
-                    "candidate {i}: {} = {:.4} (loss={:?})",
-                    primary.spec.key(), primary.value, primary.loss(),
-                );
+                println!("candidate {i}: {} = {:.4} (loss={:?})", primary.spec.key(), primary.value, primary.loss());
                 if let Some(map) = eval.primary_map() {
-                    let center = map.loss_at(map.width() / 2, map.height() / 2);
-                    println!("  map '{}' ({}x{}), center loss={center:?}", map.spec.key(), map.width(), map.height());
+                    println!("  map '{}' ({}x{}), center loss={:?}", map.spec.key(), map.width(), map.height(), map.loss_at(map.width() / 2, map.height() / 2));
                 }
             }
             Err(err) if is_stopped(&err) => return Err("cancelled".into()),
@@ -158,58 +131,43 @@ use zenpixels_convert::{
     AlphaMode, AlphaPolicy, Color, ColorServices, ColorSpace, ConvertExt, ConvertPolicy, Lcms,
     PixelBuf, PixelView, Primaries, Transfer, formats,
 };
-use zenpsy_api::{EvalOpts, Evaluation, FrameView, score};
+use zenpsy_api::{EvalOpts, FrameView, score};
 
-fn require_known_color(color: &ColorSpace) -> Result<(), &'static str> {
-    match color {
-        ColorSpace::Untagged { .. } => Err("refusing untagged frame: declare a color space"),
+fn to_linear_bt709(
+    view: &PixelView<'_>,
+    cms: &ConvertPolicy,
+    matte: &ConvertPolicy,
+) -> Result<PixelBuf, Box<dyn Error>> {
+    match view.format().color() {
+        ColorSpace::Untagged { .. } | ColorSpace::Cmyk { icc: None, .. } => {
+            return Err("refusing untagged frame or CMYK without ICC".into());
+        }
         ColorSpace::Rgb { primaries, transfer, .. }
             if matches!(primaries, Primaries::Unknown) || matches!(transfer, Transfer::Unknown) =>
         {
-            Err("refusing RGB frame with unknown primaries or transfer")
+            return Err("refusing RGB frame with unknown primaries or transfer".into());
         }
         ColorSpace::RgbCustom { transfer, .. } | ColorSpace::Gray { transfer, .. }
             if matches!(transfer, Transfer::Unknown) =>
         {
-            Err("refusing frame with unknown transfer function")
+            return Err("refusing frame with unknown transfer".into());
         }
-        ColorSpace::Cmyk { icc: None, .. } => Err("refusing CMYK frame without an ICC profile"),
-        _ => Ok(()),
+        _ => {}
     }
-}
-
-fn to_linear_bt709(
-    view: &PixelView<'_>,
-    cms_policy: &ConvertPolicy,
-    matte_policy: &ConvertPolicy,
-) -> Result<PixelBuf, Box<dyn Error>> {
-    require_known_color(view.format().color())?;
     if view.format().color().alpha() != AlphaMode::None {
-        // Step 1: CMS-convert color channels to linear BT.709 keeping alpha.
-        let linear_rgba = view.convert_to(&formats::RGBAF32_LINEAR, cms_policy)?;
-        // Step 2: Composite alpha onto an explicit linear matte.
-        Ok(linear_rgba.convert_to(&formats::RGBF32_LINEAR, matte_policy)?)
+        let rgba = view.convert_to(&formats::RGBAF32_LINEAR, cms)?;
+        Ok(rgba.convert_to(&formats::RGBF32_LINEAR, matte)?)
     } else {
-        Ok(view.convert_to(&formats::RGBF32_LINEAR, cms_policy)?)
+        Ok(view.convert_to(&formats::RGBF32_LINEAR, cms)?)
     }
 }
 
-// `with_icc_substitution(false)` ensures ICC profiles are evaluated by Lcms, never ignored.
 let services = ColorServices::with_cms_binding(Lcms::binding());
-let cms_policy = ConvertPolicy::working_linear()
-    .with_color_services(&services)
-    .with_icc_substitution(false);
-let matte_policy =
-    ConvertPolicy::working_linear().with_alpha(AlphaPolicy::CompositeOnto(Color::BLACK));
-
-let ref_linear = to_linear_bt709(&ref_buf.as_view(), &cms_policy, &matte_policy)?;
-let dist_linear = to_linear_bt709(&dist_buf.as_view(), &cms_policy, &matte_policy)?;
-let eval = score(
-    &mut metric,
-    &FrameView::from(ref_linear.as_view()),
-    &FrameView::from(dist_linear.as_view()),
-    EvalOpts::new(),
-)?;
+let cms = ConvertPolicy::working_linear().with_color_services(&services).with_icc_substitution(false);
+let matte = ConvertPolicy::working_linear().with_alpha(AlphaPolicy::CompositeOnto(Color::BLACK));
+let ref_lin = to_linear_bt709(&ref_buf.as_view(), &cms, &matte)?;
+let dist_lin = to_linear_bt709(&dist_buf.as_view(), &cms, &matte)?;
+let eval = score(&mut metric, &FrameView::from(ref_lin.as_view()), &FrameView::from(dist_lin.as_view()), EvalOpts::new())?;
 ```
 
 ## Three things worth knowing up front
@@ -250,7 +208,6 @@ use zenpsy_api::{
 
 pub struct MeanAbsDiff;
 pub struct MadOutput(f64);
-
 static MAD_SPEC: ScoreSpec = ScoreSpec::new("mad", Direction::Lower).with_perfect(0.0);
 
 impl Evaluation for MadOutput {
@@ -261,46 +218,25 @@ impl Evaluation for MadOutput {
 
 impl Metric for MeanAbsDiff {
     type Output = MadOutput;
-
-    fn id(&self) -> MetricId {
-        // `1` is your output revision — bump it whenever score numbers can change.
-        MetricId::new("mad", implementation!(1))
-    }
-
-    fn score_specs(&self) -> &[ScoreSpec] {
-        core::slice::from_ref(&MAD_SPEC)
-    }
-
-    fn min_size(&self) -> Option<(u32, u32)> {
-        Some((1, 1))
-    }
-
-    fn evaluate(
-        &mut self,
-        reference: &FrameView<'_>,
-        candidate: &FrameView<'_>,
-        opts: EvalOpts<'_>,
-    ) -> MetricResult<MadOutput> {
+    fn id(&self) -> MetricId { MetricId::new("mad", implementation!(1)) }
+    fn score_specs(&self) -> &[ScoreSpec] { core::slice::from_ref(&MAD_SPEC) }
+    fn min_size(&self) -> Option<(u32, u32)> { Some((1, 1)) }
+    fn evaluate(&mut self, r: &FrameView<'_>, c: &FrameView<'_>, opts: EvalOpts<'_>) -> MetricResult<MadOutput> {
         opts.checkpoint()?;
-        if opts.diagnostics() {
-            return fail(MetricError::new(ErrorKind::NoMap));
-        }
-        let (FrameView::Packed(r), FrameView::Packed(c)) = (reference, candidate) else {
+        if opts.diagnostics() { return fail(MetricError::new(ErrorKind::NoMap)); }
+        let (FrameView::Packed(r), FrameView::Packed(c)) = (r, c) else {
             return fail(MetricError::new(ErrorKind::UnsupportedInput));
         };
-        if !r.orientation().is_identity() || !c.orientation().is_identity() {
-            return fail(MetricError::new(ErrorKind::UnsupportedInput));
-        }
-        if r.format() != &formats::RGB8_SRGB || c.format() != &formats::RGB8_SRGB {
+        if !r.orientation().is_identity() || !c.orientation().is_identity()
+            || r.format() != &formats::RGB8_SRGB || c.format() != &formats::RGB8_SRGB
+        {
             return fail(MetricError::new(ErrorKind::UnsupportedInput));
         }
         if (r.width(), r.height()) != (c.width(), c.height()) {
             return fail(MetricError::new(ErrorKind::DimensionMismatch));
         }
-        let mut sum = 0u64;
-        let mut count = 0u64;
+        let (mut sum, mut count) = (0u64, 0u64);
         for y in 0..r.height() {
-            // `row(y)` slices only active pixels, skipping any row stride padding.
             for (&a, &b) in r.row(y).iter().zip(c.row(y)) {
                 sum += u64::from(a.abs_diff(b));
                 count += 1;
@@ -355,11 +291,17 @@ for the complete contract and a six-role JPEG XL VarDCT case study.
 
 ## Status
 
-`zenpsy-api` is at `0.1.0` with an evolving API. It lives in the
+`zenpsy-api` is at `0.1.1` with an evolving API. It lives in the
 [`zenpixels`](https://github.com/imazen/zenpixels) repository and covers
-still-image quality metrics over `zenpixels 0.6`. Color conversion lives in
-[`zenpixels-convert`](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md);
+still-image quality metrics and visual-importance cues over `zenpixels 0.6`.
+Color conversion lives in [`zenpixels-convert`](https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md);
 video/temporal metrics are out of scope for 0.1.
+
+### Production Supply Chain
+
+Non-dev `[dependencies]` (`--all-features`, `#![forbid(unsafe_code)]`, `no_std + alloc`):
+- **Imazen-maintained (4 direct):** `zenpixels`, `enough`, `how-far`, `whereat`.
+- **Audited external (transitive via `zenpixels`):** `bytemuck` (POD casting & fallible allocs) + compile-time `bytemuck_derive` (`proc-macro2`, `quote`, `syn`, `unicode-ident`).
 
 ## License & Support
 
@@ -373,10 +315,10 @@ Sustainably maintained by [Imazen](https://www.imazen.io). Our business, for the
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · [ultrahdr] |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] |
 | Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
 | Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
-| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · **zenpsy-api** · [zenpsy-testkit] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
 | Rust foundations | [archmage] · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
 | Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
 
@@ -394,7 +336,6 @@ Sustainably maintained by [Imazen](https://www.imazen.io). Our business, for the
 [jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
 [zentiff]: https://github.com/imazen/zenextras
-[ultrahdr]: https://github.com/imazen/ultrahdr
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif
 [zenavif-serialize]: https://github.com/imazen/zenavif
@@ -409,8 +350,7 @@ Sustainably maintained by [Imazen](https://www.imazen.io). Our business, for the
 [zensally]: https://github.com/imazen/zensally
 [zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
-[zenpixels-convert]: https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md
-[zenpsy-testkit]: https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md
+[zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
 [zenyuv]: https://github.com/imazen/zenjpeg
