@@ -183,23 +183,25 @@ fn map_convert_err(err: At<ConvertError>) -> At<MetricError> {
 
 #[track_caller]
 fn validate_color(color: &ColorSpace, has_hdr: bool) -> MetricResult<()> {
-    let ok = !has_hdr
-        && match color {
-            ColorSpace::Rgb {
-                primaries,
-                transfer,
-                ..
-            } => {
-                *primaries != Primaries::Unknown
-                    && *transfer != Transfer::Unknown
-                    && !transfer.is_hdr()
-            }
-            ColorSpace::RgbCustom { transfer, .. } | ColorSpace::Gray { transfer, .. } => {
-                *transfer != Transfer::Unknown && !transfer.is_hdr()
-            }
-            ColorSpace::Xyz { .. } => true,
-            _ => false,
-        };
+    let ok = match color {
+        ColorSpace::Rgb {
+            primaries,
+            transfer,
+            ..
+        } => {
+            *primaries != Primaries::Unknown
+                && *transfer != Transfer::Unknown
+                && !transfer.is_hdr()
+                && (!has_hdr || transfer.is_linear())
+        }
+        ColorSpace::RgbCustom { transfer, .. } | ColorSpace::Gray { transfer, .. } => {
+            *transfer != Transfer::Unknown
+                && !transfer.is_hdr()
+                && (!has_hdr || transfer.is_linear())
+        }
+        ColorSpace::Xyz { .. } => true,
+        _ => false,
+    };
     if !ok {
         return fail(
             MetricError::new(ErrorKind::UnsupportedInput)
@@ -530,20 +532,27 @@ pub fn normalize<'a>(
         }
     };
 
-    let premul_dst;
-    let dst_fmt = if mode == BlendMode::Premultiplied {
-        premul_dst = PixelFormat::new(
-            SampleLayout::RGBAF32,
-            ColorSpace::LINEAR_SRGB.with_alpha(AlphaMode::Premultiplied),
-        )
-        .map_err(|e| MetricError::from_located(ErrorKind::Internal, e))?;
-        &premul_dst
+    let src_dw = src_fmt.color().diffuse_white();
+    let dst_alpha = if mode == BlendMode::Premultiplied {
+        AlphaMode::Premultiplied
     } else {
-        &formats::RGBAF32_LINEAR
+        AlphaMode::Straight
     };
+    let dst_color = ColorSpace::rgb(
+        Primaries::Bt709,
+        Transfer::Linear,
+        zenpixels::SignalRange::Full,
+        dst_alpha,
+        src_dw,
+    );
+    let dst_fmt = PixelFormat::new(SampleLayout::RGBAF32, dst_color)
+        .map_err(|e| MetricError::from_located(ErrorKind::Internal, e))?;
 
-    let policy = ConvertPolicy::working_linear().with_icc_substitution(false);
-    let plan = RowPlan::build(&src_fmt, dst_fmt, &policy, None).map_err(map_convert_err)?;
+    let mut policy = ConvertPolicy::working_linear().with_icc_substitution(false);
+    if let Some(dw) = src_dw {
+        policy = policy.with_diffuse_white(dw);
+    }
+    let plan = RowPlan::build(&src_fmt, &dst_fmt, &policy, None).map_err(map_convert_err)?;
     let row_rgba_floats = (w as usize)
         .checked_mul(4)
         .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
@@ -606,8 +615,29 @@ pub fn normalize<'a>(
         )?;
     }
 
-    let buf = PixelBuf::from_samples(out, w, h, &formats::RGBF32_LINEAR)
+    let out_fmt_owned;
+    let out_fmt = if let Some(dw) = src_dw {
+        out_fmt_owned = PixelFormat::new(
+            SampleLayout::RGBF32,
+            ColorSpace::rgb(
+                Primaries::Bt709,
+                Transfer::Linear,
+                zenpixels::SignalRange::Full,
+                AlphaMode::None,
+                Some(dw),
+            ),
+        )
         .map_err(|e| MetricError::from_located(ErrorKind::Internal, e))?;
+        &out_fmt_owned
+    } else {
+        &formats::RGBF32_LINEAR
+    };
+    let mut buf = PixelBuf::from_samples(out, w, h, out_fmt)
+        .map_err(|e| MetricError::from_located(ErrorKind::Internal, e))?;
+    let hdr = frame.hdr();
+    if !hdr.is_empty() {
+        buf.set_hdr(hdr);
+    }
     Ok(NormalizedFrame(Inner::Owned(buf)))
 }
 

@@ -1022,7 +1022,8 @@ fn unsupported_inputs_and_invalid_f32_samples_are_refused() {
         );
     }
 
-    // 3. HDR metadata attached
+    // 3. HDR metadata on non-linear SDR transfer is refused, while linear-light HDR
+    //    RGBA preserves DiffuseWhite, HdrMetadata, and >1.0 highlights for linear-RGB metrics.
     let hdr_meta = HdrMetadata::new(
         None,
         Some(MasteringDisplay::new(
@@ -1032,20 +1033,43 @@ fn unsupported_inputs_and_invalid_f32_samples_are_refused() {
             0.0001,
         )),
     );
-    let hdr_view = FrameView::from(
-        PixelView::from_bytes(
-            bytemuck::cast_slice(&floats4),
-            1,
-            1,
-            &formats::RGBAF32_LINEAR,
-        )
-        .unwrap()
-        .with_hdr(hdr_meta),
+    let srgb_hdr_view = FrameView::from(
+        PixelView::from_bytes(&bytes4, 1, 1, &formats::RGBA8_SRGB)
+            .unwrap()
+            .with_hdr(hdr_meta.clone()),
     );
     assert_eq!(
-        kind(normalize(&hdr_view, pat, (0, 0), opts)),
+        kind(normalize(&srgb_hdr_view, pat, (0, 0), opts)),
         ErrorKind::UnsupportedInput
     );
+    let dw = zenpsy_api::zenpixels::DiffuseWhite::BT2408;
+    let lin_hdr_fmt = PixelFormat::new(
+        SampleLayout::RGBAF32,
+        ColorSpace::rgb(
+            Primaries::Bt2020,
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::Straight,
+            Some(dw),
+        ),
+    )
+    .unwrap();
+    let hdr_px: [f32; 4] = [4.0, 2.0, 1.0, 0.5];
+    let lin_hdr_view = FrameView::from(
+        PixelView::from_bytes(bytemuck::cast_slice(&hdr_px), 1, 1, &lin_hdr_fmt)
+            .unwrap()
+            .with_hdr(hdr_meta.clone()),
+    );
+    let norm_hdr = normalize(&lin_hdr_view, pat, (0, 0), opts).unwrap();
+    assert!(norm_hdr.is_composited());
+    let norm_v = norm_hdr.as_view();
+    assert_eq!(norm_v.hdr(), hdr_meta);
+    let FrameView::Packed(pv) = norm_v else {
+        panic!("expected packed output");
+    };
+    assert_eq!(pv.format().color().diffuse_white(), Some(dw));
+    let out_rgb: &[f32] = bytemuck::cast_slice(pv.row(0));
+    assert!(out_rgb[0] > 1.5, "HDR highlight preserved: {out_rgb:?}");
 
     // 4. Unknown primaries / unknown transfer / untagged / CMYKA
     let unk_p = PixelFormat::new(
