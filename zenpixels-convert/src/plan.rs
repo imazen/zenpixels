@@ -308,6 +308,7 @@ impl RowPlan {
         #[allow(unused_variables)]
         let (src_hlg_tf, src_prepared_hlg) = resolve_hlg(
             src.color(),
+            src_bits,
             src_tf,
             dst_tf,
             policy.hlg_rendering,
@@ -318,6 +319,7 @@ impl RowPlan {
         #[allow(unused_variables)]
         let (dst_hlg_tf, dst_prepared_hlg) = resolve_hlg(
             dst.color(),
+            dst_bits,
             dst_tf,
             src_tf,
             policy.hlg_rendering,
@@ -3288,8 +3290,63 @@ fn needs_linear_domain(
     false
 }
 
+/// Resolve CIE linear luminance weights `[Yr, Yg, Yb]` for the ITU-R BT.2100-3 Table 5
+/// HLG display OOTF.
+///
+/// - `Primaries::Bt2020` uses the normative BT.2100-3 Table 5 4-digit coefficients
+///   `[0.2627, 0.6780, 0.0593]`.
+/// - Other D65-white RGB primaries (`DisplayP3`, `Bt709`, `AdobeRgb`, `Bt470Bg`, `Bt601`,
+///   `Smpte240M`, `Ebu3213`, and D65 `RgbCustom` with positive finite CIE-`Y` weights) use
+///   the exact CIE `Y` row of `rgb_to_xyz_f64()`. Per ITU-R BT.2390-11 §6.2–6.3, the HLG
+///   OOTF multiplies all three scene-linear RGB components by the same scalar function of
+///   CIE scene luminance `Y_S`. Because D65→D65 primary matrices preserve CIE `Y` without
+///   chromatic adaptation, applying the OOTF in native D65 primaries with native CIE `Y`
+///   weights commutes identically with converting scene-linear RGB to BT.2020 before the
+///   OOTF and converting back (exact for CIE `Y`; within `1.7e-6` of BT.2100's 4-digit
+///   rounding), and similarly in reverse for the inverse OOTF.
+/// - Refuses `Gray`, `Primaries::Unknown`, `Primaries::Xyz`, and non-D65 white-point
+///   primaries (`DciP3`, `Bt470M`, `GenericFilm`, non-D65 `RgbCustom`) because Bradford
+///   chromatic adaptation does not commute with scalar CIE-`Y` OOTF scaling.
+#[cfg(feature = "hdr-transfers")]
+fn hlg_display_luma_for_color(cs: &ColorSpace) -> Option<[f64; 3]> {
+    const D65_X: f32 = 0.3127;
+    const D65_Y: f32 = 0.3290;
+    let is_d65 = |(wx, wy): (f32, f32)| (wx - D65_X).abs() <= 1e-4 && (wy - D65_Y).abs() <= 1e-4;
+    match cs {
+        ColorSpace::Rgb {
+            primaries: Primaries::Bt2020,
+            ..
+        } => Some(crate::hlg_render::BT2020_LUMA),
+        ColorSpace::Rgb { primaries, .. } => {
+            if !primaries.white_point().is_some_and(is_d65) {
+                return None;
+            }
+            let y = primaries.rgb_to_xyz_f64()?[1];
+            if y.iter().all(|&w| w.is_finite() && w > 0.0) {
+                Some(y)
+            } else {
+                None
+            }
+        }
+        ColorSpace::RgbCustom { primaries, .. } => {
+            if !is_d65(primaries.white_point().xy()) {
+                return None;
+            }
+            let y = primaries.rgb_to_xyz_f64()?[1];
+            if y.iter().all(|&w| w.is_finite() && w > 0.0) {
+                Some(y)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn resolve_hlg(
     cs: &ColorSpace,
+    color_bits: u8,
     tf: Transfer,
     other_tf: Transfer,
     override_rendering: Option<HlgRendering>,
@@ -3301,6 +3358,7 @@ fn resolve_hlg(
         Transfer::Hlg(HlgMode::Display(r)) => {
             #[cfg(feature = "hdr-transfers")]
             {
+                let _ = color_bits;
                 Ok((
                     Transfer::Hlg(HlgMode::Display(r)),
                     Some(PreparedHlg::new(r, inverse, white_nits, clip)),
@@ -3308,7 +3366,7 @@ fn resolve_hlg(
             }
             #[cfg(not(feature = "hdr-transfers"))]
             {
-                let _ = (r, inverse, white_nits, clip);
+                let _ = (cs, color_bits, r, inverse, white_nits, clip);
                 Err(err_at(ConvertError::HdrFeatureRequired))
             }
         }
@@ -3317,25 +3375,26 @@ fn resolve_hlg(
                 return Ok((Transfer::Hlg(HlgMode::Scene), None));
             }
             if let Some(r) = override_rendering {
-                // Display HLG OOTF is defined over BT.2020 full-range RGB only.
-                let is_bt2020_rgb_full = matches!(
-                    cs,
-                    ColorSpace::Rgb {
-                        primaries: Primaries::Bt2020,
-                        range: SignalRange::Full,
-                        ..
-                    }
-                );
-                if !is_bt2020_rgb_full {
-                    return Err(err_at(ConvertError::InvalidFormat(
-                        zenpixels::ColorError::HlgDisplayRequiresBt2020Full,
-                    )));
+                // ITU-R BT.2100-3 Table 9 narrow-range quantization is defined for >= 8-bit
+                // integer code values; `RowPlan` expands source narrow range in Step 6a
+                // before `Eotf` and compresses destination narrow range in Step 6l after `Oetf`.
+                if color_range(cs) == SignalRange::Narrow && color_bits < 8 {
+                    return Err(err_at(ConvertError::UnsupportedRoute).at_str(
+                        "narrow-range HLG display rendering requires at least 8-bit integer samples",
+                    ));
                 }
                 #[cfg(feature = "hdr-transfers")]
                 {
+                    let Some(luma) = hlg_display_luma_for_color(cs) else {
+                        return Err(err_at(ConvertError::UnsupportedRoute).at_str(
+                            "HLG display rendering requires D65 RGB primaries (e.g. BT.2020, Display P3, BT.709); Gray, Unknown, XYZ, and non-D65 primaries are refused",
+                        ));
+                    };
                     Ok((
                         Transfer::Hlg(HlgMode::Display(r)),
-                        Some(PreparedHlg::new(r, inverse, white_nits, clip)),
+                        Some(PreparedHlg::new_with_luma(
+                            r, inverse, white_nits, clip, luma,
+                        )),
                     ))
                 }
                 #[cfg(not(feature = "hdr-transfers"))]

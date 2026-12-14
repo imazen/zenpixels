@@ -243,45 +243,58 @@ fn aligned_f32_row<'a>(
     }
 }
 
-/// 8-wide `f32x8` deinterleave/interleave blend loop specialized at compile time for
-/// pattern (`$is_wave`), `Straight`/`Premultiplied` (`$premul`), and float validation
-/// (`$validate`). Uses standard IEEE-754 `*` and `+` (no FMA) so every SIMD tier
-/// matches scalar bit-for-bit.
-macro_rules! run_blend_8x {
-    ($tok:expr, $rgba:expr, $out:expr, $gx0:expr, $gy:expr, $wave:expr, $premul:expr, $val:expr) => {{
-        let (pixels, zero, one) = (
-            $rgba.len() / 4,
-            f32x8::splat_t($tok, 0.0),
-            f32x8::splat_t($tok, 1.0),
-        );
-        let (exp_mask, i32_zero) = (i32x8::splat_t($tok, 0x7f80_0000), i32x8::splat_t($tok, 0));
-        let (mut bad_rgb, mut bad_alpha, mut tail_flags) = (i32_zero, i32_zero, 0u8);
-        let (yh, mut i) = ($gy.wrapping_mul(2654435761), 0usize);
-        let mut p1 = $gx0
-            .wrapping_mul(WAVE_K1_X)
-            .wrapping_add($gy.wrapping_mul(WAVE_K1_Y))
-            .wrapping_add(WAVE_HALF_BIN);
-        let mut p2 = $gx0
-            .wrapping_mul(WAVE_K2_X)
-            .wrapping_add($gy.wrapping_mul(WAVE_K2_Y))
-            .wrapping_add(WAVE_COS_PHASE);
+const MODE_OPAQUE: u8 = 0;
+const MODE_STRAIGHT: u8 = 1;
+const MODE_PREMUL: u8 = 2;
 
-        while i + 8 <= pixels {
-            let (si, di) = (i * 4, i * 3);
-            let v0 = f32x8::load_t($tok, (&$rgba[si..si + 8]).try_into().unwrap());
-            let v1 = f32x8::load_t($tok, (&$rgba[si + 8..si + 16]).try_into().unwrap());
-            let v2 = f32x8::load_t($tok, (&$rgba[si + 16..si + 24]).try_into().unwrap());
-            let v3 = f32x8::load_t($tok, (&$rgba[si + 24..si + 32]).try_into().unwrap());
-            let [r, g, b, a] = f32x8::deinterleave_4ch([v0, v1, v2, v3]);
-            if $val {
-                bad_rgb |= (r.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
-                    | (g.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
-                    | (b.bitcast_to_i32() & exp_mask).simd_eq(exp_mask);
+/// Fused 8-wide `f32x8` validate + composite row kernel specialized at compile time
+/// for blend `MODE` (`0 = Opaque`, `1 = Straight`, `2 = Premultiplied`), pattern (`WAVE`),
+/// and float validation (`VAL`). Uses standard IEEE-754 `*` and `+` (no FMA) so every
+/// SIMD tier matches scalar bit-for-bit.
+/// Returns bitmask: bit 0 = non-finite RGB, bit 1 = non-finite or out-of-range alpha.
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(f32x8, i32x8))]
+fn blend_row_8x<const MODE: u8, const WAVE: bool, const VAL: bool>(
+    token: Token,
+    rgba: &[f32],
+    out_rgb: &mut [f32],
+    gx0: u32,
+    gy: u32,
+) -> u8 {
+    let pixels = rgba.len() / 4;
+    let (zero, one) = (f32x8::splat_t(token, 0.0), f32x8::splat_t(token, 1.0));
+    let (exp_mask, i32_zero) = (i32x8::splat_t(token, 0x7f80_0000), i32x8::splat_t(token, 0));
+    let (mut bad_rgb, mut bad_alpha, mut tail_flags) = (i32_zero, i32_zero, 0u8);
+    let (yh, mut i) = (gy.wrapping_mul(2654435761), 0usize);
+    let mut p1 = gx0
+        .wrapping_mul(WAVE_K1_X)
+        .wrapping_add(gy.wrapping_mul(WAVE_K1_Y))
+        .wrapping_add(WAVE_HALF_BIN);
+    let mut p2 = gx0
+        .wrapping_mul(WAVE_K2_X)
+        .wrapping_add(gy.wrapping_mul(WAVE_K2_Y))
+        .wrapping_add(WAVE_COS_PHASE);
+
+    while i + 8 <= pixels {
+        let (si, di) = (i * 4, i * 3);
+        let v0 = f32x8::load_t(token, (&rgba[si..si + 8]).try_into().unwrap());
+        let v1 = f32x8::load_t(token, (&rgba[si + 8..si + 16]).try_into().unwrap());
+        let v2 = f32x8::load_t(token, (&rgba[si + 16..si + 24]).try_into().unwrap());
+        let v3 = f32x8::load_t(token, (&rgba[si + 24..si + 32]).try_into().unwrap());
+        let [r, g, b, a] = f32x8::deinterleave_4ch([v0, v1, v2, v3]);
+        if VAL {
+            bad_rgb |= (r.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
+                | (g.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
+                | (b.bitcast_to_i32() & exp_mask).simd_eq(exp_mask);
+            if MODE != MODE_OPAQUE {
                 bad_alpha |= (a.simd_ge(zero) & a.simd_le(one))
                     .bitcast_to_i32()
                     .simd_eq(i32_zero);
             }
-            let bgs: [f32; 8] = if $wave {
+        }
+        let [o0, o1, o2] = if MODE == MODE_OPAQUE {
+            f32x8::interleave_3ch([r, g, b])
+        } else {
+            let bgs: [f32; 8] = if WAVE {
                 core::array::from_fn(|_| {
                     let v = wave_at_phase(p1, p2);
                     p1 = p1.wrapping_add(WAVE_K1_X);
@@ -289,123 +302,56 @@ macro_rules! run_blend_8x {
                     v
                 })
             } else {
-                let x0 = $gx0.wrapping_add(i as u32);
+                let x0 = gx0.wrapping_add(i as u32);
                 core::array::from_fn(|k| {
                     ALPHA_BG_TABLE[(x0.wrapping_add(k as u32) ^ yh) as usize & 0xFFF]
                 })
             };
-            let bg_term = f32x8::load_t($tok, &bgs) * (one - a);
-            let [o0, o1, o2] = if $premul {
+            let bg_term = f32x8::load_t(token, &bgs) * (one - a);
+            if MODE == MODE_PREMUL {
                 f32x8::interleave_3ch([r + bg_term, g + bg_term, b + bg_term])
             } else {
                 f32x8::interleave_3ch([r * a + bg_term, g * a + bg_term, b * a + bg_term])
-            };
-            o0.store((&mut $out[di..di + 8]).try_into().unwrap());
-            o1.store((&mut $out[di + 8..di + 16]).try_into().unwrap());
-            o2.store((&mut $out[di + 16..di + 24]).try_into().unwrap());
-            i += 8;
-        }
-
-        while i < pixels {
-            let (si, di) = (i * 4, i * 3);
-            let (r, g, b, a) = ($rgba[si], $rgba[si + 1], $rgba[si + 2], $rgba[si + 3]);
-            if $val {
-                tail_flags |= u8::from(!r.is_finite() || !g.is_finite() || !b.is_finite())
-                    | (u8::from(!(0.0..=1.0).contains(&a)) << 1);
             }
-            let bg = if $wave {
+        };
+        o0.store((&mut out_rgb[di..di + 8]).try_into().unwrap());
+        o1.store((&mut out_rgb[di + 8..di + 16]).try_into().unwrap());
+        o2.store((&mut out_rgb[di + 16..di + 24]).try_into().unwrap());
+        i += 8;
+    }
+
+    while i < pixels {
+        let (si, di) = (i * 4, i * 3);
+        let (r, g, b, a) = (rgba[si], rgba[si + 1], rgba[si + 2], rgba[si + 3]);
+        if VAL {
+            tail_flags |= u8::from(!r.is_finite() || !g.is_finite() || !b.is_finite());
+            if MODE != MODE_OPAQUE {
+                tail_flags |= u8::from(!(0.0..=1.0).contains(&a)) << 1;
+            }
+        }
+        let rgb = if MODE == MODE_OPAQUE {
+            [r, g, b]
+        } else {
+            let bg = if WAVE {
                 let v = wave_at_phase(p1, p2);
                 p1 = p1.wrapping_add(WAVE_K1_X);
                 p2 = p2.wrapping_add(WAVE_K2_X);
                 v
             } else {
-                ALPHA_BG_TABLE[($gx0.wrapping_add(i as u32) ^ yh) as usize & 0xFFF]
+                ALPHA_BG_TABLE[(gx0.wrapping_add(i as u32) ^ yh) as usize & 0xFFF]
             };
             let bg_term = bg * (1.0 - a);
-            let rgb = if $premul {
+            if MODE == MODE_PREMUL {
                 [r + bg_term, g + bg_term, b + bg_term]
             } else {
                 [r * a + bg_term, g * a + bg_term, b * a + bg_term]
-            };
-            $out[di..di + 3].copy_from_slice(&rgb);
-            i += 1;
-        }
-
-        tail_flags | u8::from(bad_rgb.any_true()) | (u8::from(bad_alpha.any_true()) << 1)
-    }};
-}
-
-/// Fused SIMD validate + composite row kernel.
-/// Returns bitmask: bit 0 = non-finite RGB, bit 1 = non-finite or out-of-range alpha.
-#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(f32x8, i32x8))]
-#[allow(clippy::too_many_arguments)]
-fn composite_row_tier(
-    token: Token,
-    rgba: &[f32],
-    out_rgb: &mut [f32],
-    pattern: MattePattern,
-    gx0: u32,
-    gy: u32,
-    mode: BlendMode,
-    validate: bool,
-) -> u8 {
-    match mode {
-        BlendMode::Opaque => {
-            let pixels = rgba.len() / 4;
-            let exp_mask = i32x8::splat_t(token, 0x7f80_0000);
-            let mut bad_rgb = i32x8::splat_t(token, 0);
-            let mut tail_flags = 0u8;
-            let mut i = 0usize;
-            while i + 8 <= pixels {
-                let si = i * 4;
-                let di = i * 3;
-                let v0 = f32x8::load_t(token, (&rgba[si..si + 8]).try_into().unwrap());
-                let v1 = f32x8::load_t(token, (&rgba[si + 8..si + 16]).try_into().unwrap());
-                let v2 = f32x8::load_t(token, (&rgba[si + 16..si + 24]).try_into().unwrap());
-                let v3 = f32x8::load_t(token, (&rgba[si + 24..si + 32]).try_into().unwrap());
-                let [r, g, b, _] = f32x8::deinterleave_4ch([v0, v1, v2, v3]);
-                if validate {
-                    bad_rgb |= (r.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
-                        | (g.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
-                        | (b.bitcast_to_i32() & exp_mask).simd_eq(exp_mask);
-                }
-                let [o0, o1, o2] = f32x8::interleave_3ch([r, g, b]);
-                o0.store((&mut out_rgb[di..di + 8]).try_into().unwrap());
-                o1.store((&mut out_rgb[di + 8..di + 16]).try_into().unwrap());
-                o2.store((&mut out_rgb[di + 16..di + 24]).try_into().unwrap());
-                i += 8;
             }
-            while i < pixels {
-                let (si, di) = (i * 4, i * 3);
-                let rgb = [rgba[si], rgba[si + 1], rgba[si + 2]];
-                if validate && (!rgb[0].is_finite() || !rgb[1].is_finite() || !rgb[2].is_finite()) {
-                    tail_flags |= 1;
-                }
-                out_rgb[di..di + 3].copy_from_slice(&rgb);
-                i += 1;
-            }
-            tail_flags | u8::from(bad_rgb.any_true())
-        }
-        BlendMode::Straight | BlendMode::Premultiplied => {
-            macro_rules! b {
-                ($w:expr, $p:expr, $v:expr) => {
-                    run_blend_8x!(token, rgba, out_rgb, gx0, gy, $w, $p, $v)
-                };
-            }
-            let p = mode == BlendMode::Premultiplied;
-            let w = matches!(pattern, MattePattern::SmoothWave02To08);
-            match (w, p, validate) {
-                (true, false, true) => b!(true, false, true),
-                (true, false, false) => b!(true, false, false),
-                (true, true, true) => b!(true, true, true),
-                (true, true, false) => b!(true, true, false),
-                (false, false, true) => b!(false, false, true),
-                (false, false, false) => b!(false, false, false),
-                (false, true, true) => b!(false, true, true),
-                (false, true, false) => b!(false, true, false),
-            }
-        }
+        };
+        out_rgb[di..di + 3].copy_from_slice(&rgb);
+        i += 1;
     }
+
+    tail_flags | u8::from(bad_rgb.any_true()) | (u8::from(bad_alpha.any_true()) << 1)
 }
 
 #[track_caller]
@@ -418,10 +364,49 @@ fn composite_row_into(
     mode: BlendMode,
     validate: bool,
 ) -> MetricResult<()> {
-    let flags = attuned!(
-        composite_row_tier(rgba, out_rgb, pattern, gx0, gy, mode, validate),
-        [_v3, _neon, _wasm128, _scalar]
-    );
+    let wave = matches!(pattern, MattePattern::SmoothWave02To08);
+    let flags = match (mode, wave, validate) {
+        (BlendMode::Opaque, _, true) => attuned!(
+            blend_row_8x::<MODE_OPAQUE, false, true>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Opaque, _, false) => attuned!(
+            blend_row_8x::<MODE_OPAQUE, false, false>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Straight, true, true) => attuned!(
+            blend_row_8x::<MODE_STRAIGHT, true, true>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Straight, true, false) => attuned!(
+            blend_row_8x::<MODE_STRAIGHT, true, false>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Straight, false, true) => attuned!(
+            blend_row_8x::<MODE_STRAIGHT, false, true>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Straight, false, false) => attuned!(
+            blend_row_8x::<MODE_STRAIGHT, false, false>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Premultiplied, true, true) => attuned!(
+            blend_row_8x::<MODE_PREMUL, true, true>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Premultiplied, true, false) => attuned!(
+            blend_row_8x::<MODE_PREMUL, true, false>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Premultiplied, false, true) => attuned!(
+            blend_row_8x::<MODE_PREMUL, false, true>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+        (BlendMode::Premultiplied, false, false) => attuned!(
+            blend_row_8x::<MODE_PREMUL, false, false>(rgba, out_rgb, gx0, gy),
+            [_v3, _neon, _wasm128, _scalar]
+        ),
+    };
     if flags & 1 != 0 {
         return fail(
             MetricError::new(ErrorKind::InvalidInput).with_message("non-finite RGB sample"),
@@ -646,6 +631,51 @@ mod tests {
     use super::*;
     use alloc::vec;
 
+    fn composite_row_scalar(
+        rgba: &[f32],
+        out_rgb: &mut [f32],
+        pattern: MattePattern,
+        gx0: u32,
+        gy: u32,
+        mode: BlendMode,
+        validate: bool,
+    ) -> u8 {
+        let t = archmage::ScalarToken;
+        let w = matches!(pattern, MattePattern::SmoothWave02To08);
+        match (mode, w, validate) {
+            (BlendMode::Opaque, _, true) => {
+                blend_row_8x_scalar_t::<MODE_OPAQUE, false, true>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Opaque, _, false) => {
+                blend_row_8x_scalar_t::<MODE_OPAQUE, false, false>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Straight, true, true) => {
+                blend_row_8x_scalar_t::<MODE_STRAIGHT, true, true>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Straight, true, false) => {
+                blend_row_8x_scalar_t::<MODE_STRAIGHT, true, false>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Straight, false, true) => {
+                blend_row_8x_scalar_t::<MODE_STRAIGHT, false, true>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Straight, false, false) => {
+                blend_row_8x_scalar_t::<MODE_STRAIGHT, false, false>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Premultiplied, true, true) => {
+                blend_row_8x_scalar_t::<MODE_PREMUL, true, true>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Premultiplied, true, false) => {
+                blend_row_8x_scalar_t::<MODE_PREMUL, true, false>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Premultiplied, false, true) => {
+                blend_row_8x_scalar_t::<MODE_PREMUL, false, true>(t, rgba, out_rgb, gx0, gy)
+            }
+            (BlendMode::Premultiplied, false, false) => {
+                blend_row_8x_scalar_t::<MODE_PREMUL, false, false>(t, rgba, out_rgb, gx0, gy)
+            }
+        }
+    }
+
     #[test]
     fn simd_composite_matches_scalar_zero_bit_diff() {
         for pat in [
@@ -677,8 +707,7 @@ mod tests {
                             let mut scalar_out = vec![0.0f32; width * 3];
                             composite_row_into(&rgba, &mut simd_out, pat, gx0, gy, mode, validate)
                                 .unwrap();
-                            let sf = composite_row_tier_scalar_t(
-                                archmage::ScalarToken,
+                            let sf = composite_row_scalar(
                                 &rgba,
                                 &mut scalar_out,
                                 pat,
