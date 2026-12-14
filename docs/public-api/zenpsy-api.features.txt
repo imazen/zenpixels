@@ -10,20 +10,22 @@
 ## summary
 #
 #   pub modules                                 1
-#   pub types (struct/enum/trait/alias)         5
+#   pub types (struct/enum/trait/alias)         7
+#   pub consts/statics                          2
 #   free functions                              5
-#   inherent methods                            3
+#   inherent methods                            5
 #   struct fields                               3
 #   enum variants                               5
-#   trait roster entries (type × trait)         1
+#   trait roster entries (type × trait)         2
+#   conditional trait impls (verbatim)          6
 #   auto-trait-complete types                   2
-#   auto-trait exceptions                       3
+#   auto-trait exceptions                       5
 #
 # per-module pub lines:
-#   (root)                            1
-#   helpers                          21
+#   (root)                            3
+#   helpers                          25
 
-## items (22 lines)
+## items (28 lines)
 
 pub mod helpers
 #[non_exhaustive] pub enum helpers::RgbData
@@ -34,6 +36,7 @@ pub helpers::RgbInput::LinearPacked(&'v zenpixels::pixel::view::PixelView<'p>)
 pub helpers::RgbInput::LinearPlanar(&'v zenpixels::planar::PlanarView<'p>)
 pub helpers::RgbInput::Srgb(&'v zenpixels::pixel::view::PixelView<'p>)
 pub struct helpers::Assessment
+pub fn helpers::Assessment::from_maps(alloc::vec::Vec<helpers::MapData>) -> MetricResult<Self>
 pub fn helpers::Assessment::new(&[ScoreSpec], alloc::vec::Vec<f64>, alloc::vec::Vec<helpers::MapData>) -> MetricResult<Self>
 #[non_exhaustive] pub struct helpers::ExtractedRgb
 pub helpers::ExtractedRgb::data: helpers::RgbData
@@ -42,18 +45,32 @@ pub helpers::ExtractedRgb::w: usize
 pub struct helpers::MapData
 pub fn helpers::MapData::new(ScoreSpec, alloc::vec::Vec<f32>, (usize, usize), usize, MapGrid) -> MetricResult<Self>
 pub fn helpers::MapData::view(&self) -> MapView<'_>
+pub struct helpers::SimpleRgbMetric<F>
+pub fn helpers::SimpleRgbMetric<F>::new(&'static str, ScoreSpec, F) -> Self
+pub const fn helpers::SimpleRgbMetric<F>::with_min_size(self, u32, u32) -> Self
+pub const fn helpers::SimpleRgbMetric<F>::with_symmetric(self, bool) -> Self
+pub struct helpers::SimpleRgbPrepared<F>
 pub fn helpers::context(whereat::at::At<MetricError>, &'static str) -> whereat::at::At<MetricError>
 pub fn helpers::extract_rgb(&FrameView<'_>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::ExtractedRgb>
 pub fn helpers::reserved<T>(usize) -> MetricResult<alloc::vec::Vec<T>>
 pub fn helpers::validate_map_request<'a>(EvalOpts<'_>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> MetricResult<()>
 pub fn helpers::validate_rgb<'v, 'p>(&'v FrameView<'p>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::RgbInput<'v, 'p>>
 
-## trait impls (1 types)
+## trait impls (2 types)
 
 helpers::Assessment: Evaluation
+helpers::SimpleRgbMetric<F>: Clone
+impl<F> Metric for helpers::SimpleRgbMetric<F> where F: core::ops::function::Fn(usize, usize, &[[f32; 3]], &[[f32; 3]]) -> f64 + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+impl<F> PrepareReference for helpers::SimpleRgbMetric<F> where F: core::ops::function::Fn(usize, usize, &[[f32; 3]], &[[f32; 3]]) -> f64 + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+impl<F> WarmReference for helpers::SimpleRgbPrepared<F> where F: core::ops::function::Fn(usize, usize, &[[f32; 3]], &[[f32; 3]]) -> f64 + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+impl<F> Metric for helpers::SimpleRgbMetric<F> where F: core::ops::function::Fn(usize, usize, &[[f32; 3]], &[[f32; 3]]) -> f64 + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+impl<F> PrepareReference for helpers::SimpleRgbMetric<F> where F: core::ops::function::Fn(usize, usize, &[[f32; 3]], &[[f32; 3]]) -> f64 + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+impl<F> WarmReference for helpers::SimpleRgbPrepared<F> where F: core::ops::function::Fn(usize, usize, &[[f32; 3]], &[[f32; 3]]) -> f64 + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
 
 ## auto traits
 
 helpers::Assessment: !RefUnwindSafe !UnwindSafe
 helpers::MapData: !RefUnwindSafe !UnwindSafe
 helpers::RgbInput<'v, 'p>: !RefUnwindSafe !UnwindSafe
+helpers::SimpleRgbMetric<F>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+helpers::SimpleRgbPrepared<F>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

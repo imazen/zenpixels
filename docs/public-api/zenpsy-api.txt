@@ -10,12 +10,12 @@
 #
 #   pub modules                                 3
 #   pub types (struct/enum/trait/alias)        92
-#   pub consts/statics                        309
+#   pub consts/statics                        316
 #   pub macros                                  1
 #   free functions                             13
-#   inherent methods                          220
+#   inherent methods                          227
 #   struct fields                              70
-#   enum variants                              91
+#   enum variants                              92
 #   re-exports                                  4
 #   trait roster entries (type × trait)       216
 #   conditional trait impls (verbatim)         21
@@ -23,11 +23,11 @@
 #   auto-trait exceptions                      15
 #
 # per-module pub lines:
-#   (root)                          636
+#   (root)                          649
 #   cues                             67
-#   resource                        100
+#   resource                        102
 
-## items (677 lines)
+## items (692 lines)
 
 pub mod zenpsy_api
 pub use StopReason
@@ -287,6 +287,7 @@ pub const fn resource::ResourceQuery<'a>::with_concurrency(self, core::num::nonz
 pub const fn resource::ResourceQuery<'a>::with_delivery(self, resource::OutputDelivery) -> Self [also: (root)]
 pub fn resource::ResourceQuery<'a>::with_map<'b>(self, &'b str) -> resource::ResourceQuery<'b> where 'a: 'b
 pub fn resource::ResourceQuery<'a>::with_map_request<'b>(self, MapRequest<'b>) -> resource::ResourceQuery<'b>
+pub fn resource::ResourceQuery<'a>::with_maps<'b>(self, &'b [&'b str]) -> resource::ResourceQuery<'b> where 'a: 'b
 pub const fn resource::ResourceQuery<'a>::with_max_pixels(self, u64) -> Self [also: (root)]
 pub const fn resource::ResourceQuery<'a>::with_max_threads(self, core::num::nonzero::NonZeroUsize) -> Self [also: (root)]
 pub const fn resource::ResourceQuery<'a>::with_native_map(self) -> Self [also: (root)]
@@ -349,8 +350,11 @@ pub MapNormalization::DiagnosticField
 pub MapNormalization::Unspecified
 #[non_exhaustive] pub enum MapRequest<'a>
 pub MapRequest::Named(&'a str)
+pub MapRequest::NamedSet(&'a [&'a str])
 pub MapRequest::Native
 pub MapRequest::None
+pub const fn MapRequest<'_>::is_none(self) -> bool
+pub fn MapRequest<'_>::wants_key(self, &str) -> bool
 #[non_exhaustive] pub enum MemoryAmount [also: resource]
 pub MemoryAmount::Bounded
 pub MemoryAmount::Bounded::estimate: u64
@@ -406,12 +410,18 @@ pub const fn EvalOpts<'a>::max_pixels(&self) -> core::option::Option<u64>
 pub const fn EvalOpts<'a>::max_threads(&self) -> core::option::Option<core::num::nonzero::NonZeroUsize>
 pub const fn EvalOpts<'a>::new() -> EvalOpts<'static>
 pub const fn EvalOpts<'a>::pulse(&self) -> &'a dyn how_far::pulse::Pulse
+pub const fn EvalOpts<'a>::skip_scores(&self) -> bool
 pub fn EvalOpts<'a>::stop(&self) -> &'a dyn enough::Stop
 pub fn EvalOpts<'a>::with_map<'b>(self, &'b str) -> EvalOpts<'b> where 'a: 'b
+pub fn EvalOpts<'a>::with_map_only<'b>(self, &'b str) -> EvalOpts<'b> where 'a: 'b
+pub fn EvalOpts<'a>::with_maps<'b>(self, &'b [&'b str]) -> EvalOpts<'b> where 'a: 'b
+pub fn EvalOpts<'a>::with_maps_only<'b>(self, &'b [&'b str]) -> EvalOpts<'b> where 'a: 'b
 pub const fn EvalOpts<'a>::with_max_pixels(self, u64) -> Self
 pub const fn EvalOpts<'a>::with_max_threads(self, core::num::nonzero::NonZeroUsize) -> Self
 pub const fn EvalOpts<'a>::with_native_map(self) -> Self
+pub const fn EvalOpts<'a>::with_native_map_only(self) -> Self
 pub fn EvalOpts<'a>::with_pulse<'b>(self, &'b dyn how_far::pulse::Pulse) -> EvalOpts<'b> where 'a: 'b
+pub const fn EvalOpts<'a>::with_skip_scores(self, bool) -> Self
 pub struct EvaluationRef<'a>
 pub fn EvaluationRef<'a>::linear_energy_score(self) -> core::option::Option<Score<'a>>
 pub fn EvaluationRef<'a>::map(self, &str) -> core::option::Option<MapView<'a>>
@@ -564,6 +574,7 @@ pub struct ResourceQuery<'a> [also: resource]
 pub fn resource::ResourceQuery<'a>::with_candidate(self, resource::FrameSpec) -> Self
 pub fn resource::ResourceQuery<'a>::with_map<'b>(self, &'b str) -> resource::ResourceQuery<'b> where 'a: 'b
 pub fn resource::ResourceQuery<'a>::with_map_request<'b>(self, MapRequest<'b>) -> resource::ResourceQuery<'b>
+pub fn resource::ResourceQuery<'a>::with_maps<'b>(self, &'b [&'b str]) -> resource::ResourceQuery<'b> where 'a: 'b
 pub fn resource::ResourceQuery<'a>::with_reference_spec(&self, resource::FrameSpec) -> Self
 pub struct ScaleGeometry [also: resource]
 pub ScaleGeometry::active_scales: u8
@@ -602,6 +613,9 @@ pub const fn ScoreSpec::with_positive_infinity(self, bool) -> Self
 pub const fn ScoreSpec::with_scale(self, ScoreScale) -> Self
 pub const fn ScoreSpec::with_spatial_pooling(self, SpatialPooling) -> Self
 pub fn ScoreSpec::with_unit(self, impl core::convert::Into<alloc::borrow::Cow<'static, str>>) -> Self
+pub const DIAGNOSTIC_ARTIFACT_KEY: &str
+pub const DIAGNOSTIC_DETAIL_LOSS_KEY: &str
+pub const DIAGNOSTIC_MASKING_KEY: &str
 pub trait DynPrepareReference: Metric<Output = ErasedEvaluation>
 pub fn DynPrepareReference::plan_prepare_erased(&self, &resource::ResourceQuery<'_>) -> MetricResult<resource::ResourcePlan>
 pub fn DynPrepareReference::reference_memory_erased(&self, u32, u32) -> core::option::Option<ReferenceMemory>
@@ -634,6 +648,7 @@ pub trait Metric
 pub type Metric::Output: Evaluation
 pub fn Metric::evaluate(&mut self, &FrameView<'_>, &FrameView<'_>, EvalOpts<'_>) -> MetricResult<Self::Output>
 pub fn Metric::id(&self) -> MetricId
+pub fn Metric::is_symmetric(&self) -> bool
 pub fn Metric::map_specs(&self) -> &[ScoreSpec]
 pub fn Metric::min_size(&self) -> core::option::Option<(u32, u32)>
 pub fn Metric::plan_resources(&self, &resource::ResourceQuery<'_>) -> MetricResult<resource::ResourcePlan>
