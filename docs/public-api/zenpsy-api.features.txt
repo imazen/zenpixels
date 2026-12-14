@@ -10,29 +10,36 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)         6
+#   pub types (struct/enum/trait/alias)         7
 #   pub consts/statics                          1
-#   free functions                              7
-#   inherent methods                            6
-#   struct fields                               3
+#   free functions                              8
+#   inherent methods                            7
+#   struct fields                               7
 #   enum variants                               5
-#   trait roster entries (type × trait)         3
-#   auto-trait-complete types                   2
+#   trait roster entries (type × trait)         6
+#   auto-trait-complete types                   3
 #   auto-trait exceptions                       4
 #
 # per-module pub lines:
 #   (root)                            3
-#   convert                           5
+#   convert                          12
 #   helpers                          22
 
-## items (30 lines)
+## items (37 lines)
 
 pub mod convert
 pub struct convert::ConvertedFrame<'a>(_)
 pub fn convert::ConvertedFrame<'a>::as_view(&self) -> FrameView<'_>
 pub fn convert::ConvertedFrame<'a>::into_owned(self) -> core::option::Option<zenpixels::pixel::buf::PixelBuf>
 pub const fn convert::ConvertedFrame<'a>::is_converted(&self) -> bool
+pub struct convert::LinearPlanes<'a>
+pub convert::LinearPlanes::height: usize
+pub convert::LinearPlanes::planes: [&'a [f32]; 3]
+pub convert::LinearPlanes::strides: [usize; 3]
+pub convert::LinearPlanes::width: usize
+pub fn convert::LinearPlanes<'a>::row(&self, usize, usize) -> &'a [f32]
 pub fn convert::to_linear_bt709<'a>(&FrameView<'a>, core::option::Option<zenpixels::hdr::DiffuseWhite>, EvalOpts<'_>) -> MetricResult<convert::ConvertedFrame<'a>>
+pub fn convert::to_linear_bt709_planes<'a>(&FrameView<'a>, core::option::Option<zenpixels::hdr::DiffuseWhite>, &'a mut [alloc::vec::Vec<f32>; 3], EvalOpts<'_>) -> MetricResult<convert::LinearPlanes<'a>>
 pub fn convert::to_srgb8<'a>(&FrameView<'a>, EvalOpts<'_>) -> MetricResult<convert::ConvertedFrame<'a>>
 pub mod helpers
 #[non_exhaustive] pub enum helpers::RgbData
@@ -58,9 +65,10 @@ pub fn helpers::reserved<T>(usize) -> MetricResult<alloc::vec::Vec<T>>
 pub fn helpers::validate_map_request<'a>(EvalOpts<'_>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> MetricResult<()>
 pub fn helpers::validate_rgb<'v, 'p>(&'v FrameView<'p>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::RgbInput<'v, 'p>>
 
-## trait impls (2 types)
+## trait impls (3 types)
 
 convert::ConvertedFrame<'a>: Clone, Debug
+convert::LinearPlanes<'a>: Clone, Copy, Debug
 helpers::Assessment: Evaluation
 
 ## auto traits
