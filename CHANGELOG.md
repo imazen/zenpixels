@@ -19,6 +19,23 @@ published to crates.io; their surviving changes are consolidated below under `0.
 - **Pure-Rust `Lcms` / `LcmsUnoptimized` support for non-full `BitPacking` layouts:**
   - Removed the `layout.packing().is_full()` gate in `Lcms` and `LcmsUnoptimized`, adding zero-allocation 64-pixel stack `f32` staging for `Bitfields` (`RGB10A2`, `RGB565`, `BGR10A2`, `RGB10X2`) and sub-word packings (`U10_LSB`, `P010`, `U12_LSB`, `Shifted`) across Gray, GrayAlpha, RGB/BGR/RGBA/BGRA/RGBx/BGRx, and CMYK/CMYKInverted with `ColorSpace::Icc` and `ColorSpace::Cmyk` while preserving the bit-identical direct fast path for full-packing layouts.
 
+## [zenpsy-api-0.1.2] - 2026-12-14
+
+Additive, semver-compatible `0.1.2` release for `zenpsy-api` (`202/202` `cargo semver-checks` pass against `0.1.1`; MSRV bumped from `1.88` to `1.89` to match `zenpixels-convert 0.6.1` and `archmage 0.9.33`). `zenpixels` remains at `0.6.0`, `zenpixels-convert` at `0.6.1`, and `zenpsy-testkit` at `0.1.1`.
+
+#### zenpsy-api 0.1.2
+
+- **Default-off `alpha` ingress normalizer (`zenpsy_api::alpha`, `#201` `8a1ae86e`):**
+  - Added `MattePattern` (`SmoothWave02To08` default non-separable tilted mesoscale wave in `[0.2, 0.8]`, and `LinearNoise02To08`), `NormalizedFrame`, and `normalize` supporting straight and premultiplied alpha across packed and planar inputs with 0-bit SIMD/scalar parity and zero-copy passthrough for opaque frames.
+- **Default-off `convert` input normalizer (`zenpsy_api::convert`, `#203` `0afdaa6e`):**
+  - Added `ConvertedFrame` (aliased to shared `NormalizedFrame`), `LinearPlanes`, `to_srgb8`, `to_linear_bt709` (with explicit `Option<DiffuseWhite>` opt-in for HDR PQ/HLG), and zero-copy / scratch-reusing `to_linear_bt709_planes`, routed through `zenpixels-convert`'s `ConvertPlan` (preserving 1-pass `planar_simd` fusion) and SIMD `PixelScanExt` sample validation.
+- **Multi-map & map-only RDO evaluation (`#205` `8724ea03`):**
+  - Added `MapRequest::NamedSet(&[&str])`, `MapRequest::wants_key`, `EvalOpts::{with_maps, with_skip_scores, with_map_only, with_maps_only, with_native_map_only, map_request, skip_scores}`, standard diagnostic map keys `DIAGNOSTIC_DETAIL_LOSS_KEY`, `DIAGNOSTIC_ARTIFACT_KEY`, and `DIAGNOSTIC_MASKING_KEY`, plus `helpers::{Assessment::from_maps, validate_map_request}`.
+- **Lightweight RGB adapter & `FrameView` signal interop (`#205`, `#202` `9aee3cd4`, `#203`):**
+  - Added `SimpleRgbMetric` + `SimpleRgbAdapter` for minimal RGB8/RGBF32 metric implementations, plus `FrameView::as_signal(&self) -> ImageSignalView<'a>` and `From<FrameView<'a>> for ImageSignalView<'a>`.
+- **MSRV & docs:**
+  - Bumped `zenpsy-api` `rust-version` from `1.88` to `1.89` so all feature sets (including `alpha` and `convert`) share one uniform MSRV, updated `zenpsy-api/README.md` + `README.crates.md`, and fixed a relative docs link for crates.io.
+
 ## [zenpsy-0.1.1] - 2026-12-14
 
 Additive, semver-compatible `0.1.1` release for `zenpsy-api` and `zenpsy-testkit` (`202/202` `cargo semver-checks` pass against `0.1.0`). `zenpixels` remains at `0.6.0` and `zenpixels-convert` remains at `0.6.1`.

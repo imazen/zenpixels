@@ -364,11 +364,13 @@ jobs:
       - name: Check MSRV (zenpixels allocator-api @ 1.100)
         run: cargo +1.100.0 check -p zenpixels --features allocator-api
 
-      - name: Check MSRV (zenpsy-api @ 1.88)
-        run: cargo +1.88.0 check --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
+      - name: Check MSRV (zenpsy-api @ 1.89)
+        run: |
+          cargo +1.89.0 check --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
+          cargo +1.89.0 check --locked --manifest-path zenpsy-api/Cargo.toml --all-features
 
-      - name: Check MSRV (zenpsy-testkit @ 1.88)
-        run: cargo +1.88.0 check --locked --manifest-path zenpsy-testkit/Cargo.toml
+      - name: Check MSRV (zenpsy-testkit @ 1.89)
+        run: cargo +1.89.0 check --locked --manifest-path zenpsy-testkit/Cargo.toml
 
       - name: Check MSRV (zenpixels-convert @ 1.89)
         run: cargo +1.89.0 check -p zenpixels-convert
