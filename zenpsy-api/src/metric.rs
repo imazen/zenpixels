@@ -1176,5 +1176,93 @@ mod tests {
         let prep = prepare_reference(&m, &r, EvalOpts::new()).unwrap();
         let ev2 = prep.score_shared(&c, EvalOpts::new()).unwrap();
         assert_eq!(ev2.primary_score().unwrap().value, 0.0);
+
+        // Linear-HDR admission: SDR-only refuses HDR metadata & DiffuseWhite; with_linear_hdr accepts them.
+        let hdr_color = zenpixels::ColorSpace::rgb(
+            zenpixels::Primaries::Bt2020,
+            zenpixels::Transfer::Linear,
+            zenpixels::SignalRange::Full,
+            zenpixels::AlphaMode::None,
+            Some(zenpixels::DiffuseWhite::BT2408),
+        );
+        let hdr_fmt =
+            zenpixels::PixelFormat::new(zenpixels::SampleLayout::RGBF32, hdr_color).unwrap();
+        let hdr_meta =
+            zenpixels::HdrMetadata::new(Some(zenpixels::ContentLightLevel::new(1000, 400)), None);
+        let hdr_px: [f32; 4] = [2.5, 1.5, 0.5, f32::NAN]; // trailing NaN in stride gutter
+        let hdr_bytes = bytemuck::cast_slice(&hdr_px);
+        let hdr_view = FrameView::from(
+            zenpixels::PixelView::new(hdr_bytes, 1, 1, 16, &hdr_fmt)
+                .unwrap()
+                .with_hdr(hdr_meta),
+        );
+        assert_eq!(
+            score(&mut m, &hdr_view, &hdr_view, EvalOpts::new())
+                .err()
+                .unwrap()
+                .error()
+                .kind(),
+            ErrorKind::UnsupportedInput
+        );
+        let mut m_hdr = m.clone().with_linear_hdr(zenpixels::DiffuseWhite::BT2408);
+        assert_eq!(
+            m_hdr.id().config_value("hdr_diffuse_white_nits"),
+            Some("203")
+        );
+        let ev_hdr = score(&mut m_hdr, &hdr_view, &hdr_view, EvalOpts::new()).unwrap();
+        assert_eq!(ev_hdr.primary_score().unwrap().value, 0.0);
+        // DiffuseWhite anchor normalization (100 nits vs 203 nits anchor).
+        let dw100 = zenpixels::DiffuseWhite::new(100.0).unwrap();
+        let mut m_val = SimpleRgbMetric::new(
+            "mean_r",
+            ScoreSpec::new("mean_r", Direction::Unordered),
+            |_w, _h, r, _c| f64::from(r[0][0]),
+        )
+        .with_linear_hdr(zenpixels::DiffuseWhite::BT2408);
+        let bt709_100 = zenpixels::PixelFormat::new(
+            zenpixels::SampleLayout::RGBF32,
+            zenpixels::ColorSpace::rgb(
+                zenpixels::Primaries::Bt709,
+                zenpixels::Transfer::Linear,
+                zenpixels::SignalRange::Full,
+                zenpixels::AlphaMode::None,
+                Some(dw100),
+            ),
+        )
+        .unwrap();
+        let one_px: [f32; 3] = [2.03, 0.0, 0.0];
+        let v100 = FrameView::from(
+            zenpixels::PixelView::from_bytes(bytemuck::cast_slice(&one_px), 1, 1, &bt709_100)
+                .unwrap(),
+        );
+        let scaled = score(&mut m_val, &v100, &v100, EvalOpts::new())
+            .unwrap()
+            .primary_score()
+            .unwrap()
+            .value;
+        assert!((scaled - 1.0).abs() < 1e-5, "got {scaled}");
+        // PQ remains refused (non-linear HDR).
+        let pq_fmt = zenpixels::PixelFormat::new(
+            zenpixels::SampleLayout::RGBF32,
+            zenpixels::ColorSpace::rgb(
+                zenpixels::Primaries::Bt2020,
+                zenpixels::Transfer::Pq,
+                zenpixels::SignalRange::Full,
+                zenpixels::AlphaMode::None,
+                None,
+            ),
+        )
+        .unwrap();
+        let pq_view = FrameView::from(
+            zenpixels::PixelView::from_bytes(bytemuck::cast_slice(&one_px), 1, 1, &pq_fmt).unwrap(),
+        );
+        assert_eq!(
+            score(&mut m_hdr, &pq_view, &pq_view, EvalOpts::new())
+                .err()
+                .unwrap()
+                .error()
+                .kind(),
+            ErrorKind::UnsupportedInput
+        );
     }
 }

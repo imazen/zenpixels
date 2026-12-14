@@ -11,7 +11,7 @@
 #
 #   pub modules                                 1
 #   pub types (struct/enum/trait/alias)         7
-#   pub consts/statics                          2
+#   pub consts/statics                          3
 #   free functions                              5
 #   inherent methods                            5
 #   struct fields                               3
@@ -22,10 +22,10 @@
 #   auto-trait exceptions                       5
 #
 # per-module pub lines:
-#   (root)                            3
+#   (root)                            4
 #   helpers                          25
 
-## items (28 lines)
+## items (29 lines)
 
 pub mod helpers
 #[non_exhaustive] pub enum helpers::RgbData
@@ -47,6 +47,7 @@ pub fn helpers::MapData::new(ScoreSpec, alloc::vec::Vec<f32>, (usize, usize), us
 pub fn helpers::MapData::view(&self) -> MapView<'_>
 pub struct helpers::SimpleRgbMetric<F>
 pub fn helpers::SimpleRgbMetric<F>::new(&'static str, ScoreSpec, F) -> Self
+pub const fn helpers::SimpleRgbMetric<F>::with_linear_hdr(self, zenpixels::hdr::DiffuseWhite) -> Self
 pub const fn helpers::SimpleRgbMetric<F>::with_min_size(self, u32, u32) -> Self
 pub const fn helpers::SimpleRgbMetric<F>::with_symmetric(self, bool) -> Self
 pub struct helpers::SimpleRgbPrepared<F>
