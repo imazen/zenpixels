@@ -10,30 +10,32 @@
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)         6
+#   pub types (struct/enum/trait/alias)         7
 #   pub consts/statics                          2
 #   free functions                              6
 #   inherent methods                            5
 #   struct fields                               3
-#   enum variants                               5
-#   trait roster entries (type × trait)         3
-#   auto-trait-complete types                   2
+#   enum variants                               6
+#   trait roster entries (type × trait)        10
+#   auto-trait-complete types                   3
 #   auto-trait exceptions                       4
 #
 # per-module pub lines:
 #   (root)                            4
-#   alpha                             4
+#   alpha                             6
 #   helpers                          21
 
-## items (29 lines)
+## items (31 lines)
 
 pub mod alpha
+#[non_exhaustive] pub enum alpha::MattePattern
+pub alpha::MattePattern::LinearNoise02To08
+pub const fn alpha::MattePattern::sample_linear(self, u32, u32) -> f32
 pub struct alpha::NormalizedFrame<'a>(_)
 pub fn alpha::NormalizedFrame<'a>::as_view(&self) -> FrameView<'_>
 pub fn alpha::NormalizedFrame<'a>::into_owned(self) -> core::option::Option<zenpixels::pixel::buf::PixelBuf>
 pub const fn alpha::NormalizedFrame<'a>::is_composited(&self) -> bool
-pub const fn alpha::noise_matte_linear(u32, u32) -> f32
-pub fn alpha::normalize<'a>(&FrameView<'a>, (u32, u32), EvalOpts<'_>) -> MetricResult<alpha::NormalizedFrame<'a>>
+pub fn alpha::normalize<'a>(&FrameView<'a>, alpha::MattePattern, (u32, u32), EvalOpts<'_>) -> MetricResult<alpha::NormalizedFrame<'a>>
 pub mod helpers
 #[non_exhaustive] pub enum helpers::RgbData
 pub helpers::RgbData::Linear(alloc::vec::Vec<f32>)
@@ -57,8 +59,9 @@ pub fn helpers::reserved<T>(usize) -> MetricResult<alloc::vec::Vec<T>>
 pub fn helpers::validate_map_request<'a>(EvalOpts<'_>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> MetricResult<()>
 pub fn helpers::validate_rgb<'v, 'p>(&'v FrameView<'p>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::RgbInput<'v, 'p>>
 
-## trait impls (2 types)
+## trait impls (3 types)
 
+alpha::MattePattern: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 alpha::NormalizedFrame<'a>: Clone, Debug
 helpers::Assessment: Evaluation
 

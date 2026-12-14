@@ -183,22 +183,25 @@
 //! a known fixed display background.
 //!
 //! Enable the optional `alpha` feature and call
-//! `zenpsy_api::alpha::normalize(&frame, (0, 0), opts)?` before scoring with
-//! any RGB metric. Alpha-free frames pass through zero-copy; alpha-bearing SDR
-//! frames (including wide-gamut `Display P3`, `BT.2020`, `Adobe RGB`,
-//! `GrayAlpha`, `BGRA`/`RGBx`/`BGRx`, and planar RGBA/YCbCrA) are converted
-//! row-by-row to linear BT.709 `RGBF32_LINEAR` and composited onto the
+//! `zenpsy_api::alpha::normalize(&frame, MattePattern::default(), (0, 0), opts)?`
+//! before scoring with any RGB metric. Alpha-free frames pass through
+//! zero-copy; alpha-bearing SDR frames (both straight and premultiplied,
+//! including wide-gamut `Display P3`, `BT.2020`, `Adobe RGB`, `GrayAlpha`,
+//! `BGRA`/`RGBx`/`BGRx`, and planar RGBA/YCbCrA) are converted row-by-row to
+//! linear BT.709 `RGBF32_LINEAR` and composited onto the chosen
+//! `MattePattern` (by default `alpha::MattePattern::LinearNoise02To08`, the
 //! canonical deterministic `[0.2, 0.8]` linear-light gray noise matte
-//! (`zenpsy_api::alpha::noise_matte_linear`, bit-identical to `zensim`). For
-//! sub-regions and dirty-rect patches, pass `origin = (rect.x, rect.y)` so
-//! tile composites match full-frame compositing bit-for-bit.
+//! bit-identical to `zensim`). For sub-regions and dirty-rect patches, pass
+//! `origin = (rect.x, rect.y)` so tile composites match full-frame compositing
+//! bit-for-bit.
 //!
 //! ```rust,ignore
 //! use zenpsy_api::{EvalOpts, score};
-//! use zenpsy_api::alpha; // requires feature = "alpha"
+//! use zenpsy_api::alpha::{self, MattePattern}; // requires feature = "alpha"
 //!
-//! let ref_norm = alpha::normalize(&ref_frame, (0, 0), opts)?;
-//! let cand_norm = alpha::normalize(&cand_frame, (0, 0), opts)?;
+//! let pat = MattePattern::default();
+//! let ref_norm = alpha::normalize(&ref_frame, pat, (0, 0), opts)?;
+//! let cand_norm = alpha::normalize(&cand_frame, pat, (0, 0), opts)?;
 //! let eval = score(&mut metric, &ref_norm.as_view(), &cand_norm.as_view(), opts)?;
 //! ```
 //!
@@ -247,7 +250,8 @@
 //!     .with_color_services(&services)
 //!     .with_icc_substitution(false);
 //! // Then normalize alpha (zero-copy if opaque) before calling `score`:
-//! // let norm = alpha::normalize(&frame, (0, 0), EvalOpts::new())?;
+//! // let pat = alpha::MattePattern::default();
+//! // let norm = alpha::normalize(&frame, pat, (0, 0), EvalOpts::new())?;
 //! // let eval = score(&mut metric, &ref_norm.as_view(), &norm.as_view(), EvalOpts::new())?;
 //! ```
 //!

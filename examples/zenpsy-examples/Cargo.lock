@@ -316,8 +316,10 @@ dependencies = [
 name = "zenpsy-api"
 version = "0.1.1"
 dependencies = [
+ "archmage",
  "enough",
  "how-far",
+ "magetypes",
  "whereat",
  "zenpixels",
  "zenpixels-convert",

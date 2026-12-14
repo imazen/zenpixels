@@ -1135,10 +1135,13 @@ name = "zenpsy-api"
 version = "0.1.1"
 dependencies = [
  "allocation-counter",
+ "archmage",
  "bytemuck",
  "enough",
  "how-far",
+ "magetypes",
  "whereat",
+ "zenbench",
  "zenpixels",
  "zenpixels-convert",
 ]

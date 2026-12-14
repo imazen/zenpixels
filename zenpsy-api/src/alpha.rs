@@ -1,4 +1,4 @@
-//! Deterministic linear-light noise-matte alpha normalization for IQA.
+//! Deterministic linear-light matte alpha normalization for IQA.
 //!
 //! Quality metrics in `zenpsy-api` reject alpha-bearing inputs rather than
 //! silently flattening them onto an arbitrary color. Flattening onto
@@ -7,14 +7,16 @@
 //!
 //! [`normalize`] passes alpha-free frames through zero-copy
 //! ([`NormalizedFrame::is_composited`] is `false`) and converts alpha-bearing
-//! SDR frames row-by-row via `zenpixels-convert` into linear BT.709
-//! `RGBF32_LINEAR` composited onto [`noise_matte_linear`].
+//! SDR frames (both [`AlphaMode::Straight`] and [`AlphaMode::Premultiplied`],
+//! packed and planar) row-by-row via `zenpixels-convert` into linear BT.709
+//! `RGBF32_LINEAR` composited onto a [`MattePattern`].
 
 use alloc::vec::Vec;
+use archmage::{attune, attuned};
 use whereat::At;
 use zenpixels::{
-    AlphaMode, ChromaSiting, ColorSpace, PixelBuf, PixelViewMut, PlaneRole, Primaries,
-    SampleLayout, Transfer, formats,
+    AlphaMode, ChromaSiting, ColorSpace, PixelBuf, PixelFormat, PixelViewMut, PlaneRole, Primaries,
+    SampleLayout, SampleType, Transfer, formats,
 };
 use zenpixels_convert::{
     ConvertError, ConvertPolicy, PlanarReconstructionOptions, RowPlan,
@@ -40,11 +42,37 @@ const ALPHA_BG_TABLE: [f32; 4096] = {
     table
 };
 
-/// Return the canonical deterministic linear-light gray noise matte value in
-/// `[0.2, 0.8]` at full-frame pixel coordinate `(x, y)` (bit-identical to `zensim`).
-#[inline]
-pub const fn noise_matte_linear(x: u32, y: u32) -> f32 {
-    ALPHA_BG_TABLE[(x ^ y.wrapping_mul(2654435761)) as usize & 0xFFF]
+/// Deterministic linear-light compositing background pattern for
+/// alpha-preserving IQA.
+///
+/// Pass a [`MattePattern`] to [`normalize`] so transparent and
+/// semi-transparent frames composite against a reproducible, non-periodic
+/// linear-light matte that exposes alpha corruption across both dark shadows
+/// and bright highlights.
+///
+/// Marked `#[non_exhaustive]` so future perceptually calibrated patterns
+/// (such as high-pass/blue-noise bimodal mattes or uniform dual-pass patterns)
+/// can be added without a breaking change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MattePattern {
+    /// Uncorrelated deterministic linear-light gray noise in `[0.2, 0.8]`
+    /// (4,096-entry L1 table, bit-identical to `zensim`'s alpha background).
+    #[default]
+    LinearNoise02To08,
+}
+
+impl MattePattern {
+    /// Sample this pattern's linear-light gray intensity at full-frame
+    /// pixel coordinate `(x, y)`.
+    #[inline]
+    pub const fn sample_linear(self, x: u32, y: u32) -> f32 {
+        match self {
+            Self::LinearNoise02To08 => {
+                ALPHA_BG_TABLE[(x ^ y.wrapping_mul(2654435761)) as usize & 0xFFF]
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -55,8 +83,8 @@ enum Inner<'a> {
 }
 
 /// Output of [`normalize`]: either a zero-copy borrow of an alpha-free input
-/// or an owned linear BT.709 `RGBF32_LINEAR` [`PixelBuf`] composited onto
-/// [`noise_matte_linear`].
+/// or an owned linear BT.709 `RGBF32_LINEAR` [`PixelBuf`] composited onto a
+/// [`MattePattern`].
 #[derive(Clone, Debug)]
 pub struct NormalizedFrame<'a>(Inner<'a>);
 
@@ -84,6 +112,13 @@ impl<'a> NormalizedFrame<'a> {
             Inner::Owned(buf) => Some(buf),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlendMode {
+    Opaque,
+    Straight,
+    Premultiplied,
 }
 
 #[track_caller]
@@ -125,66 +160,251 @@ fn validate_color(color: &ColorSpace, has_hdr: bool) -> MetricResult<()> {
     Ok(())
 }
 
+const fn is_linear_transfer(color: &ColorSpace) -> bool {
+    match color {
+        ColorSpace::Rgb { transfer, .. }
+        | ColorSpace::RgbCustom { transfer, .. }
+        | ColorSpace::Gray { transfer, .. } => matches!(*transfer, Transfer::Linear),
+        ColorSpace::Xyz { .. } => true,
+        _ => false,
+    }
+}
+
 fn alloc_bytes(n: usize) -> MetricResult<Vec<u8>> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(n)
-        .map_err(|_| whereat::at(MetricError::new(ErrorKind::Resource)))?;
-    v.resize(n, 0);
-    Ok(v)
+    bytemuck::allocation::try_zeroed_vec(n)
+        .map_err(|_| whereat::at(MetricError::new(ErrorKind::Resource)))
+}
+
+fn alloc_f32s(n: usize) -> MetricResult<Vec<f32>> {
+    bytemuck::allocation::try_zeroed_vec(n)
+        .map_err(|_| whereat::at(MetricError::new(ErrorKind::Resource)))
+}
+
+fn aligned_f32_row<'a>(
+    bytes: &'a [u8],
+    scratch: &'a mut Vec<f32>,
+    floats: usize,
+) -> MetricResult<&'a [f32]> {
+    match bytemuck::try_cast_slice::<u8, f32>(bytes) {
+        Ok(aligned) => Ok(aligned),
+        Err(_) => {
+            if scratch.is_empty() {
+                *scratch = alloc_f32s(floats)?;
+            }
+            bytemuck::cast_slice_mut::<f32, u8>(scratch).copy_from_slice(bytes);
+            Ok(scratch.as_slice())
+        }
+    }
+}
+
+/// 8-wide `f32x8` deinterleave/interleave blend loop specialized at compile time for
+/// `Straight` (`$premul = false`) vs `Premultiplied` (`$premul = true`) and
+/// float validation (`$validate`). Uses standard IEEE-754 `*` and `+` (no FMA) so
+/// every SIMD tier matches scalar bit-for-bit.
+macro_rules! run_noise_blend_8x {
+    ($F:ty, $I:ty, $token:expr, $rgba:expr, $out_rgb:expr, $gx0:expr, $gy:expr, $premul:expr, $validate:expr) => {{
+        let pixels = $rgba.len() / 4;
+        let zero = <$F>::splat_t($token, 0.0);
+        let one = <$F>::splat_t($token, 1.0);
+        let exp_mask = <$I>::splat_t($token, 0x7f80_0000);
+        let i32_zero = <$I>::splat_t($token, 0);
+        let mut bad_rgb = i32_zero;
+        let mut bad_alpha = i32_zero;
+        let mut tail_flags = 0u8;
+        let yh = $gy.wrapping_mul(2654435761);
+        let mut i = 0usize;
+
+        while i + 8 <= pixels {
+            let si = i * 4;
+            let di = i * 3;
+            let v0 = <$F>::load_t($token, (&$rgba[si..si + 8]).try_into().unwrap());
+            let v1 = <$F>::load_t($token, (&$rgba[si + 8..si + 16]).try_into().unwrap());
+            let v2 = <$F>::load_t($token, (&$rgba[si + 16..si + 24]).try_into().unwrap());
+            let v3 = <$F>::load_t($token, (&$rgba[si + 24..si + 32]).try_into().unwrap());
+            let [r, g, b, a] = <$F>::deinterleave_4ch([v0, v1, v2, v3]);
+            if $validate {
+                bad_rgb |= (r.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
+                    | (g.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
+                    | (b.bitcast_to_i32() & exp_mask).simd_eq(exp_mask);
+                let a_ok = (a.simd_ge(zero) & a.simd_le(one)).bitcast_to_i32();
+                bad_alpha |= a_ok.simd_eq(i32_zero);
+            }
+            let x0 = $gx0.wrapping_add(i as u32);
+            let bgs = [
+                ALPHA_BG_TABLE[(x0 ^ yh) as usize & 0xFFF],
+                ALPHA_BG_TABLE[(x0.wrapping_add(1) ^ yh) as usize & 0xFFF],
+                ALPHA_BG_TABLE[(x0.wrapping_add(2) ^ yh) as usize & 0xFFF],
+                ALPHA_BG_TABLE[(x0.wrapping_add(3) ^ yh) as usize & 0xFFF],
+                ALPHA_BG_TABLE[(x0.wrapping_add(4) ^ yh) as usize & 0xFFF],
+                ALPHA_BG_TABLE[(x0.wrapping_add(5) ^ yh) as usize & 0xFFF],
+                ALPHA_BG_TABLE[(x0.wrapping_add(6) ^ yh) as usize & 0xFFF],
+                ALPHA_BG_TABLE[(x0.wrapping_add(7) ^ yh) as usize & 0xFFF],
+            ];
+            let bg = <$F>::load_t($token, &bgs);
+            let bg_term = bg * (one - a);
+            let [o0, o1, o2] = if $premul {
+                <$F>::interleave_3ch([r + bg_term, g + bg_term, b + bg_term])
+            } else {
+                <$F>::interleave_3ch([r * a + bg_term, g * a + bg_term, b * a + bg_term])
+            };
+            o0.store((&mut $out_rgb[di..di + 8]).try_into().unwrap());
+            o1.store((&mut $out_rgb[di + 8..di + 16]).try_into().unwrap());
+            o2.store((&mut $out_rgb[di + 16..di + 24]).try_into().unwrap());
+            i += 8;
+        }
+
+        while i < pixels {
+            let si = i * 4;
+            let di = i * 3;
+            let (r, g, b, a) = ($rgba[si], $rgba[si + 1], $rgba[si + 2], $rgba[si + 3]);
+            if $validate {
+                if !r.is_finite() || !g.is_finite() || !b.is_finite() {
+                    tail_flags |= 1;
+                }
+                if !(0.0..=1.0).contains(&a) {
+                    tail_flags |= 2;
+                }
+            }
+            let bg_term =
+                ALPHA_BG_TABLE[($gx0.wrapping_add(i as u32) ^ yh) as usize & 0xFFF] * (1.0 - a);
+            if $premul {
+                $out_rgb[di] = r + bg_term;
+                $out_rgb[di + 1] = g + bg_term;
+                $out_rgb[di + 2] = b + bg_term;
+            } else {
+                $out_rgb[di] = r * a + bg_term;
+                $out_rgb[di + 1] = g * a + bg_term;
+                $out_rgb[di + 2] = b * a + bg_term;
+            }
+            i += 1;
+        }
+
+        tail_flags | u8::from(bad_rgb.any_true()) | (u8::from(bad_alpha.any_true()) << 1)
+    }};
+}
+
+/// Fused SIMD validate + composite row kernel.
+/// Returns bitmask: bit 0 = non-finite RGB, bit 1 = non-finite or out-of-range alpha.
+#[attune(_v3_t, _neon_t, _wasm128_t, _scalar_t, define(f32x8, i32x8))]
+#[allow(clippy::too_many_arguments)]
+fn composite_row_tier(
+    token: Token,
+    rgba: &[f32],
+    out_rgb: &mut [f32],
+    pattern: MattePattern,
+    gx0: u32,
+    gy: u32,
+    mode: BlendMode,
+    validate: bool,
+) -> u8 {
+    match mode {
+        BlendMode::Opaque => {
+            let pixels = rgba.len() / 4;
+            let exp_mask = i32x8::splat_t(token, 0x7f80_0000);
+            let mut bad_rgb = i32x8::splat_t(token, 0);
+            let mut tail_flags = 0u8;
+            let mut i = 0usize;
+            while i + 8 <= pixels {
+                let si = i * 4;
+                let di = i * 3;
+                let v0 = f32x8::load_t(token, (&rgba[si..si + 8]).try_into().unwrap());
+                let v1 = f32x8::load_t(token, (&rgba[si + 8..si + 16]).try_into().unwrap());
+                let v2 = f32x8::load_t(token, (&rgba[si + 16..si + 24]).try_into().unwrap());
+                let v3 = f32x8::load_t(token, (&rgba[si + 24..si + 32]).try_into().unwrap());
+                let [r, g, b, _] = f32x8::deinterleave_4ch([v0, v1, v2, v3]);
+                if validate {
+                    bad_rgb |= (r.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
+                        | (g.bitcast_to_i32() & exp_mask).simd_eq(exp_mask)
+                        | (b.bitcast_to_i32() & exp_mask).simd_eq(exp_mask);
+                }
+                let [o0, o1, o2] = f32x8::interleave_3ch([r, g, b]);
+                o0.store((&mut out_rgb[di..di + 8]).try_into().unwrap());
+                o1.store((&mut out_rgb[di + 8..di + 16]).try_into().unwrap());
+                o2.store((&mut out_rgb[di + 16..di + 24]).try_into().unwrap());
+                i += 8;
+            }
+            while i < pixels {
+                let si = i * 4;
+                let di = i * 3;
+                let (r, g, b) = (rgba[si], rgba[si + 1], rgba[si + 2]);
+                if validate && (!r.is_finite() || !g.is_finite() || !b.is_finite()) {
+                    tail_flags |= 1;
+                }
+                out_rgb[di] = r;
+                out_rgb[di + 1] = g;
+                out_rgb[di + 2] = b;
+                i += 1;
+            }
+            tail_flags | u8::from(bad_rgb.any_true())
+        }
+        BlendMode::Straight => match pattern {
+            MattePattern::LinearNoise02To08 => {
+                if validate {
+                    run_noise_blend_8x!(f32x8, i32x8, token, rgba, out_rgb, gx0, gy, false, true)
+                } else {
+                    run_noise_blend_8x!(f32x8, i32x8, token, rgba, out_rgb, gx0, gy, false, false)
+                }
+            }
+        },
+        BlendMode::Premultiplied => match pattern {
+            MattePattern::LinearNoise02To08 => {
+                if validate {
+                    run_noise_blend_8x!(f32x8, i32x8, token, rgba, out_rgb, gx0, gy, true, true)
+                } else {
+                    run_noise_blend_8x!(f32x8, i32x8, token, rgba, out_rgb, gx0, gy, true, false)
+                }
+            }
+        },
+    }
 }
 
 #[track_caller]
-fn composite_rgba_row(
-    rgba_bytes: &[u8],
-    out: &mut Vec<f32>,
+fn composite_row_into(
+    rgba: &[f32],
+    out_rgb: &mut [f32],
+    pattern: MattePattern,
     gx0: u32,
     gy: u32,
-    is_opaque: bool,
+    mode: BlendMode,
+    validate: bool,
 ) -> MetricResult<()> {
-    let yh = gy.wrapping_mul(2654435761);
-    let (pixels, _) = rgba_bytes.as_chunks::<16>();
-    for (x, px) in pixels.iter().enumerate() {
-        let r = f32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-        let g = f32::from_ne_bytes([px[4], px[5], px[6], px[7]]);
-        let b = f32::from_ne_bytes([px[8], px[9], px[10], px[11]]);
-        let a = f32::from_ne_bytes([px[12], px[13], px[14], px[15]]);
-        if !r.is_finite() || !g.is_finite() || !b.is_finite() {
-            return fail(
-                MetricError::new(ErrorKind::InvalidInput).with_message("non-finite RGB sample"),
-            );
-        }
-        if is_opaque {
-            out.extend_from_slice(&[r, g, b]);
-        } else {
-            if !a.is_finite() || !(0.0..=1.0).contains(&a) {
-                return fail(
-                    MetricError::new(ErrorKind::InvalidInput)
-                        .with_message("non-finite alpha sample or alpha outside [0.0, 1.0]"),
-                );
-            }
-            let bg = ALPHA_BG_TABLE[(gx0.wrapping_add(x as u32) ^ yh) as usize & 0xFFF];
-            let bg_term = bg * (1.0 - a);
-            out.extend_from_slice(&[r * a + bg_term, g * a + bg_term, b * a + bg_term]);
-        }
+    let flags = attuned!(
+        composite_row_tier(rgba, out_rgb, pattern, gx0, gy, mode, validate),
+        [_v3, _neon, _wasm128, _scalar]
+    );
+    if flags & 1 != 0 {
+        return fail(
+            MetricError::new(ErrorKind::InvalidInput).with_message("non-finite RGB sample"),
+        );
+    }
+    if flags & 2 != 0 {
+        return fail(
+            MetricError::new(ErrorKind::InvalidInput)
+                .with_message("non-finite alpha sample or alpha outside [0.0, 1.0]"),
+        );
     }
     Ok(())
 }
 
-/// Normalize `frame` for alpha-preserving SDR IQA, anchored at full-frame `origin`.
+/// Normalize `frame` for alpha-preserving SDR IQA using `pattern`, anchored at
+/// full-frame `origin`.
 ///
 /// Alpha-free frames pass through zero-copy (`NormalizedFrame::is_composited() == false`).
-/// Alpha-bearing SDR frames (packed RGBA/BGRA/GrayAlpha/RGBx/BGRx across sRGB,
-/// linear, Display P3, BT.2020, Adobe RGB, BT.709, Gamma 2.2, and planar
+/// Alpha-bearing SDR frames (both [`AlphaMode::Straight`] and
+/// [`AlphaMode::Premultiplied`], packed RGBA/BGRA/GrayAlpha/RGBx/BGRx across
+/// sRGB, linear, Display P3, BT.2020, Adobe RGB, BT.709, Gamma 2.2, and planar
 /// RGBA/YCbCrA/GrayA) are converted row-by-row to linear BT.709 and composited
-/// onto [`noise_matte_linear`]. Pending orientation, untagged/unknown spaces,
-/// ICC-only profiles, CMYK, and HDR transfers fail with
-/// [`ErrorKind::UnsupportedInput`]; zero dimensions fail with
-/// [`ErrorKind::TooSmall`]; `max_pixels` overflow fails with
+/// onto `pattern`. Already-linear premultiplied inputs composite directly via
+/// Porter-Duff `rgb + bg * (1 - a)` without unpremultiplying. Pending
+/// orientation, untagged/unknown spaces, ICC-only profiles, CMYK, and HDR
+/// transfers fail with [`ErrorKind::UnsupportedInput`]; zero dimensions fail
+/// with [`ErrorKind::TooSmall`]; `max_pixels` overflow fails with
 /// [`ErrorKind::Resource`]; non-finite or out-of-range alpha fails with
 /// [`ErrorKind::InvalidInput`].
 #[track_caller]
 pub fn normalize<'a>(
     frame: &FrameView<'a>,
+    pattern: MattePattern,
     origin: (u32, u32),
     opts: EvalOpts<'_>,
 ) -> MetricResult<NormalizedFrame<'a>> {
@@ -217,14 +437,20 @@ pub fn normalize<'a>(
     }
     admit_orientation(frame)?;
 
-    let (src_fmt, is_opaque, recon_opts) = match frame {
+    let (src_fmt, mode, needs_float_validation, recon_opts) = match frame {
         FrameView::Packed(p) => {
-            validate_color(p.format().color(), !p.hdr().is_empty())?;
-            let opaque = matches!(
-                p.format().color().alpha(),
-                AlphaMode::Opaque | AlphaMode::Undefined
+            let color = p.format().color();
+            validate_color(color, !p.hdr().is_empty())?;
+            let mode = match color.alpha() {
+                AlphaMode::Opaque | AlphaMode::Undefined => BlendMode::Opaque,
+                AlphaMode::Premultiplied if is_linear_transfer(color) => BlendMode::Premultiplied,
+                _ => BlendMode::Straight,
+            };
+            let needs_val = !matches!(
+                p.format().layout().sample(),
+                SampleType::U8 | SampleType::U16
             );
-            (p.format().clone(), opaque, None)
+            (p.format().clone(), mode, needs_val, None)
         }
         FrameView::Planar(p) => {
             let Some(color) = p.color() else {
@@ -243,23 +469,46 @@ pub fn normalize<'a>(
             } else {
                 PlanarReconstructionOptions::nearest()
             };
-            (inter, alpha == AlphaMode::Opaque, Some(ro))
+            let mode = match alpha {
+                AlphaMode::Opaque => BlendMode::Opaque,
+                AlphaMode::Premultiplied if is_linear_transfer(color) => BlendMode::Premultiplied,
+                _ => BlendMode::Straight,
+            };
+            let needs_val = !p
+                .planes()
+                .iter()
+                .all(|pl| matches!(pl.format().sample(), SampleType::U8 | SampleType::U16));
+            (inter, mode, needs_val, Some(ro))
         }
     };
 
+    let premul_dst;
+    let dst_fmt = if mode == BlendMode::Premultiplied {
+        premul_dst = PixelFormat::new(
+            SampleLayout::RGBAF32,
+            ColorSpace::LINEAR_SRGB.with_alpha(AlphaMode::Premultiplied),
+        )
+        .map_err(|e| MetricError::from_located(ErrorKind::Internal, e))?;
+        &premul_dst
+    } else {
+        &formats::RGBAF32_LINEAR
+    };
+
     let policy = ConvertPolicy::working_linear().with_icc_substitution(false);
-    let plan = RowPlan::build(&src_fmt, &formats::RGBAF32_LINEAR, &policy, None)
-        .map_err(map_convert_err)?;
-    let row_bytes = (w as usize)
-        .checked_mul(16)
+    let plan = RowPlan::build(&src_fmt, dst_fmt, &policy, None).map_err(map_convert_err)?;
+    let row_rgba_floats = (w as usize)
+        .checked_mul(4)
         .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
-    let sample_count = (w as usize)
+    let row_bytes = row_rgba_floats
+        .checked_mul(4)
+        .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+    let row_samples = (w as usize)
+        .checked_mul(3)
+        .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+    let sample_count = row_samples
         .checked_mul(h as usize)
-        .and_then(|px| px.checked_mul(3))
         .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
-    let mut out = Vec::<f32>::new();
-    out.try_reserve_exact(sample_count)
-        .map_err(|_| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+    let mut out = alloc_f32s(sample_count)?;
     let mut recon_row = if recon_opts.is_some() {
         alloc_bytes(row_bytes)?
     } else {
@@ -268,7 +517,7 @@ pub fn normalize<'a>(
     let mut linear_row = if plan.is_identity() {
         Vec::new()
     } else {
-        alloc_bytes(row_bytes)?
+        alloc_f32s(row_rgba_floats)?
     };
 
     for y in 0..h {
@@ -285,23 +534,159 @@ pub fn normalize<'a>(
             }
             _ => unreachable!(),
         };
-        let rgba_row = if plan.is_identity() {
-            src_row
+        let rgba_row: &[f32] = if plan.is_identity() {
+            aligned_f32_row(&src_row[..row_bytes], &mut linear_row, row_rgba_floats)?
         } else {
-            plan.convert_row_at(y, src_row, &mut linear_row, w)
-                .map_err(map_convert_err)?;
+            plan.convert_row_at(
+                y,
+                src_row,
+                bytemuck::cast_slice_mut::<f32, u8>(&mut linear_row),
+                w,
+            )
+            .map_err(map_convert_err)?;
             &linear_row
         };
-        composite_rgba_row(
+        let row_start = (y as usize) * row_samples;
+        composite_row_into(
             rgba_row,
-            &mut out,
+            &mut out[row_start..row_start + row_samples],
+            pattern,
             origin.0,
             origin.1.wrapping_add(y),
-            is_opaque,
+            mode,
+            needs_float_validation,
         )?;
     }
 
     let buf = PixelBuf::from_samples(out, w, h, &formats::RGBF32_LINEAR)
         .map_err(|e| MetricError::from_located(ErrorKind::Internal, e))?;
     Ok(NormalizedFrame(Inner::Owned(buf)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn simd_composite_matches_scalar_zero_bit_diff() {
+        let pat = MattePattern::LinearNoise02To08;
+        for &width in &[1usize, 7, 8, 9, 15, 16, 63, 64, 257] {
+            let mut rgba = Vec::with_capacity(width * 4);
+            for i in 0..width {
+                let r = ((i * 37 + 11) % 256) as f32 / 255.0 - 0.1;
+                let g = ((i * 73 + 29) % 256) as f32 / 255.0;
+                let b = ((i * 131 + 53) % 256) as f32 / 255.0 * 1.2;
+                let a = match i & 3 {
+                    0 => 0.0,
+                    1 => 1.0,
+                    2 => -0.0,
+                    _ => ((i * 19 + 7) % 254 + 1) as f32 / 255.0,
+                };
+                rgba.extend_from_slice(&[r, g, b, a]);
+            }
+            for mode in [
+                BlendMode::Opaque,
+                BlendMode::Straight,
+                BlendMode::Premultiplied,
+            ] {
+                for validate in [false, true] {
+                    for &(gx0, gy) in &[(0u32, 0u32), (3, 7), (4093, 2049)] {
+                        let mut simd_out = vec![0.0f32; width * 3];
+                        let mut scalar_out = vec![0.0f32; width * 3];
+                        composite_row_into(&rgba, &mut simd_out, pat, gx0, gy, mode, validate)
+                            .unwrap();
+                        let sf = composite_row_tier_scalar_t(
+                            archmage::ScalarToken,
+                            &rgba,
+                            &mut scalar_out,
+                            pat,
+                            gx0,
+                            gy,
+                            mode,
+                            validate,
+                        );
+                        assert_eq!(sf, 0);
+                        for (idx, (s, c)) in simd_out.iter().zip(&scalar_out).enumerate() {
+                            assert_eq!(
+                                s.to_bits(),
+                                c.to_bits(),
+                                "width={width} mode={} val={validate} origin=({gx0},{gy}) idx={idx}: simd={s} vs scalar={c}",
+                                mode as u8
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn simd_validate_matches_scalar_zero_diff() {
+        let pat = MattePattern::LinearNoise02To08;
+        for &width in &[1usize, 2, 7, 8, 9, 15, 16, 63] {
+            let valid: Vec<f32> = (0..width * 4)
+                .map(|i| {
+                    if i % 4 == 3 {
+                        0.5
+                    } else {
+                        (i as f32) * 0.01 - 0.2
+                    }
+                })
+                .collect();
+            let mut out = vec![0.0f32; width * 3];
+            for mode in [
+                BlendMode::Opaque,
+                BlendMode::Straight,
+                BlendMode::Premultiplied,
+            ] {
+                assert!(composite_row_into(&valid, &mut out, pat, 3, 5, mode, true).is_ok());
+            }
+            let mut bad_rgb = valid.clone();
+            bad_rgb[(width - 1) * 4] = f32::NAN;
+            assert!(
+                composite_row_into(&bad_rgb, &mut out, pat, 3, 5, BlendMode::Opaque, true).is_err()
+            );
+            assert!(
+                composite_row_into(&bad_rgb, &mut out, pat, 3, 5, BlendMode::Straight, true)
+                    .is_err()
+            );
+            let mut bad_a = valid.clone();
+            bad_a[(width - 1) * 4 + 3] = 1.0001;
+            assert!(
+                composite_row_into(&bad_a, &mut out, pat, 3, 5, BlendMode::Opaque, true).is_ok()
+            );
+            assert!(
+                composite_row_into(&bad_a, &mut out, pat, 3, 5, BlendMode::Straight, true).is_err()
+            );
+            assert!(
+                composite_row_into(&bad_a, &mut out, pat, 3, 5, BlendMode::Premultiplied, true)
+                    .is_err()
+            );
+            let mut neg_zero_a = valid;
+            neg_zero_a[(width - 1) * 4 + 3] = -0.0;
+            assert!(
+                composite_row_into(&neg_zero_a, &mut out, pat, 3, 5, BlendMode::Straight, true)
+                    .is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn unaligned_f32_row_fallback_matches_aligned_bit_exact() {
+        let src: [f32; 8] = [0.1, 0.2, 0.3, 0.5, 0.8, 0.4, 0.2, 1.0];
+        let aligned_bytes = bytemuck::cast_slice::<f32, u8>(&src);
+        let mut unaligned = vec![0xAAu8; aligned_bytes.len() + 1];
+        unaligned[1..].copy_from_slice(aligned_bytes);
+
+        let mut scratch_a = Vec::new();
+        let got_a = aligned_f32_row(aligned_bytes, &mut scratch_a, src.len()).unwrap();
+        assert_eq!(got_a, &src);
+        assert!(scratch_a.is_empty(), "aligned slice must borrow zero-copy");
+
+        let mut scratch_u = Vec::new();
+        let got_u = aligned_f32_row(&unaligned[1..], &mut scratch_u, src.len()).unwrap();
+        assert_eq!(got_u, &src);
+        assert_eq!(scratch_u.len(), src.len());
+    }
 }
