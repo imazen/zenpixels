@@ -340,6 +340,8 @@
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
+#[cfg(feature = "convert")]
+pub mod convert;
 pub mod cues;
 mod erased;
 mod error;

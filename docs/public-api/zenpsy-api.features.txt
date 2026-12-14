@@ -1,5 +1,5 @@
 # zenpsy-api public API — additions from non-default features
-# features: implementer-helpers,std
+# features: convert,implementer-helpers,std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,22 +9,31 @@
 
 ## summary
 #
-#   pub modules                                 1
-#   pub types (struct/enum/trait/alias)         5
-#   free functions                              5
-#   inherent methods                            4
+#   pub modules                                 2
+#   pub types (struct/enum/trait/alias)         6
+#   pub consts/statics                          1
+#   free functions                              7
+#   inherent methods                            6
 #   struct fields                               3
 #   enum variants                               5
-#   trait roster entries (type × trait)         1
+#   trait roster entries (type × trait)         3
 #   auto-trait-complete types                   2
-#   auto-trait exceptions                       3
+#   auto-trait exceptions                       4
 #
 # per-module pub lines:
-#   (root)                            1
+#   (root)                            3
+#   convert                           5
 #   helpers                          22
 
-## items (23 lines)
+## items (30 lines)
 
+pub mod convert
+pub struct convert::ConvertedFrame<'a>(_)
+pub fn convert::ConvertedFrame<'a>::as_view(&self) -> FrameView<'_>
+pub fn convert::ConvertedFrame<'a>::into_owned(self) -> core::option::Option<zenpixels::pixel::buf::PixelBuf>
+pub const fn convert::ConvertedFrame<'a>::is_converted(&self) -> bool
+pub fn convert::to_linear_bt709<'a>(&FrameView<'a>, core::option::Option<zenpixels::hdr::DiffuseWhite>, EvalOpts<'_>) -> MetricResult<convert::ConvertedFrame<'a>>
+pub fn convert::to_srgb8<'a>(&FrameView<'a>, EvalOpts<'_>) -> MetricResult<convert::ConvertedFrame<'a>>
 pub mod helpers
 #[non_exhaustive] pub enum helpers::RgbData
 pub helpers::RgbData::Linear(alloc::vec::Vec<f32>)
@@ -49,12 +58,14 @@ pub fn helpers::reserved<T>(usize) -> MetricResult<alloc::vec::Vec<T>>
 pub fn helpers::validate_map_request<'a>(EvalOpts<'_>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> MetricResult<()>
 pub fn helpers::validate_rgb<'v, 'p>(&'v FrameView<'p>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::RgbInput<'v, 'p>>
 
-## trait impls (1 types)
+## trait impls (2 types)
 
+convert::ConvertedFrame<'a>: Clone, Debug
 helpers::Assessment: Evaluation
 
 ## auto traits
 
+convert::ConvertedFrame<'a>: !RefUnwindSafe !UnwindSafe
 helpers::Assessment: !RefUnwindSafe !UnwindSafe
 helpers::MapData: !RefUnwindSafe !UnwindSafe
 helpers::RgbInput<'v, 'p>: !RefUnwindSafe !UnwindSafe
