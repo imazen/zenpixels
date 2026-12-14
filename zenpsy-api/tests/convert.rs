@@ -1,6 +1,6 @@
 #![cfg(feature = "convert")]
 
-use zenpsy_api::convert::{to_linear_bt709, to_srgb8};
+use zenpsy_api::convert::{to_linear_bt709, to_linear_bt709_planes, to_srgb8};
 use zenpsy_api::{ErrorKind as K, EvalOpts, FrameView, MetricResult, zenpixels::*};
 
 fn fmt(l: SampleLayout, p: Primaries, t: Transfer) -> PixelFormat {
@@ -119,4 +119,124 @@ fn rejects_alpha_orientation_unknown_and_nan() {
     let f_lin = FrameView::from(pv(nan_b, 1, 1, &formats::RGBF32_LINEAR));
     assert_eq!(kind(to_linear_bt709(&f_lin, None, o)), K::InvalidInput);
     assert_eq!(kind(to_srgb8(&f_lin, o)), K::InvalidInput);
+}
+
+#[test]
+fn linear_bt709_planes_zero_copy_and_scratch_reuse() {
+    let o = EvalOpts::new();
+    // Padded strided 3-plane linear BT.709 f32: width=2, stride=4, height=2, NaN in padding only.
+    let r = [
+        0.1f32,
+        0.2,
+        f32::NAN,
+        f32::INFINITY,
+        0.3,
+        0.4,
+        f32::NAN,
+        0.0,
+    ];
+    let g = [0.5f32, 0.6, f32::NAN, 0.0, 0.7, 0.8, f32::INFINITY, 0.0];
+    let b = [0.2f32, 0.3, f32::NAN, 0.0, 0.4, 0.5, f32::NAN, 0.0];
+    let planes = [
+        PlaneView::new(
+            bytemuck::cast_slice(&r),
+            2,
+            2,
+            16,
+            PlaneFormat::new(PlaneRole::R, SampleType::F32),
+        )
+        .unwrap(),
+        PlaneView::new(
+            bytemuck::cast_slice(&g),
+            2,
+            2,
+            16,
+            PlaneFormat::new(PlaneRole::G, SampleType::F32),
+        )
+        .unwrap(),
+        PlaneView::new(
+            bytemuck::cast_slice(&b),
+            2,
+            2,
+            16,
+            PlaneFormat::new(PlaneRole::B, SampleType::F32),
+        )
+        .unwrap(),
+    ];
+    let view = FrameView::from(
+        PlanarView::new(2, 2, &planes)
+            .unwrap()
+            .with_color(ColorSpace::LINEAR_SRGB),
+    );
+    let mut scratch = [Vec::new(), Vec::new(), Vec::new()];
+    let out = to_linear_bt709_planes(&view, None, &mut scratch, o).unwrap();
+    assert_eq!((out.width, out.height), (2, 2));
+    assert_eq!(out.strides, [4, 4, 4]);
+    assert_eq!(out.row(0, 0), &[0.1, 0.2]);
+    assert_eq!(out.row(0, 1), &[0.3, 0.4]);
+    assert_eq!(out.row(1, 1), &[0.7, 0.8]);
+    assert_eq!(out.row(2, 0), &[0.2, 0.3]);
+    assert_eq!(scratch[0].capacity(), 0, "zero-copy must not touch scratch");
+
+    // Non-finite active pixel must be rejected even on zero-copy path.
+    let bad_r = [0.1f32, f32::NAN, 0.0, 0.0, 0.3, 0.4, 0.0, 0.0];
+    let bad_planes = [
+        PlaneView::new(
+            bytemuck::cast_slice(&bad_r),
+            2,
+            2,
+            16,
+            PlaneFormat::new(PlaneRole::R, SampleType::F32),
+        )
+        .unwrap(),
+        planes[1],
+        planes[2],
+    ];
+    let bad_view = FrameView::from(
+        PlanarView::new(2, 2, &bad_planes)
+            .unwrap()
+            .with_color(ColorSpace::LINEAR_SRGB),
+    );
+    assert_eq!(
+        kind(to_linear_bt709_planes(&bad_view, None, &mut scratch, o)),
+        K::InvalidInput
+    );
+
+    // Row-streamed sRGB8, DisplayP3, and HDR PQ unpack directly into reused scratch.
+    let srgb = FrameView::from(pv(
+        &[255, 0, 128, 0, 255, 64, 128, 128, 128, 10, 20, 30],
+        2,
+        2,
+        &formats::RGB8_SRGB,
+    ));
+    let lp = to_linear_bt709_planes(&srgb, None, &mut scratch, o).unwrap();
+    assert_eq!(lp.strides, [2, 2, 2]);
+    assert!((lp.row(0, 0)[0] - 1.0).abs() < 1e-5 && lp.row(1, 0)[0] == 0.0);
+    let ptr0 = scratch[0].as_ptr();
+    let cap0 = scratch[0].capacity();
+
+    let p3_f = fmt(SampleLayout::RGB8, Primaries::DisplayP3, Transfer::Srgb);
+    let p3 = FrameView::from(pv(
+        &[255, 0, 0, 128, 128, 128, 0, 255, 0, 0, 0, 255],
+        2,
+        2,
+        &p3_f,
+    ));
+    let lp_p3 = to_linear_bt709_planes(&p3, None, &mut scratch, o).unwrap();
+    assert!(lp_p3.row(0, 0)[0] > 1.0 && lp_p3.row(1, 0)[0] < 0.0);
+    assert_eq!(
+        (scratch[0].as_ptr(), scratch[0].capacity()),
+        (ptr0, cap0),
+        "same-size call must reuse scratch without reallocating"
+    );
+
+    let pq_f = fmt(SampleLayout::RGBF32, Primaries::Bt2020, Transfer::Pq);
+    let pq_b = bytemuck::cast_slice(&[0.75f32; 12]);
+    let pq = FrameView::from(pv(pq_b, 2, 2, &pq_f));
+    assert_eq!(
+        kind(to_linear_bt709_planes(&pq, None, &mut scratch, o)),
+        K::UnsupportedInput
+    );
+    let lp_pq = to_linear_bt709_planes(&pq, Some(DiffuseWhite::BT2408), &mut scratch, o).unwrap();
+    assert!(lp_pq.row(0, 0).iter().all(|&v| v > 1.0));
 }
