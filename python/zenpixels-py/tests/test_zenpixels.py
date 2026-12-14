@@ -1,3 +1,6 @@
+from pathlib import Path
+import runpy
+
 import numpy as np
 import pytest
 import torch
@@ -268,3 +271,116 @@ def test_planar_orientation_baking():
     expected = np.stack([np.rot90(planar_arr[c], k=-1) for c in range(3)], axis=0)
     assert np.array_equal(baked.to_numpy(), expected)
 
+
+
+@pytest.mark.parametrize(
+    "example", sorted((Path(__file__).resolve().parents[1] / "examples").glob("*.py")),
+    ids=lambda path: path.stem,
+)
+def test_example(example):
+    runpy.run_path(str(example), run_name="__main__")
+
+
+@pytest.mark.parametrize("name,dtype", [
+    ("BGR8_SRGB", np.uint8), ("BGRA8_SRGB", np.uint8), ("GRAYA8_SRGB", np.uint8),
+    ("RGB16_DISPLAY_P3", np.uint16), ("RGBA16_DISPLAY_P3", np.uint16),
+    ("RGB16_BT2100_HLG_1000", np.uint16), ("RGB16_BT2100_HLG_SCENE", np.uint16),
+])
+def test_named_formats_keep_layout_and_samples(name, dtype):
+    fmt = PixelFormat.from_name(name.lower().replace("_", "-"))
+    source = np.arange(24 * fmt.channels, dtype=dtype).reshape(4, 6, fmt.channels)
+    frame = Frame.from_numpy(source, format=fmt)
+    assert str(fmt) == name and name in repr(fmt)
+    assert name in repr(frame)
+    np.testing.assert_array_equal(frame.to_numpy(), source)
+    assert frame.__zenpixels_meta__()["format_name"] == name
+
+
+@pytest.mark.parametrize("fmt,dtype", [
+    (PixelFormat.GRAY8_SRGB, np.uint8), (PixelFormat.GRAY16_SRGB, np.uint16),
+    (PixelFormat.GRAYF32_LINEAR, np.float32),
+])
+def test_strided_grayscale_and_singleton_channel(fmt, dtype):
+    source = np.arange(24, dtype=dtype).reshape(4, 6)[::-1, ::2]
+    a = Frame.from_numpy(source, format=fmt)
+    b = Frame.from_numpy(source[..., None], format=fmt)
+    for frame in (a, b):
+        np.testing.assert_array_equal(frame.to_numpy(), source)
+        assert frame.format == fmt and not frame.format.has_alpha
+
+
+@pytest.mark.parametrize("policy", ["permissive", "codec_fit", "canvas_render", "display_sdr"])
+def test_conversion_policies_accept_sdr(policy):
+    rgb = np.full((4, 6, 3), 128, dtype=np.uint8)
+    frame = Frame.from_numpy(rgb, format=PixelFormat.RGB8_SRGB)
+    converted = frame.convert_to(PixelFormat.RGBF32_LINEAR, policy=policy)
+    assert converted.to_numpy().dtype == np.float32
+    np.testing.assert_allclose(converted.to_numpy(), 0.21586, atol=2e-5)
+
+
+@pytest.mark.parametrize("intent", ["perceptual", "relative", "saturation", "absolute_colorimetric"])
+def test_icc_intent_and_properties(intent):
+    icc = builtin_icc_profile("display_p3_v2")
+    fmt = PixelFormat.RGBF32_LINEAR.with_icc(icc, intent=intent)
+    assert fmt.primaries is None and fmt.transfer is None
+    assert fmt.icc_profile == icc and str(fmt) == "RGBF32_ICC"
+    planes = np.full((3, 4, 5), 0.25, dtype=np.float32)
+    frame = Frame.from_numpy(planes, format=fmt, planar=True)
+    packed = frame.convert_to(fmt)
+    np.testing.assert_array_equal(packed.to_numpy(), planes.transpose(1, 2, 0))
+    assert packed.icc_profile == icc
+
+
+def test_alpha_modes_and_icc_profiles():
+    for mode in ("straight", "associated", "opaque"):
+        fmt = PixelFormat.RGBA8_SRGB.with_alpha_mode(mode)
+        assert fmt.has_alpha and str(fmt) == "RGBA8_SRGB"
+    with pytest.raises(ValueError, match="alpha/padding slot"):
+        PixelFormat.RGBA8_SRGB.with_alpha_mode("undefined")
+    assert not PixelFormat.RGB8_SRGB.with_alpha_mode("none").has_alpha
+    for name in ("display_p3_v2", "adobe_rgb", "bt2020"):
+        assert builtin_icc_profile(name)[36:40] == b"acsp"
+
+
+def test_torch_gradient_and_packed_height_three():
+    data = torch.arange(90, dtype=torch.float32).reshape(3, 10, 3).requires_grad_()
+    view = data[:, ::2, :]
+    packed = Frame.from_torch(view, format=PixelFormat.RGBF32_LINEAR, planar=False)
+    assert not packed.is_planar
+    assert torch.equal(packed.to_torch(), view)
+    assert not packed.to_torch().requires_grad
+
+
+def test_invalid_pixel_specs_and_policies():
+    fmt = PixelFormat.RGB8_SRGB
+    icc = builtin_icc_profile("p3")
+    rgb = np.zeros((4, 6, 3), dtype=np.uint8)
+    frame = Frame.from_numpy(rgb, format=fmt)
+    cases = [
+        (TypeError, "format", lambda: Frame.from_numpy(rgb, format=object())),
+        (TypeError, "torch.Tensor", lambda: Frame.from_torch(rgb, format=fmt)),
+        (ValueError, "unknown pixel", lambda: PixelFormat.from_name("xyz")),
+        (ValueError, "unknown built-in", lambda: builtin_icc_profile("xyz")),
+        (ValueError, "rendering intent", lambda: fmt.with_icc(icc, intent="xyz")),
+        (ValueError, "must not be empty", lambda: fmt.with_icc(b"")),
+        (ValueError, "alpha mode", lambda: fmt.with_alpha_mode("xyz")),
+        (ValueError, "dimensions", lambda: Frame.from_numpy(rgb[:0], format=fmt)),
+        (ValueError, "EXIF orientation", lambda: Frame.from_numpy(rgb, format=fmt, orientation=9)),
+        (ValueError, "EXIF orientation", lambda: frame.with_orientation(0)),
+        (ValueError, "3-channel f32", lambda: Frame.from_numpy(rgb, format=fmt, planar=True)),
+        (ValueError, "float32 NumPy", lambda: Frame.from_numpy(rgb, format="RGBF32_LINEAR", planar=True)),
+        (ValueError, "requires shape", lambda: Frame.from_numpy(rgb.astype("f4"), format="RGBF32_LINEAR", planar=True)),
+        (ValueError, "dimensions", lambda: Frame.from_numpy(np.empty((3, 0, 4), "f4"), format="RGBF32_LINEAR", planar=True)),
+        (ValueError, "conversion policy", lambda: frame.convert_to(fmt, policy="xyz")),
+        (ValueError, "components must be finite", lambda: frame.convert_to(fmt, alpha_matte=(np.nan, 0, 0))),
+        (ValueError, "3-channel f32", lambda: frame.convert_to(fmt, planar=True)),
+        (ValueError, "cannot be exported", lambda: frame.convert_to("RGBF32_LINEAR").to_pil()),
+        (ValueError, "unsupported PIL", lambda: Frame.from_pil(Image.new("P", (4, 4)))),
+    ]
+    for exception, message, action in cases:
+        with pytest.raises(exception, match=message):
+            action()
+    for src in (frame, frame.convert_to("RGBF32_LINEAR", planar=True)):
+        assert src.apply_orientation().orientation == 1
+        with pytest.raises(ValueError):
+            src.crop(0, 0, src.width + 1, src.height)
