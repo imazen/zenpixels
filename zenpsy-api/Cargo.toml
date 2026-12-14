@@ -22,12 +22,13 @@ all-features = true
 [features]
 default = []
 alpha = ["dep:zenpixels-convert", "dep:archmage", "dep:magetypes", "dep:bytemuck"]
+convert = ["dep:zenpixels-convert", "dep:bytemuck"]
 implementer-helpers = []
 std = ["zenpixels/std", "zenpixels-convert?/std", "archmage?/std", "magetypes?/std"]
 
 [dependencies]
 zenpixels = { path = "../zenpixels", version = "0.6.0", default-features = false }
-zenpixels-convert = { path = "../zenpixels-convert", version = "0.6.1", optional = true, default-features = false, features = ["fast"] }
+zenpixels-convert = { path = "../zenpixels-convert", version = "0.6.1", optional = true, default-features = false, features = ["fast", "hdr-transfers"] }
 archmage = { version = "0.9.33", optional = true, default-features = false }
 magetypes = { version = "0.9.33", optional = true, default-features = false }
 bytemuck = { version = "1.21", optional = true, default-features = false, features = ["extern_crate_alloc"] }

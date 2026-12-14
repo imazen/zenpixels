@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                           40
-#   trait roster entries (type × trait)        30
+#   trait roster entries (type × trait)        31
 #   conditional trait impls (verbatim)          2
 #
 # per-module pub lines:
@@ -61,7 +61,7 @@ pub fn resource::ResourcePlan::assert_fields_are_eq(&self)
 pub fn resource::ScaleGeometry::assert_fields_are_eq(&self)
 pub fn resource::ScaleLayout::assert_fields_are_eq(&self)
 
-## trait impls (30 types)
+## trait impls (31 types)
 
 Backend: TrivialClone
 Direction: TrivialClone
@@ -79,6 +79,7 @@ Score<'a>: TrivialClone
 ScoreScale: TrivialClone
 SpatialPooling: TrivialClone
 alpha::MattePattern: TrivialClone
+convert::LinearPlanes<'a>: TrivialClone
 cues::CueKind: TrivialClone
 cues::CueScale: TrivialClone
 cues::CueView<'a>: TrivialClone

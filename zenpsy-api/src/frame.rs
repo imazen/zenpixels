@@ -90,6 +90,15 @@ impl<'a> FrameView<'a> {
                 .map_err(|e| MetricError::from_located(ErrorKind::InvalidInput, e)),
         }
     }
+
+    /// Borrow the underlying [`zenpixels::ImageSignalView`] (`Packed` or `Planar`).
+    #[inline]
+    pub fn as_signal(&self) -> zenpixels::ImageSignalView<'a> {
+        match self {
+            Self::Packed(p) => zenpixels::ImageSignalView::Packed(p.clone()),
+            Self::Planar(p) => zenpixels::ImageSignalView::Planar(p.clone()),
+        }
+    }
 }
 
 impl<'a> From<PixelView<'a>> for FrameView<'a> {
@@ -115,6 +124,78 @@ impl<'a> From<zenpixels::ImageSignalView<'a>> for FrameView<'a> {
             zenpixels::ImageSignalView::Planar(p) => Self::Planar(p),
         }
     }
+}
+
+impl<'a> From<FrameView<'a>> for zenpixels::ImageSignalView<'a> {
+    /// Unwrap a [`FrameView`] back into its underlying [`zenpixels::ImageSignalView`] infallibly.
+    #[inline]
+    fn from(view: FrameView<'a>) -> Self {
+        match view {
+            FrameView::Packed(p) => Self::Packed(p),
+            FrameView::Planar(p) => Self::Planar(p),
+        }
+    }
+}
+
+/// Zero-copy borrow of a [`FrameView`] or an owned normalized [`zenpixels::PixelBuf`].
+#[cfg(any(feature = "alpha", feature = "convert"))]
+#[derive(Clone, Debug)]
+pub struct NormalizedFrame<'a>(Result<zenpixels::PixelBuf, FrameView<'a>>);
+
+#[cfg(any(feature = "alpha", feature = "convert"))]
+impl<'a> NormalizedFrame<'a> {
+    #[inline]
+    pub(crate) const fn borrowed(v: FrameView<'a>) -> Self {
+        Self(Err(v))
+    }
+
+    #[inline]
+    pub(crate) const fn owned(b: zenpixels::PixelBuf) -> Self {
+        Self(Ok(b))
+    }
+
+    /// Borrow the normalized frame as a [`FrameView`] for scoring.
+    #[inline]
+    pub fn as_view(&self) -> FrameView<'_> {
+        match &self.0 {
+            Ok(b) => FrameView::from(b.as_view()),
+            Err(v) => v.clone(),
+        }
+    }
+
+    /// `true` if alpha normalization allocated a composited buffer; `false` on zero-copy passthrough.
+    #[inline]
+    pub const fn is_composited(&self) -> bool {
+        self.0.is_ok()
+    }
+
+    /// `true` if conversion allocated a buffer; `false` on zero-copy passthrough.
+    #[inline]
+    pub const fn is_converted(&self) -> bool {
+        self.0.is_ok()
+    }
+
+    /// Extract the owned [`zenpixels::PixelBuf`], or `None` on zero-copy passthrough.
+    #[inline]
+    pub fn into_owned(self) -> Option<zenpixels::PixelBuf> {
+        self.0.ok()
+    }
+}
+
+#[cfg(any(feature = "alpha", feature = "convert"))]
+#[track_caller]
+pub(crate) fn map_convert_err(
+    err: whereat::At<zenpixels_convert::ConvertError>,
+) -> whereat::At<MetricError> {
+    use zenpixels_convert::ConvertError as C;
+    let kind = match err.error() {
+        C::AllocationFailed => ErrorKind::Resource,
+        C::Cancelled(r) => ErrorKind::Stopped(*r),
+        C::DimensionMismatch => ErrorKind::DimensionMismatch,
+        C::InvalidFormat(_) | C::InvalidLayout(_) | C::Buffer(_) => ErrorKind::InvalidInput,
+        _ => ErrorKind::UnsupportedInput,
+    };
+    MetricError::from_located(kind, err)
 }
 
 #[track_caller]

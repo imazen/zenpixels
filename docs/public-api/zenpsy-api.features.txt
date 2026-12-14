@@ -1,5 +1,5 @@
 # zenpsy-api public API — additions from non-default features
-# features: alpha,implementer-helpers,std
+# features: alpha,convert,implementer-helpers,std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,23 +9,24 @@
 
 ## summary
 #
-#   pub modules                                 2
-#   pub types (struct/enum/trait/alias)         7
-#   pub consts/statics                          2
-#   free functions                              6
-#   inherent methods                            6
-#   struct fields                               3
+#   pub modules                                 3
+#   pub types (struct/enum/trait/alias)         9
+#   pub consts/statics                          3
+#   free functions                              9
+#   inherent methods                            7
+#   struct fields                               7
 #   enum variants                               7
-#   trait roster entries (type × trait)        10
-#   auto-trait-complete types                   3
+#   trait roster entries (type × trait)        13
+#   auto-trait-complete types                   4
 #   auto-trait exceptions                       4
 #
 # per-module pub lines:
-#   (root)                            4
+#   (root)                            6
 #   alpha                             7
+#   convert                          10
 #   helpers                          22
 
-## items (33 lines)
+## items (45 lines)
 
 pub mod alpha
 #[non_exhaustive] pub enum alpha::MattePattern
@@ -36,7 +37,19 @@ pub struct alpha::NormalizedFrame<'a>(_)
 pub fn alpha::NormalizedFrame<'a>::as_view(&self) -> FrameView<'_>
 pub fn alpha::NormalizedFrame<'a>::into_owned(self) -> core::option::Option<zenpixels::pixel::buf::PixelBuf>
 pub const fn alpha::NormalizedFrame<'a>::is_composited(&self) -> bool
+pub const fn alpha::NormalizedFrame<'a>::is_converted(&self) -> bool
 pub fn alpha::normalize<'a>(&FrameView<'a>, alpha::MattePattern, (u32, u32), EvalOpts<'_>) -> MetricResult<alpha::NormalizedFrame<'a>>
+pub mod convert
+pub struct convert::LinearPlanes<'a>
+pub convert::LinearPlanes::height: usize
+pub convert::LinearPlanes::planes: [&'a [f32]; 3]
+pub convert::LinearPlanes::strides: [usize; 3]
+pub convert::LinearPlanes::width: usize
+pub fn convert::LinearPlanes<'a>::row(&self, usize, usize) -> &'a [f32]
+pub fn convert::to_linear_bt709<'a>(&FrameView<'a>, core::option::Option<zenpixels::hdr::DiffuseWhite>, EvalOpts<'_>) -> MetricResult<convert::ConvertedFrame<'a>>
+pub fn convert::to_linear_bt709_planes<'a>(&FrameView<'a>, core::option::Option<zenpixels::hdr::DiffuseWhite>, &'a mut [alloc::vec::Vec<f32>; 3], EvalOpts<'_>) -> MetricResult<convert::LinearPlanes<'a>>
+pub fn convert::to_srgb8<'a>(&FrameView<'a>, EvalOpts<'_>) -> MetricResult<convert::ConvertedFrame<'a>>
+pub type convert::ConvertedFrame<'a> = alpha::NormalizedFrame<'a>
 pub mod helpers
 #[non_exhaustive] pub enum helpers::RgbData
 pub helpers::RgbData::Linear(alloc::vec::Vec<f32>)
@@ -61,10 +74,11 @@ pub fn helpers::reserved<T>(usize) -> MetricResult<alloc::vec::Vec<T>>
 pub fn helpers::validate_map_request<'a>(EvalOpts<'_>, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> MetricResult<()>
 pub fn helpers::validate_rgb<'v, 'p>(&'v FrameView<'p>, EvalOpts<'_>, (u32, u32)) -> MetricResult<helpers::RgbInput<'v, 'p>>
 
-## trait impls (3 types)
+## trait impls (4 types)
 
 alpha::MattePattern: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 alpha::NormalizedFrame<'a>: Clone, Debug
+convert::LinearPlanes<'a>: Clone, Copy, Debug
 helpers::Assessment: Evaluation
 
 ## auto traits
