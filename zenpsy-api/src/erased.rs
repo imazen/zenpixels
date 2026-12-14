@@ -318,6 +318,9 @@ where
     fn min_size(&self) -> Option<(u32, u32)> {
         self.inner.min_size()
     }
+    fn is_symmetric(&self) -> bool {
+        self.inner.is_symmetric()
+    }
     fn plan_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
         self.inner.plan_resources(query)
     }
@@ -806,6 +809,9 @@ impl<M: Metric + ?Sized> Metric for Box<M> {
     }
     fn min_size(&self) -> Option<(u32, u32)> {
         (**self).min_size()
+    }
+    fn is_symmetric(&self) -> bool {
+        (**self).is_symmetric()
     }
     fn plan_resources(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
         (**self).plan_resources(query)

@@ -1,6 +1,6 @@
 //! Borrowed image input views ([`FrameView`]) for packed and planar pixels.
 use crate::resource::{FrameLayoutSpec, FrameSpec, ResourceQuery};
-use crate::{ErrorKind, EvalOpts, MapRequest, MetricError, MetricResult, fail};
+use crate::{ErrorKind, EvalOpts, MetricError, MetricResult, fail};
 use alloc::vec::Vec;
 use zenpixels::{
     HdrMetadata, PixelFormat, PixelRect, PixelView, PlanarView, PlaneFormat, PlaneRole, SampleType,
@@ -126,7 +126,7 @@ pub(crate) fn admit_query_geometry(w: u32, h: u32, query: &ResourceQuery<'_>) ->
     if query.max_pixels().is_some_and(|n| px > n) {
         return fail(MetricError::new(ErrorKind::Resource));
     }
-    if matches!(query.map_request(), MapRequest::Named("")) {
+    if query.map_request().is_invalid() {
         return fail(MetricError::new(ErrorKind::InvalidConfig));
     }
     Ok(())

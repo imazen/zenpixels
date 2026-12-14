@@ -11,8 +11,9 @@ use zenpixels::PixelRect;
 /// Controls whether a scoring call computes spatial error maps (heatmaps).
 ///
 /// By default ([`MapRequest::None`]), metrics compute only scalar scores.
-/// Requesting a specific map key via [`MapRequest::Named`] requires that exact
-/// map to be emitted; missing keys return [`ErrorKind::NoMap`].
+/// Requesting specific map keys via [`MapRequest::Named`] or
+/// [`MapRequest::NamedSet`] requires every requested map to be emitted;
+/// missing keys return [`ErrorKind::NoMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MapRequest<'a> {
@@ -22,12 +23,37 @@ pub enum MapRequest<'a> {
     Native,
     /// A specific common map, in its native units and placement.
     Named(&'a str),
+    /// A specific non-empty set of common maps in one pass.
+    NamedSet(&'a [&'a str]),
+}
+impl MapRequest<'_> {
+    /// Whether no diagnostic maps were requested.
+    pub const fn is_none(self) -> bool {
+        matches!(self, Self::None)
+    }
+    /// Whether this request asks for the map named `key`.
+    pub fn wants_key(self, key: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::Native => true,
+            Self::Named(k) => k == key,
+            Self::NamedSet(ks) => ks.contains(&key),
+        }
+    }
+    pub(crate) fn is_invalid(self) -> bool {
+        match self {
+            Self::Named("") => true,
+            Self::NamedSet(ks) => ks.is_empty() || ks.iter().any(|k| k.is_empty()),
+            _ => false,
+        }
+    }
 }
 
 /// Per-call controls for scoring, reference preparation, and patch sessions.
 ///
 /// Use [`EvalOpts::new`] for fast score-only calls, then chain builders to
-/// opt into error heatmaps ([`Self::with_native_map`], [`Self::with_map`]),
+/// opt into error heatmaps ([`Self::with_native_map`], [`Self::with_map`],
+/// [`Self::with_maps`]), map-only evaluation ([`Self::with_skip_scores`]),
 /// cancellation/progress ([`Self::with_pulse`]), or resource caps
 /// ([`Self::with_max_pixels`], [`Self::with_max_threads`]).
 #[non_exhaustive]
@@ -39,6 +65,7 @@ pub struct EvalOpts<'a> {
     max_pixels: Option<u64>,
     maps: MapRequest<'a>,
     max_threads: Option<core::num::NonZeroUsize>,
+    skip_scores: bool,
 }
 impl fmt::Debug for EvalOpts<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -46,6 +73,7 @@ impl fmt::Debug for EvalOpts<'_> {
             .field("maps", &self.maps)
             .field("max_pixels", &self.max_pixels)
             .field("max_threads", &self.max_threads)
+            .field("skip_scores", &self.skip_scores)
             .finish_non_exhaustive()
     }
 }
@@ -62,6 +90,7 @@ impl<'a> EvalOpts<'a> {
             max_pixels: None,
             maps: MapRequest::None,
             max_threads: None,
+            skip_scores: false,
         }
     }
     /// Opt into native diagnostic arrays. The caller bounds the witness set
@@ -72,6 +101,7 @@ impl<'a> EvalOpts<'a> {
     }
     pub(crate) const fn without_diagnostics(mut self) -> Self {
         self.maps = MapRequest::None;
+        self.skip_scores = false;
         self
     }
     /// Require a common native map by its stable key. Implementations may
@@ -85,7 +115,52 @@ impl<'a> EvalOpts<'a> {
             max_pixels: self.max_pixels,
             maps: MapRequest::Named(key),
             max_threads: self.max_threads,
+            skip_scores: self.skip_scores,
         }
+    }
+    /// Require multiple common native maps in one pass by their stable keys.
+    pub fn with_maps<'b>(self, keys: &'b [&'b str]) -> EvalOpts<'b>
+    where
+        'a: 'b,
+    {
+        EvalOpts {
+            pulse: self.pulse,
+            max_pixels: self.max_pixels,
+            maps: MapRequest::NamedSet(keys),
+            max_threads: self.max_threads,
+            skip_scores: self.skip_scores,
+        }
+    }
+    /// Advisory hint that scalar scores are not needed when maps are requested.
+    ///
+    /// Metrics with expensive global pooling or MLP heads may omit scalar
+    /// outputs and return only the requested maps. Must be paired with a map
+    /// request (otherwise rejected with [`ErrorKind::InvalidConfig`]).
+    pub const fn with_skip_scores(mut self, skip: bool) -> Self {
+        self.skip_scores = skip;
+        self
+    }
+    /// Whether the caller allowed skipping scalar scores on map requests.
+    pub const fn skip_scores(&self) -> bool {
+        self.skip_scores
+    }
+    /// Convenience for [`Self::with_map`] paired with [`Self::with_skip_scores`].
+    pub fn with_map_only<'b>(self, key: &'b str) -> EvalOpts<'b>
+    where
+        'a: 'b,
+    {
+        self.with_map(key).with_skip_scores(true)
+    }
+    /// Convenience for [`Self::with_maps`] paired with [`Self::with_skip_scores`].
+    pub fn with_maps_only<'b>(self, keys: &'b [&'b str]) -> EvalOpts<'b>
+    where
+        'a: 'b,
+    {
+        self.with_maps(keys).with_skip_scores(true)
+    }
+    /// Convenience for [`Self::with_native_map`] paired with [`Self::with_skip_scores`].
+    pub const fn with_native_map_only(self) -> Self {
+        self.with_native_map().with_skip_scores(true)
     }
     /// Requested diagnostic selection.
     pub const fn map_request(&self) -> MapRequest<'a> {
@@ -107,6 +182,7 @@ impl<'a> EvalOpts<'a> {
             max_pixels: self.max_pixels,
             maps: self.maps,
             max_threads: self.max_threads,
+            skip_scores: self.skip_scores,
         }
     }
     /// Limit active pixels per input.
@@ -122,9 +198,12 @@ impl<'a> EvalOpts<'a> {
     pub const fn max_pixels(&self) -> Option<u64> {
         self.max_pixels
     }
-    /// Set an advisory upper bound on worker threads for this call.
-    /// Metrics that do not support limiting threads must refuse with
-    /// [`ErrorKind::UnsupportedRequest`].
+    /// Set an upper bound (`<= n`) on worker threads for this call.
+    ///
+    /// Single-threaded (`1`-thread) implementations already satisfy any
+    /// `max_threads(n >= 1)` ceiling without needing to refuse. Only metrics
+    /// that would spawn `> n` worker threads and cannot cap or fall back to
+    /// serial execution must refuse with [`ErrorKind::UnsupportedRequest`].
     pub const fn with_max_threads(mut self, n: core::num::NonZeroUsize) -> Self {
         self.max_threads = Some(n);
         self
@@ -204,6 +283,12 @@ pub trait Metric {
     /// configuration. `None` means unknown, dynamic, or `(1, 1)`.
     fn min_size(&self) -> Option<(u32, u32)> {
         None
+    }
+    /// Whether `evaluate(a, b, opts)` is symmetric under swapping inputs
+    /// (`a <-> b`), e.g. unordered comparison metrics with no designated
+    /// pristine reference. Defaults to `false` (directed reference vs candidate).
+    fn is_symmetric(&self) -> bool {
+        false
     }
     /// Pre-allocation resource plan for one-shot [`Self::evaluate`].
     ///
@@ -378,8 +463,14 @@ pub(crate) fn admit_geometry(w: u32, h: u32, opts: EvalOpts<'_>) -> MetricResult
     {
         return fail(MetricError::new(ErrorKind::Resource));
     }
-    if matches!(opts.map_request(), MapRequest::Named("")) {
+    if opts.map_request().is_invalid() {
         return fail(MetricError::new(ErrorKind::InvalidConfig));
+    }
+    if opts.skip_scores() && !opts.diagnostics() {
+        return fail(
+            MetricError::new(ErrorKind::InvalidConfig)
+                .with_message("skip_scores requires a map request"),
+        );
     }
     Ok(())
 }
@@ -420,14 +511,17 @@ pub(crate) fn validate(
             MetricError::new(ErrorKind::Internal).with_message("empty or duplicate output key"),
         );
     }
-    if n == 0 || bad_values {
+    let allow_empty_scores = opts.skip_scores() && opts.diagnostics();
+    if (n == 0 && !allow_empty_scores) || bad_values {
         return fail(
             MetricError::new(ErrorKind::Internal).with_message("empty or invalid native score set"),
         );
     }
     let mut found = false;
+    let mut map_count = 0usize;
     let mut bad_geometry = false;
     view.visit_maps(|m| {
+        map_count += 1;
         let mut occurrences = 0;
         view.visit_maps(|t| {
             occurrences += usize::from(m.spec.key() == t.spec.key());
@@ -446,8 +540,23 @@ pub(crate) fn validate(
     if bad_geometry {
         return fail(MetricError::new(ErrorKind::Internal).with_message("invalid native map view"));
     }
-    if matches!(opts.map_request(), MapRequest::Named(_)) && !found {
-        return fail(MetricError::new(ErrorKind::NoMap));
+    match opts.map_request() {
+        MapRequest::Named(_) if !found => return fail(MetricError::new(ErrorKind::NoMap)),
+        MapRequest::NamedSet(keys) => {
+            for &req in keys {
+                let mut found_req = false;
+                view.visit_maps(|m| {
+                    found_req |= m.spec.key() == req;
+                });
+                if !found_req {
+                    return fail(MetricError::new(ErrorKind::NoMap));
+                }
+            }
+        }
+        MapRequest::Native if n == 0 && map_count == 0 => {
+            return fail(MetricError::new(ErrorKind::NoMap));
+        }
+        _ => {}
     }
     opts.checkpoint()
 }
@@ -887,11 +996,156 @@ mod tests {
         let info = allocation_counter::measure(|| {
             validate(
                 &EvaluationRef::new(&erased),
-                EvalOpts::new().with_map("native-129"),
+                EvalOpts::new().with_maps(&["native-0", "native-129"]),
                 (1, 1),
             )
             .unwrap()
         });
         assert_eq!(info.count_total, 0);
+    }
+
+    struct MapsOnly(Vec<ScoreSpec>);
+    impl Evaluation for MapsOnly {
+        fn scores(&self) -> impl Iterator<Item = Score<'_>> {
+            core::iter::empty()
+        }
+        fn maps(&self) -> impl Iterator<Item = MapView<'_>> {
+            static CELL: [f32; 1] = [0.5];
+            self.0.iter().map(|s| {
+                MapView::new(
+                    s,
+                    PlaneView::from_samples(
+                        &CELL,
+                        1,
+                        1,
+                        PlaneFormat::new(PlaneRole::Y, SampleType::F32),
+                    )
+                    .unwrap(),
+                    MapGrid::new(1, 1).unwrap(),
+                )
+            })
+        }
+    }
+
+    #[test]
+    fn skip_scores_and_named_set_contracts() {
+        let specs = alloc::vec![
+            ScoreSpec::new(crate::DIAGNOSTIC_DETAIL_LOSS_KEY, Direction::Lower)
+                .with_perfect(0.0)
+                .with_map_normalization(crate::MapNormalization::DiagnosticField),
+            ScoreSpec::new(crate::DIAGNOSTIC_ARTIFACT_KEY, Direction::Lower)
+                .with_perfect(0.0)
+                .with_map_normalization(crate::MapNormalization::DiagnosticField),
+        ];
+        let only = MapsOnly(specs);
+        let keys = [
+            crate::DIAGNOSTIC_DETAIL_LOSS_KEY,
+            crate::DIAGNOSTIC_ARTIFACT_KEY,
+        ];
+        // Normal mode rejects empty scores.
+        assert_eq!(
+            validate(
+                &EvaluationRef::new(&only),
+                EvalOpts::new().with_maps(&keys),
+                (1, 1)
+            )
+            .unwrap_err()
+            .error()
+            .kind(),
+            ErrorKind::Internal
+        );
+        // Map-only mode accepts 0 scores when requested maps are present.
+        validate(
+            &EvaluationRef::new(&only),
+            EvalOpts::new().with_maps_only(&keys),
+            (1, 1),
+        )
+        .unwrap();
+        validate(
+            &EvaluationRef::new(&only),
+            EvalOpts::new().with_native_map_only(),
+            (1, 1),
+        )
+        .unwrap();
+        // Missing key in NamedSet fails with NoMap.
+        assert_eq!(
+            validate(
+                &EvaluationRef::new(&only),
+                EvalOpts::new().with_maps_only(&[crate::DIAGNOSTIC_DETAIL_LOSS_KEY, "missing"]),
+                (1, 1),
+            )
+            .unwrap_err()
+            .error()
+            .kind(),
+            ErrorKind::NoMap
+        );
+        // Empty score + empty map fails Native map-only.
+        let empty = MapsOnly(Vec::new());
+        assert_eq!(
+            validate(
+                &EvaluationRef::new(&empty),
+                EvalOpts::new().with_native_map_only(),
+                (1, 1),
+            )
+            .unwrap_err()
+            .error()
+            .kind(),
+            ErrorKind::NoMap
+        );
+        // Invalid configs rejected at admission.
+        assert_eq!(
+            admit_geometry(1, 1, EvalOpts::new().with_skip_scores(true))
+                .unwrap_err()
+                .error()
+                .kind(),
+            ErrorKind::InvalidConfig
+        );
+        assert_eq!(
+            admit_geometry(1, 1, EvalOpts::new().with_maps(&[]))
+                .unwrap_err()
+                .error()
+                .kind(),
+            ErrorKind::InvalidConfig
+        );
+        assert_eq!(
+            admit_geometry(1, 1, EvalOpts::new().with_maps(&["detail_loss", ""]))
+                .unwrap_err()
+                .error()
+                .kind(),
+            ErrorKind::InvalidConfig
+        );
+        let req = MapRequest::NamedSet(&keys);
+        assert!(req.wants_key("detail_loss"));
+        assert!(req.wants_key("artifact"));
+        assert!(!req.wants_key("masking"));
+    }
+
+    #[cfg(feature = "implementer-helpers")]
+    #[test]
+    fn helpers_from_maps_and_validate_named_set() {
+        use crate::helpers::{Assessment, MapData, validate_map_request};
+        let keys = [
+            crate::DIAGNOSTIC_DETAIL_LOSS_KEY,
+            crate::DIAGNOSTIC_ARTIFACT_KEY,
+        ];
+        validate_map_request(EvalOpts::new().with_maps(&keys), keys).unwrap();
+        assert_eq!(
+            validate_map_request(EvalOpts::new().with_maps(&["detail_loss", "missing"]), keys,)
+                .unwrap_err()
+                .error()
+                .kind(),
+            ErrorKind::NoMap
+        );
+        let map = MapData::new(
+            ScoreSpec::new(crate::DIAGNOSTIC_DETAIL_LOSS_KEY, Direction::Lower),
+            alloc::vec![0.25],
+            (1, 1),
+            1,
+            MapGrid::new(1, 1).unwrap(),
+        )
+        .unwrap();
+        let a = Assessment::from_maps(alloc::vec![map]).unwrap();
+        assert_eq!(a.scores().count(), 0);
+        assert_eq!(a.maps().count(), 1);
     }
 }

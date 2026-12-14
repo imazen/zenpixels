@@ -69,6 +69,15 @@ pub enum MapNormalization {
     /// `detail_loss`, or `artifact`) not normalized as a scalar density or share.
     DiagnosticField,
 }
+/// Canonical [`MapNormalization::DiagnosticField`] key for directional detail
+/// or texture loss (blur, smoothing, contrast erasure).
+pub const DIAGNOSTIC_DETAIL_LOSS_KEY: &str = "detail_loss";
+/// Canonical [`MapNormalization::DiagnosticField`] key for directional added
+/// artifact energy (ringing, blocking, overshoot, false edges).
+pub const DIAGNOSTIC_ARTIFACT_KEY: &str = "artifact";
+/// Canonical [`MapNormalization::DiagnosticField`] key for reference-only
+/// perceptual masking or local activity adaptation fields.
+pub const DIAGNOSTIC_MASKING_KEY: &str = "masking";
 /// Dominant spatial pooling norm used to aggregate a spatial error map into
 /// its associated scalar score.
 ///

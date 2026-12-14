@@ -414,6 +414,13 @@ impl<'a> ResourceQuery<'a> {
     {
         self.with_map_request(MapRequest::Named(key))
     }
+    /// Request multiple diagnostic map keys in one pass.
+    pub fn with_maps<'b>(self, keys: &'b [&'b str]) -> ResourceQuery<'b>
+    where
+        'a: 'b,
+    {
+        self.with_map_request(MapRequest::NamedSet(keys))
+    }
     /// Set an explicit [`MapRequest`].
     pub fn with_map_request<'b>(self, map_request: MapRequest<'b>) -> ResourceQuery<'b> {
         ResourceQuery {
@@ -1636,11 +1643,14 @@ impl MetricCostProfile {
     fn owned_output(
         &self,
         px: u64,
-        want_map: bool,
+        map_count: u64,
         delivery: OutputDelivery,
     ) -> MetricResult<MemoryFootprint> {
-        if want_map && delivery == OutputDelivery::Owned && self.map_owned_output_bpp_q8 > 0 {
-            let bytes = MemoryFormula::mul_q8(px, self.map_owned_output_bpp_q8)
+        if map_count > 0 && delivery == OutputDelivery::Owned && self.map_owned_output_bpp_q8 > 0 {
+            let per_map = MemoryFormula::mul_q8(px, self.map_owned_output_bpp_q8)
+                .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
+            let bytes = per_map
+                .checked_mul(map_count)
                 .ok_or_else(|| whereat::at(MetricError::new(ErrorKind::Resource)))?;
             Ok(MemoryFootprint::host_only(MemoryAmount::Exact(bytes)))
         } else {
@@ -1672,13 +1682,23 @@ impl MetricCostProfile {
         allowed_maps: &[&str],
         bound_size: Option<(u32, u32)>,
     ) -> MetricResult<ResourcePlan> {
-        let want_map = match query.map_request() {
-            MapRequest::None => false,
-            MapRequest::Named("") => return fail(MetricError::new(ErrorKind::InvalidConfig)),
-            MapRequest::Native if !allowed_maps.is_empty() => true,
-            MapRequest::Named(k) if allowed_maps.contains(&k) => true,
+        let map_count: u64 = match query.map_request() {
+            MapRequest::None => 0,
+            req if req.is_invalid() => return fail(MetricError::new(ErrorKind::InvalidConfig)),
+            MapRequest::Native if !allowed_maps.is_empty() => 1,
+            MapRequest::Named(k) if allowed_maps.contains(&k) => 1,
+            MapRequest::NamedSet(ks) if ks.iter().all(|k| allowed_maps.contains(k)) => {
+                let mut unique = 0u64;
+                for (i, &k) in ks.iter().enumerate() {
+                    if !ks[..i].contains(&k) {
+                        unique += 1;
+                    }
+                }
+                unique
+            }
             _ => return fail(MetricError::new(ErrorKind::NoMap)),
         };
+        let want_map = map_count > 0;
         let (est_t, bnd_t) = self.effective_threads(query)?;
         let lanes = query.concurrency().get().min(u32::MAX as usize) as u32;
         let with_wall = |p: ResourcePlan, px: u64, ns: u32| match Self::wall_ms(px, ns) {
@@ -1764,7 +1784,7 @@ impl MetricCostProfile {
                     return fail(MetricError::new(ErrorKind::DimensionMismatch));
                 }
                 let scratch = self.eval_warm_scratch(c, want_map, est_t, bnd_t)?;
-                let out = self.owned_output(px, want_map, query.delivery())?;
+                let out = self.owned_output(px, map_count, query.delivery())?;
                 Ok(with_wall(
                     ResourcePlan::modeled(op)
                         .with_eval_scratch(scratch)
@@ -1783,7 +1803,7 @@ impl MetricCostProfile {
                 }
                 let (w, h) = (u64::from(r.width()), u64::from(r.height()));
                 let r_unpack = self.eval_layout_delta(r, w, h)?;
-                let out = self.owned_output(px, want_map, query.delivery())?;
+                let out = self.owned_output(px, map_count, query.delivery())?;
                 if !want_map && (!self.cold_eval_host.is_zero() || !self.cold_eval_device.is_zero())
                 {
                     let c_unpack = self.eval_layout_delta(c, w, h)?;
@@ -1915,7 +1935,7 @@ impl MetricCostProfile {
                 let r = query.reference();
                 let px = self.check_dims(r.width(), r.height(), query, self.min_size)?;
                 let scratch = self.eval_warm_scratch(r, want_map, est_t, bnd_t)?;
-                let out = self.owned_output(px, want_map, query.delivery())?;
+                let out = self.owned_output(px, map_count, query.delivery())?;
                 Ok(with_wall(
                     ResourcePlan::modeled(op)
                         .with_context_init(self.context_init)
