@@ -21,11 +21,13 @@ all-features = true
 
 [features]
 default = []
+alpha = ["dep:zenpixels-convert"]
 implementer-helpers = []
-std = ["zenpixels/std"]
+std = ["zenpixels/std", "zenpixels-convert?/std"]
 
 [dependencies]
 zenpixels = { path = "../zenpixels", version = "0.6.0", default-features = false }
+zenpixels-convert = { path = "../zenpixels-convert", version = "0.6.1", optional = true, default-features = false, features = ["fast"] }
 enough = { version = "0.4.5", default-features = false }
 how-far = { version = "0.1.0", default-features = false }
 whereat = { version = "0.1.5", default-features = false }

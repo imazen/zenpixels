@@ -261,13 +261,3 @@ fn conformance_suite_passes_on_profile_backed_metric() {
     let erased = zenpsy_api::Erased::new(MiniMetric);
     assert_conformance(check_erased_resource_plan(&erased, &mp));
 }
-
-#[test]
-fn iqa_alpha_adapter_passes_resource_plan_conformance() {
-    let mp = MetricProfile::new().with_min_size((8, 8));
-    let wrapped = zenpsy_api::IqaAlphaMetric::new(MiniMetric);
-    assert_conformance(check_prepared_resource_plan(&wrapped, &mp));
-    assert_conformance(check_region_resource_plan(&wrapped, &mp));
-    let erased = zenpsy_api::Erased::new(wrapped);
-    assert_conformance(check_erased_resource_plan(&erased, &mp));
-}

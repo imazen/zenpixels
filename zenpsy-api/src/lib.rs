@@ -173,7 +173,7 @@
 //! `zenpsy-api` metrics never silently convert color spaces, composite alpha, or
 //! apply EXIF rotations — unsupported inputs fail with [`ErrorKind::UnsupportedInput`].
 //!
-//! ## Alpha-preserving IQA (recommended)
+//! ## Alpha-preserving IQA (recommended, feature `alpha`)
 //!
 //! Flattening transparent inputs onto a solid color such as
 //! `AlphaPolicy::CompositeOnto(Color::BLACK)` has a blind spot on dark/shadow
@@ -182,23 +182,33 @@
 //! `AlphaPolicy::CompositeOnto(solid_bg)` strictly for measuring appearance on
 //! a known fixed display background.
 //!
-//! For alpha-preserving IQA on full-range BT.709 inputs (`RGBA8_SRGB`,
-//! `BGRA8_SRGB`, `RGBA16` BT.709 sRGB, linear `RGBAF32`, or 4-plane linear
-//! `R, G, B, A` `F32`), wrap any RGB metric in [`IqaAlphaMetric::new`] or call
-//! [`composite_iqa_alpha`] directly. Both composite alpha in linear light onto
-//! the canonical deterministic gray noise matte ([`iqa_noise_matte_linear`],
-//! values in `[0.2, 0.8]`, bit-identical to `zensim`) while passing alpha-free
-//! frames through zero-copy, and anchor sub-region/patch composites at
-//! `(rect.x, rect.y)` so they match full-frame compositing bit-for-bit.
+//! Enable the optional `alpha` feature and call
+//! `zenpsy_api::alpha::normalize(&frame, (0, 0), opts)?` before scoring with
+//! any RGB metric. Alpha-free frames pass through zero-copy; alpha-bearing SDR
+//! frames (including wide-gamut `Display P3`, `BT.2020`, `Adobe RGB`,
+//! `GrayAlpha`, `BGRA`/`RGBx`/`BGRx`, and planar RGBA/YCbCrA) are converted
+//! row-by-row to linear BT.709 `RGBF32_LINEAR` and composited onto the
+//! canonical deterministic `[0.2, 0.8]` linear-light gray noise matte
+//! (`zenpsy_api::alpha::noise_matte_linear`, bit-identical to `zensim`). For
+//! sub-regions and dirty-rect patches, pass `origin = (rect.x, rect.y)` so
+//! tile composites match full-frame compositing bit-for-bit.
 //!
-//! ## Wide-gamut and ICC-tagged inputs
+//! ```rust,ignore
+//! use zenpsy_api::{EvalOpts, score};
+//! use zenpsy_api::alpha; // requires feature = "alpha"
 //!
-//! Convert non-sRGB or ICC-tagged frames to linear BT.709 with
-//! `zenpixels-convert` (`cms-lcms`) first, refusing untagged or unknown color
-//! spaces up front (compiled in CI at
-//! `examples/zenpsy-examples/examples/cms_convert.rs`). Preserve alpha into
-//! `formats::RGBAF32_LINEAR` and let [`IqaAlphaMetric`] (or
-//! [`composite_iqa_alpha`]) apply the deterministic IQA noise matte, or use
+//! let ref_norm = alpha::normalize(&ref_frame, (0, 0), opts)?;
+//! let cand_norm = alpha::normalize(&cand_frame, (0, 0), opts)?;
+//! let eval = score(&mut metric, &ref_norm.as_view(), &cand_norm.as_view(), opts)?;
+//! ```
+//!
+//! ## ICC-tagged and CMYK inputs
+//!
+//! Convert ICC-tagged or CMYK frames to linear BT.709 with `zenpixels-convert`
+//! (`cms-lcms`) first, refusing untagged or unknown color spaces up front
+//! (compiled in CI at `examples/zenpsy-examples/examples/cms_convert.rs`).
+//! Preserve alpha into `formats::RGBAF32_LINEAR` and pass the result to
+//! `zenpsy_api::alpha::normalize`, or use
 //! `AlphaPolicy::CompositeOnto(solid_bg)` only when flattening onto a known
 //! fixed display background:
 //!
@@ -207,7 +217,7 @@
 //!     AlphaMode, ColorServices, ColorSpace, ConvertExt, ConvertPolicy, Lcms, PixelBuf, PixelView,
 //!     Primaries, Transfer, formats,
 //! };
-//! use zenpsy_api::{EvalOpts, FrameView, IqaAlphaMetric, score};
+//! use zenpsy_api::{EvalOpts, FrameView, alpha, score};
 //!
 //! fn to_linear_bt709(
 //!     view: &PixelView<'_>,
@@ -225,7 +235,7 @@
 //!         _ => {}
 //!     }
 //!     if view.format().color().alpha() != AlphaMode::None {
-//!         // Preserve linear alpha for `IqaAlphaMetric` / `composite_iqa_alpha`.
+//!         // Preserve linear alpha for `zenpsy_api::alpha::normalize`.
 //!         Ok(view.convert_to(&formats::RGBAF32_LINEAR, cms_policy)?)
 //!     } else {
 //!         Ok(view.convert_to(&formats::RGBF32_LINEAR, cms_policy)?)
@@ -236,10 +246,9 @@
 //! let cms_policy = ConvertPolicy::working_linear()
 //!     .with_color_services(&services)
 //!     .with_icc_substitution(false);
-//! // Wrap any RGB metric so alpha-bearing frames use the canonical IQA noise matte
-//! // and opaque frames pass through zero-copy:
-//! // let mut metric = IqaAlphaMetric::new(my_rgb_metric);
-//! // let eval = score(&mut metric, &ref_frame, &cand_frame, EvalOpts::new())?;
+//! // Then normalize alpha (zero-copy if opaque) before calling `score`:
+//! // let norm = alpha::normalize(&frame, (0, 0), EvalOpts::new())?;
+//! // let eval = score(&mut metric, &ref_norm.as_view(), &norm.as_view(), EvalOpts::new())?;
 //! ```
 //!
 //! # Implementing a metric
@@ -329,7 +338,7 @@
 //! | [`PrepareReference`] + [`WarmReference`] | [`prepare_reference`] → [`PreparedReference`] | Precompute reference work once and score many candidates |
 //! | [`PrepareRegion`] | [`PreparedReference::prepare_region`] | Score local rectangular tiles against a prepared reference |
 //! | [`PreparePatchSession`] + [`PatchSession`] | [`PreparedReference::prepare_patch_session`] → [`PreparedPatchSession`] | Incremental full-frame dirty-rectangle updates for encoders |
-//! | Any of the above + [`IqaAlphaMetric::new`] | [`IqaAlphaMetric`], [`composite_iqa_alpha`] | Score BT.709 alpha frames on the canonical linear noise matte (zero-copy on opaque) |
+//! | Any RGB metric + `alpha::normalize` | `alpha::normalize` (feature `alpha`) | Composite SDR alpha frames onto the canonical linear noise matte (zero-copy on opaque) |
 //! | Any of the above + [`Erased::new`] | [`DynMetric`], [`DynPrepareReference`] | Store different metric types behind `dyn` |
 //! | [`cues::CueModel`] / [`cues::PrepareCueModel`] | [`cues::analyze_cues`] | Extract spatial importance cues and semantic regions (or inject [`cues::PrecomputedCues`]) |
 //!
@@ -369,7 +378,8 @@
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
-mod alpha;
+#[cfg(feature = "alpha")]
+pub mod alpha;
 pub mod cues;
 mod erased;
 mod error;
@@ -383,10 +393,6 @@ mod metric;
 mod no_reference;
 mod patch;
 pub mod resource;
-pub use alpha::{
-    IqaAlphaMetric, IqaAlphaPatchSession, IqaAlphaRegion, IqaAlphaWarm, composite_iqa_alpha,
-    iqa_noise_matte_linear,
-};
 pub use enough::StopReason;
 pub use erased::{
     DynMetric, DynNoReferenceMetric, DynPatchSession, DynPrepareReference, DynWarmReference,

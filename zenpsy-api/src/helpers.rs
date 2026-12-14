@@ -5,11 +5,6 @@
 //! map-request validation ([`validate_map_request`]), and checked owned output
 //! containers ([`Assessment`], [`MapData`]) so metric crates don't have to
 //! re-implement boilerplate admission and result validation.
-//!
-//! For alpha-bearing BT.709 inputs, keep native metric implementations strictly
-//! RGB and compose them with [`crate::IqaAlphaMetric`] or preprocess inputs via
-//! [`crate::composite_iqa_alpha`] (using the canonical linear noise matte
-//! [`crate::iqa_noise_matte_linear`]).
 use crate::metric::admit;
 use crate::zenpixels::{ColorSpace, PlaneBuf, PlaneFormat, PlaneRole, SampleType, formats};
 use crate::*;

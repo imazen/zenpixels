@@ -320,6 +320,7 @@ dependencies = [
  "how-far",
  "whereat",
  "zenpixels",
+ "zenpixels-convert",
 ]
 
 [[package]]
