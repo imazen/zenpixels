@@ -9,25 +9,25 @@
 ## summary
 #
 #   pub modules                                 3
-#   pub types (struct/enum/trait/alias)        92
-#   pub consts/statics                        309
+#   pub types (struct/enum/trait/alias)        96
+#   pub consts/statics                        319
 #   pub macros                                  1
-#   free functions                             13
-#   inherent methods                          220
+#   free functions                             14
+#   inherent methods                          224
 #   struct fields                              70
 #   enum variants                              91
 #   re-exports                                  4
-#   trait roster entries (type × trait)       216
+#   trait roster entries (type × trait)       238
 #   conditional trait impls (verbatim)         21
 #   auto-trait-complete types                  34
-#   auto-trait exceptions                      15
+#   auto-trait exceptions                      19
 #
 # per-module pub lines:
-#   (root)                          636
+#   (root)                          655
 #   cues                             67
 #   resource                        100
 
-## items (677 lines)
+## items (696 lines)
 
 pub mod zenpsy_api
 pub use StopReason
@@ -435,6 +435,23 @@ pub const fn Implementation::new(&'static str, &'static str, u32) -> Self
 pub const fn Implementation::score_revision(&self) -> u32
 pub const fn Implementation::with_backend(self, Backend) -> Self
 pub const fn Implementation::with_build(self, core::option::Option<&'static str>) -> Self
+pub struct IqaAlphaMetric<M>
+pub const fn IqaAlphaMetric<M>::inner(&self) -> &M
+pub const fn IqaAlphaMetric<M>::inner_mut(&mut self) -> &mut M
+pub fn IqaAlphaMetric<M>::into_inner(self) -> M
+pub const fn IqaAlphaMetric<M>::new(M) -> Self
+pub struct IqaAlphaPatchSession<S>
+pub const fn IqaAlphaPatchSession<S>::inner(&self) -> &S
+pub const fn IqaAlphaPatchSession<S>::inner_mut(&mut self) -> &mut S
+pub fn IqaAlphaPatchSession<S>::into_inner(self) -> S
+pub struct IqaAlphaRegion<R>
+pub const fn IqaAlphaRegion<R>::inner(&self) -> &R
+pub const fn IqaAlphaRegion<R>::inner_mut(&mut self) -> &mut R
+pub fn IqaAlphaRegion<R>::into_inner(self) -> R
+pub struct IqaAlphaWarm<P>
+pub const fn IqaAlphaWarm<P>::inner(&self) -> &P
+pub const fn IqaAlphaWarm<P>::inner_mut(&mut self) -> &mut P
+pub fn IqaAlphaWarm<P>::into_inner(self) -> P
 #[non_exhaustive] pub struct MapGrid
 pub const fn MapGrid::cell_bounds(self, u32, u32) -> (i64, i64, i64, i64)
 pub const fn MapGrid::cell_height(self) -> u32
@@ -691,8 +708,10 @@ pub fn WarmReference::release_scratch(&mut self)
 pub fn WarmReference::score_specs(&self) -> &[ScoreSpec]
 pub fn WarmReference::with_evaluation(&mut self, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
 pub fn WarmReference::with_evaluation_shared(&self, &FrameView<'_>, EvalOpts<'_>, &mut dyn core::ops::function::FnMut(&EvaluationRef<'_>) -> MetricResult<()>) -> MetricResult<()>
+pub fn composite_iqa_alpha(&FrameView<'_>, (u32, u32), EvalOpts<'_>) -> MetricResult<core::option::Option<zenpixels::pixel::buf::PixelBuf>>
 pub fn fail<T>(MetricError) -> MetricResult<T>
 pub fn find_metric_error<'a>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a MetricError>
+pub const fn iqa_noise_matte_linear(u32, u32) -> f32
 pub fn is_stopped(&whereat::at::At<MetricError>) -> bool
 pub fn plan_prepare<M: PrepareReference + ?core::marker::Sized>(&M, &resource::ResourceQuery<'_>) -> MetricResult<resource::ResourcePlan>
 pub fn plan_score<M: Metric + ?core::marker::Sized>(&M, &resource::ResourceQuery<'_>) -> MetricResult<resource::ResourcePlan>
@@ -707,7 +726,7 @@ pub type DynNoReferenceMetric<'a> = (dyn NoReferenceMetric<Output = ErasedEvalua
 pub type DynPatchSession<'a> = (dyn PatchSession<Output = ErasedEvaluation> + 'a)
 pub type MetricResult<T> = core::result::Result<T, whereat::at::At<MetricError>>
 
-## trait impls (51 types)
+## trait impls (55 types)
 
 Backend: Clone, Copy, Debug, Eq, Hash, PartialEq
 Direction: Clone, Copy, Debug, Eq, PartialEq
@@ -718,6 +737,10 @@ EvalOpts<'a>: Clone, Copy
 EvaluationRef<'a>: Clone, Copy
 FrameView<'a>: Clone, Debug, From<zenpixels::groups::ImageSignalView<'a>>, From<zenpixels::pixel::view::PixelView<'a>>, From<zenpixels::planar::PlanarView<'a>>
 Implementation: Clone, Copy, Debug, Eq, Hash, PartialEq
+IqaAlphaMetric<M>: Clone, Copy, Debug, Metric, NoReferenceMetric, PrepareReference
+IqaAlphaPatchSession<S>: Clone, Copy, Debug, PatchSession
+IqaAlphaRegion<R>: Clone, Copy, Debug, PreparePatchSession, PrepareRegion, WarmReference
+IqaAlphaWarm<P>: Clone, Copy, Debug, PreparePatchSession, PrepareRegion, WarmReference
 MapGrid: Clone, Copy, Debug, Eq, PartialEq
 MapNormalization: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 MapRequest<'a>: Clone, Copy, Debug, Eq, PartialEq
@@ -789,6 +812,10 @@ ErasedEvaluation: !RefUnwindSafe !Send !Sync !UnwindSafe
 EvalOpts<'a>: !RefUnwindSafe !UnwindSafe
 EvaluationRef<'a>: !RefUnwindSafe !Send !Sync !UnwindSafe
 FrameView<'a>: !RefUnwindSafe !UnwindSafe
+IqaAlphaMetric<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+IqaAlphaPatchSession<S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+IqaAlphaRegion<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+IqaAlphaWarm<P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 MapView<'a>: !RefUnwindSafe !UnwindSafe
 MetricError: !RefUnwindSafe !UnwindSafe
 PairedEvaluation<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
