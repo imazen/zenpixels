@@ -189,9 +189,10 @@
 //! including wide-gamut `Display P3`, `BT.2020`, `Adobe RGB`, `GrayAlpha`,
 //! `BGRA`/`RGBx`/`BGRx`, and planar RGBA/YCbCrA) are converted row-by-row to
 //! linear BT.709 `RGBF32_LINEAR` and composited onto the chosen
-//! `MattePattern` (by default `alpha::MattePattern::LinearNoise02To08`, the
-//! canonical deterministic `[0.2, 0.8]` linear-light gray noise matte
-//! bit-identical to `zensim`). For sub-regions and dirty-rect patches, pass
+//! `MattePattern` (by default `alpha::MattePattern::SmoothWave02To08`, a
+//! tilted mesoscale smooth wave in `[0.2, 0.8]` avoiding contrast-masking
+//! collapse, or `alpha::MattePattern::LinearNoise02To08` for bit-exact `zensim`
+//! compatibility). For sub-regions and dirty-rect patches, pass
 //! `origin = (rect.x, rect.y)` so tile composites match full-frame compositing
 //! bit-for-bit.
 //!

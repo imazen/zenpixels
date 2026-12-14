@@ -169,6 +169,29 @@ fn make_rgbaf32_premul(rgba8: &[u8], lut: &[f32; 256]) -> Vec<u8> {
     out
 }
 
+fn bench_norm(
+    g: &mut zenbench::BenchGroup,
+    name: &'static str,
+    buf: Arc<Vec<u8>>,
+    w: u32,
+    h: u32,
+    fmt: PixelFormat,
+    pat: MattePattern,
+) {
+    g.bench(name, move |b| {
+        let view = PixelView::from_bytes(&buf, w, h, &fmt).unwrap();
+        let frame = FrameView::from(view);
+        let opts = EvalOpts::new();
+        b.iter(|| {
+            let owned = normalize(black_box(&frame), pat, (0, 0), opts)
+                .unwrap()
+                .into_owned()
+                .unwrap();
+            black_box(owned.as_view().row(h - 1)[0])
+        })
+    });
+}
+
 fn main() {
     let lut = Arc::new(srgb_u8_to_linear_lut());
     let premul_u8_fmt = PixelFormat::new(
@@ -212,7 +235,7 @@ fn main() {
                 });
             }
 
-            // 2. RGBA8_SRGB straight: paired A/B against zensim-formula direct baseline
+            // 2. RGBA8_SRGB straight: paired A/B noise vs wave vs zensim-formula direct baseline
             {
                 let buf_a = Arc::clone(&rgba8);
                 let buf_b = Arc::clone(&rgba8);
@@ -220,19 +243,26 @@ fn main() {
                 suite.group(format!("rgba8_srgb_straight/{label}"), move |g| {
                     g.throughput(Throughput::Elements(pixels));
                     g.config().max_time(Duration::from_millis(1200));
-                    g.bench("normalize", move |b| {
-                        let view =
-                            PixelView::from_bytes(&buf_a, w, h, &formats::RGBA8_SRGB).unwrap();
-                        let frame = FrameView::from(view);
-                        let opts = EvalOpts::new();
-                        b.iter(|| {
-                            let norm =
-                                normalize(black_box(&frame), MattePattern::default(), (0, 0), opts)
-                                    .unwrap();
-                            let owned = norm.into_owned().unwrap();
-                            black_box(owned.as_view().row(h - 1)[0])
-                        })
-                    });
+                    bench_norm(
+                        g,
+                        "normalize",
+                        buf_a,
+                        w,
+                        h,
+                        formats::RGBA8_SRGB.clone(),
+                        MattePattern::LinearNoise02To08,
+                    );
+                    if w == 1920 {
+                        bench_norm(
+                            g,
+                            "normalize_wave",
+                            Arc::clone(&buf_b),
+                            w,
+                            h,
+                            formats::RGBA8_SRGB.clone(),
+                            MattePattern::SmoothWave02To08,
+                        );
+                    }
                     g.bench("zensim_direct", move |b| {
                         b.iter(|| {
                             let owned =
@@ -243,92 +273,66 @@ fn main() {
                 });
             }
 
-            // 3. RGBA8_SRGB premultiplied
-            {
-                let buf = Arc::clone(&rgba8_premul);
-                let fmt = premul_u8_fmt.clone();
-                suite.group(format!("rgba8_srgb_premul/{label}"), move |g| {
+            // 3–5. Encoded premul, Display P3, RGBA16 straight
+            for (group_name, buf, fmt) in [
+                (
+                    "rgba8_srgb_premul",
+                    Arc::clone(&rgba8_premul),
+                    premul_u8_fmt.clone(),
+                ),
+                (
+                    "display_p3_rgba8_straight",
+                    Arc::clone(&rgba8),
+                    formats::RGBA8_DISPLAY_P3.clone(),
+                ),
+                (
+                    "rgba16_srgb_straight",
+                    Arc::clone(&rgba16),
+                    formats::RGBA16_SRGB.clone(),
+                ),
+            ] {
+                suite.group(format!("{group_name}/{label}"), move |g| {
                     g.throughput(Throughput::Elements(pixels));
                     g.config().max_time(Duration::from_millis(1000));
-                    g.bench("normalize", move |b| {
-                        let view = PixelView::from_bytes(&buf, w, h, &fmt).unwrap();
-                        let frame = FrameView::from(view);
-                        let opts = EvalOpts::new();
-                        b.iter(|| {
-                            let norm =
-                                normalize(black_box(&frame), MattePattern::default(), (0, 0), opts)
-                                    .unwrap();
-                            let owned = norm.into_owned().unwrap();
-                            black_box(owned.as_view().row(h - 1)[0])
-                        })
-                    });
+                    bench_norm(
+                        g,
+                        "normalize",
+                        buf,
+                        w,
+                        h,
+                        fmt,
+                        MattePattern::LinearNoise02To08,
+                    );
                 });
             }
 
-            // 4. Display P3 RGBA8 straight
-            {
-                let buf = Arc::clone(&rgba8);
-                suite.group(format!("display_p3_rgba8_straight/{label}"), move |g| {
-                    g.throughput(Throughput::Elements(pixels));
-                    g.config().max_time(Duration::from_millis(1000));
-                    g.bench("normalize", move |b| {
-                        let view =
-                            PixelView::from_bytes(&buf, w, h, &formats::RGBA8_DISPLAY_P3).unwrap();
-                        let frame = FrameView::from(view);
-                        let opts = EvalOpts::new();
-                        b.iter(|| {
-                            let norm =
-                                normalize(black_box(&frame), MattePattern::default(), (0, 0), opts)
-                                    .unwrap();
-                            let owned = norm.into_owned().unwrap();
-                            black_box(owned.as_view().row(h - 1)[0])
-                        })
-                    });
-                });
-            }
-
-            // 5. RGBA16 BT.709 sRGB straight
-            {
-                let buf = Arc::clone(&rgba16);
-                suite.group(format!("rgba16_srgb_straight/{label}"), move |g| {
-                    g.throughput(Throughput::Elements(pixels));
-                    g.config().max_time(Duration::from_millis(1000));
-                    g.bench("normalize", move |b| {
-                        let view =
-                            PixelView::from_bytes(&buf, w, h, &formats::RGBA16_SRGB).unwrap();
-                        let frame = FrameView::from(view);
-                        let opts = EvalOpts::new();
-                        b.iter(|| {
-                            let norm =
-                                normalize(black_box(&frame), MattePattern::default(), (0, 0), opts)
-                                    .unwrap();
-                            let owned = norm.into_owned().unwrap();
-                            black_box(owned.as_view().row(h - 1)[0])
-                        })
-                    });
-                });
-            }
-
-            // 6. RGBAF32_LINEAR straight: paired A/B normalize (SIMD) vs scalar baseline
+            // 6. RGBAF32_LINEAR straight: paired A/B noise vs wave vs scalar baseline
             {
                 let buf_a = Arc::clone(&rgbaf32);
                 let buf_b = Arc::clone(&rgbaf32);
                 suite.group(format!("rgbaf32_linear_straight/{label}"), move |g| {
                     g.throughput(Throughput::Elements(pixels));
                     g.config().max_time(Duration::from_millis(1200));
-                    g.bench("normalize", move |b| {
-                        let view =
-                            PixelView::from_bytes(&buf_a, w, h, &formats::RGBAF32_LINEAR).unwrap();
-                        let frame = FrameView::from(view);
-                        let opts = EvalOpts::new();
-                        b.iter(|| {
-                            let norm =
-                                normalize(black_box(&frame), MattePattern::default(), (0, 0), opts)
-                                    .unwrap();
-                            let owned = norm.into_owned().unwrap();
-                            black_box(owned.as_view().row(h - 1)[0])
-                        })
-                    });
+                    bench_norm(
+                        g,
+                        "normalize",
+                        buf_a,
+                        w,
+                        h,
+                        formats::RGBAF32_LINEAR.clone(),
+                        MattePattern::LinearNoise02To08,
+                    );
+                    if w == 1920 {
+                        bench_norm(
+                            g,
+                            "normalize_wave",
+                            Arc::clone(&buf_b),
+                            w,
+                            h,
+                            formats::RGBAF32_LINEAR.clone(),
+                            MattePattern::SmoothWave02To08,
+                        );
+                    }
                     g.bench("scalar_ref", move |b| {
                         b.iter(|| {
                             let owned = scalar_rgbaf32_to_linear(black_box(&buf_b), w, h, false);
@@ -338,7 +342,7 @@ fn main() {
                 });
             }
 
-            // 7. RGBAF32_LINEAR premultiplied: paired A/B normalize (SIMD) vs scalar baseline
+            // 7. RGBAF32_LINEAR premultiplied: paired A/B noise vs wave vs scalar baseline
             {
                 let buf_a = Arc::clone(&rgbaf32_premul);
                 let buf_b = Arc::clone(&rgbaf32_premul);
@@ -346,18 +350,26 @@ fn main() {
                 suite.group(format!("rgbaf32_linear_premul/{label}"), move |g| {
                     g.throughput(Throughput::Elements(pixels));
                     g.config().max_time(Duration::from_millis(1200));
-                    g.bench("normalize", move |b| {
-                        let view = PixelView::from_bytes(&buf_a, w, h, &fmt).unwrap();
-                        let frame = FrameView::from(view);
-                        let opts = EvalOpts::new();
-                        b.iter(|| {
-                            let norm =
-                                normalize(black_box(&frame), MattePattern::default(), (0, 0), opts)
-                                    .unwrap();
-                            let owned = norm.into_owned().unwrap();
-                            black_box(owned.as_view().row(h - 1)[0])
-                        })
-                    });
+                    bench_norm(
+                        g,
+                        "normalize",
+                        buf_a,
+                        w,
+                        h,
+                        fmt.clone(),
+                        MattePattern::LinearNoise02To08,
+                    );
+                    if w == 1920 {
+                        bench_norm(
+                            g,
+                            "normalize_wave",
+                            Arc::clone(&buf_b),
+                            w,
+                            h,
+                            fmt,
+                            MattePattern::SmoothWave02To08,
+                        );
+                    }
                     g.bench("scalar_ref", move |b| {
                         b.iter(|| {
                             let owned = scalar_rgbaf32_to_linear(black_box(&buf_b), w, h, true);

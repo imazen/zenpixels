@@ -15,21 +15,22 @@
 #   free functions                              6
 #   inherent methods                            5
 #   struct fields                               3
-#   enum variants                               6
+#   enum variants                               7
 #   trait roster entries (type × trait)        10
 #   auto-trait-complete types                   3
 #   auto-trait exceptions                       4
 #
 # per-module pub lines:
 #   (root)                            4
-#   alpha                             6
+#   alpha                             7
 #   helpers                          21
 
-## items (31 lines)
+## items (32 lines)
 
 pub mod alpha
 #[non_exhaustive] pub enum alpha::MattePattern
 pub alpha::MattePattern::LinearNoise02To08
+pub alpha::MattePattern::SmoothWave02To08
 pub const fn alpha::MattePattern::sample_linear(self, u32, u32) -> f32
 pub struct alpha::NormalizedFrame<'a>(_)
 pub fn alpha::NormalizedFrame<'a>::as_view(&self) -> FrameView<'_>

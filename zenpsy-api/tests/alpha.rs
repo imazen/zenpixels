@@ -104,8 +104,8 @@ fn noise_matte_coordinates_match_zensim_bit_exact() {
         h ^= h >> 16;
         0.2 + (h & 0xFFFF) as f32 * (0.6 / 65535.0)
     };
-    let pat = MattePattern::default();
-    assert_eq!(pat, MattePattern::LinearNoise02To08);
+    assert_eq!(MattePattern::default(), MattePattern::SmoothWave02To08);
+    let pat = MattePattern::LinearNoise02To08;
     for &(x, y) in &[(0, 0), (1, 0), (0, 1), (37, 91), (4095, 2048)] {
         let got = pat.sample_linear(x, y);
         assert_eq!(got.to_bits(), expected(x, y).to_bits());
@@ -120,6 +120,32 @@ fn noise_matte_coordinates_match_zensim_bit_exact() {
         max_v = max_v.max(v);
     }
     assert!(min_v < 0.21 && max_v > 0.79);
+}
+
+#[test]
+fn smooth_wave_bounds_mean_nonseparable_and_trig_accuracy() {
+    let pat = MattePattern::SmoothWave02To08;
+    let (a1, a2) = (22.0f64.to_radians(), 114.0f64.to_radians());
+    let (f1, f2) = (
+        core::f64::consts::TAU / 64.0,
+        core::f64::consts::TAU / (64.0 / 1.07),
+    );
+    let (mut sum, mut lo, mut hi, mut max_err) = (0.0f64, 1.0f32, 0.0f32, 0.0f64);
+    for y in 0..256u32 {
+        for x in 0..256u32 {
+            let v = pat.sample_linear(x, y);
+            assert!((0.2..=0.8).contains(&v));
+            (lo, hi, sum) = (lo.min(v), hi.max(v), sum + f64::from(v));
+            let ex = 0.5
+                + 0.15 * (f1 * (f64::from(x) * a1.cos() + f64::from(y) * a1.sin())).sin()
+                + 0.15 * (f2 * (f64::from(x) * a2.cos() + f64::from(y) * a2.sin())).cos();
+            max_err = max_err.max((f64::from(v) - ex).abs());
+        }
+    }
+    assert!(lo < 0.21 && hi > 0.79 && (sum / 65536.0 - 0.5).abs() < 0.01 && max_err < 6e-4);
+    let d = (pat.sample_linear(0, 0) + pat.sample_linear(23, 31))
+        - (pat.sample_linear(0, 31) + pat.sample_linear(23, 0));
+    assert!(d.abs() > 0.02);
 }
 
 #[test]
