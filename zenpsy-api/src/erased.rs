@@ -335,6 +335,12 @@ where
     P::Output: 'static,
 {
     type Output = ErasedEvaluation;
+    fn score_specs(&self) -> &[ScoreSpec] {
+        self.inner.score_specs()
+    }
+    fn map_specs(&self) -> &[ScoreSpec] {
+        self.inner.map_specs()
+    }
     fn is_deterministic(&self) -> bool {
         self.inner.is_deterministic()
     }
@@ -815,6 +821,12 @@ impl<M: Metric + ?Sized> Metric for Box<M> {
 }
 impl<P: WarmReference + ?Sized> WarmReference for Box<P> {
     type Output = P::Output;
+    fn score_specs(&self) -> &[ScoreSpec] {
+        (**self).score_specs()
+    }
+    fn map_specs(&self) -> &[ScoreSpec] {
+        (**self).map_specs()
+    }
     fn is_deterministic(&self) -> bool {
         (**self).is_deterministic()
     }

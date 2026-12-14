@@ -302,24 +302,45 @@
 //! | [`PrepareRegion`] | [`PreparedReference::prepare_region`] | Score local rectangular tiles against a prepared reference |
 //! | [`PreparePatchSession`] + [`PatchSession`] | [`PreparedReference::prepare_patch_session`] → [`PreparedPatchSession`] | Incremental full-frame dirty-rectangle updates for encoders |
 //! | Any of the above + [`Erased::new`] | [`DynMetric`], [`DynPrepareReference`] | Store different metric types behind `dyn` |
+//! | [`cues::CueModel`] / [`cues::PrepareCueModel`] | [`cues::analyze_cues`] | Extract spatial importance cues and semantic regions (or inject [`cues::PrecomputedCues`]) |
 //!
 //! # Quick glossary
 //!
 //! - **Cold / one-shot:** scoring via [`score`] with no precomputed reference cache.
 //! - **Prepared / warm reference:** a [`PreparedReference`] holding reusable precomputed reference state.
 //! - **Loss ([`Score::loss`]):** non-negative, lower-is-better distance from the metric's `perfect` value (`0.0` = identical to perfect; not bounded to `[0, 1]`; `None` if no finite perfect value is defined).
-//! - **Heatmap / map ([`MapView`]):** optional 2D spatial error grid requested via [`EvalOpts::with_native_map`] or [`EvalOpts::with_map`].
+//! - **Scale linearity ([`ScoreScale`]):** whether a scalar is a compressed [`ScoreScale::Psychophysical`] headline score, a degree-1 [`ScoreScale::PerceptualDistance`], or a pre-compression [`ScoreScale::LinearEnergy`] suitable for regional Lagrangian RDO (`ΔE + λ · ΔR` via [`Evaluation::linear_energy_score`]).
+//! - **Heatmap / map ([`MapView`]):** optional 2D spatial error grid requested via [`EvalOpts::with_native_map`] or [`EvalOpts::with_map`], carrying explicit [`MapNormalization`] ([`MapNormalization::Density`] vs [`MapNormalization::AdditiveShare`]) and conservative tile-overlap pooling via [`MapView::visit_rect_densities`].
 //! - **Lending (`with_evaluation`):** a callback API borrowing an [`EvaluationRef`] only until the closure returns, letting metrics reuse scratch buffers.
 //! - **Errors ([`MetricResult`]):** `Result<T, whereat::At<MetricError>>` — branch on `err.error().kind()`.
 //!
+//! # Designing maps & sessions for codec loops
+//!
+//! Metric authors and encoder authors divide responsibility cleanly:
+//! - **Metric crates own perceptual measurement & geometry:** honest color/range
+//!   admission, dual scalar emission (headline [`ScoreScale::Psychophysical`] plus
+//!   pre-compression [`ScoreScale::LinearEnergy`]), explicit
+//!   [`MapNormalization`] (`Density` vs Euler `AdditiveShare`), native [`MapGrid`]
+//!   placement without blurred upsampling, `f64` running patch accumulators, and
+//!   `patch_halo_pixels()` / transactional [`PatchSession::try_patch`].
+//! - **Codecs own rate-distortion adaptation:** degree-1 power-law calibration,
+//!   AM-GM tile equilibrium, codec-specific distance-to-target curves `T(d)`,
+//!   stream-faithful in-loop reconstruction, chain-rule `λ_E = λ_score / |df/dE|`,
+//!   and heterogeneous cross-metric veto policies.
+//!
+//! See `docs/zenpsy-map-and-codec-contract.md` in the `zenpixels` repository for
+//! the full mathematical contract and a six-role JPEG XL VarDCT case study.
+//!
 //! Metric authors can validate implementations with the companion `zenpsy-testkit`
-//! crate, and enable the `implementer-helpers` feature for [`helpers`].
+//! crate (including `check_map_semantics`), and enable the `implementer-helpers`
+//! feature for [`helpers`].
 #![no_std]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
+pub mod cues;
 mod erased;
 mod error;
 mod eval;
@@ -341,7 +362,10 @@ pub use error::{
     ErrorKind, MetricError, MetricResult, ResultMetricExt, fail, find_metric_error, is_stopped,
     stop_reason,
 };
-pub use eval::{Direction, Evaluation, EvaluationRef, Score, ScoreSpec};
+pub use eval::{
+    Direction, Evaluation, EvaluationRef, MapNormalization, Score, ScoreScale, ScoreSpec,
+    SpatialPooling,
+};
 pub use frame::FrameView;
 pub use how_far;
 pub use identity::{Backend, Implementation, MetricId};

@@ -9,15 +9,16 @@
 
 ## summary
 #
-#   inherent methods                           36
-#   trait roster entries (type × trait)        21
+#   inherent methods                           40
+#   trait roster entries (type × trait)        29
 #   conditional trait impls (verbatim)          2
 #
 # per-module pub lines:
-#   (root)                           25
+#   (root)                           26
+#   cues                              3
 #   resource                         11
 
-## items (36 lines)
+## items (40 lines)
 
 pub fn Backend::assert_fields_are_eq(&self)
 pub fn Erased<M, erased::Caps<S, R, K>>::plan_prepare_erased(&self, &resource::ResourceQuery<'_>) -> MetricResult<resource::ResourcePlan>
@@ -44,6 +45,10 @@ pub fn Implementation::assert_fields_are_eq(&self)
 pub fn MapGrid::assert_fields_are_eq(&self)
 pub fn MapRequest<'a>::assert_fields_are_eq(&self)
 pub fn MetricId::assert_fields_are_eq(&self)
+pub fn SpatialPooling::assert_fields_are_eq(&self)
+pub fn cues::CueKind::assert_fields_are_eq(&self)
+pub fn cues::CueSpec::assert_fields_are_eq(&self)
+pub fn cues::RegionKind::assert_fields_are_eq(&self)
 pub fn resource::FrameLayoutSpec::assert_fields_are_eq(&self)
 pub fn resource::FrameSpec::assert_fields_are_eq(&self)
 pub fn resource::MemoryAmount::assert_fields_are_eq(&self)
@@ -56,7 +61,7 @@ pub fn resource::ResourcePlan::assert_fields_are_eq(&self)
 pub fn resource::ScaleGeometry::assert_fields_are_eq(&self)
 pub fn resource::ScaleLayout::assert_fields_are_eq(&self)
 
-## trait impls (21 types)
+## trait impls (29 types)
 
 Backend: TrivialClone
 Direction: TrivialClone
@@ -65,11 +70,19 @@ EvalOpts<'a>: TrivialClone
 EvaluationRef<'a>: TrivialClone
 Implementation: TrivialClone
 MapGrid: TrivialClone
+MapNormalization: TrivialClone
 MapRequest<'a>: TrivialClone
 MapView<'a>: TrivialClone
 PatchDecision: TrivialClone
 ReferenceMemory: TrivialClone
 Score<'a>: TrivialClone
+ScoreScale: TrivialClone
+SpatialPooling: TrivialClone
+cues::CueKind: TrivialClone
+cues::CueScale: TrivialClone
+cues::CueView<'a>: TrivialClone
+cues::RegionKind: TrivialClone
+cues::SemanticRegion: TrivialClone
 resource::MemoryAmount: TrivialClone
 resource::MemoryFootprint: TrivialClone
 resource::MemoryFormula: TrivialClone

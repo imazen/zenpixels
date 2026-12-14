@@ -328,9 +328,27 @@ impl Metric for MeanAbsDiff {
 | Store different metric types in one `Vec` / `Box<dyn ...>` | `Erased::new(metric)` with `DynMetric` or `DynPrepareReference` (opt into `.enable_sync()`, `.enable_region()`, `.enable_patch()`) |
 | Single-image (no-reference) metrics | `zenpsy_api::score_image(&mut metric, &image, opts)` or wrap in `PairedNoReference` for pair callers |
 | Per-pixel error heatmaps | `EvalOpts::new().with_native_map()` or `.with_map("key")`, then `eval.primary_map()` / `MapView` |
+| Spatial map normalization & tile pooling | Tag `ScoreSpec` with `ScoreScale` (`Psychophysical` vs `LinearEnergy`), `MapNormalization` (`Density` vs `AdditiveShare`), and `SpatialPooling` (`Mean` / `Lp` / `Max`); call `Evaluation::linear_energy_score()`, `PreparedReference::{score_specs, map_specs}`, and `MapView::visit_rect_densities` / `mean_rect_density` / `max_rect_density` |
+| Visual cues & salience DI | `zenpsy_api::cues` (`CueModel`, `PrepareCueModel`, `PrecomputedCues`, `CueView`, `SemanticRegion`, `analyze_cues`) + `MapView::cue_weighted_mean_rect_density` (see [`docs/zenpsy-cues-and-pytorch-bridge.md`](https://github.com/imazen/zenpixels/blob/main/docs/zenpsy-cues-and-pytorch-bridge.md)) |
 | Cancellation, timeouts, or pixel/thread caps | `EvalOpts::new().with_pulse(pulse)` (using `how_far::Pulse`), `.with_max_pixels(n)`, `.with_max_threads(n)` |
 | Pre-allocation RAM/VRAM/time planning | `plan_score`, `plan_prepare`, `PreparedReference::plan_score` / `plan_region` / `plan_patch_session`, `ResourcePlan::combine_warm`, `at_cores` (see [docs/zenpsy-resource-planning.md](../docs/zenpsy-resource-planning.md)) |
 | Encoder block-level optimization loops | `PreparedReference::prepare_region` (independent local tiles) or `PreparedReference::prepare_patch_session` (`probe_patch`, `apply_patch`, `try_patch` for full-frame incremental updates across patch borders) |
+
+## Designing & Using Spatial Maps in Encoders
+
+Metrics own **perceptual measurement and geometry**: emit both your human-calibrated
+headline scalar (`ScoreScale::Psychophysical`) and any pre-compression linear energy
+(`ScoreScale::LinearEnergy`) from the same pass, declare whether spatial maps are
+intensive densities (`MapNormalization::Density`, `O(1)` per pixel) or extensive Euler
+attribution shares (`MapNormalization::AdditiveShare`, `Σ cell == energy`), keep native
+`MapGrid` cell placement verbatim, accumulate `PatchSession` totals in `f64`, and validate
+with `zenpsy_testkit::check_map_semantics`.
+
+Codecs own **rate-distortion adaptation**: degree-1 power-law calibration, AM-GM block
+equilibrium, codec-specific distance-to-target tables `T(d)`, stream-faithful in-loop
+reconstruction, and heterogeneous cross-metric veto policies. See
+[`docs/zenpsy-map-and-codec-contract.md`](https://github.com/imazen/zenpixels/blob/main/docs/zenpsy-map-and-codec-contract.md)
+for the complete contract and a six-role JPEG XL VarDCT case study.
 
 ## Features
 

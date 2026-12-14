@@ -344,6 +344,8 @@ pub enum OperationKind {
         /// Dirty rectangle within the full frame.
         region: PixelRect,
     },
+    /// Single-frame visual-importance / semantic cue extraction ([`crate::cues::CueModel`]).
+    AnalyzeCues,
 }
 
 /// Whether caller expects owned output buffers or borrowed lending callbacks.
@@ -1909,6 +1911,22 @@ impl MetricCostProfile {
                     self.eval_ns_per_px,
                 ))
             }
+            OperationKind::AnalyzeCues => {
+                let r = query.reference();
+                let px = self.check_dims(r.width(), r.height(), query, self.min_size)?;
+                let scratch = self.eval_warm_scratch(r, want_map, est_t, bnd_t)?;
+                let out = self.owned_output(px, want_map, query.delivery())?;
+                Ok(with_wall(
+                    ResourcePlan::modeled(op)
+                        .with_context_init(self.context_init)
+                        .with_eval_scratch(scratch)
+                        .with_output(out)
+                        .with_concurrency(lanes)
+                        .with_max_scaling_threads(bnd_t),
+                    px,
+                    self.eval_ns_per_px,
+                ))
+            }
         }
     }
 
@@ -1939,7 +1957,7 @@ impl MetricCostProfile {
                 validate_standard_rgb_spec(query.effective_candidate(), self.min_size)
                     .map_err(tag)?;
             }
-            OperationKind::PrepareReference => {
+            OperationKind::PrepareReference | OperationKind::AnalyzeCues => {
                 validate_standard_rgb_spec(query.reference(), self.min_size).map_err(tag)?;
             }
             OperationKind::WarmEvaluate

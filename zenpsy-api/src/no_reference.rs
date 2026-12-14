@@ -214,6 +214,9 @@ where
 }
 impl<M: NoReferenceMetric> WarmReference for PairedReference<M> {
     type Output = PairedEvaluation<M::Output>;
+    fn map_specs(&self) -> &[ScoreSpec] {
+        self.metric.map_specs()
+    }
     fn plan_eval(&self, query: &ResourceQuery<'_>) -> MetricResult<ResourcePlan> {
         let cand_query = query.with_reference_spec(query.effective_candidate().clone());
         let c_plan = self.metric.plan_image_resources(&cand_query)?;

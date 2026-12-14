@@ -432,6 +432,142 @@ pub fn check_maps_and_score_only<M: Metric>(metric: &mut M, p: &MetricProfile) -
     }
     Ok(())
 }
+/// Verify declared spatial-map normalization and geometric partition conservation
+/// on emitted [`MapView`]s:
+/// - For every ordered finite-perfect map, partitioning the frame into disjoint
+///   `8×8` (plus partial edge) tiles via [`MapView::mean_rect_density`] conserves
+///   the full-frame area-weighted mean density within `1e-6` relative tolerance.
+/// - When a map declares [`MapNormalization::AdditiveShare`] alongside a
+///   [`ScoreScale::LinearEnergy`] scalar, the area-normalized full-frame mean
+///   density matches that linear energy loss within `1e-3` relative tolerance
+///   (confirming `Σ_cell loss(c) ≈ E`).
+pub fn check_map_semantics<M: Metric>(metric: &mut M, p: &MetricProfile) -> Conformance {
+    profile(p)?;
+    const C: &str = "map_semantics";
+    if p.expected_primary_map.is_none() {
+        return Ok(());
+    }
+    let (w, h) = p.sample_size;
+    let full = zenpixels::PixelRect {
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+    };
+    for (domain, _) in domains(p).filter(|(_, v)| *v) {
+        let r = domain.make(p.sample_size, false, false)?;
+        let d = domain.make(p.sample_size, false, true)?;
+        let out = native(
+            score(
+                metric,
+                &r.view(),
+                &d.view(),
+                EvalOpts::new().with_native_map(),
+            ),
+            C,
+        )?;
+        let energy_loss = out.linear_energy_score().and_then(|s| s.loss());
+        let mut failure = None;
+        out.visit_maps(&mut |map| {
+            if failure.is_some() {
+                return;
+            }
+            if map.spec.direction() == Direction::Unordered
+                || !map.spec.perfect().is_some_and(f64::is_finite)
+            {
+                return;
+            }
+            let mut full_sum = 0.0f64;
+            let full_covered = match map.visit_rect_densities(full, |area, dens| {
+                full_sum += dens * (area as f64);
+            }) {
+                Ok(n) => n,
+                Err(e) => {
+                    failure = Some(fail(C, format!("full-frame density visit failed: {e:?}")));
+                    return;
+                }
+            };
+            if full_covered == 0 {
+                return;
+            }
+            let full_mean = full_sum / (full_covered as f64);
+
+            // Partition into disjoint 8x8 (+ partial edge) tiles and verify conservation.
+            let mut tile_weighted = 0.0f64;
+            let mut tile_covered_total = 0u64;
+            let mut y = 0u32;
+            while y < h {
+                let th = (h - y).min(8);
+                let mut x = 0u32;
+                while x < w {
+                    let tw = (w - x).min(8);
+                    let rect = zenpixels::PixelRect {
+                        x,
+                        y,
+                        width: tw,
+                        height: th,
+                    };
+                    let mut tsum = 0.0f64;
+                    let tcov = match map.visit_rect_densities(rect, |area, dens| {
+                        tsum += dens * (area as f64);
+                    }) {
+                        Ok(n) => n,
+                        Err(e) => {
+                            failure = Some(fail(
+                                C,
+                                format!("tile ({x},{y},{tw},{th}) density visit failed: {e:?}"),
+                            ));
+                            return;
+                        }
+                    };
+                    tile_weighted += tsum;
+                    tile_covered_total += tcov;
+                    x += tw;
+                }
+                y += th;
+            }
+            if tile_covered_total != full_covered {
+                failure = Some(fail(
+                    C,
+                    format!(
+                        "tile partition covered {tile_covered_total} px != full {full_covered} px"
+                    ),
+                ));
+                return;
+            }
+            let tol = 1e-6 * full_sum.abs().max(1.0);
+            if (tile_weighted - full_sum).abs() > tol {
+                failure = Some(fail(
+                    C,
+                    format!(
+                        "partition density conservation failed for {}: tiles={tile_weighted} vs full={full_sum}",
+                        map.spec.key()
+                    ),
+                ));
+                return;
+            }
+
+            if map.spec.map_normalization() == MapNormalization::AdditiveShare
+                && let Some(e_loss) = energy_loss
+            {
+                let e_tol = 1e-3 * e_loss.abs().max(1e-6);
+                if (full_mean - e_loss).abs() > e_tol {
+                    failure = Some(fail(
+                        C,
+                        format!(
+                            "AdditiveShare map {} mean density {full_mean} != LinearEnergy loss {e_loss}",
+                            map.spec.key()
+                        ),
+                    ));
+                }
+            }
+        });
+        if let Some(err) = failure {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
 /// Run the standard full-reference conformance suite on a [`Metric`]:
 /// identity, scores, identical-pair perfection, input admission, rotations,
 /// `NaN`/Inf handling, row padding, and heatmaps.
@@ -492,4 +628,284 @@ pub fn check_no_reference<M: NoReferenceMetric>(metric: &mut M, p: &MetricProfil
     let mut bridge = OneImage(metric);
     check_input_admission(&mut bridge, p)?;
     check_maps_and_score_only(&mut bridge, p)
+}
+
+struct AlwaysStop(how_far::StopReason);
+impl how_far::Stop for AlwaysStop {
+    fn check(&self) -> Result<(), how_far::StopReason> {
+        Err(self.0)
+    }
+}
+
+/// Run the conformance suite on a single-frame [`zenpsy_api::cues::CueModel`]:
+/// verifies non-empty stable identity, valid unique cue descriptors, finite
+/// active cue samples, valid [`MapGrid`] geometry, canonical `[0.0, 1.0]`
+/// [`zenpsy_api::cues::SemanticRegion`] bounds, pending-orientation refusal,
+/// pixel-cap and minimum-size admission, and `how_far::Pulse` stop handling.
+pub fn check_cue_model<M: zenpsy_api::cues::CueModel>(model: &mut M) -> Conformance {
+    use zenpsy_api::cues::{CueEvaluation as _, CueScale, analyze_cues};
+    const C: &str = "cue_model";
+
+    let id = model.id();
+    if id.family().is_empty() || id.implementation().crate_name().is_empty() {
+        return Err(fail(C, "empty cue model identity"));
+    }
+
+    let declared_specs = model.cue_specs().to_vec();
+    for (i, spec) in declared_specs.iter().enumerate() {
+        if spec.key().is_empty() || declared_specs[..i].iter().any(|s| s.key() == spec.key()) {
+            return Err(fail(C, "empty or duplicate declared cue_specs key"));
+        }
+    }
+
+    let min_size = model.min_size();
+    if let Some((mw, mh)) = min_size
+        && (mw == 0 || mh == 0)
+    {
+        return Err(fail(C, format!("invalid zero min_size {min_size:?}")));
+    }
+
+    let candidate_sizes: Vec<(u32, u32)> = match min_size {
+        Some((mw, mh)) => {
+            let big = (mw.max(64), mh.max(64));
+            if big == (mw, mh) {
+                vec![(mw, mh)]
+            } else {
+                vec![big, (mw, mh)]
+            }
+        }
+        None => vec![(64, 64)],
+    };
+
+    struct Chosen<O> {
+        domain: fixtures::Domain,
+        size: (u32, u32),
+        frame: fixtures::OwnedFrame,
+        out: O,
+    }
+    let mut chosen: Option<Chosen<M::Output>> = None;
+    for domain in [
+        fixtures::Domain::Srgb,
+        fixtures::Domain::Linear,
+        fixtures::Domain::Planar,
+    ] {
+        for &size in &candidate_sizes {
+            let frame = domain.make(size, false, false)?;
+            match analyze_cues(model, &frame.view(), EvalOpts::new()) {
+                Ok(out) => {
+                    chosen = Some(Chosen {
+                        domain,
+                        size,
+                        frame,
+                        out,
+                    });
+                    break;
+                }
+                Err(e)
+                    if matches!(
+                        e.error().kind(),
+                        ErrorKind::UnsupportedInput | ErrorKind::DimensionMismatch
+                    ) => {}
+                Err(e) => {
+                    return Err(fail(
+                        C,
+                        format!("unexpected cue analysis failure on ({domain:?}, {size:?}): {e:?}"),
+                    ));
+                }
+            }
+        }
+        if chosen.is_some() {
+            break;
+        }
+    }
+
+    let Some(Chosen {
+        domain,
+        size,
+        frame,
+        out,
+    }) = chosen
+    else {
+        return Err(fail(
+            C,
+            "cue model rejected all standard RGB8/Linear/Planar test fixtures",
+        ));
+    };
+
+    if model.id() != id {
+        return Err(fail(C, "cue model identity changed during analysis"));
+    }
+
+    let full = zenpixels::PixelRect::new(0, 0, size.0, size.1);
+    let mut seen_keys: Vec<String> = Vec::new();
+    for cue in out.cues() {
+        let key = cue.spec().key();
+        if key.is_empty() || seen_keys.iter().any(|k| k == key) {
+            return Err(fail(
+                C,
+                format!("empty or duplicate emitted cue key {key:?}"),
+            ));
+        }
+        seen_keys.push(key.to_owned());
+
+        let grid = cue.grid();
+        if cue.width() == 0
+            || cue.height() == 0
+            || (grid.input_width(), grid.input_height()) != size
+            || grid.cell_width() == 0
+            || grid.cell_height() == 0
+        {
+            return Err(fail(
+                C,
+                format!(
+                    "invalid cue grid for {key:?}: cells={}x{}, grid={grid:?}, frame={size:?}",
+                    cue.width(),
+                    cue.height()
+                ),
+            ));
+        }
+
+        let mut active_cells = 0u64;
+        for cy in 0..cue.height() {
+            for cx in 0..cue.width() {
+                if grid.clipped_cell_area(cx, cy) == 0 {
+                    continue;
+                }
+                active_cells += 1;
+                let Some(v) = cue.raw_at(cx, cy) else {
+                    return Err(fail(
+                        C,
+                        format!("cue {key:?} cell ({cx},{cy}) is not readable as f64"),
+                    ));
+                };
+                if !v.is_finite() {
+                    return Err(fail(
+                        C,
+                        format!("cue {key:?} cell ({cx},{cy}) is non-finite ({v})"),
+                    ));
+                }
+                if cue.spec().scale() == CueScale::ProbabilityMass && v < 0.0 {
+                    return Err(fail(
+                        C,
+                        format!("ProbabilityMass cue {key:?} cell ({cx},{cy}) is negative ({v})"),
+                    ));
+                }
+            }
+        }
+        if active_cells > 0 {
+            let mean = native(cue.mean_rect(full), C)?;
+            let peak = native(cue.max_rect(full), C)?;
+            if !mean.is_finite() || !peak.is_finite() {
+                return Err(fail(
+                    C,
+                    format!(
+                        "cue {key:?} produced non-finite rect summary (mean={mean}, peak={peak})"
+                    ),
+                ));
+            }
+        }
+    }
+
+    for (idx, region) in out.regions().iter().enumerate() {
+        let valid_box = |b: [f32; 4]| {
+            b.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0)
+                && b[0] <= b[2]
+                && b[1] <= b[3]
+        };
+        if !valid_box(region.bbox()) {
+            return Err(fail(
+                C,
+                format!(
+                    "region[{idx}] bbox out of [0, 1] or unordered: {:?}",
+                    region.bbox()
+                ),
+            ));
+        }
+        if let Some(core) = region.core_bbox()
+            && !valid_box(core)
+        {
+            return Err(fail(
+                C,
+                format!("region[{idx}] core_bbox out of [0, 1] or unordered: {core:?}"),
+            ));
+        }
+        let conf = region.confidence();
+        if !conf.is_finite() || !(0.0..=1.0).contains(&conf) {
+            return Err(fail(
+                C,
+                format!("region[{idx}] confidence out of [0, 1]: {conf}"),
+            ));
+        }
+    }
+
+    // Orientation refusal (both checked entry point and native hook).
+    for o in fixtures::NON_IDENTITY_ORIENTATIONS {
+        let bad = domain.make(size, false, false)?.oriented(o);
+        expect_error(
+            analyze_cues(model, &bad.view(), EvalOpts::new()),
+            ErrorKind::UnsupportedInput,
+            C,
+            (domain, o, "analyze_cues"),
+        )?;
+        expect_error(
+            model.analyze(&bad.view(), EvalOpts::new()),
+            ErrorKind::UnsupportedInput,
+            C,
+            (domain, o, "native_analyze"),
+        )?;
+    }
+
+    // Cancellation via how_far::Pulse (checked entry point and native hook).
+    for reason in [
+        how_far::StopReason::Cancelled,
+        how_far::StopReason::TimedOut,
+    ] {
+        let pulse = how_far::StopOnly::new(AlwaysStop(reason));
+        let opts = EvalOpts::new().with_pulse(&pulse);
+        expect_error(
+            analyze_cues(model, &frame.view(), opts),
+            ErrorKind::Stopped(reason),
+            C,
+            ("analyze_cues", reason),
+        )?;
+        expect_error(
+            model.analyze(&frame.view(), opts),
+            ErrorKind::Stopped(reason),
+            C,
+            ("native_analyze", reason),
+        )?;
+    }
+
+    // Active-pixel cap enforcement.
+    let pixels = u64::from(size.0) * u64::from(size.1);
+    if pixels > 1 {
+        expect_error(
+            analyze_cues(
+                model,
+                &frame.view(),
+                EvalOpts::new().with_max_pixels(pixels - 1),
+            ),
+            ErrorKind::Resource,
+            C,
+            "max_pixels",
+        )?;
+    }
+
+    // Minimum-size enforcement when declared.
+    if let Some((mw, mh)) = min_size {
+        for tiny in [(mw.saturating_sub(1), mh), (mw, mh.saturating_sub(1))]
+            .into_iter()
+            .filter(|(w, h)| *w > 0 && *h > 0)
+        {
+            let small = domain.make(tiny, false, false)?;
+            expect_error(
+                analyze_cues(model, &small.view(), EvalOpts::new()),
+                ErrorKind::TooSmall,
+                C,
+                ("min_size", tiny),
+            )?;
+        }
+    }
+
+    Ok(())
 }
