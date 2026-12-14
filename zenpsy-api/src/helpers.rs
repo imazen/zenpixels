@@ -167,12 +167,29 @@ pub fn validate_map_request<'a>(
     o: EvalOpts<'_>,
     allowed: impl IntoIterator<Item = &'a str>,
 ) -> MetricResult<()> {
-    if let MapRequest::Named(k) = o.map_request()
-        && !allowed.into_iter().any(|v| v == k)
-    {
-        return fail(MetricError::new(ErrorKind::NoMap));
+    match o.map_request() {
+        MapRequest::None => Ok(()),
+        req if req.is_invalid() => fail(MetricError::new(ErrorKind::InvalidConfig)),
+        MapRequest::Native => {
+            if allowed.into_iter().next().is_none() {
+                return fail(MetricError::new(ErrorKind::NoMap));
+            }
+            Ok(())
+        }
+        MapRequest::Named(k) => {
+            if !allowed.into_iter().any(|v| v == k) {
+                return fail(MetricError::new(ErrorKind::NoMap));
+            }
+            Ok(())
+        }
+        MapRequest::NamedSet(keys) => {
+            let allowed: Vec<&str> = allowed.into_iter().collect();
+            if !keys.iter().all(|k| allowed.contains(k)) {
+                return fail(MetricError::new(ErrorKind::NoMap));
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 // helper:assessment
@@ -243,6 +260,23 @@ impl Assessment {
             }
             scores.push((spec.clone(), value));
         }
+        Self::validate_maps_list(&maps)?;
+        Ok(Self { scores, maps })
+    }
+    /// Construct a score-free map-only assessment for callers that passed
+    /// [`EvalOpts::with_skip_scores`]. Requires at least one map with unique
+    /// keys and matching input dimensions.
+    pub fn from_maps(maps: Vec<MapData>) -> MetricResult<Self> {
+        if maps.is_empty() {
+            return fail(MetricError::new(ErrorKind::Internal).with_message("empty map-only set"));
+        }
+        Self::validate_maps_list(&maps)?;
+        Ok(Self {
+            scores: Vec::new(),
+            maps,
+        })
+    }
+    fn validate_maps_list(maps: &[MapData]) -> MetricResult<()> {
         for (i, map) in maps.iter().enumerate() {
             if maps[..i].iter().any(|m| m.spec.key() == map.spec.key())
                 || maps.first().is_some_and(|m| {
@@ -255,7 +289,7 @@ impl Assessment {
                 );
             }
         }
-        Ok(Self { scores, maps })
+        Ok(())
     }
 }
 impl Evaluation for Assessment {

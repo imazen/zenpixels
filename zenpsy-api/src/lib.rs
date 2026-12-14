@@ -363,8 +363,8 @@ pub use error::{
     stop_reason,
 };
 pub use eval::{
-    Direction, Evaluation, EvaluationRef, MapNormalization, Score, ScoreScale, ScoreSpec,
-    SpatialPooling,
+    DIAGNOSTIC_ARTIFACT_KEY, DIAGNOSTIC_DETAIL_LOSS_KEY, DIAGNOSTIC_MASKING_KEY, Direction,
+    Evaluation, EvaluationRef, MapNormalization, Score, ScoreScale, ScoreSpec, SpatialPooling,
 };
 pub use frame::FrameView;
 pub use how_far;
