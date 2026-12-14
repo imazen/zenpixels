@@ -172,20 +172,60 @@
 //!
 //! `zenpsy-api` metrics never silently convert color spaces, composite alpha, or
 //! apply EXIF rotations — unsupported inputs fail with [`ErrorKind::UnsupportedInput`].
-//! Convert non-sRGB or ICC-tagged frames with `zenpixels-convert` (`cms-lcms`)
-//! first, refusing untagged or unknown color spaces up front (compiled in CI at
-//! `examples/zenpsy-examples/examples/cms_convert.rs`):
+//!
+//! ## Alpha-preserving IQA (recommended, feature `alpha`)
+//!
+//! Flattening transparent inputs onto a solid color such as
+//! `AlphaPolicy::CompositeOnto(Color::BLACK)` has a blind spot on dark/shadow
+//! alpha corruption: a dark pixel with corrupted alpha composites to near-black
+//! regardless of its alpha value, hiding errors from the metric. Reserve
+//! `AlphaPolicy::CompositeOnto(solid_bg)` strictly for measuring appearance on
+//! a known fixed display background.
+//!
+//! Enable the optional `alpha` feature and call
+//! `zenpsy_api::alpha::normalize(&frame, MattePattern::default(), (0, 0), opts)?`
+//! before scoring with any RGB metric. Alpha-free frames pass through
+//! zero-copy; alpha-bearing SDR frames (both straight and premultiplied,
+//! including wide-gamut `Display P3`, `BT.2020`, `Adobe RGB`, `GrayAlpha`,
+//! `BGRA`/`RGBx`/`BGRx`, and planar RGBA/YCbCrA) are converted row-by-row to
+//! linear BT.709 `RGBF32_LINEAR` and composited onto the chosen
+//! `MattePattern` (by default `alpha::MattePattern::SmoothWave02To08`, a
+//! tilted mesoscale smooth wave in `[0.2, 0.8]` avoiding contrast-masking
+//! collapse, or `alpha::MattePattern::LinearNoise02To08` for bit-exact `zensim`
+//! compatibility). For sub-regions and dirty-rect patches, pass
+//! `origin = (rect.x, rect.y)` so tile composites match full-frame compositing
+//! bit-for-bit.
+//!
+//! ```rust,ignore
+//! use zenpsy_api::{EvalOpts, score};
+//! use zenpsy_api::alpha::{self, MattePattern}; // requires feature = "alpha"
+//!
+//! let pat = MattePattern::default();
+//! let ref_norm = alpha::normalize(&ref_frame, pat, (0, 0), opts)?;
+//! let cand_norm = alpha::normalize(&cand_frame, pat, (0, 0), opts)?;
+//! let eval = score(&mut metric, &ref_norm.as_view(), &cand_norm.as_view(), opts)?;
+//! ```
+//!
+//! ## ICC-tagged and CMYK inputs
+//!
+//! Convert ICC-tagged or CMYK frames to linear BT.709 with `zenpixels-convert`
+//! (`cms-lcms`) first, refusing untagged or unknown color spaces up front
+//! (compiled in CI at `examples/zenpsy-examples/examples/cms_convert.rs`).
+//! Preserve alpha into `formats::RGBAF32_LINEAR` and pass the result to
+//! `zenpsy_api::alpha::normalize`, or use
+//! `AlphaPolicy::CompositeOnto(solid_bg)` only when flattening onto a known
+//! fixed display background:
 //!
 //! ```rust,ignore
 //! use zenpixels_convert::{
-//!     AlphaMode, AlphaPolicy, Color, ColorServices, ColorSpace, ConvertExt, ConvertPolicy, Lcms,
-//!     PixelBuf, PixelView, Primaries, Transfer, formats,
+//!     AlphaMode, ColorServices, ColorSpace, ConvertExt, ConvertPolicy, Lcms, PixelBuf, PixelView,
+//!     Primaries, Transfer, formats,
 //! };
+//! use zenpsy_api::{EvalOpts, FrameView, alpha, score};
 //!
 //! fn to_linear_bt709(
 //!     view: &PixelView<'_>,
 //!     cms_policy: &ConvertPolicy,
-//!     matte_policy: &ConvertPolicy,
 //! ) -> Result<PixelBuf, Box<dyn std::error::Error>> {
 //!     match view.format().color() {
 //!         ColorSpace::Untagged { .. } => return Err("refusing untagged frame".into()),
@@ -199,8 +239,8 @@
 //!         _ => {}
 //!     }
 //!     if view.format().color().alpha() != AlphaMode::None {
-//!         let linear_rgba = view.convert_to(&formats::RGBAF32_LINEAR, cms_policy)?;
-//!         Ok(linear_rgba.convert_to(&formats::RGBF32_LINEAR, matte_policy)?)
+//!         // Preserve linear alpha for `zenpsy_api::alpha::normalize`.
+//!         Ok(view.convert_to(&formats::RGBAF32_LINEAR, cms_policy)?)
 //!     } else {
 //!         Ok(view.convert_to(&formats::RGBF32_LINEAR, cms_policy)?)
 //!     }
@@ -210,8 +250,10 @@
 //! let cms_policy = ConvertPolicy::working_linear()
 //!     .with_color_services(&services)
 //!     .with_icc_substitution(false);
-//! let matte_policy =
-//!     ConvertPolicy::working_linear().with_alpha(AlphaPolicy::CompositeOnto(Color::BLACK));
+//! // Then normalize alpha (zero-copy if opaque) before calling `score`:
+//! // let pat = alpha::MattePattern::default();
+//! // let norm = alpha::normalize(&frame, pat, (0, 0), EvalOpts::new())?;
+//! // let eval = score(&mut metric, &ref_norm.as_view(), &norm.as_view(), EvalOpts::new())?;
 //! ```
 //!
 //! # Implementing a metric
@@ -301,6 +343,7 @@
 //! | [`PrepareReference`] + [`WarmReference`] | [`prepare_reference`] → [`PreparedReference`] | Precompute reference work once and score many candidates |
 //! | [`PrepareRegion`] | [`PreparedReference::prepare_region`] | Score local rectangular tiles against a prepared reference |
 //! | [`PreparePatchSession`] + [`PatchSession`] | [`PreparedReference::prepare_patch_session`] → [`PreparedPatchSession`] | Incremental full-frame dirty-rectangle updates for encoders |
+//! | Any RGB metric + `alpha::normalize` | `alpha::normalize` (feature `alpha`) | Composite SDR alpha frames onto the canonical linear noise matte (zero-copy on opaque) |
 //! | Any of the above + [`Erased::new`] | [`DynMetric`], [`DynPrepareReference`] | Store different metric types behind `dyn` |
 //! | [`cues::CueModel`] / [`cues::PrepareCueModel`] | [`cues::analyze_cues`] | Extract spatial importance cues and semantic regions (or inject [`cues::PrecomputedCues`]) |
 //!
@@ -340,6 +383,8 @@
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
+#[cfg(feature = "alpha")]
+pub mod alpha;
 pub mod cues;
 mod erased;
 mod error;
