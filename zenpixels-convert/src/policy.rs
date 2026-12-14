@@ -392,6 +392,13 @@ impl ConvertPolicy {
     }
 
     /// Set explicit BT.2100-3 HLG display rendering conditions.
+    ///
+    /// Applies the ITU-R BT.2100-3 Table 5 OOTF (or inverse OOTF) when converting
+    /// scene-referred HLG (`Transfer::Hlg(HlgMode::Scene)`) across linear, SDR, or PQ.
+    /// Supports both full-range and narrow-range (>= 8-bit) D65 RGB primaries
+    /// (`BT.2020`, `DisplayP3`, `Bt709`, `AdobeRgb`, and other D65 primaries;
+    /// narrow ↔ full still respects [`RangePolicy`]). Refuses `Gray`, `Unknown`, `Xyz`,
+    /// and non-D65 white-point primaries.
     #[inline]
     #[must_use]
     pub fn with_hlg_rendering(mut self, rendering: HlgRendering) -> Self {
