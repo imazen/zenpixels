@@ -337,7 +337,11 @@ fn gainmap_streaming_row_cache_efficiency_zero_alloc_and_banded_parity() {
 
     // 2. Non-monotonic & shuffled row access (including Bicubic 4-tap!) must match sequential 0-bit
     //    (proving safe active-range cache eviction never clobbers a tap needed by the current row!).
-    for resample in [GainMapResample::Bilinear, GainMapResample::Bicubic] {
+    for resample in [
+        GainMapResample::Bilinear,
+        GainMapResample::Bicubic,
+        GainMapResample::Shepard,
+    ] {
         let cfg = GainMapApplyConfig::from_headroom_stops(2.5).with_resample(resample);
         let ref_buf = apply_gain_map_view_with(&dual, &cfg, None).unwrap();
         let mut app = GainMapApplier::for_gain_map_view(&dual, &cfg).unwrap();
@@ -462,6 +466,7 @@ fn gainmap_resampling_unit_weights_clamping_and_adversarial_guard() {
         GainMapResample::Bilinear,
         GainMapResample::Bicubic,
         GainMapResample::Mitchell,
+        GainMapResample::Shepard,
     ] {
         let out = apply_gain_map_view_with(
             &dual_const,
@@ -1421,4 +1426,145 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         "expected ~3000.1, got {}",
         big_meta.channel(0).max_gain_stops().to_f32()
     );
+}
+
+#[cfg(feature = "gainmap")]
+#[test]
+fn gainmap_extraction_preserves_bytes_when_ignoring_straight_alpha() {
+    use zenpixels_convert::gainmap::{GainMapExtractConfig, extract_gain_map_only};
+    use zenpixels_convert::{Stop, StopOnly, StopReason};
+
+    struct ActiveStop;
+    impl Stop for ActiveStop {
+        fn check(&self) -> Result<(), StopReason> {
+            Ok(())
+        }
+    }
+    let pulse = StopOnly::borrowed(&ActiveStop);
+
+    let mut base_rgb = PixelBuf::new(65, 17, PixelFormat::RGB8_SRGB).unwrap();
+    let mut base_rgba = PixelBuf::new(65, 17, PixelFormat::RGBA8_SRGB).unwrap();
+    let mut alt_rgb = PixelBuf::new(65, 17, PixelFormat::RGBF16_LINEAR).unwrap();
+    let mut alt_rgba = PixelBuf::new(65, 17, PixelFormat::RGBAF16_LINEAR).unwrap();
+    for y in 0..17 {
+        for x in 0..65 {
+            for c in 0..3 {
+                let byte = ((x * 37 + y as usize * 31 + c * 11) % 255) as u8;
+                base_rgb.row_mut(y)[3 * x + c] = byte;
+                base_rgba.row_mut(y)[4 * x + c] = byte;
+                let half = (0x2800 + (x * 39 + y as usize * 29 + c * 17) % 0x1600) as u16;
+                let rgb_i = 6 * x + 2 * c;
+                let rgba_i = 8 * x + 2 * c;
+                alt_rgb.row_mut(y)[rgb_i..rgb_i + 2].copy_from_slice(&half.to_ne_bytes());
+                alt_rgba.row_mut(y)[rgba_i..rgba_i + 2].copy_from_slice(&half.to_ne_bytes());
+            }
+            base_rgba.row_mut(y)[4 * x + 3] = (x * 3) as u8;
+            alt_rgba.row_mut(y)[8 * x + 6..8 * x + 8].copy_from_slice(&0x3800u16.to_ne_bytes());
+        }
+    }
+
+    for content_fit in [false, true] {
+        let cfg = GainMapExtractConfig::ultrahdr()
+            .with_multi_channel(true)
+            .with_content_fit(content_fit)
+            .with_policy(
+                ConvertPolicy::working_linear()
+                    .with_accelerators(zenpixels_convert::Accelerators::WEB_HDR),
+            );
+        let (rgb, rgb_metadata) =
+            extract_gain_map_only(&base_rgb.as_view(), &alt_rgb.as_view(), &cfg, Some(&pulse))
+                .unwrap();
+        let (rgba, rgba_metadata) =
+            extract_gain_map_only(&base_rgba.as_view(), &alt_rgba.as_view(), &cfg, None).unwrap();
+        assert_eq!(rgb_metadata, rgba_metadata);
+        for y in 0..rgb.height() {
+            assert_eq!(rgb.row(y), rgba.row(y));
+        }
+    }
+}
+
+#[cfg(feature = "gainmap")]
+#[test]
+fn gainmap_rgb_quantizes_gamma_corrected_stops_to_nearest_u8() {
+    use zenpixels_convert::SampleLayout;
+    use zenpixels_convert::gainmap::{
+        GainMapExtractConfig, GainMapRowExtractor, LinearInputChannels,
+    };
+
+    let cfg = GainMapExtractConfig::ultrahdr()
+        .with_multi_channel(true)
+        .with_gain_range_stops(0.0, 4.0)
+        .with_gamma(2.0)
+        .with_offsets(0.0, 0.0);
+    let metadata = cfg.to_metadata().unwrap();
+    let mut extractor = GainMapRowExtractor::from_config(&cfg, Primaries::Bt709).unwrap();
+    let mut encoded = [0; 6];
+    extractor
+        .encode_row_linear_f32(
+            &[1.0; 6],
+            &[1.0, 2.0, 4.0, 8.0, 16.0, 32.0],
+            LinearInputChannels::Rgb,
+            SampleLayout::RGB8,
+            &mut encoded,
+        )
+        .unwrap();
+    // Ultra HDR v1.1 rounds floor(255 * clamp(stops / 4, 0, 1)^2 + 0.5).
+    assert_eq!(encoded, [0, 16, 64, 143, 255, 255]);
+    assert_eq!(extractor.metadata(), metadata);
+}
+
+#[cfg(feature = "gainmap")]
+#[test]
+fn content_fit_cached_gains_match_streamed_for_degenerate_ratios() {
+    use zenpixels_convert::gainmap::{GainMapExtractConfig, extract_gain_map_only};
+    use zenpixels_convert::{Stop, StopOnly, StopReason};
+
+    struct ActiveStop;
+    impl Stop for ActiveStop {
+        fn check(&self) -> Result<(), StopReason> {
+            Ok(())
+        }
+    }
+
+    let pulse = StopOnly::borrowed(&ActiveStop);
+    let width = 23;
+    let height = 17;
+    let mut base = PixelBuf::new(width, height, PixelFormat::RGBF32_LINEAR).unwrap();
+    let mut alt = PixelBuf::new(width, height, PixelFormat::RGBF32_LINEAR).unwrap();
+    let cells = [
+        (0.25_f32, 0.5_f32),
+        (0.0, 0.25),
+        (0.25, 0.0),
+        (0.0, 0.0),
+        (-0.25, -0.5),
+        (-0.5, 0.25),
+    ];
+    for y in 0..height {
+        for x in 0..width as usize {
+            for c in 0..3 {
+                let cell = (x / 4 + y as usize / 4 + c) % cells.len();
+                let (b, a) = cells[cell];
+                let off = (x * 3 + c) * 4;
+                base.row_mut(y)[off..off + 4].copy_from_slice(&b.to_ne_bytes());
+                alt.row_mut(y)[off..off + 4].copy_from_slice(&a.to_ne_bytes());
+            }
+        }
+    }
+    for (base_headroom, alt_headroom) in [(0.0, 2.0), (2.0, 0.0)] {
+        let config = GainMapExtractConfig::ultrahdr()
+            .with_scale_factor(4)
+            .with_content_fit(true)
+            .with_multi_channel(true)
+            .with_offsets(0.0, 0.0)
+            .with_gain_range_stops(-2.0, 3.0)
+            .with_headroom_stops(base_headroom, alt_headroom);
+        let (cached, cm) =
+            extract_gain_map_only(&base.as_view(), &alt.as_view(), &config, None).unwrap();
+        let (streamed, sm) =
+            extract_gain_map_only(&base.as_view(), &alt.as_view(), &config, Some(&pulse)).unwrap();
+        assert_eq!(cm, sm);
+        for y in 0..cached.height() {
+            assert_eq!(cached.row(y), streamed.row(y));
+        }
+    }
 }
