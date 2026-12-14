@@ -13,21 +13,21 @@
 #   pub consts/statics                        316
 #   pub macros                                  1
 #   free functions                             13
-#   inherent methods                          227
+#   inherent methods                          228
 #   struct fields                              70
 #   enum variants                              92
 #   re-exports                                  4
-#   trait roster entries (type × trait)       216
+#   trait roster entries (type × trait)       217
 #   conditional trait impls (verbatim)         21
 #   auto-trait-complete types                  34
 #   auto-trait exceptions                      15
 #
 # per-module pub lines:
-#   (root)                          649
+#   (root)                          650
 #   cues                             67
 #   resource                        102
 
-## items (692 lines)
+## items (693 lines)
 
 pub mod zenpsy_api
 pub use StopReason
@@ -337,6 +337,7 @@ pub FrameLayoutSpec::Planar(resource::PlanarLayoutSpec)
 #[non_exhaustive] pub enum FrameView<'a>
 pub FrameView::Packed(zenpixels::pixel::view::PixelView<'a>)
 pub FrameView::Planar(zenpixels::planar::PlanarView<'a>)
+pub fn FrameView<'a>::as_signal(&self) -> zenpixels::groups::ImageSignalView<'a>
 pub fn FrameView<'a>::crop(&self, zenpixels::layout::PixelRect) -> MetricResult<FrameView<'a>>
 pub fn FrameView<'a>::hdr(&self) -> zenpixels::color::HdrMetadata
 pub fn FrameView<'a>::hdr_ref(&self) -> core::option::Option<&zenpixels::color::HdrMetadata>
@@ -722,7 +723,7 @@ pub type DynNoReferenceMetric<'a> = (dyn NoReferenceMetric<Output = ErasedEvalua
 pub type DynPatchSession<'a> = (dyn PatchSession<Output = ErasedEvaluation> + 'a)
 pub type MetricResult<T> = core::result::Result<T, whereat::at::At<MetricError>>
 
-## trait impls (51 types)
+## trait impls (52 types)
 
 Backend: Clone, Copy, Debug, Eq, Hash, PartialEq
 Direction: Clone, Copy, Debug, Eq, PartialEq
@@ -775,6 +776,7 @@ resource::ResourceQuery<'a>: Clone, Debug
 resource::ScaleGeometry: Clone, Copy, Debug, Eq, PartialEq
 resource::ScaleLayout: Clone, Copy, Debug, Eq, PartialEq
 resource::StorageKind: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+zenpixels::groups::ImageSignalView<'a>: From<FrameView<'a>>
 impl<M: cues::CueModel> cues::CueModel for cues::ErasedCueModel<M> where <M as cues::CueModel>::Output: 'static
 impl<M: cues::PrepareCueModel> cues::PrepareCueModel for cues::ErasedCueModel<M> where <<M as cues::PrepareCueModel>::Instance as cues::CueModel>::Output: 'static
 impl<M: cues::CueModel> cues::CueModel for cues::ErasedCueModel<M> where <M as cues::CueModel>::Output: 'static

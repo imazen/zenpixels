@@ -240,3 +240,97 @@ fn linear_bt709_planes_zero_copy_and_scratch_reuse() {
     let lp_pq = to_linear_bt709_planes(&pq, Some(DiffuseWhite::BT2408), &mut scratch, o).unwrap();
     assert!(lp_pq.row(0, 0).iter().all(|&v| v > 1.0));
 }
+
+#[test]
+fn planar_ycbcr_to_planes_and_signal_roundtrip() {
+    let o = EvalOpts::new();
+
+    // FrameView <-> ImageSignalView round-trip for packed and planar.
+    let srgb = FrameView::from(pv(&[10, 20, 30, 40, 50, 60], 2, 1, &formats::RGB8_SRGB));
+    let sig_packed: ImageSignalView<'_> = srgb.as_signal();
+    assert_eq!(sig_packed.size(), (2, 1));
+    assert_eq!(FrameView::from(sig_packed).size(), (2, 1));
+    let into_sig: ImageSignalView<'_> = srgb.into();
+    assert_eq!(into_sig.size(), (2, 1));
+
+    // Subsampled YCbCr 4:2:0 planar -> to_linear_bt709_planes via ConvertPlan::convert_signal_into_with_options.
+    let (y, cb, cr) = ([255u8; 4], [128u8; 1], [128u8; 1]);
+    let p_u8 = |r, s| {
+        let pf = PlaneFormat::new(r, SampleType::U8);
+        if s { pf.with_subsampling_420() } else { pf }
+    };
+    let planes = [
+        PlaneView::new(&y, 2, 2, 2, p_u8(PlaneRole::Y, false)).unwrap(),
+        PlaneView::new(&cb, 1, 1, 1, p_u8(PlaneRole::Cb, true)).unwrap(),
+        PlaneView::new(&cr, 1, 1, 1, p_u8(PlaneRole::Cr, true)).unwrap(),
+    ];
+    let yuv = FrameView::from(
+        PlanarView::new(2, 2, &planes)
+            .unwrap()
+            .with_color(ColorSpace::SRGB)
+            .with_matrix_coefficients(MatrixCoefficients::BT709)
+            .with_range_override(SignalRange::Full),
+    );
+    assert_eq!(yuv.as_signal().size(), (2, 2));
+    let mut scratch = [Vec::new(), Vec::new(), Vec::new()];
+    let lp = to_linear_bt709_planes(&yuv, None, &mut scratch, o).unwrap();
+    assert_eq!((lp.width, lp.height, lp.strides), (2, 2, [2, 2, 2]));
+    for c in 0..3 {
+        assert!(lp.row(c, 0).iter().all(|&v| (v - 1.0).abs() < 1e-2));
+    }
+
+    // Strided planar F32 with NaN only in padding succeeds in to_srgb8; active NaN fails InvalidInput.
+    let pad_ok = [0.5f32, 0.5, f32::NAN, f32::INFINITY];
+    let pad_planes = [
+        PlaneView::new(
+            bytemuck::cast_slice(&pad_ok),
+            2,
+            1,
+            16,
+            PlaneFormat::new(PlaneRole::R, SampleType::F32),
+        )
+        .unwrap(),
+        PlaneView::new(
+            bytemuck::cast_slice(&pad_ok),
+            2,
+            1,
+            16,
+            PlaneFormat::new(PlaneRole::G, SampleType::F32),
+        )
+        .unwrap(),
+        PlaneView::new(
+            bytemuck::cast_slice(&pad_ok),
+            2,
+            1,
+            16,
+            PlaneFormat::new(PlaneRole::B, SampleType::F32),
+        )
+        .unwrap(),
+    ];
+    let ok_view = FrameView::from(
+        PlanarView::new(2, 1, &pad_planes)
+            .unwrap()
+            .with_color(ColorSpace::LINEAR_SRGB),
+    );
+    assert!(to_srgb8(&ok_view, o).unwrap().is_converted());
+
+    let bad_active = [0.5f32, f32::NAN, 0.0, 0.0];
+    let bad_planes = [
+        PlaneView::new(
+            bytemuck::cast_slice(&bad_active),
+            2,
+            1,
+            16,
+            PlaneFormat::new(PlaneRole::R, SampleType::F32),
+        )
+        .unwrap(),
+        pad_planes[1],
+        pad_planes[2],
+    ];
+    let bad_view = FrameView::from(
+        PlanarView::new(2, 1, &bad_planes)
+            .unwrap()
+            .with_color(ColorSpace::LINEAR_SRGB),
+    );
+    assert_eq!(kind(to_srgb8(&bad_view, o)), K::InvalidInput);
+}

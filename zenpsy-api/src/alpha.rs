@@ -13,17 +13,17 @@
 
 use alloc::vec::Vec;
 use archmage::{attune, attuned};
-use whereat::At;
 use zenpixels::{
     AlphaMode, ChromaSiting, ColorSpace, PixelBuf, PixelFormat, PixelViewMut, PlaneRole, Primaries,
     SampleLayout, SampleType, Transfer, formats,
 };
 use zenpixels_convert::{
-    ConvertError, ConvertPolicy, PlanarReconstructionOptions, RowPlan,
-    reconstruct_planar_rows_into, reconstructed_planar_format,
+    ConvertPolicy, PlanarReconstructionOptions, RowPlan, reconstruct_planar_rows_into,
+    reconstructed_planar_format,
 };
 
-use crate::frame::admit_orientation;
+pub use crate::frame::NormalizedFrame;
+use crate::frame::{admit_orientation, map_convert_err};
 use crate::{ErrorKind, EvalOpts, FrameView, MetricError, MetricResult, fail};
 
 /// Precomputed 4,096-entry (16 KiB) deterministic linear-light gray noise
@@ -124,61 +124,11 @@ impl MattePattern {
     }
 }
 
-#[derive(Clone, Debug)]
-#[allow(clippy::large_enum_variant)]
-enum Inner<'a> {
-    Borrowed(FrameView<'a>),
-    Owned(PixelBuf),
-}
-
-/// Output of [`normalize`]: either a zero-copy borrow of an alpha-free input
-/// or an owned linear BT.709 `RGBF32_LINEAR` [`PixelBuf`] composited onto a
-/// [`MattePattern`].
-#[derive(Clone, Debug)]
-pub struct NormalizedFrame<'a>(Inner<'a>);
-
-impl<'a> NormalizedFrame<'a> {
-    /// Borrow the normalized frame as a [`FrameView`] for scoring.
-    #[inline]
-    pub fn as_view(&self) -> FrameView<'_> {
-        match &self.0 {
-            Inner::Borrowed(v) => v.clone(),
-            Inner::Owned(buf) => FrameView::from(buf.as_view()),
-        }
-    }
-
-    /// `true` if the frame carried alpha and was composited; `false` if passed through zero-copy.
-    #[inline]
-    pub const fn is_composited(&self) -> bool {
-        matches!(self.0, Inner::Owned(_))
-    }
-
-    /// Extract the owned composited [`PixelBuf`], or `None` if passed through zero-copy.
-    #[inline]
-    pub fn into_owned(self) -> Option<PixelBuf> {
-        match self.0 {
-            Inner::Borrowed(_) => None,
-            Inner::Owned(buf) => Some(buf),
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BlendMode {
     Opaque,
     Straight,
     Premultiplied,
-}
-
-#[track_caller]
-fn map_convert_err(err: At<ConvertError>) -> At<MetricError> {
-    let kind = match err.error() {
-        ConvertError::AllocationFailed => ErrorKind::Resource,
-        ConvertError::Cancelled(r) => ErrorKind::Stopped(*r),
-        ConvertError::DimensionMismatch | ConvertError::Buffer(_) => ErrorKind::InvalidInput,
-        _ => ErrorKind::UnsupportedInput,
-    };
-    MetricError::from_located(kind, err)
 }
 
 #[track_caller]
@@ -446,7 +396,7 @@ pub fn normalize<'a>(
     opts.checkpoint()?;
     match frame {
         FrameView::Packed(p) if p.format().color().alpha() == AlphaMode::None => {
-            return Ok(NormalizedFrame(Inner::Borrowed(frame.clone())));
+            return Ok(NormalizedFrame::borrowed(frame.clone()));
         }
         FrameView::Planar(p)
             if !p
@@ -455,7 +405,7 @@ pub fn normalize<'a>(
                 .any(|pl| pl.format().role() == PlaneRole::Alpha)
                 && p.effective_alpha().is_none_or(|a| a == AlphaMode::None) =>
         {
-            return Ok(NormalizedFrame(Inner::Borrowed(frame.clone())));
+            return Ok(NormalizedFrame::borrowed(frame.clone()));
         }
         _ => {}
     }
@@ -623,7 +573,7 @@ pub fn normalize<'a>(
     if !hdr.is_empty() {
         buf.set_hdr(hdr);
     }
-    Ok(NormalizedFrame(Inner::Owned(buf)))
+    Ok(NormalizedFrame::owned(buf))
 }
 
 #[cfg(test)]
