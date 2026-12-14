@@ -98,10 +98,12 @@ mod synthesis;
 /// Source: <https://github.com/saucecontrol/Compact-ICC-Profiles> (CC0)
 pub const DISPLAY_P3_V4: &[u8] = include_bytes!("profiles/DisplayP3Compat-v4.icc");
 
-// Small qualified exports: exact bytes of the current generated bundle.
+// Small qualified exports: exact bytes of the canonical H.273 synthesis recipe.
 // Historical constants remain unchanged for explicit compatibility/recognition.
 const P3_EXPORT_SRGB: &[u8] = include!("icc_profiles/p3_export_13.inc");
 const P3_EXPORT_BT709: &[u8] = include!("icc_profiles/p3_export_1.inc");
+const SRGB_EXPORT: &[u8] = include!("icc_profiles/srgb_export_13.inc");
+const SRGB_GRAY_EXPORT: &[u8] = include!("icc_profiles/srgb_gray_export_13.inc");
 
 /// Display P3 Compatible ICC profile, v2 format (736 bytes).
 ///
@@ -145,7 +147,7 @@ pub(crate) const REC2020_V4: &[u8] = include_bytes!("profiles/Rec2020Compat-v4.i
 ///
 /// | Primaries | Transfer | Returned profile |
 /// |-----------|----------|------------------|
-/// | [`Primaries::Bt709`] | [`Transfer::Srgb`] | `None` — sRGB is the assumed default |
+/// | [`Primaries::Bt709`] | [`Transfer::Srgb`] | `None` — sRGB is the assumed default (use [`SynthesizedIcc::for_cicp_explicit`] to embed an sRGB profile) |
 /// | [`Primaries::DisplayP3`] | [`Transfer::Srgb`] or [`Transfer::Bt709`] | compact generated export |
 /// | [`Primaries::Bt2020`] | [`Transfer::Bt709`] | `REC2020_V4` |
 /// | [`Primaries::AdobeRgb`] | [`Transfer::AdobeRgb`] | [`ADOBE_RGB`] |
@@ -214,6 +216,10 @@ pub enum SynthesizedIcc {
     /// No ICC is needed: the CICP is the universally-assumed sRGB / BT.709 default,
     /// so omitting a profile loses nothing.
     ///
+    /// Callers that must embed an explicit sRGB ICC profile (for example Ultra HDR
+    /// JPEG writers or archival encoders) should use [`SynthesizedIcc::for_cicp_explicit`]
+    /// or [`SynthesizedIcc::for_gray_cicp_explicit`].
+    ///
     /// In the encode pipeline this *shouldn't* occur — `resolve_color_emit` never
     /// asks to synthesize for sRGB (its `synth_worthwhile` test excludes it) — but
     /// it's surfaced explicitly rather than masquerading as a missing profile.
@@ -244,19 +250,76 @@ impl SynthesizedIcc {
     /// the matrix and expanded range. It must not be attached to raw YCbCr or
     /// limited-range code values as though synthesis had converted them.
     /// See the variants and precision caveats for supported combinations.
-    /// HLG returns [`Unsupported`](Self::Unsupported) without a rendering target.
+    /// Assumed sRGB defaults return [`NotNeeded`](Self::NotNeeded); use
+    /// [`for_cicp_explicit`](Self::for_cicp_explicit) when an explicit sRGB ICC
+    /// profile must be embedded. HLG returns [`Unsupported`](Self::Unsupported)
+    /// without a rendering target.
     #[must_use]
     pub fn for_cicp(cicp: Cicp) -> Self {
         synthesize_icc_for_cicp(cicp)
+    }
+
+    /// Like [`for_cicp`](Self::for_cicp), but returns an explicit sRGB ICC profile
+    /// for [`Cicp::SRGB`] (`color_primaries == 1`, `transfer_characteristics == 13`)
+    /// instead of [`NotNeeded`](Self::NotNeeded).
+    ///
+    /// Intended for writers and formats that must embed an ICC profile even for sRGB
+    /// (such as Ultra HDR JPEG APP2 blocks or archival PNG/JPEG exports). The returned
+    /// sRGB profile is available in every build (with or without `icc-db`), carries
+    /// exact H.273 D50-adapted colorants, PCS D50 `wtpt`, full Bradford `chad`, a
+    /// `paraType-3` sRGB TRC, `cicp` `(1, 13, 0, true)`, and required `desc`/`cprt`
+    /// tags.
+    ///
+    /// Unlike [`for_cicp`](Self::for_cicp), tuples with `Unspecified` (`2`) primaries
+    /// or transfer return [`Unsupported`](Self::Unsupported) rather than silently
+    /// relabeling unspecified colorimetry as sRGB. Never returns
+    /// [`NotNeeded`](Self::NotNeeded).
+    ///
+    /// # Examples
+    /// ```
+    /// use zenpixels_convert::icc_profiles::SynthesizedIcc;
+    /// use zenpixels_convert::Cicp;
+    ///
+    /// // Explicit sRGB returns a valid embedded ICC profile (never NotNeeded).
+    /// let SynthesizedIcc::Profile(bytes) = SynthesizedIcc::for_cicp_explicit(Cicp::SRGB) else {
+    ///     panic!("sRGB explicit export must return a profile");
+    /// };
+    /// assert_eq!(&bytes[36..40], b"acsp");
+    /// assert_eq!(Cicp::from_icc(&bytes), Some(Cicp::SRGB));
+    ///
+    /// // Unspecified code points are refused rather than silently relabeled as sRGB.
+    /// assert_eq!(
+    ///     SynthesizedIcc::for_cicp_explicit(Cicp::new(2, 2, 0, true)),
+    ///     SynthesizedIcc::Unsupported
+    /// );
+    /// ```
+    #[must_use]
+    pub fn for_cicp_explicit(cicp: Cicp) -> Self {
+        synthesize_icc_for_cicp_explicit(cicp)
     }
 
     /// The GRAY-class counterpart of [`for_cicp`](Self::for_cicp), for gray images: containers such as
     /// PNG refuse an RGB profile on a gray image.
     /// As with `for_cicp`, the caller must first decode coded matrix/range;
     /// synthesis describes color and does not transform sample values.
+    /// Assumed sRGB defaults return [`NotNeeded`](Self::NotNeeded); use
+    /// [`for_gray_cicp_explicit`](Self::for_gray_cicp_explicit) when an explicit
+    /// GRAY-class sRGB profile must be embedded.
     #[must_use]
     pub fn for_gray_cicp(cicp: Cicp) -> Self {
         synthesize_gray_icc_for_cicp(cicp)
+    }
+
+    /// Like [`for_gray_cicp`](Self::for_gray_cicp), but returns an explicit GRAY-class
+    /// sRGB ICC profile for D65 sRGB (`transfer_characteristics == 13` with
+    /// `color_primaries` `1` or `2`) instead of [`NotNeeded`](Self::NotNeeded).
+    ///
+    /// Available in every build (with or without `icc-db`). Unspecified transfer
+    /// (`transfer_characteristics == 2`) and HLG (`18`) return
+    /// [`Unsupported`](Self::Unsupported). Never returns [`NotNeeded`](Self::NotNeeded).
+    #[must_use]
+    pub fn for_gray_cicp_explicit(cicp: Cicp) -> Self {
+        synthesize_gray_icc_for_cicp_explicit(cicp)
     }
 }
 
@@ -356,6 +419,56 @@ pub(crate) fn synthesize_icc_for_cicp(cicp: Cicp) -> SynthesizedIcc {
             Some(bytes) => SynthesizedIcc::Profile(Cow::Borrowed(bytes)),
             None => SynthesizedIcc::IccDbDisabled,
         }
+    }
+}
+
+pub(crate) fn synthesize_icc_for_cicp_explicit(cicp: Cicp) -> SynthesizedIcc {
+    if cicp.transfer_characteristics == 18 {
+        return SynthesizedIcc::Unsupported;
+    }
+    if cicp.color_primaries == 1 && cicp.transfer_characteristics == 13 {
+        return SynthesizedIcc::Profile(Cow::Borrowed(SRGB_EXPORT));
+    }
+    // Refuse Unspecified (2), XYZ (10), and reserved codes explicitly so we never
+    // return `NotNeeded` or relabel unspecified primaries/transfer as sRGB.
+    if cicp.color_primaries == 10
+        || !is_assigned_primaries(cicp.color_primaries)
+        || !is_assigned_transfer(cicp.transfer_characteristics)
+    {
+        return SynthesizedIcc::Unsupported;
+    }
+    synthesize_icc_for_cicp(cicp)
+}
+
+pub(crate) fn synthesize_gray_icc_for_cicp_explicit(cicp: Cicp) -> SynthesizedIcc {
+    if cicp.transfer_characteristics == 18 {
+        return SynthesizedIcc::Unsupported;
+    }
+    // Follow `synthesize_gray_icc_for_cicp`'s B13 rule: CP=2 (Unspecified) on a known
+    // assigned transfer assumes D65 white (CP=1). Unspecified transfer (TC=2) is refused.
+    let eff_cp = if cicp.color_primaries == 2 {
+        1
+    } else {
+        cicp.color_primaries
+    };
+    if !is_assigned_primaries(eff_cp) || !is_assigned_transfer(cicp.transfer_characteristics) {
+        return SynthesizedIcc::Unsupported;
+    }
+    if eff_cp == 1 && cicp.transfer_characteristics == 13 {
+        return SynthesizedIcc::Profile(Cow::Borrowed(SRGB_GRAY_EXPORT));
+    }
+    #[cfg(feature = "icc-db")]
+    {
+        if let Some(bytes) =
+            cicp_bundle::bundled_gray_profile_for_cicp(eff_cp, cicp.transfer_characteristics)
+        {
+            return SynthesizedIcc::Profile(bytes);
+        }
+        SynthesizedIcc::Unsupported
+    }
+    #[cfg(not(feature = "icc-db"))]
+    {
+        SynthesizedIcc::IccDbDisabled
     }
 }
 
@@ -823,6 +936,144 @@ mod tests {
             not_needed, 1,
             "expected exactly 1 sRGB-default NotNeeded combo"
         );
+    }
+
+    #[test]
+    fn explicit_srgb_exports_are_available_in_every_build_and_refuse_unspecified() {
+        // Default `for_cicp` / `for_gray_cicp` keep `NotNeeded` semantics unchanged.
+        assert_eq!(
+            SynthesizedIcc::for_cicp(Cicp::SRGB),
+            SynthesizedIcc::NotNeeded
+        );
+        assert_eq!(
+            SynthesizedIcc::for_gray_cicp(Cicp::SRGB),
+            SynthesizedIcc::NotNeeded
+        );
+        assert_eq!(bundled_icc_profile(Primaries::Bt709, Transfer::Srgb), None);
+
+        // Explicit sRGB RGB profile is available in every build (with or without `icc-db`).
+        let SynthesizedIcc::Profile(Cow::Borrowed(rgb)) =
+            SynthesizedIcc::for_cicp_explicit(Cicp::SRGB)
+        else {
+            panic!("for_cicp_explicit(Cicp::SRGB) must return Cow::Borrowed profile");
+        };
+        assert_eq!(rgb, SRGB_EXPORT);
+        assert!(rgb.len() > 128);
+        assert_eq!(&rgb[36..40], b"acsp");
+        assert_eq!(&rgb[12..16], b"mntr");
+        assert_eq!(&rgb[16..20], b"RGB ");
+        assert_eq!(zenpixels::Cicp::from_icc(rgb), Some(Cicp::SRGB));
+
+        // Explicit sRGB GRAY profile is available in every build (CP=1 or CP=2 D65 default).
+        for cp in [1u8, 2] {
+            let SynthesizedIcc::Profile(Cow::Borrowed(gray)) =
+                SynthesizedIcc::for_gray_cicp_explicit(Cicp::new(cp, 13, 0, true))
+            else {
+                panic!("for_gray_cicp_explicit(({cp}, 13)) must return Cow::Borrowed profile");
+            };
+            assert_eq!(gray, SRGB_GRAY_EXPORT);
+            assert!(gray.len() > 128);
+            assert_eq!(&gray[36..40], b"acsp");
+            assert_eq!(&gray[16..20], b"GRAY");
+            assert_eq!(zenpixels::Cicp::from_icc(gray), None);
+            let id = zenpixels::icc::IccIdentification::from_icc(gray)
+                .expect("explicit sRGB gray must be hash-identifiable");
+            assert_eq!(id.primaries(), Primaries::Bt709);
+            assert_eq!(id.transfer(), Transfer::Srgb);
+        }
+
+        // Unspecified code points are refused rather than silently relabeled as sRGB.
+        for unspec in [
+            Cicp::new(2, 2, 0, true),
+            Cicp::new(2, 13, 0, true),
+            Cicp::new(1, 2, 0, true),
+            Cicp::new(2, 1, 0, true),
+        ] {
+            assert_eq!(
+                SynthesizedIcc::for_cicp_explicit(unspec),
+                SynthesizedIcc::Unsupported,
+                "RGB explicit synthesis must refuse unspecified {unspec:?}"
+            );
+        }
+        for unspec_gray in [Cicp::new(1, 2, 0, true), Cicp::new(2, 2, 0, true)] {
+            assert_eq!(
+                SynthesizedIcc::for_gray_cicp_explicit(unspec_gray),
+                SynthesizedIcc::Unsupported,
+                "Gray explicit synthesis must refuse unspecified transfer {unspec_gray:?}"
+            );
+        }
+        // HLG and XYZ RGB remain refused.
+        assert_eq!(
+            SynthesizedIcc::for_cicp_explicit(Cicp::BT2100_HLG_RGB),
+            SynthesizedIcc::Unsupported
+        );
+        assert_eq!(
+            SynthesizedIcc::for_cicp_explicit(Cicp::new(10, 13, 0, true)),
+            SynthesizedIcc::Unsupported
+        );
+        assert_eq!(
+            SynthesizedIcc::for_gray_cicp_explicit(Cicp::BT2100_HLG_RGB),
+            SynthesizedIcc::Unsupported
+        );
+
+        // Non-sRGB pairs match `for_cicp` identically; `for_cicp_explicit` never returns NotNeeded.
+        for p in 0u8..=25 {
+            for t in 0u8..=20 {
+                let c = Cicp::new(p, t, 0, true);
+                let exp_rgb = SynthesizedIcc::for_cicp_explicit(c);
+                assert_ne!(exp_rgb, SynthesizedIcc::NotNeeded);
+                if !c.is_assumed_srgb_default() {
+                    assert_eq!(exp_rgb, SynthesizedIcc::for_cicp(c));
+                }
+                let exp_gray = SynthesizedIcc::for_gray_cicp_explicit(c);
+                assert_ne!(exp_gray, SynthesizedIcc::NotNeeded);
+                if !c.is_assumed_srgb_default() {
+                    assert_eq!(exp_gray, SynthesizedIcc::for_gray_cicp(c));
+                }
+            }
+        }
+    }
+
+    #[cfg(all(feature = "cms-moxcms", feature = "cms-lcms"))]
+    #[test]
+    fn explicit_srgb_exports_match_synthesis_recipe_byte_for_byte() {
+        assert_eq!(SRGB_EXPORT, synthesis::rgb(1, 13).unwrap().as_slice());
+        assert_eq!(SRGB_GRAY_EXPORT, synthesis::gray(1, 13).unwrap().as_slice());
+        assert_eq!(P3_EXPORT_SRGB, synthesis::rgb(12, 13).unwrap().as_slice());
+    }
+
+    #[cfg(feature = "icc-db")]
+    #[test]
+    fn explicit_srgb_gray_matches_bundle_d65_srgb_gray_and_libultrahdr_srgb_colorants() {
+        // Gray (1, 13) shares D65 white + sRGB TRC with bundle Gray (12, 13).
+        let p3_gray = cicp_bundle::bundled_gray_profile_for_cicp(12, 13).unwrap();
+        assert_eq!(SRGB_GRAY_EXPORT, p3_gray.as_ref());
+
+        // libultrahdr `kSRGB` colorant table (`lib/include/ultrahdr/icc.h`, tolerance 0.001).
+        // Our recipe uses ICC.1:2022 PCS D50 (0.9642, 1.0, 0.8249) so colorants sum to PCS D50.
+        const KSRGB: [[f64; 3]; 3] = [
+            [0.436066, 0.222488, 0.013916],
+            [0.385147, 0.716873, 0.097076],
+            [0.143066, 0.060608, 0.714096],
+        ];
+        let mut d50_sum = [0.0f64; 3];
+        for (sig, want) in [b"rXYZ", b"gXYZ", b"bXYZ"].iter().zip(KSRGB) {
+            let got = xyz_tag(SRGB_EXPORT, sig).expect("colorant tag");
+            for i in 0..3 {
+                d50_sum[i] += got[i];
+                assert!(
+                    (got[i] - want[i]).abs() <= 0.001,
+                    "{} {got:?} vs libultrahdr kSRGB {want:?}",
+                    core::str::from_utf8(*sig).unwrap()
+                );
+            }
+        }
+        for (got, want) in d50_sum.iter().zip([0.96420288, 1.0, 0.82490540]) {
+            assert!(
+                (got - want).abs() <= 1e-4,
+                "sRGB colorants must sum to ICC PCS D50: got {d50_sum:?}"
+            );
+        }
     }
 
     #[test]

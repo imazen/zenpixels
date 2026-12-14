@@ -1273,28 +1273,301 @@ mod lcms_impl {
         FloatInvertedPercent,
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum PackingStage {
+        /// Native full-packing layout passed directly to `lcms`.
+        Direct,
+        /// Non-full `BitPacking` (`Bitfields`, `Lsb`, `Msb`, `Shifted`) staged through
+        /// canonical `f32` chunks (`GRAY_FLT`, `GRAYA_FLT`, `RGB_FLT`, `RGBA_FLT`, `CMYK_FLT`).
+        StagedF32 {
+            layout: SampleLayout,
+            staged_ch: usize,
+        },
+    }
+
     #[derive(Clone, Copy)]
     struct LcmsFormatInfo {
         format: Format,
         bpp: usize,
+        /// Bytes per pixel as seen by `lcms::Plan` (equals `bpp` when `Direct`, `staged_ch * 4` when staged).
+        lcms_bpp: usize,
         sample: SampleType,
         has_alpha: bool,
         ink: InkMode,
+        stage: PackingStage,
+    }
+
+    #[inline(always)]
+    fn read_word_u32(sample: SampleType, src: &[u8]) -> u32 {
+        match sample {
+            SampleType::U8 => u32::from(src[0]),
+            SampleType::U16 => u32::from(u16::from_ne_bytes([src[0], src[1]])),
+            SampleType::U32 => u32::from_ne_bytes([src[0], src[1], src[2], src[3]]),
+            _ => 0,
+        }
+    }
+
+    #[inline(always)]
+    fn write_word_u32(sample: SampleType, dst: &mut [u8], word: u32) {
+        match sample {
+            SampleType::U8 => dst[0] = word as u8,
+            SampleType::U16 => dst[0..2].copy_from_slice(&(word as u16).to_ne_bytes()),
+            SampleType::U32 => dst[0..4].copy_from_slice(&word.to_ne_bytes()),
+            _ => {}
+        }
+    }
+
+    #[inline(always)]
+    fn quantize_round(v: f32, max_code: u32) -> u32 {
+        if v.is_nan() || v <= 0.0 {
+            return 0;
+        }
+        let scaled = f64::from(v.min(1.0)) * f64::from(max_code) + 0.5;
+        (scaled as u32).min(max_code)
+    }
+
+    fn unpack_staged_f32(
+        layout: SampleLayout,
+        ink: InkMode,
+        src: &[u8],
+        out: &mut [f32],
+        n: usize,
+    ) {
+        let sample = layout.sample();
+        let packing = layout.packing();
+        let ch = layout.channels();
+        let bpp = layout.bytes_per_pixel();
+        let packed_word = packing.is_packed_word();
+        let sz = sample.byte_size();
+        let order = layout.order();
+
+        let mut max_f32 = [1.0f32; 4];
+        for (c, max) in max_f32.iter_mut().enumerate().take(ch) {
+            *max = packing.max_code(sample, c).max(1) as f32;
+        }
+
+        let mut dst_off = 0usize;
+        for i in 0..n {
+            let base = i * bpp;
+            let mut vals = [0.0f32; 4];
+            if packed_word {
+                let word = read_word_u32(sample, &src[base..]);
+                for c in 0..ch {
+                    let code = packing.extract_code(sample, c, word);
+                    vals[c] = (code as f32) / max_f32[c];
+                }
+            } else {
+                for c in 0..ch {
+                    let word = read_word_u32(sample, &src[base + c * sz..]);
+                    let code = packing.extract_code(sample, c, word);
+                    vals[c] = (code as f32) / max_f32[c];
+                }
+            }
+            match order {
+                ChannelOrder::Gray => {
+                    out[dst_off] = vals[0];
+                    dst_off += 1;
+                }
+                ChannelOrder::GrayAlpha => {
+                    out[dst_off] = vals[0];
+                    out[dst_off + 1] = vals[1];
+                    dst_off += 2;
+                }
+                ChannelOrder::Rgb | ChannelOrder::Rgbx => {
+                    out[dst_off] = vals[0];
+                    out[dst_off + 1] = vals[1];
+                    out[dst_off + 2] = vals[2];
+                    dst_off += 3;
+                }
+                ChannelOrder::Bgr | ChannelOrder::Bgrx => {
+                    out[dst_off] = vals[2];
+                    out[dst_off + 1] = vals[1];
+                    out[dst_off + 2] = vals[0];
+                    dst_off += 3;
+                }
+                ChannelOrder::Rgba => {
+                    out[dst_off] = vals[0];
+                    out[dst_off + 1] = vals[1];
+                    out[dst_off + 2] = vals[2];
+                    out[dst_off + 3] = vals[3];
+                    dst_off += 4;
+                }
+                ChannelOrder::Bgra => {
+                    out[dst_off] = vals[2];
+                    out[dst_off + 1] = vals[1];
+                    out[dst_off + 2] = vals[0];
+                    out[dst_off + 3] = vals[3];
+                    dst_off += 4;
+                }
+                ChannelOrder::Cmyk | ChannelOrder::CmykInverted => {
+                    let invert = ink == InkMode::FloatInvertedPercent;
+                    for k in 0..4 {
+                        out[dst_off + k] = 100.0 * if invert { 1.0 - vals[k] } else { vals[k] };
+                    }
+                    dst_off += 4;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn pack_staged_f32(
+        layout: SampleLayout,
+        ink: InkMode,
+        fill_opaque_alpha: bool,
+        inp: &[f32],
+        dst: &mut [u8],
+        n: usize,
+    ) {
+        let sample = layout.sample();
+        let packing = layout.packing();
+        let ch = layout.channels();
+        let bpp = layout.bytes_per_pixel();
+        let packed_word = packing.is_packed_word();
+        let sz = sample.byte_size();
+        let order = layout.order();
+
+        let mut max_codes = [0u32; 4];
+        for (c, mc) in max_codes.iter_mut().enumerate().take(ch) {
+            *mc = packing.max_code(sample, c);
+        }
+
+        let mut src_off = 0usize;
+        for i in 0..n {
+            let ordered = match order {
+                ChannelOrder::Gray => {
+                    let v = inp[src_off];
+                    src_off += 1;
+                    [v, 0.0, 0.0, 0.0]
+                }
+                ChannelOrder::GrayAlpha => {
+                    let v = inp[src_off];
+                    let a = if fill_opaque_alpha {
+                        1.0
+                    } else {
+                        inp[src_off + 1]
+                    };
+                    src_off += 2;
+                    [v, a, 0.0, 0.0]
+                }
+                ChannelOrder::Rgb | ChannelOrder::Rgbx => {
+                    let r = inp[src_off];
+                    let g = inp[src_off + 1];
+                    let b = inp[src_off + 2];
+                    src_off += 3;
+                    [r, g, b, 1.0]
+                }
+                ChannelOrder::Bgr | ChannelOrder::Bgrx => {
+                    let r = inp[src_off];
+                    let g = inp[src_off + 1];
+                    let b = inp[src_off + 2];
+                    src_off += 3;
+                    [b, g, r, 1.0]
+                }
+                ChannelOrder::Rgba => {
+                    let r = inp[src_off];
+                    let g = inp[src_off + 1];
+                    let b = inp[src_off + 2];
+                    let a = if fill_opaque_alpha {
+                        1.0
+                    } else {
+                        inp[src_off + 3]
+                    };
+                    src_off += 4;
+                    [r, g, b, a]
+                }
+                ChannelOrder::Bgra => {
+                    let r = inp[src_off];
+                    let g = inp[src_off + 1];
+                    let b = inp[src_off + 2];
+                    let a = if fill_opaque_alpha {
+                        1.0
+                    } else {
+                        inp[src_off + 3]
+                    };
+                    src_off += 4;
+                    [b, g, r, a]
+                }
+                ChannelOrder::Cmyk | ChannelOrder::CmykInverted => {
+                    let invert = ink == InkMode::FloatInvertedPercent;
+                    let mut out = [0.0f32; 4];
+                    for (k, slot) in out.iter_mut().enumerate() {
+                        let v = inp[src_off + k] * 0.01;
+                        *slot = if invert { 1.0 - v } else { v };
+                    }
+                    src_off += 4;
+                    out
+                }
+                _ => [0.0; 4],
+            };
+            let base = i * bpp;
+            if packed_word {
+                let mut word = 0u32;
+                for c in 0..ch {
+                    let q = quantize_round(ordered[c], max_codes[c]);
+                    word |= packing.pack_code(sample, c, q);
+                }
+                write_word_u32(sample, &mut dst[base..], word);
+            } else {
+                for c in 0..ch {
+                    let q = quantize_round(ordered[c], max_codes[c]);
+                    let packed = packing.pack_code(sample, c, q);
+                    write_word_u32(sample, &mut dst[base + c * sz..], packed);
+                }
+            }
+        }
     }
 
     fn describe_layout(layout: SampleLayout, color: &ColorSpace) -> Option<LcmsFormatInfo> {
-        if !layout.packing().is_full() {
-            return None;
-        }
         let sample = layout.sample();
+        let inverted_cmyk = matches!(color, ColorSpace::Cmyk { inverted: true, .. })
+            || layout.order() == ChannelOrder::CmykInverted;
+
+        if !layout.packing().is_full() {
+            if !matches!(sample, SampleType::U8 | SampleType::U16 | SampleType::U32) {
+                return None;
+            }
+            let ch = layout.channels();
+            for c in 0..ch {
+                if layout.packing().max_code(sample, c) == 0 {
+                    return None;
+                }
+            }
+            let (space, colors, extra, staged_ch, has_alpha, ink) = match layout.order() {
+                ChannelOrder::Gray => (PT_GRAY, 1u32, 0u32, 1usize, false, InkMode::None),
+                ChannelOrder::GrayAlpha => (PT_GRAY, 1, 1, 2, true, InkMode::None),
+                ChannelOrder::Rgb | ChannelOrder::Bgr | ChannelOrder::Rgbx | ChannelOrder::Bgrx => {
+                    (PT_RGB, 3, 0, 3, false, InkMode::None)
+                }
+                ChannelOrder::Rgba | ChannelOrder::Bgra => (PT_RGB, 3, 1, 4, true, InkMode::None),
+                ChannelOrder::Cmyk | ChannelOrder::CmykInverted => {
+                    let ink = if inverted_cmyk {
+                        InkMode::FloatInvertedPercent
+                    } else {
+                        InkMode::FloatPercent
+                    };
+                    (PT_CMYK, 4, 0, 4, false, ink)
+                }
+                _ => return None,
+            };
+            let code = FLOAT_SH | (space << 16) | (extra << 7) | (colors << 3) | 4u32;
+            return Some(LcmsFormatInfo {
+                format: Format::from_u32(code),
+                bpp: layout.bytes_per_pixel(),
+                lcms_bpp: staged_ch * 4,
+                sample: SampleType::F32,
+                has_alpha,
+                ink,
+                stage: PackingStage::StagedF32 { layout, staged_ch },
+            });
+        }
+
         if !matches!(
             sample,
             SampleType::U8 | SampleType::U16 | SampleType::F16 | SampleType::F32
         ) {
             return None;
         }
-        let inverted_cmyk = matches!(color, ColorSpace::Cmyk { inverted: true, .. })
-            || layout.order() == ChannelOrder::CmykInverted;
 
         let (space, colors, extra, swap, first, ink) = match layout.order() {
             ChannelOrder::Gray => (PT_GRAY, 1u32, 0u32, false, false, InkMode::None),
@@ -1340,12 +1613,15 @@ mod lcms_impl {
             | (colors << 3)
             | (sample.byte_size() as u32);
 
+        let bpp = layout.bytes_per_pixel();
         Some(LcmsFormatInfo {
             format: Format::from_u32(code),
-            bpp: layout.bytes_per_pixel(),
+            bpp,
+            lcms_bpp: bpp,
             sample,
             has_alpha: layout.order().has_alpha_slot(),
             ink,
+            stage: PackingStage::Direct,
         })
     }
 
@@ -1607,8 +1883,8 @@ mod lcms_impl {
             && !fill_opaque_alpha
             && from.sample == SampleType::F32
             && to.sample == SampleType::F32
-            && from.bpp == 16
-            && to.bpp == 16;
+            && from.lcms_bpp == 16
+            && to.lcms_bpp == 16;
 
         Ok(Arc::new(LcmsRowTransform {
             plan,
@@ -1643,6 +1919,123 @@ mod lcms_impl {
             let s = &src[..s_len];
             let d = &mut dst[..d_len];
             let mut scratch = self.plan.scratch();
+
+            if self.src.stage != PackingStage::Direct || self.dst.stage != PackingStage::Direct {
+                // Zero-allocation 64-pixel stack staging for non-full BitPacking (`RGB10A2`,
+                // `RGB565`, `U10_LSB`, `P010`, `U12_LSB`, `Shifted`).
+                let mut src_f32 = [0.0f32; CHUNK_PX * 4];
+                let mut src_ink = [0u8; CHUNK_PX * 8];
+                let mut dst_f32 = [0.0f32; CHUNK_PX * 4];
+                let mut pos = 0;
+                while pos < w {
+                    let n = (w - pos).min(CHUNK_PX);
+                    let sb = &s[pos * self.src.bpp..(pos + n) * self.src.bpp];
+                    let db = &mut d[pos * self.dst.bpp..(pos + n) * self.dst.bpp];
+
+                    let in_bytes: &[u8] = match self.src.stage {
+                        PackingStage::StagedF32 { layout, staged_ch } => {
+                            let buf = &mut src_f32[..n * staged_ch];
+                            unpack_staged_f32(layout, self.src.ink, sb, buf, n);
+                            bytemuck::cast_slice(buf)
+                        }
+                        PackingStage::Direct => match self.src.ink {
+                            InkMode::None => sb,
+                            InkMode::InvertedInt => {
+                                let tmp = &mut src_ink[..sb.len()];
+                                for (o, &b) in tmp.iter_mut().zip(sb) {
+                                    *o = !b;
+                                }
+                                tmp
+                            }
+                            InkMode::FloatPercent | InkMode::FloatInvertedPercent => {
+                                let invert = self.src.ink == InkMode::FloatInvertedPercent;
+                                let tmp = &mut src_f32[..n * 4];
+                                for (o, bytes) in tmp.iter_mut().zip(sb.as_chunks::<4>().0) {
+                                    let v = f32::from_ne_bytes(*bytes);
+                                    *o = 100.0 * if invert { 1.0 - v } else { v };
+                                }
+                                bytemuck::cast_slice(tmp)
+                            }
+                        },
+                    };
+
+                    match self.dst.stage {
+                        PackingStage::StagedF32 { layout, staged_ch } => {
+                            let out_f32 = &mut dst_f32[..n * staged_ch];
+                            let out_bytes: &mut [u8] = bytemuck::cast_slice_mut(out_f32);
+                            self.plan
+                                .apply_n(&mut scratch, in_bytes, out_bytes, n as u32);
+                            if self.copy_f32_alpha_after {
+                                for (sp, dp) in in_bytes
+                                    .as_chunks::<16>()
+                                    .0
+                                    .iter()
+                                    .zip(out_bytes.as_chunks_mut::<16>().0)
+                                {
+                                    dp[12..16].copy_from_slice(&sp[12..16]);
+                                }
+                            }
+                            pack_staged_f32(
+                                layout,
+                                self.dst.ink,
+                                self.fill_opaque_alpha,
+                                out_f32,
+                                db,
+                                n,
+                            );
+                        }
+                        PackingStage::Direct => {
+                            self.plan.apply_n(&mut scratch, in_bytes, db, n as u32);
+                            match self.dst.ink {
+                                InkMode::None => {}
+                                InkMode::InvertedInt => {
+                                    for b in db.iter_mut() {
+                                        *b = !*b;
+                                    }
+                                }
+                                InkMode::FloatPercent => {
+                                    for chunk in db.as_chunks_mut::<4>().0 {
+                                        let v = f32::from_ne_bytes(*chunk) * 0.01;
+                                        *chunk = v.to_ne_bytes();
+                                    }
+                                }
+                                InkMode::FloatInvertedPercent => {
+                                    for chunk in db.as_chunks_mut::<4>().0 {
+                                        let v = 1.0 - f32::from_ne_bytes(*chunk) * 0.01;
+                                        *chunk = v.to_ne_bytes();
+                                    }
+                                }
+                            }
+                            if self.fill_opaque_alpha {
+                                let sz = self.dst.sample.byte_size();
+                                let opaque: &[u8] = match self.dst.sample {
+                                    SampleType::U8 => &[255],
+                                    SampleType::U16 => &[255, 255],
+                                    SampleType::F16 => &0x3C00u16.to_ne_bytes(),
+                                    SampleType::F32 => &1.0f32.to_ne_bytes(),
+                                    _ => return Err(err_at(ConvertError::UnsupportedRoute)),
+                                };
+                                for px in db.chunks_exact_mut(self.dst.bpp) {
+                                    px[self.dst.bpp - sz..].copy_from_slice(opaque);
+                                }
+                            }
+                            if self.copy_f32_alpha_after {
+                                for (sp, dp) in in_bytes
+                                    .as_chunks::<16>()
+                                    .0
+                                    .iter()
+                                    .zip(db.as_chunks_mut::<16>().0)
+                                {
+                                    dp[12..16].copy_from_slice(&sp[12..16]);
+                                }
+                            }
+                        }
+                    }
+
+                    pos += n;
+                }
+                return Ok(());
+            }
 
             match self.src.ink {
                 InkMode::None => {

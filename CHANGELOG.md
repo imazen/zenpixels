@@ -8,6 +8,17 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+#### zenpixels-convert
+
+- **Explicit sRGB RGB & Gray ICC export (`SynthesizedIcc::for_cicp_explicit`, `for_gray_cicp_explicit`):**
+  - Added `SynthesizedIcc::for_cicp_explicit(Cicp)` and `SynthesizedIcc::for_gray_cicp_explicit(Cicp)` returning compact canonical H.273 ICC v4.4 sRGB RGB (572 B) and Gray (424 B) profiles with required `desc`, `cprt`, `wtpt`, `chad`, `paraType-3` sRGB TRC, and RGB `cicp` tags in every build (with or without `icc-db`), while strictly refusing `Unspecified (2)` code points rather than relabeling unknown inputs.
+  - Preserved `SynthesizedIcc::for_cicp`, `for_gray_cicp`, `bundled_icc_profile`, and `OutputSignaling` `NotNeeded` defaults unchanged for workflows that omit redundant sRGB profiles.
+- **Packed narrow-range and non-BT.2020 D65 HLG display rendering in `RowPlan`:**
+  - Enabled packed narrow-range (`SignalRange::Narrow`, `>= 8`-bit integer samples such as `U8`, `U10_LSB`, `P010`, `U12_LSB`, `U16`) HLG display rendering via `ConvertPolicy::with_hlg_rendering`, expanding narrow studio range before EOTF (preserving ITU-R BT.2100-3 Table 5 Note 5h PLUGE sub-black footroom and headroom) and compressing after OETF while respecting `RangePolicy::Forbid`.
+  - Enabled HLG display rendering for all D65-white RGB primaries (`DisplayP3`, `Bt709`, `AdobeRgb`, `Bt470Bg`, `Bt601`, `Smpte240M`, `Ebu3213`, and D65 `RgbCustom`) using each space's exact CIE `Y` luminance weights (commuting with `OETF^-1 -> M_{P->BT2020} -> BT.2100 OOTF`), while continuing to refuse `Gray`, `Primaries::Unknown`, `Primaries::Xyz`, and non-D65 primaries (`DciP3`, `Bt470M`, `GenericFilm`, non-D65 `RgbCustom`).
+- **Pure-Rust `Lcms` / `LcmsUnoptimized` support for non-full `BitPacking` layouts:**
+  - Removed the `layout.packing().is_full()` gate in `Lcms` and `LcmsUnoptimized`, adding zero-allocation 64-pixel stack `f32` staging for `Bitfields` (`RGB10A2`, `RGB565`, `BGR10A2`, `RGB10X2`) and sub-word packings (`U10_LSB`, `P010`, `U12_LSB`, `Shifted`) across Gray, GrayAlpha, RGB/BGR/RGBA/BGRA/RGBx/BGRx, and CMYK/CMYKInverted with `ColorSpace::Icc` and `ColorSpace::Cmyk` while preserving the bit-identical direct fast path for full-packing layouts.
+
 ## [zenpsy-0.1.1] - 2026-12-14
 
 Additive, semver-compatible `0.1.1` release for `zenpsy-api` and `zenpsy-testkit` (`202/202` `cargo semver-checks` pass against `0.1.0`). `zenpixels` remains at `0.6.0` and `zenpixels-convert` remains at `0.6.1`.
