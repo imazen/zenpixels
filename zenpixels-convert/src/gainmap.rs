@@ -182,11 +182,14 @@ pub fn signed_weight(metadata: &GainMapMetadata, display_headroom_stops: f32) ->
         return None;
     }
     // Keep the distance when the unconstrained product would round to hb_n.
-    let distance = libm::fma(
-        f64::from(display_headroom_stops),
-        hb_d as f64,
-        -(hb_n as f64),
-    );
+    let display = f64::from(display_headroom_stops);
+    let denominator = hb_d as f64;
+    let neg_numerator = -(hb_n as f64);
+    // Reuse the platform's fused operation in std builds.
+    #[cfg(feature = "std")]
+    let distance = display.mul_add(denominator, neg_numerator);
+    #[cfg(not(feature = "std"))]
+    let distance = libm::fma(display, denominator, neg_numerator);
     let num = distance * ha_d as f64;
     let amount = (num / (span_num as f64)).clamp(0.0, 1.0) as f32;
     if amount == 0.0 {
