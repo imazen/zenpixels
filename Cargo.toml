@@ -1,5 +1,5 @@
 [workspace]
-members = ["zenpixels", "zenpixels-convert", "zenpsy-api", "zenpsy-testkit"]
+members = ["zenpixels", "zenpixels-convert"]
 exclude = [
     "scripts/icc-gen",
     "benchmarks/pixel-hash",
@@ -9,9 +9,7 @@ exclude = [
     "benchmarks/transpose-shootout",
     "cms-contract",
     "tools/icc-collapse-no-db",
-    "examples/zenpsy-examples",
     "python/zenpixels-py",
-    "python/zenpsy-py",
 ]
 resolver = "2"
 

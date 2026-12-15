@@ -7,7 +7,7 @@ Five visual-first interactive pages plus generated Rustdoc API docs:
 3. **Pixel Bytes (WASM) (`explorer.html`)** — Live `zenpixels-convert` 0.6 WASM pixel/byte grid, stride padding, narrow range, `RowPlan` converter simulator, and `CodePlane` multi-plane/bitfield inspector (`P010`, `CrCb`, `RGBA10A1`, `RGB565`).
 4. **Color, Curves & HDR (`color-hdr.html`)** — EOTF/OETF transfer curve plotter, bit-allocation density chart, BT.2100-3 HLG display OOTF, CIE 1931 `xy` / 1976 `u'v'` gamut triangles, logarithmic HDR luminance ruler, BT.2446A tone-mapping curve, CICP vs ICC inspector, and live Rust codegen.
 5. **SIMD Kernels (`kernels.html`)** — Live-extracted 140+ `#[attune]` SIMD/scalar kernel browser, `const Accelerators` preset composition matrix, and dead-stripped WASM/native binary size & Cargo feature budgets.
-6. **Rustdoc API (`rustdoc/zenpixels_convert/index.html`)** — Zero-warning HTML docs for `zenpixels`, `zenpixels-convert`, and `zenpsy-api`.
+6. **Rustdoc API (`rustdoc/zenpixels_convert/index.html`)** — Zero-warning HTML docs for `zenpixels` and `zenpixels-convert`.
 
 Legacy URLs (`architecture.html`, `transfers.html`, `guide.html`, `eli5.html`, `migration-0.2-to-0.5.html`, `speed-and-size.html`, `types-and-relationships.html`, `format_browser.html`, `review.html`, `color-explorer/`) are emitted as tiny hash-preserving redirect stubs by `site/build.sh`.
 

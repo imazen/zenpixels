@@ -84,16 +84,10 @@ assert_eq!(view.row(0), &[10, 20, 30, 40, 50, 60]);
 zenpixels = "0.6.0"
 
 # Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (curated re-exports of zenpixels core types)
-zenpixels-convert = "0.6.0"
-
-# Shared traits for still-image quality metrics (SSIMULACRA2, Butteraugli, PSNR, Zensim, custom scorers)
-zenpsy-api = "0.1.0"
-
-# Conformance test suite for crates implementing zenpsy-api (dev-dependency)
-zenpsy-testkit = "0.1.0"
+zenpixels-convert = "0.6.1"
 ```
 
-See [`zenpsy-api/README.md`](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md) and [`zenpsy-testkit/README.md`](https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md) for quick-start guides and conformance testing.
+Perceptual image quality traits (`zenpsy-api`), conformance testkit (`zenpsy-testkit`), runner/CLI, and Python bindings now live in [`imazen/zenpsy`](https://github.com/imazen/zenpsy).
 
 ## What else is included?
 
@@ -137,8 +131,7 @@ reconstruction, or ICC profiles, use `ConvertExt::convert_to`, `ConvertPlan`,
 ## MSRV
 
 `zenpixels` requires Rust 1.85 (`image-025`: 1.88; `hash`: 1.89; `allocator-api`: 1.100+).
-`zenpixels-convert` requires Rust 1.89. `zenpsy-api` and `zenpsy-testkit`
-require Rust 1.88. All crates use edition 2024.
+`zenpixels-convert` requires Rust 1.89. All crates use edition 2024.
 
 ## License & Support
 **Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving
@@ -187,8 +180,8 @@ Apache-2.0 OR MIT
 [zensally]: https://github.com/imazen/zensally
 [zentone]: https://github.com/imazen/zentone
 [zenpixels-convert]: https://github.com/imazen/zenpixels/blob/main/zenpixels-convert/README.md
-[zenpsy-api]: https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md
-[zenpsy-testkit]: https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md
+[zenpsy-api]: https://github.com/imazen/zenpsy/blob/main/zenpsy-api/README.md
+[zenpsy-testkit]: https://github.com/imazen/zenpsy/blob/main/zenpsy-testkit/README.md
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
 [zenyuv]: https://github.com/imazen/zenjpeg

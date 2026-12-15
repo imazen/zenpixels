@@ -6,7 +6,6 @@ on:
       - 'python/**'
       - 'zenpixels/**'
       - 'zenpixels-convert/**'
-      - 'zenpsy-api/**'
       - '.github/workflows/python.yml'
   push:
     branches: [main]
@@ -24,17 +23,15 @@ jobs:
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build both extensions in one environment
+      - name: Build zenpixels extension
         run: |
           python -m venv .venv
           source .venv/bin/activate
           python -m pip install maturin numpy pillow pytest pytest-cov
-          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
           maturin develop --release -m python/zenpixels-py/Cargo.toml
-          maturin develop --release -m python/zenpsy-py/Cargo.toml
       - name: Test bindings and execute every example
         working-directory: python
         run: |
           source ../.venv/bin/activate
-          pytest zenpixels-py/tests zenpsy-py/tests \
-            --cov=zenpixels --cov=zenpsy --cov-branch --cov-report=term-missing --cov-fail-under=100
+          pytest zenpixels-py/tests \
+            --cov=zenpixels --cov-branch --cov-report=term-missing --cov-fail-under=100

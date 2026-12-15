@@ -227,8 +227,8 @@ Apache-2.0 OR MIT
 [zensally]: https://github.com/imazen/zensally
 [zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
-[zenpsy-api]: https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md
-[zenpsy-testkit]: https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md
+[zenpsy-api]: https://github.com/imazen/zenpsy/blob/main/zenpsy-api/README.md
+[zenpsy-testkit]: https://github.com/imazen/zenpsy/blob/main/zenpsy-testkit/README.md
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
 [zenyuv]: https://github.com/imazen/zenjpeg
