@@ -84,7 +84,7 @@ assert_eq!(view.row(0), &[10, 20, 30, 40, 50, 60]);
 zenpixels = "0.6.0"
 
 # Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (curated re-exports of zenpixels core types)
-zenpixels-convert = "0.6.1"
+zenpixels-convert = "0.6.2"
 ```
 
 Perceptual image quality traits (`zenpsy-api`), conformance testkit (`zenpsy-testkit`), runner/CLI, and Python bindings now live in [`imazen/zenpsy`](https://github.com/imazen/zenpsy).
