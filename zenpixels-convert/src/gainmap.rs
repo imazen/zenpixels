@@ -181,7 +181,13 @@ pub fn signed_weight(metadata: &GainMapMetadata, display_headroom_stops: f32) ->
     if span_num == 0 {
         return None;
     }
-    let num = (f64::from(display_headroom_stops) * (hb_d as f64) - (hb_n as f64)) * (ha_d as f64);
+    // Keep the distance when the unconstrained product would round to hb_n.
+    let distance = libm::fma(
+        f64::from(display_headroom_stops),
+        hb_d as f64,
+        -(hb_n as f64),
+    );
+    let num = distance * ha_d as f64;
     let amount = (num / (span_num as f64)).clamp(0.0, 1.0) as f32;
     if amount == 0.0 {
         return Some(0.0);

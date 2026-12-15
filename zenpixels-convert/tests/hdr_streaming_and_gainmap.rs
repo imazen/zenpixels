@@ -1172,6 +1172,23 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         Some(0.0)
     );
 
+    // The next f32 stop after 1.0 is strictly between these headrooms.
+    // Rounding the product before subtraction makes that display look
+    // exactly equal to either base endpoint.
+    let hb = UnsignedFraction::new(2_147_483_905, NonZeroU32::new(2_147_483_649).unwrap());
+    let ha = UnsignedFraction::new(2_155_872_512, NonZeroU32::new(2_155_872_255).unwrap());
+    let display = 1.0f32.next_up();
+    let forward = close_meta.clone().with_headrooms(hb, ha).unwrap();
+    let reverse = close_meta.clone().with_headrooms(ha, hb).unwrap();
+    let forward_weight = (f64::from(ha.denominator.get())
+        / (f64::from(hb.denominator.get()) + f64::from(ha.denominator.get())))
+        as f32;
+    let reverse_weight = -(f64::from(hb.denominator.get())
+        / (f64::from(hb.denominator.get()) + f64::from(ha.denominator.get())))
+        as f32;
+    assert_eq!(signed_weight(&forward, display), Some(forward_weight));
+    assert_eq!(signed_weight(&reverse, display), Some(reverse_weight));
+
     let base = PixelBuf::new(13, 5, PixelFormat::RGB8_SRGB).unwrap();
     let gm_spec = PixelFormat::new(
         SampleLayout::GRAY8,
