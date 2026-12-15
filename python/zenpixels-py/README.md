@@ -10,7 +10,7 @@ From the repository root, in an active Python 3.9+ virtual environment with
 Rust 1.89 or newer:
 
 ```sh
-python -m pip install ./python/zenpixels-py ./python/zenpsy-py
+python -m pip install ./python/zenpixels-py
 ```
 
 Install `pillow` and `torch` when using their adapters. NumPy is installed

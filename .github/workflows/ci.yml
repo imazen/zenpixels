@@ -181,65 +181,6 @@ jobs:
           cargo clippy --manifest-path tools/icc-collapse-no-db/Cargo.toml --all-targets -- -D warnings
 
   # ==========================================================================
-  # Isolated zenpsy-api & zenpsy-testkit no_std / feature gate
-  # ==========================================================================
-  zenpsy-api:
-    if: github.repository_owner == 'imazen'
-    name: Isolated zenpsy-api
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Format, Test, Clippy, Docs (zenpsy-api)
-        run: |
-          cargo fmt --manifest-path zenpsy-api/Cargo.toml --check
-          cargo test --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
-          cargo test --locked --manifest-path zenpsy-api/Cargo.toml --features std
-          cargo clippy --locked --manifest-path zenpsy-api/Cargo.toml --all-targets --all-features -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path zenpsy-api/Cargo.toml --all-features --no-deps
-
-      - name: Format, Test, Clippy, Docs (zenpsy-testkit)
-        run: |
-          cargo fmt --manifest-path zenpsy-testkit/Cargo.toml --check
-          cargo test --locked --manifest-path zenpsy-testkit/Cargo.toml
-          cargo clippy --locked --manifest-path zenpsy-testkit/Cargo.toml --all-targets --all-features -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path zenpsy-testkit/Cargo.toml --all-features --no-deps
-
-  # ==========================================================================
-  # Compiling cross-crate zenpsy-api guide examples (butteraugli + CMS)
-  # ==========================================================================
-  zenpsy-examples:
-    if: github.repository_owner == 'imazen'
-    name: zenpsy-api examples
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Format, Clippy, and Run examples
-        run: |
-          cargo fmt --manifest-path examples/zenpsy-examples/Cargo.toml --check
-          cargo clippy --locked --manifest-path examples/zenpsy-examples/Cargo.toml --all-targets -- -D warnings
-          cargo run --locked --manifest-path examples/zenpsy-examples/Cargo.toml --example generic_scoring
-          cargo run --locked --manifest-path examples/zenpsy-examples/Cargo.toml --example butteraugli_adapter
-          cargo run --locked --manifest-path examples/zenpsy-examples/Cargo.toml --example cms_convert
-
-  # ==========================================================================
   # WASM check & WASI test
   # ==========================================================================
   wasm:
@@ -277,13 +218,6 @@ jobs:
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
           RUSTFLAGS: -C target-feature=+simd128
-
-      - name: Check & Test zenpsy-api on WASI (no_std)
-        run: |
-          cargo check --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features --target wasm32-wasip1
-          cargo test --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features --target wasm32-wasip1 --lib --test contract --test erased --test maps_nr --test output_keys --test planar
-        env:
-          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
 
   # ==========================================================================
   # Clippy & Rustdoc
@@ -330,7 +264,7 @@ jobs:
           components: rustfmt
 
       - name: Format check
-        run: cargo fmt -p zenpixels -p zenpixels-convert -p zenpsy-api -p zenpsy-testkit -- --check
+        run: cargo fmt -p zenpixels -p zenpixels-convert -- --check
 
   # ==========================================================================
   # MSRV check
@@ -364,14 +298,6 @@ jobs:
       - name: Check MSRV (zenpixels allocator-api @ 1.100)
         run: cargo +1.100.0 check -p zenpixels --features allocator-api
 
-      - name: Check MSRV (zenpsy-api @ 1.89)
-        run: |
-          cargo +1.89.0 check --locked --manifest-path zenpsy-api/Cargo.toml --no-default-features
-          cargo +1.89.0 check --locked --manifest-path zenpsy-api/Cargo.toml --all-features
-
-      - name: Check MSRV (zenpsy-testkit @ 1.89)
-        run: cargo +1.89.0 check --locked --manifest-path zenpsy-testkit/Cargo.toml
-
       - name: Check MSRV (zenpixels-convert @ 1.89)
         run: cargo +1.89.0 check -p zenpixels-convert
 
@@ -398,4 +324,3 @@ jobs:
         run: |
           cargo check -p zenpixels -p zenpixels-convert --features rgb,imgref
           cargo hack check -p zenpixels -p zenpixels-convert --feature-powerset --depth 2 --no-dev-deps --group-features imgref-1,rgb-08 --exclude-features default,rgb,imgref
-          cargo hack check -p zenpsy-api -p zenpsy-testkit --feature-powerset --no-dev-deps --exclude-features default

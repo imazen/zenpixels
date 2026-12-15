@@ -173,7 +173,6 @@ if (!url) throw new Error('Pass the served site URL');
       'public-api/zenpixels-convert.features.txt',
       'rustdoc/zenpixels/index.html',
       'rustdoc/zenpixels_convert/index.html',
-      'rustdoc/zenpsy_api/index.html',
     ]) {
       const resp = await page.request.get(new URL(asset, baseUrl).href);
       assert(resp.ok(), `Missing exported asset: ${asset} (${resp.status()})`);
