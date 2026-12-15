@@ -182,7 +182,7 @@ Rust 1.89, edition 2024. `#![forbid(unsafe_code)]`; supports `no_std + alloc`
 
 ## Status
 
-`zenpixels-convert` is at `0.6.2` (Tier 1 — Core Production, evolving 0.6 API)
+`zenpixels-convert` is at `0.6.3` (Tier 1 — Core Production, evolving 0.6 API)
 covering pixel conversion, HDR tone mapping, ISO 21496-1 gain maps, planar
 YCbCr/RGB reconstruction and capture, EXIF orientation, and pluggable ICC/CMS
 backends over `zenpixels 0.6`.

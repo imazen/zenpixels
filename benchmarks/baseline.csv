@@ -1,0 +1,12 @@
+# zenbench-snapshot-v1 evidence_sha256=a6af5afab42bdffb0a4f967430b88115915dac09bdb0217816cd84e9c280e08d
+# usage={"compare":["zenbench","compare","<BASELINE>",".zenbench/data/objects/a6af5afab42bdffb0a4f967430b88115915dac09bdb0217816cd84e9c280e08d.json.gz"],"compare_exit":{"0":"confirmed non-inferiority","1":"confirmed regression","2":"invalid or inconclusive"},"decode":["zenbench","read",".zenbench/data/objects/a6af5afab42bdffb0a4f967430b88115915dac09bdb0217816cd84e9c280e08d.json.gz","--format","json"],"read":["zenbench","read",".zenbench/data/objects/a6af5afab42bdffb0a4f967430b88115915dac09bdb0217816cd84e9c280e08d.json.gz","--format","llm"],"syntax":"command argument arrays; replace <BASELINE> with a saved JSON/gzip/reference path; <INPUT> denotes a filesystem path that is not UTF-8"}
+# context={"cpu_class":null,"cpu_set":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19],"execution":{"binary_sha256":"eeb82ba170d5a2a92ba75ce841d3423c2ca3098b069ae7389371dab9ed85fb1b","confidence":0.95,"margin_pct":1.0,"mode":"iterate","scope":null,"workload_id":null},"testbed":{"arch":"x86_64","cpu_model":"Intel(R) Core(TM) Ultra 7 265K","logical_cores":20,"os":"linux","physical_cores":20}}
+group,benchmark,mean_ns,mad_ns,n,scope,unreliable,mode,baseline,change_pct,lo_pct,hi_pct,verdict
+4k_bilinear_quarter,0.6.2,36759031.13333333,564534.0497999999,15,within_process,false,iterate,,,,,unconfirmed
+4k_bilinear_quarter,PR 210,36481523.00000001,404515.54919999995,15,within_process,false,iterate,,,,,unconfirmed
+4k_same_size_u8_lut,0.6.2,34826549.666666664,1385179.8366,15,within_process,false,iterate,,,,,unconfirmed
+4k_same_size_u8_lut,PR 210,34766240.400000006,997952.8859999999,15,within_process,false,iterate,,,,,unconfirmed
+4k_shepard_fractional,0.6.2,101831851.46666667,577944.1668,15,within_process,false,iterate,,,,,unconfirmed
+4k_shepard_fractional,PR 210,102820377.46666668,966392.7797999999,15,within_process,false,iterate,,,,,unconfirmed
+4k_shepard_quarter,0.6.2,38469582.93333333,518831.4222,15,within_process,false,iterate,,,,,unconfirmed
+4k_shepard_quarter,PR 210,38090217.800000004,372738.98339999997,15,within_process,false,iterate,,,,,unconfirmed
