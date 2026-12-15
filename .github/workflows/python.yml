@@ -28,6 +28,7 @@ jobs:
           python -m venv .venv
           source .venv/bin/activate
           python -m pip install maturin numpy pillow pytest pytest-cov
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
           maturin develop --release -m python/zenpixels-py/Cargo.toml
       - name: Test bindings and execute every example
         working-directory: python
