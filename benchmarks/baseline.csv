@@ -1,0 +1,12 @@
+# zenbench-snapshot-v1 evidence_sha256=23783ba5b6791f79874b2ff56039b8cf93454eff2f636ea8389878d74149bb85
+# usage={"compare":["zenbench","compare","<BASELINE>",".zenbench/data/objects/23783ba5b6791f79874b2ff56039b8cf93454eff2f636ea8389878d74149bb85.json.gz"],"compare_exit":{"0":"confirmed non-inferiority","1":"confirmed regression","2":"invalid or inconclusive"},"decode":["zenbench","read",".zenbench/data/objects/23783ba5b6791f79874b2ff56039b8cf93454eff2f636ea8389878d74149bb85.json.gz","--format","json"],"read":["zenbench","read",".zenbench/data/objects/23783ba5b6791f79874b2ff56039b8cf93454eff2f636ea8389878d74149bb85.json.gz","--format","llm"],"syntax":"command argument arrays; replace <BASELINE> with a saved JSON/gzip/reference path; <INPUT> denotes a filesystem path that is not UTF-8"}
+# context={"cpu_class":null,"cpu_set":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19],"execution":{"binary_sha256":"419298ade94cbbb28b7ee077a9372aa21b803242b1865d4925f46f7abb1f0bd4","confidence":0.95,"margin_pct":1.0,"mode":"iterate","scope":null,"workload_id":null},"testbed":{"arch":"x86_64","cpu_model":"Intel(R) Core(TM) Ultra 7 265K","logical_cores":20,"os":"linux","physical_cores":20}}
+group,benchmark,mean_ns,mad_ns,n,scope,unreliable,mode,baseline,change_pct,lo_pct,hi_pct,verdict
+4k_bilinear_quarter,0.6.2,35718070.400000006,289256.7426,15,within_process,false,iterate,,,,,unconfirmed
+4k_bilinear_quarter,PR 210,35889112.73333333,237466.5594,15,within_process,false,iterate,,,,,unconfirmed
+4k_same_size_u8_lut,0.6.2,33148360.26666667,311922.7314,15,within_process,false,iterate,,,,,unconfirmed
+4k_same_size_u8_lut,PR 210,33101331.4,446947.5612,15,within_process,false,iterate,,,,,unconfirmed
+4k_shepard_fractional,0.6.2,100404953.33333333,521076.07859999995,15,within_process,false,iterate,,,,,unconfirmed
+4k_shepard_fractional,PR 210,100550918.53333335,698822.0273999999,15,within_process,false,iterate,,,,,unconfirmed
+4k_shepard_quarter,0.6.2,37783129.266666666,439141.6722,15,within_process,false,iterate,,,,,unconfirmed
+4k_shepard_quarter,PR 210,37843836.4,647220.1344,15,within_process,false,iterate,,,,,unconfirmed

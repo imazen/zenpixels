@@ -8,6 +8,12 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+## [zenpixels-convert-0.6.3] - 2026-12-15
+
+- Preserve fractional ISO 21496-1 gain-map weights when the base and alternate headrooms are nearly equal. The fix covers both rendition directions ([#210](https://github.com/imazen/zenpixels/pull/210)).
+- Let a caller with a fixed gain-map filter dead-strip unused resamplers. Allocate the U8 lookup table only for routes that use it ([#210](https://github.com/imazen/zenpixels/pull/210)).
+- Reuse the standard-library fused multiply-add for headroom weights in `std` builds to avoid linking another software implementation in WASM.
+
 ## [zenpixels-convert-0.6.2] - 2026-12-14
 
 Additive, semver-compatible `0.6.2` release for `zenpixels-convert` (`235/235` `cargo semver-checks` pass against `0.6.1` across `--only-explicit-features`, `--default-features`, and `--all-features`; 3 strictly additive public items). `zenpixels` remains at `0.6.0`, `zenpsy-api` at `0.1.2`, and `zenpsy-testkit` at `0.1.1`.

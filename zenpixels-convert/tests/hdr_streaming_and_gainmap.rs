@@ -1172,6 +1172,31 @@ fn gainmap_codex_p1_regressions_and_edge_cases() {
         Some(0.0)
     );
 
+    // The next f32 stop after 1.0 is strictly between these headrooms.
+    // Rounding the product before subtraction makes that display look
+    // exactly equal to either base endpoint.
+    let hb = UnsignedFraction::new(2_147_483_905, NonZeroU32::new(2_147_483_649).unwrap());
+    let ha = UnsignedFraction::new(2_155_872_512, NonZeroU32::new(2_155_872_255).unwrap());
+    // Exact-rational expectations from reference/iso_headroom_weight.py,
+    // rounded to binary32 once. Exercise both sides of the 1.0 binade.
+    let cases = [
+        (hb, ha, 1.0f32.next_up(), [0x3f00_3fe0, 0xbeff_8040]),
+        (
+            close_meta.base_hdr_headroom(),
+            close_meta.alternate_hdr_headroom(),
+            1.0f32.next_down(),
+            [0x3f00_0000, 0xbf00_0000],
+        ),
+    ];
+    for (low, high, display, expected) in cases {
+        let forward = close_meta.clone().with_headrooms(low, high).unwrap();
+        let reverse = close_meta.clone().with_headrooms(high, low).unwrap();
+        let actual = [forward, reverse]
+            .each_ref()
+            .map(|metadata| signed_weight(metadata, display).unwrap().to_bits());
+        assert_eq!(actual, expected, "display headroom {display:?}");
+    }
+
     let base = PixelBuf::new(13, 5, PixelFormat::RGB8_SRGB).unwrap();
     let gm_spec = PixelFormat::new(
         SampleLayout::GRAY8,

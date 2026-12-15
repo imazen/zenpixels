@@ -28,7 +28,7 @@
 //!   [`extract_gain_map_only`] supporting `Box` / `Bilinear` / `Point` downsampling,
 //!   2-pass `content_fit`, 1-ch/3-ch, U8/U16/10-bit/12-bit maps, and optional [`how_far::Pulse`].
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use core::num::NonZeroU32;
 use how_far::{Complete, PhaseSpec, Pulse, Stages, Total};
 use whereat::At;
@@ -181,7 +181,16 @@ pub fn signed_weight(metadata: &GainMapMetadata, display_headroom_stops: f32) ->
     if span_num == 0 {
         return None;
     }
-    let num = (f64::from(display_headroom_stops) * (hb_d as f64) - (hb_n as f64)) * (ha_d as f64);
+    // Keep the distance when the unconstrained product would round to hb_n.
+    let display = f64::from(display_headroom_stops);
+    let denominator = hb_d as f64;
+    let neg_numerator = -(hb_n as f64);
+    // Reuse the platform's fused operation in std builds.
+    #[cfg(feature = "std")]
+    let distance = display.mul_add(denominator, neg_numerator);
+    #[cfg(not(feature = "std"))]
+    let distance = libm::fma(display, denominator, neg_numerator);
+    let num = distance * ha_d as f64;
     let amount = (num / (span_num as f64)).clamp(0.0, 1.0) as f32;
     if amount == 0.0 {
         return Some(0.0);
@@ -698,6 +707,58 @@ impl GainMapApplyConfig {
     }
 }
 
+type GainRowProvider<'a, 'f> = dyn FnMut(u32) -> Result<&'a [u8], At<ConvertError>> + 'f;
+type ResampleRow = for<'a, 'f> fn(
+    &mut GainMapApplier,
+    u32,
+    &mut GainRowProvider<'a, 'f>,
+) -> Result<(), At<ConvertError>>;
+
+#[derive(Default)]
+struct ResamplePlan {
+    shepard: Option<Shepard>,
+    horizontal: Option<AxisWeights>,
+    cache_slots: usize,
+}
+
+type PrepareResample =
+    fn([u32; 2], [u32; 2], GainMapResample, bool) -> Result<ResamplePlan, At<ConvertError>>;
+
+fn prepare_shepard(
+    [base_w, base_h]: [u32; 2],
+    [gm_w, gm_h]: [u32; 2],
+    _: GainMapResample,
+    _: bool,
+) -> Result<ResamplePlan, At<ConvertError>> {
+    Ok(ResamplePlan {
+        shepard: Some(Shepard::new(base_w, base_h, gm_w, gm_h)?),
+        horizontal: None,
+        cache_slots: 2,
+    })
+}
+
+fn prepare_separable(
+    [base_w, base_h]: [u32; 2],
+    [gm_w, gm_h]: [u32; 2],
+    mode: GainMapResample,
+    use_u8_lut: bool,
+) -> Result<ResamplePlan, At<ConvertError>> {
+    let horizontal =
+        AxisWeights::try_new(gm_w, base_w, mode, MAX_APPLY_RESAMPLE_TAPS).map_err(err_at)?;
+    let cache_slots = if use_u8_lut {
+        0
+    } else {
+        probe_max_axis_taps(gm_h, base_h, mode, MAX_APPLY_RESAMPLE_TAPS)
+            .map_err(err_at)?
+            .max(1)
+    };
+    Ok(ResamplePlan {
+        shepard: None,
+        horizontal: Some(horizontal),
+        cache_slots,
+    })
+}
+
 /// Reusable, O(width)-memory, row-streaming ISO 21496-1 gain-map reconstructor.
 ///
 /// Operates in stored-frame coordinates (`base_w × base_h`) and exposes [`pending_orientation`](Self::pending_orientation)
@@ -727,6 +788,7 @@ pub struct GainMapApplier {
     is_zero_weight: bool,
     same_size: bool,
     resample: GainMapResample,
+    resample_row: ResampleRow,
     shared_meta: bool,
 
     base_w_g: [f32; 3],
@@ -736,7 +798,7 @@ pub struct GainMapApplier {
     k_alt: [f32; 3],
 
     /// Exact 256-entry gain LUT used when gain map is full-packing U8 and 1:1 or `Nearest`.
-    u8_gain_lut: Option<[[f32; 256]; 3]>,
+    u8_gain_lut: Option<Box<[[f32; 256]; 3]>>,
 
     base_to_app: RowPlan,
     app_to_dst: Option<RowPlan>,
@@ -768,8 +830,9 @@ fn build_u8_gain_lut(
     base_w_g: [f32; 3],
     slope_w_g: [f32; 3],
     inv_gamma: [f32; 3],
-) -> [[f32; 256]; 3] {
-    let mut lut = [[1.0f32; 256]; 3];
+) -> Result<Box<[[f32; 256]; 3]>, At<ConvertError>> {
+    let mut lut = bytemuck::allocation::try_zeroed_box::<[[f32; 256]; 3]>()
+        .map_err(|_| err_at(ConvertError::AllocationFailed))?;
     for c in 0..3 {
         let unit_gamma = (inv_gamma[c] - 1.0).abs() < 1e-7;
         for (i, slot) in lut[c].iter_mut().enumerate() {
@@ -783,7 +846,7 @@ fn build_u8_gain_lut(
             *slot = exp2_gain_scalar(lg);
         }
     }
-    lut
+    Ok(lut)
 }
 
 #[cold]
@@ -1028,13 +1091,41 @@ impl GainMapApplier {
     }
 
     /// Construct a streaming applier from explicit base and gain-map layer descriptors and metadata.
-    #[inline(never)]
+    #[inline(always)]
     pub fn new(
         base: GainMapLayer,
         gain_map: GainMapLayer,
         metadata: GainMapMetadata,
         alternate_color_space: Option<&ColorSpace>,
         config: &GainMapApplyConfig,
+    ) -> Result<Self, At<ConvertError>> {
+        // Select the two operations here so an application with a fixed filter
+        // can dead-strip the other filter's setup and row loops.
+        let (prepare, resample): (PrepareResample, ResampleRow) = match config.resample {
+            GainMapResample::Shepard => (prepare_shepard, Self::fill_shepard),
+            _ => (prepare_separable, Self::fill_separable),
+        };
+        Self::build(
+            base,
+            gain_map,
+            metadata,
+            alternate_color_space,
+            config,
+            prepare,
+            resample,
+        )
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn build(
+        base: GainMapLayer,
+        gain_map: GainMapLayer,
+        metadata: GainMapMetadata,
+        alternate_color_space: Option<&ColorSpace>,
+        config: &GainMapApplyConfig,
+        prepare: PrepareResample,
+        resample_row: ResampleRow,
     ) -> Result<Self, At<ConvertError>> {
         let GainMapLayer {
             format: base_spec,
@@ -1060,32 +1151,28 @@ impl GainMapApplier {
             .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
         validate_gain_map_spec(&gm_spec)?;
 
-        let (_, base_white_opt) = resolve_linear_rgb_primaries(base_spec.color())
-            .unwrap_or((crate::plan::RgbPrimaries::BT709, None));
-        let base_white = base_white_opt
+        let base_color = resolve_linear_rgb_primaries(base_spec.color());
+        let base_white = base_color
+            .and_then(|(_, white)| white)
             .or(config.policy.diffuse_white)
             .unwrap_or(DiffuseWhite::BT2408);
 
-        let app_primaries = if sw == 0.0 {
-            resolve_linear_rgb_primaries(base_spec.color())
-                .map(|(p, _)| p)
-                .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?
+        let application_color = if sw == 0.0 {
+            base_color
         } else {
             match metadata.application_space() {
-                GainMapColorSpace::Base => resolve_linear_rgb_primaries(base_spec.color())
-                    .map(|(p, _)| p)
-                    .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?,
+                GainMapColorSpace::Base => base_color,
                 GainMapColorSpace::Alternate => {
-                    let alt = alternate_color_space
-                        .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
-                    resolve_linear_rgb_primaries(alt)
-                        .map(|(p, _)| p)
-                        .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?
+                    alternate_color_space.and_then(resolve_linear_rgb_primaries)
                 }
-                _ => return Err(err_at(ConvertError::UnsupportedRoute)),
+                _ => None,
             }
         };
+        let (app_primaries, _) =
+            application_color.ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
 
+        // A validated rational channel has positive gamma and bounded
+        // integer numerators and denominators. These projections stay finite.
         let mut base_w_g = [0.0f32; 3];
         let mut slope_w_g = [0.0f32; 3];
         let mut inv_gamma = [1.0f32; 3];
@@ -1100,14 +1187,6 @@ impl GainMapApplier {
             inv_gamma[c] = 1.0 / comp.gamma().to_f32();
             k_base[c] = comp.base_offset().to_f32();
             k_alt[c] = comp.alternate_offset().to_f32();
-            if !base_w_g[c].is_finite()
-                || !slope_w_g[c].is_finite()
-                || !inv_gamma[c].is_finite()
-                || !k_base[c].is_finite()
-                || !k_alt[c].is_finite()
-            {
-                return Err(err_at(ConvertError::UnsupportedRoute));
-            }
         }
 
         let has_alpha = base_spec.layout().order().has_alpha_slot();
@@ -1145,29 +1224,10 @@ impl GainMapApplier {
             && gm_layout.packing().is_full()
             && (same_size || config.resample == GainMapResample::Nearest);
 
-        let shepard =
-            (!is_zero_weight && !same_size && config.resample == GainMapResample::Shepard)
-                .then(|| Shepard::new(base_w, base_h, gm_w, gm_h))
-                .transpose()?;
-
-        // Phase 2: Build horizontal resampling weights (O(width)) and probe vertical max taps
-        // in O(1) stack memory (zero O(height * taps) heap allocation — B30!).
-        let (h_weights, cache_slots) = if is_zero_weight || same_size {
-            (None, 0usize)
-        } else if shepard.is_some() {
-            (None, 2)
+        let resample_plan = if is_zero_weight || same_size {
+            ResamplePlan::default()
         } else {
-            let mode = if use_u8_lut {
-                GainMapResample::Nearest
-            } else {
-                config.resample
-            };
-            let hw = AxisWeights::try_new(gm_w, base_w, mode, MAX_APPLY_RESAMPLE_TAPS)
-                .map_err(err_at)?;
-            let v_max_taps =
-                probe_max_axis_taps(gm_h, base_h, mode, MAX_APPLY_RESAMPLE_TAPS).map_err(err_at)?;
-            let slots = if use_u8_lut { 0 } else { v_max_taps.max(1) };
-            (Some(hw), slots)
+            prepare([base_w, base_h], [gm_w, gm_h], config.resample, use_u8_lut)?
         };
 
         // Phase 3: Build conversion row plans.
@@ -1196,12 +1256,12 @@ impl GainMapApplier {
         row_pol.diffuse_white = Some(base_white);
         let accel = accelerators::resolve(row_pol.accelerators);
 
-        let base_to_app = RowPlan::build(base_spec.clone(), app_spec.clone(), &row_pol, None)?;
+        let base_to_app = RowPlan::build(&base_spec, &app_spec, &row_pol, None)?;
         let (destination_format, app_to_dst, zero_weight_direct) =
             if let Some(target) = &config.destination_format {
-                let a2d = RowPlan::build(app_spec, target.clone(), &row_pol, None)?;
+                let a2d = RowPlan::build(&app_spec, target, &row_pol, None)?;
                 let direct = if is_zero_weight {
-                    RowPlan::build(base_spec.clone(), target.clone(), &row_pol, None).ok()
+                    RowPlan::build(&base_spec, target, &row_pol, None).ok()
                 } else {
                     None
                 };
@@ -1218,8 +1278,8 @@ impl GainMapApplier {
             gm_w as usize,
             gm_ch,
             gains_ch,
-            cache_slots,
-            if shepard.is_some() {
+            resample_plan.cache_slots,
+            if resample_plan.shepard.is_some() {
                 gm_w as usize
             } else {
                 w_pad
@@ -1241,7 +1301,7 @@ impl GainMapApplier {
             Vec::new()
         };
         let u8_gain_lut = if use_u8_lut {
-            Some(build_u8_gain_lut(base_w_g, slope_w_g, inv_gamma))
+            Some(build_u8_gain_lut(base_w_g, slope_w_g, inv_gamma)?)
         } else {
             None
         };
@@ -1267,6 +1327,7 @@ impl GainMapApplier {
             is_zero_weight,
             same_size,
             resample: config.resample,
+            resample_row,
             shared_meta,
             base_w_g,
             slope_w_g,
@@ -1277,8 +1338,8 @@ impl GainMapApplier {
             base_to_app,
             app_to_dst,
             zero_weight_direct,
-            h_weights,
-            shepard,
+            h_weights: resample_plan.horizontal,
+            shepard: resample_plan.shepard,
             cache_gm_y: scratch.cache_gm_y,
             cache_planes: scratch.cache_planes,
             cache_cursor: 0,
@@ -1605,7 +1666,7 @@ impl GainMapApplier {
     }
 
     #[inline(never)]
-    fn ensure_horiz_row<'a>(
+    fn ensure_horiz_row<'a, const SHEPARD: bool>(
         &mut self,
         gm_y: u32,
         keep_start: u32,
@@ -1647,7 +1708,7 @@ impl GainMapApplier {
         let w_pad = self.w_pad;
         let gm_w = self.gm_w as usize;
         let slot_stride = self.gm_ch * w_pad;
-        if self.shepard.is_some() {
+        if SHEPARD {
             let source_stride = self.gm_ch * gm_w;
             self.cache_planes[slot_idx * source_stride..(slot_idx + 1) * source_stride]
                 .copy_from_slice(&self.gm_decode_scratch);
@@ -1694,52 +1755,69 @@ impl GainMapApplier {
         Ok(slot_idx)
     }
 
-    #[inline(never)]
     fn fill_samples_for_row<'a>(
         &mut self,
         y: u32,
-        fetch_gm_row: &mut dyn FnMut(u32) -> Result<&'a [u8], At<ConvertError>>,
+        fetch_gm_row: &mut GainRowProvider<'a, '_>,
+    ) -> Result<(), At<ConvertError>> {
+        if !self.same_size {
+            return (self.resample_row)(self, y, fetch_gm_row);
+        }
+
+        let w = self.base_w as usize;
+        let w_pad = self.w_pad;
+        let raw = fetch_gm_row(y)?;
+        if raw.len() < self.gm_row_bytes {
+            return Err(err_at(ConvertError::DimensionMismatch));
+        }
+        decode_gm_row_planar(
+            raw,
+            w,
+            self.gm_spec.layout(),
+            self.gm_max,
+            &mut self.gm_decode_scratch,
+        );
+        for c in 0..self.gm_ch {
+            self.v_blend[c * w_pad..c * w_pad + w]
+                .copy_from_slice(&self.gm_decode_scratch[c * w..(c + 1) * w]);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn fill_shepard<'a>(
+        &mut self,
+        y: u32,
+        fetch_gm_row: &mut GainRowProvider<'a, '_>,
+    ) -> Result<(), At<ConvertError>> {
+        let (top, bottom) = self.shepard.as_ref().unwrap().rows(y);
+        let w = self.base_w as usize;
+        let w_pad = self.w_pad;
+        let top_slot = self.ensure_horiz_row::<true>(top, top, bottom + 1, fetch_gm_row)?;
+        let bottom_slot = self.ensure_horiz_row::<true>(bottom, top, bottom + 1, fetch_gm_row)?;
+        let shepard = self.shepard.as_ref().unwrap();
+        let map_width = self.gm_w as usize;
+        for channel in 0..self.gm_ch {
+            let top_off = (top_slot * self.gm_ch + channel) * map_width;
+            let bottom_off = (bottom_slot * self.gm_ch + channel) * map_width;
+            shepard.blend(
+                y,
+                &self.cache_planes[top_off..top_off + map_width],
+                &self.cache_planes[bottom_off..bottom_off + map_width],
+                &mut self.v_blend[channel * w_pad..channel * w_pad + w],
+            );
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn fill_separable<'a>(
+        &mut self,
+        y: u32,
+        fetch_gm_row: &mut GainRowProvider<'a, '_>,
     ) -> Result<(), At<ConvertError>> {
         let w = self.base_w as usize;
         let w_pad = self.w_pad;
-        if self.same_size {
-            let raw = fetch_gm_row(y)?;
-            if raw.len() < self.gm_row_bytes {
-                return Err(err_at(ConvertError::DimensionMismatch));
-            }
-            decode_gm_row_planar(
-                raw,
-                w,
-                self.gm_spec.layout(),
-                self.gm_max,
-                &mut self.gm_decode_scratch,
-            );
-            for c in 0..self.gm_ch {
-                self.v_blend[c * w_pad..c * w_pad + w]
-                    .copy_from_slice(&self.gm_decode_scratch[c * w..(c + 1) * w]);
-            }
-            return Ok(());
-        }
-
-        if let Some(shepard) = &self.shepard {
-            let (top, bottom) = shepard.rows(y);
-            let top_slot = self.ensure_horiz_row(top, top, bottom + 1, fetch_gm_row)?;
-            let bottom_slot = self.ensure_horiz_row(bottom, top, bottom + 1, fetch_gm_row)?;
-            let shepard = self.shepard.as_ref().unwrap();
-            let map_width = self.gm_w as usize;
-            for channel in 0..self.gm_ch {
-                let top_off = (top_slot * self.gm_ch + channel) * map_width;
-                let bottom_off = (bottom_slot * self.gm_ch + channel) * map_width;
-                shepard.blend(
-                    y,
-                    &self.cache_planes[top_off..top_off + map_width],
-                    &self.cache_planes[bottom_off..bottom_off + map_width],
-                    &mut self.v_blend[channel * w_pad..channel * w_pad + w],
-                );
-            }
-            return Ok(());
-        }
-
         let mut v_ws_buf = [0.0f32; MAX_APPLY_RESAMPLE_TAPS];
         let (v_left, v_count) = compute_axis_taps_stack(
             self.gm_h,
@@ -1753,7 +1831,8 @@ impl GainMapApplier {
         let keep_end = v_left + v_count as u32;
 
         for t in 0..v_count {
-            let idx = self.ensure_horiz_row(v_left + t as u32, v_left, keep_end, fetch_gm_row)?;
+            let idx =
+                self.ensure_horiz_row::<false>(v_left + t as u32, v_left, keep_end, fetch_gm_row)?;
             self.v_slot_indices[t] = idx;
         }
 
