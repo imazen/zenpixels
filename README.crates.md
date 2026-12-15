@@ -84,13 +84,13 @@ assert_eq!(view.row(0), &[10, 20, 30, 40, 50, 60]);
 zenpixels = "0.6.0"
 
 # Conversion, HDR tone mapping, CMS, gain maps, planar reconstruction, orientation (curated re-exports of zenpixels core types)
-zenpixels-convert = "0.6.0"
+zenpixels-convert = "0.6.2"
 
 # Shared traits for still-image quality metrics (SSIMULACRA2, Butteraugli, PSNR, Zensim, custom scorers)
-zenpsy-api = "0.1.0"
+zenpsy-api = "0.1.1"
 
 # Conformance test suite for crates implementing zenpsy-api (dev-dependency)
-zenpsy-testkit = "0.1.0"
+zenpsy-testkit = "0.1.1"
 ```
 
 See [`zenpsy-api/README.md`](https://github.com/imazen/zenpixels/blob/main/zenpsy-api/README.md) and [`zenpsy-testkit/README.md`](https://github.com/imazen/zenpixels/blob/main/zenpsy-testkit/README.md) for quick-start guides and conformance testing.

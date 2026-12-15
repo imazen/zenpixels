@@ -8,16 +8,25 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
-#### zenpixels-convert
+## [zenpixels-convert-0.6.2] - 2026-12-14
 
-- **Explicit sRGB RGB & Gray ICC export (`SynthesizedIcc::for_cicp_explicit`, `for_gray_cicp_explicit`):**
+Additive, semver-compatible `0.6.2` release for `zenpixels-convert` (`235/235` `cargo semver-checks` pass against `0.6.1` across `--only-explicit-features`, `--default-features`, and `--all-features`; 3 strictly additive public items). `zenpixels` remains at `0.6.0`, `zenpsy-api` at `0.1.2`, and `zenpsy-testkit` at `0.1.1`.
+
+#### zenpixels-convert 0.6.2
+
+- **Explicit sRGB RGB & Gray ICC export (`SynthesizedIcc::for_cicp_explicit`, `for_gray_cicp_explicit`, `#205` `bf9780a`):**
   - Added `SynthesizedIcc::for_cicp_explicit(Cicp)` and `SynthesizedIcc::for_gray_cicp_explicit(Cicp)` returning compact canonical H.273 ICC v4.4 sRGB RGB (572 B) and Gray (424 B) profiles with required `desc`, `cprt`, `wtpt`, `chad`, `paraType-3` sRGB TRC, and RGB `cicp` tags in every build (with or without `icc-db`), while strictly refusing `Unspecified (2)` code points rather than relabeling unknown inputs.
   - Preserved `SynthesizedIcc::for_cicp`, `for_gray_cicp`, `bundled_icc_profile`, and `OutputSignaling` `NotNeeded` defaults unchanged for workflows that omit redundant sRGB profiles.
-- **Packed narrow-range and non-BT.2020 D65 HLG display rendering in `RowPlan`:**
+- **Packed narrow-range and non-BT.2020 D65 HLG display rendering in `RowPlan` (`#205` `31a2c21`):**
   - Enabled packed narrow-range (`SignalRange::Narrow`, `>= 8`-bit integer samples such as `U8`, `U10_LSB`, `P010`, `U12_LSB`, `U16`) HLG display rendering via `ConvertPolicy::with_hlg_rendering`, expanding narrow studio range before EOTF (preserving ITU-R BT.2100-3 Table 5 Note 5h PLUGE sub-black footroom and headroom) and compressing after OETF while respecting `RangePolicy::Forbid`.
   - Enabled HLG display rendering for all D65-white RGB primaries (`DisplayP3`, `Bt709`, `AdobeRgb`, `Bt470Bg`, `Bt601`, `Smpte240M`, `Ebu3213`, and D65 `RgbCustom`) using each space's exact CIE `Y` luminance weights (commuting with `OETF^-1 -> M_{P->BT2020} -> BT.2100 OOTF`), while continuing to refuse `Gray`, `Primaries::Unknown`, `Primaries::Xyz`, and non-D65 primaries (`DciP3`, `Bt470M`, `GenericFilm`, non-D65 `RgbCustom`).
-- **Pure-Rust `Lcms` / `LcmsUnoptimized` support for non-full `BitPacking` layouts:**
-  - Removed the `layout.packing().is_full()` gate in `Lcms` and `LcmsUnoptimized`, adding zero-allocation 64-pixel stack `f32` staging for `Bitfields` (`RGB10A2`, `RGB565`, `BGR10A2`, `RGB10X2`) and sub-word packings (`U10_LSB`, `P010`, `U12_LSB`, `Shifted`) across Gray, GrayAlpha, RGB/BGR/RGBA/BGRA/RGBx/BGRx, and CMYK/CMYKInverted with `ColorSpace::Icc` and `ColorSpace::Cmyk` while preserving the bit-identical direct fast path for full-packing layouts.
+- **Non-full `BitPacking` support in pure-Rust `Lcms` & `LcmsUnoptimized` (`#205` `59298ac`):**
+  - Removed the `layout.packing().is_full()` gate in `Lcms` and `LcmsUnoptimized`, adding zero-allocation 64-pixel stack `f32` staging for `Bitfields` (`RGB10A2`, `RGB565`, `BGR10A2`, `RGB10X2`) and sub-word packings (`U10_LSB`, `P010`, `U12_LSB`, `Shifted`, sub-byte `U8`) across Gray, GrayAlpha, RGB/BGR/RGBA/BGRA/RGBx/BGRx, and CMYK/CMYKInverted with `ColorSpace::Icc` and `ColorSpace::Cmyk` while preserving the bit-identical direct fast path for full-packing layouts.
+- **Shepard gain-map resampling & faster gain-map extraction (`GainMapResample::Shepard`, `#196` `1723915`):**
+  - Added explicit `GainMapResample::Shepard` (on `#[non_exhaustive] GainMapResample`; `Bilinear` remains the default) for corner-registered four-neighbour inverse-distance sampling matching libultrahdr CPU geometry, blending encoded gain-map samples before inverse gamma and gain application with zero new dependencies or feature flags.
+  - Accelerated gain-map extraction (`extract_gain_map_only` / `GainMapRowExtractor`) by reusing packed RGBA conversion kernels, avoiding per-row U8 gain-LUT copies, and caching per-component measured stops between content-fit passes when scratch fits within 16 MiB (retaining row-bounded working memory for larger maps or active `Pulse` cancellation).
+- **Dependencies:**
+  - Raised optional `cms-lcms` dependency `lcms` minimum from security-yanked `0.1.0` to `0.1.2` (untrusted-ICC allocation bounds fixes from `0.1.1` and SIMD matrix-shaper/gray/CLUT fast paths in `0.1.2`; same Rust 1.89 MSRV).
 
 ## [zenpsy-api-0.1.2] - 2026-12-14
 
