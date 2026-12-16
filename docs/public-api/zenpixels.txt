@@ -9,25 +9,25 @@
 ## summary
 #
 #   pub modules                                18
-#   pub types (struct/enum/trait/alias)       326
-#   pub consts/statics                       1496
+#   pub types (struct/enum/trait/alias)       328
+#   pub consts/statics                       1498
 #   free functions                             47
 #   inherent methods                         1460
-#   struct fields                             288
-#   enum variants                             535
+#   struct fields                             302
+#   enum variants                             557
 #   re-exports                                  1
-#   trait roster entries (type × trait)       836
+#   trait roster entries (type × trait)       840
 #   conditional trait impls (verbatim)          8
-#   auto-trait-complete types                  98
+#   auto-trait-complete types                  99
 #   auto-trait exceptions                      50
 #
 # per-module pub lines:
-#   (root)                         2323
+#   (root)                         2344
 #   cicp                            102
 #   claims                           36
 #   color                           419
 #   formats                          25
-#   groups                          186
+#   groups                          205
 #   hdr                              31
 #   icc                              25
 #   layout                          212
@@ -40,7 +40,7 @@
 #   storage                          88
 #   stream                          112
 
-## items (3404 lines)
+## items (3442 lines)
 
 pub mod zenpixels
 pub use At
@@ -583,11 +583,28 @@ pub static formats::RGBF16_LINEAR: color::PixelFormat [also: color::formats]
 pub static formats::RGBF32_LINEAR: color::PixelFormat [also: color::formats]
 pub static formats::RGBX8_SRGB: color::PixelFormat [also: color::formats]
 pub mod groups
+pub groups::ChannelKind::Alpha(color::AlphaMode)
+pub groups::ChannelKind::Black
+pub groups::ChannelKind::Black::inverted: bool
+pub groups::ChannelKind::Cfa
+pub groups::ChannelKind::Cfa::channel: u32
+pub groups::ChannelKind::Depth(groups::DepthKind)
+pub groups::ChannelKind::Matte(groups::MatteKind)
+pub groups::ChannelKind::SpotColor
+pub groups::ChannelKind::SpotColor::applied: bool
+pub groups::ChannelKind::SpotColor::linear_rgba: [f32; 4]
+pub groups::ChannelKind::Thermal
+pub groups::ChannelKind::Unknown
 pub groups::DepthKind::Disparity
 pub groups::DepthKind::Linear
+pub groups::DepthKind::Unspecified
 pub groups::GridRegistration::CoSited
 pub groups::GridRegistration::Proportional
 pub groups::GridRegistration::Unregistered
+#[non_exhaustive] pub groups::GroupRole::Channel
+pub groups::GroupRole::Channel::index: u32
+pub groups::GroupRole::Channel::kind: groups::ChannelKind
+pub groups::GroupRole::Channel::name: core::option::Option<alloc::rcs::arc::Arc<str>>
 #[non_exhaustive] pub groups::GroupRole::Data
 pub groups::GroupRole::Data::id: u16
 pub groups::GroupRole::Data::name: core::option::Option<alloc::rcs::arc::Arc<str>>
@@ -602,6 +619,7 @@ pub groups::GroupRole::Matte::kind: groups::MatteKind
 pub groups::GroupRole::SpotColor::applied: bool
 pub groups::GroupRole::SpotColor::linear_rgba: [f32; 4]
 pub groups::GroupRole::Thermal
+pub const fn groups::GroupRole::channel(u32, groups::ChannelKind, core::option::Option<alloc::rcs::arc::Arc<str>>) -> Self [also: (root)]
 pub const fn groups::GroupRole::data(u16, core::option::Option<alloc::rcs::arc::Arc<str>>) -> Self [also: (root)]
 pub const fn groups::GroupRole::depth(groups::DepthKind) -> Self [also: (root)]
 pub const fn groups::GroupRole::gain_map(color::GainMapMetadata, core::option::Option<color::ColorSpace>) -> Self [also: (root)]
@@ -653,6 +671,7 @@ pub fn groups::ImageSignalView<'a>::strips(&self, u32) -> core::result::Result<s
 pub fn groups::ImageSignalView<'a>::windows(&self, stream::WindowedConfig) -> core::result::Result<stream::Windows<'a>, whereat::at::At<BufferError>>
 pub groups::MatteKind::Foreground
 pub groups::MatteKind::Segmentation
+pub groups::MatteKind::Selection
 pub fn groups::GainMapImage::alternate_color(&self) -> core::option::Option<&color::ColorSpace>
 pub fn groups::GainMapImage::as_view(&self) -> groups::GainMapView<'_>
 pub fn groups::GainMapImage::base(&self) -> &groups::ImageSignal
@@ -2017,6 +2036,19 @@ pub BufferError::OutOfBounds
 pub BufferError::StrideNotPixelAligned
 pub BufferError::StrideTooSmall
 pub BufferError::UnverifiedOpaqueAlpha
+#[non_exhaustive] pub enum ChannelKind [also: groups]
+pub ChannelKind::Alpha(color::AlphaMode)
+pub ChannelKind::Black
+pub ChannelKind::Black::inverted: bool
+pub ChannelKind::Cfa
+pub ChannelKind::Cfa::channel: u32
+pub ChannelKind::Depth(groups::DepthKind)
+pub ChannelKind::Matte(groups::MatteKind)
+pub ChannelKind::SpotColor
+pub ChannelKind::SpotColor::applied: bool
+pub ChannelKind::SpotColor::linear_rgba: [f32; 4]
+pub ChannelKind::Thermal
+pub ChannelKind::Unknown
 #[non_exhaustive] pub enum ChannelOrder [also: layout]
 pub ChannelOrder::Bgr
 pub ChannelOrder::Bgra
@@ -2159,6 +2191,7 @@ pub fn color::ColorSpace::xyz_to_rgb_f32(&self, color::WhitePoint) -> core::opti
 #[non_exhaustive] pub enum DepthKind [also: groups]
 pub DepthKind::Disparity
 pub DepthKind::Linear
+pub DepthKind::Unspecified
 #[non_exhaustive] pub enum ExactDepthError [also: sample]
 pub ExactDepthError::FormatMismatch
 pub ExactDepthError::InvalidBits
@@ -2179,6 +2212,10 @@ pub GridRegistration::CoSited
 pub GridRegistration::Proportional
 pub GridRegistration::Unregistered
 #[non_exhaustive] pub enum GroupRole [also: groups]
+#[non_exhaustive] pub GroupRole::Channel
+pub GroupRole::Channel::index: u32
+pub GroupRole::Channel::kind: groups::ChannelKind
+pub GroupRole::Channel::name: core::option::Option<alloc::rcs::arc::Arc<str>>
 #[non_exhaustive] pub GroupRole::Data
 pub GroupRole::Data::id: u16
 pub GroupRole::Data::name: core::option::Option<alloc::rcs::arc::Arc<str>>
@@ -2280,6 +2317,7 @@ pub LayoutError::UnsupportedBitPacking
 #[non_exhaustive] pub enum MatteKind [also: groups]
 pub MatteKind::Foreground
 pub MatteKind::Segmentation
+pub MatteKind::Selection
 #[repr(u8)] pub enum Orientation [also: orientation]
 pub Orientation::FlipH = 2
 pub Orientation::FlipV = 4
@@ -3447,7 +3485,7 @@ pub const fn narrow_range_grid_nests(u8, u8) -> bool
 pub const fn transfer_characteristics_name(u8) -> core::option::Option<&'static str>
 pub fn validate_icc_structure(&[u8]) -> core::result::Result<(), color::IccValidationError> [also: color, icc]
 
-## trait impls (198 types)
+## trait impls (199 types)
 
 &'a PixelBuf: stream::IntoStripSource
 &'a groups::ImageBuf: stream::IntoStripSource
@@ -3540,6 +3578,7 @@ color::UnsignedFraction: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::WhitePoint: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 f32: From<pixel_types::F16Sample>, PixelElement, TypedElement, storage::StorageSample
 f64: From<pixel_types::F16Sample>, PixelElement, TypedElement, storage::StorageSample
+groups::ChannelKind: Clone, Copy, Debug, PartialEq
 groups::DepthKind: Clone, Copy, Debug, Eq, Hash, PartialEq
 groups::GainMapImage: Clone, Debug
 groups::GainMapView<'a>: Clone, Debug

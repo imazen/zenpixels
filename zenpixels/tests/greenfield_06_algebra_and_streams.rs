@@ -1015,3 +1015,168 @@ fn audit_windowed_accepts_frame_larger_than_32_bit_allocation_space() {
     assert_eq!(view.as_strided().unwrap().0.len(), 9216);
     assert_eq!(view.row(2), &[2; 3072]);
 }
+
+#[test]
+fn scalar_channels_survive_reordering_borrowing_and_crop() {
+    use zenpixels::{ChannelKind, ImageView, PlaneGroupView};
+    let mut image = ImageBuf::from_primary(PixelBuf::new(3, 1, PixelFormat::RGB8_SRGB).unwrap());
+    let depth = ChannelKind::Depth(DepthKind::Unspecified);
+    for (index, value) in [(70000, 0x1234_u16), (4, 0xabcd)] {
+        let mut samples = raw_group(3, 1);
+        samples.as_packed_mut().unwrap().row_mut(0)[2..4].copy_from_slice(&value.to_ne_bytes());
+        image
+            .add_group(
+                GroupRole::channel(index, depth, Some("Z".into())),
+                GridRegistration::CoSited,
+                samples,
+            )
+            .unwrap();
+    }
+    let (primary, mut groups) = image.into_parts();
+    groups.reverse();
+    let image = ImageBuf::from_parts(primary, groups).unwrap();
+    let borrowed: Vec<_> = image.groups().iter().map(|g| g.as_view()).collect();
+    let stack = ImageView::with_groups(image.primary().as_view(), &borrowed).unwrap();
+    for view in [image.as_view(), stack] {
+        let view = view
+            .with_orientation(Orientation::Rotate180)
+            .crop(PixelRect::new(1, 0, 1, 1))
+            .unwrap();
+        assert_eq!(view.group_count(), 2);
+        for (g, (index, value)) in view.groups_iter().zip([(4, 0xabcd_u16), (70000, 0x1234)]) {
+            assert_eq!(
+                g.role(),
+                &GroupRole::channel(index, depth, Some("Z".into()))
+            );
+            assert_eq!(g.signal().orientation(), Orientation::Rotate180);
+            assert_eq!(g.signal().as_packed().unwrap().row(0), value.to_ne_bytes());
+        }
+    }
+    let same_index = PlaneGroupView::new(
+        GroupRole::channel(4, ChannelKind::Thermal, None),
+        GridRegistration::CoSited,
+        borrowed[0].signal().clone(),
+    );
+    assert!(
+        ImageView::with_groups(
+            image.primary().as_view(),
+            &[borrowed[0].clone(), same_index]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn channel_identity_is_distinct_from_kind_and_application_data() {
+    use zenpixels::{ChannelKind, MatteKind};
+    let mut image = ImageBuf::from_primary(PixelBuf::new(3, 1, PixelFormat::RGB8_SRGB).unwrap());
+    let grid = GridRegistration::CoSited;
+    let spot = ChannelKind::SpotColor {
+        linear_rgba: [0.2, 0.5, 1.0, 0.9],
+        applied: true,
+    };
+    let kinds = [
+        ChannelKind::Alpha(AlphaMode::Straight),
+        ChannelKind::Alpha(AlphaMode::Premultiplied),
+        ChannelKind::Matte(MatteKind::Selection),
+        ChannelKind::Black { inverted: true },
+        ChannelKind::Cfa { channel: 37 },
+        ChannelKind::Thermal,
+        ChannelKind::Thermal,
+        ChannelKind::Unknown,
+        spot,
+        spot,
+    ];
+    for (i, kind) in kinds.into_iter().enumerate() {
+        image
+            .add_group(
+                GroupRole::channel(i as u32, kind, None),
+                grid,
+                raw_group(3, 1),
+            )
+            .unwrap();
+    }
+    image
+        .add_group(GroupRole::data(0, None), grid, raw_group(3, 1))
+        .unwrap();
+    image
+        .add_group(GroupRole::Thermal, grid, raw_group(3, 1))
+        .unwrap();
+    assert!(
+        image
+            .add_group(GroupRole::Thermal, grid, raw_group(3, 1))
+            .is_err()
+    );
+    assert!(
+        image
+            .add_group(
+                GroupRole::channel(0, ChannelKind::Unknown, Some("other".into())),
+                grid,
+                raw_group(3, 1)
+            )
+            .is_err()
+    );
+    assert_eq!(image.group_count(), kinds.len() + 2);
+    for (g, expected) in image.groups().iter().zip(kinds) {
+        assert!(matches!(g.role(), GroupRole::Channel { kind, .. } if *kind == expected));
+    }
+}
+
+#[test]
+fn scalar_channels_require_unambiguous_numeric_samples_and_registration() {
+    use zenpixels::{ChannelKind, ImageView, PlaneGroupView};
+    let mut image = ImageBuf::from_primary(PixelBuf::new(5, 3, PixelFormat::RGB8_SRGB).unwrap());
+    let grid = GridRegistration::CoSited;
+    let thermal = ChannelKind::Thermal;
+    for (kind, signal) in [
+        (ChannelKind::Alpha(AlphaMode::None), raw_group(5, 3)),
+        (ChannelKind::Alpha(AlphaMode::Undefined), raw_group(5, 3)),
+        (
+            ChannelKind::SpotColor {
+                linear_rgba: [f32::NAN; 4],
+                applied: false,
+            },
+            raw_group(5, 3),
+        ),
+        (
+            thermal,
+            PixelBuf::new(5, 3, PixelFormat::GRAY8_SRGB).unwrap().into(),
+        ),
+        (
+            thermal,
+            PixelBuf::new(5, 3, PixelFormat::RGB8_SRGB).unwrap().into(),
+        ),
+        (thermal, raw_group(3, 2)),
+    ] {
+        let role = GroupRole::channel(0, kind, None);
+        let group = PlaneGroupView::new(role.clone(), grid, signal.as_view());
+        assert!(ImageView::with_groups(image.primary().as_view(), &[group]).is_err());
+        assert!(image.add_group(role, grid, signal).is_err());
+    }
+    assert_eq!(image.group_count(), 0);
+    let plane = PlaneFormat::new(PlaneRole::Generic(0), SampleType::F32);
+    // Even at 1x1, a subsampled descriptor is not a full-grid channel.
+    let reduced = plane.with_subsampling(2, 2);
+    assert!(PlanarBuf::new_zeroed(1, 1, &[reduced], RowAlign::Tight).is_err());
+    let anchor = PlaneFormat::new(PlaneRole::Generic(1), SampleType::F32);
+    let tiny = PlanarBuf::new_zeroed(1, 1, &[anchor, reduced], RowAlign::Tight).unwrap();
+    assert!(
+        image
+            .add_group(
+                GroupRole::channel(0, thermal, None),
+                GridRegistration::Unregistered,
+                tiny
+            )
+            .is_err()
+    );
+    let samples = PlanarBuf::new_zeroed(3, 2, &[plane], RowAlign::Cache64).unwrap();
+    image
+        .add_group(
+            GroupRole::channel(0, thermal, None),
+            GridRegistration::Unregistered,
+            samples,
+        )
+        .unwrap();
+    assert_eq!(image.groups()[0].signal().size(), (3, 2));
+    assert!(image.as_view().crop(PixelRect::new(0, 0, 3, 2)).is_err());
+}

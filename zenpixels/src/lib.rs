@@ -97,8 +97,8 @@ pub use color::{
     UnsignedFraction, WhitePoint, formats, validate_icc_structure,
 };
 pub use groups::{
-    DepthKind, GainMapImage, GainMapView, GridRegistration, GroupRole, GroupViews, ImageBuf,
-    ImageSignal, ImageSignalView, ImageView, MatteKind, PlaneGroupBuf, PlaneGroupView,
+    ChannelKind, DepthKind, GainMapImage, GainMapView, GridRegistration, GroupRole, GroupViews,
+    ImageBuf, ImageSignal, ImageSignalView, ImageView, MatteKind, PlaneGroupBuf, PlaneGroupView,
 };
 #[cfg(feature = "hash")]
 pub use hashing::HashInclusions;

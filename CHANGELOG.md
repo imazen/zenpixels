@@ -8,6 +8,8 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+- `zenpixels` can carry multiple independently indexed scalar channels of the same kind in `ImageBuf` and `ImageView`. Use `GroupRole::channel` for separate alpha, depth, mattes, spot or black ink, color filter array components, thermal measurements and unknown samples. Existing whole-image groups keep their uniqueness rules.
+
 ## [zenpixels-convert-0.6.3] - 2026-12-15
 
 - Preserve fractional ISO 21496-1 gain-map weights when the base and alternate headrooms are nearly equal. The fix covers both rendition directions ([#210](https://github.com/imazen/zenpixels/pull/210)).
