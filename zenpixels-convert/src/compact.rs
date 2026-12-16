@@ -165,7 +165,7 @@ impl CompactionReport {
             }
         }
 
-        PixelFormat::new(SampleLayout::new(sample, order), color).unwrap_or_else(|_| src.clone())
+        compacted_format(sample, order, color).unwrap_or_else(|| src.clone())
     }
 }
 
@@ -285,11 +285,18 @@ fn apply_icc_chroma_collapse(
         Some(bytes) => ColorSpace::icc(Arc::clone(bytes), 1, next_alpha, *intent),
         None => ColorSpace::gray(Transfer::Srgb, SignalRange::Full, next_alpha, None),
     };
-    PixelFormat::new(
-        SampleLayout::new(base.layout().sample(), next_order),
-        next_color,
-    )
-    .unwrap_or(base)
+    compacted_format(base.layout().sample(), next_order, next_color).unwrap_or(base)
+}
+
+// Share layout and color validation in the linked Wasm module.
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[cfg_attr(not(target_family = "wasm"), inline(always))]
+fn compacted_format(
+    sample: SampleType,
+    order: ChannelOrder,
+    color: ColorSpace,
+) -> Option<PixelFormat> {
+    PixelFormat::new(SampleLayout::new(sample, order), color).ok()
 }
 
 impl CompactionReport {
