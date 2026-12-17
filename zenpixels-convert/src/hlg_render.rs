@@ -239,9 +239,9 @@ macro_rules! hlg_eval_chunk {
      $b_const:ident, $c_const:ident, $a_ln2:ident, $inv_a_log2e:ident, $exp_max:ident, $ootf_lo:ident, $ootf_hi:ident,
      $lr:ident, $lg:ident, $lb:ident, $beta_v:ident, $one_minus_beta_v:ident, $inv_one_minus_beta_v:ident,
      $scale_v:ident, $inv_scale_v:ident, $gamma_m1:ident, $inv_ootf_exp:ident) => {{
-        let r_in = $vec::from_array_t($token, $ra);
-        let g_in = $vec::from_array_t($token, $ga);
-        let b_in = $vec::from_array_t($token, $ba);
+        let r_in = $vec::load_t($token, $ra);
+        let g_in = $vec::load_t($token, $ga);
+        let b_in = $vec::load_t($token, $ba);
         let finite_in = (r_in * $zero).simd_eq($zero)
             & (g_in * $zero).simd_eq($zero)
             & (b_in * $zero).simd_eq($zero);
@@ -373,14 +373,19 @@ macro_rules! hlg_soa_loop {
         let gamma_m1 = $prepared.gamma_m1_f32;
         let inv_ootf_exp = $prepared.inv_ootf_exp_f32;
 
-        let mut i = 0;
-        while i + $lanes <= $len {
-            let mut ra = [0.0f32; $lanes];
-            let mut ga = [0.0f32; $lanes];
-            let mut ba = [0.0f32; $lanes];
-            ra.copy_from_slice(&$r[i..i + $lanes]);
-            ga.copy_from_slice(&$g[i..i + $lanes]);
-            ba.copy_from_slice(&$b[i..i + $lanes]);
+        let (r_chunks, r_tail) = $r[..$len].as_chunks_mut::<$lanes>();
+        let (g_chunks, g_tail) = $g[..$len].as_chunks_mut::<$lanes>();
+        let (b_chunks, b_tail) = $b[..$len].as_chunks_mut::<$lanes>();
+        let tail_len = r_tail.len();
+        let mut r_pad = [0.5_f32; $lanes];
+        let mut g_pad = [0.5_f32; $lanes];
+        let mut b_pad = [0.5_f32; $lanes];
+        r_pad[..tail_len].copy_from_slice(r_tail);
+        g_pad[..tail_len].copy_from_slice(g_tail);
+        b_pad[..tail_len].copy_from_slice(b_tail);
+        let tail = (tail_len != 0).then_some((&mut r_pad, &mut g_pad, &mut b_pad));
+        let chunks = r_chunks.iter_mut().zip(g_chunks).zip(b_chunks);
+        for (ra, ga, ba) in chunks.map(|((r, g), b)| (r, g, b)).chain(tail) {
             let (ro, go, bo) = hlg_eval_chunk!(
                 $vec,
                 $lanes,
@@ -417,59 +422,13 @@ macro_rules! hlg_soa_loop {
                 gamma_m1,
                 inv_ootf_exp
             );
-            $r[i..i + $lanes].copy_from_slice(&ro);
-            $g[i..i + $lanes].copy_from_slice(&go);
-            $b[i..i + $lanes].copy_from_slice(&bo);
-            i += $lanes;
+            *ra = ro;
+            *ga = go;
+            *ba = bo;
         }
-        let rem = $len - i;
-        if rem > 0 {
-            let mut ra = [0.5f32; $lanes];
-            let mut ga = [0.5f32; $lanes];
-            let mut ba = [0.5f32; $lanes];
-            ra[..rem].copy_from_slice(&$r[i..$len]);
-            ga[..rem].copy_from_slice(&$g[i..$len]);
-            ba[..rem].copy_from_slice(&$b[i..$len]);
-            let (ro, go, bo) = hlg_eval_chunk!(
-                $vec,
-                $lanes,
-                $token,
-                $prepared,
-                $inverse,
-                $clip,
-                ra,
-                ga,
-                ba,
-                zero,
-                one,
-                half,
-                neg_zero,
-                inv_3,
-                three,
-                twelve,
-                inv_12,
-                b_const,
-                c_const,
-                a_ln2,
-                inv_a_log2e,
-                exp_max,
-                ootf_lo,
-                ootf_hi,
-                lr,
-                lg,
-                lb,
-                beta_v,
-                one_minus_beta_v,
-                inv_one_minus_beta_v,
-                scale_v,
-                inv_scale_v,
-                gamma_m1,
-                inv_ootf_exp
-            );
-            $r[i..$len].copy_from_slice(&ro[..rem]);
-            $g[i..$len].copy_from_slice(&go[..rem]);
-            $b[i..$len].copy_from_slice(&bo[..rem]);
-        }
+        r_tail.copy_from_slice(&r_pad[..tail_len]);
+        g_tail.copy_from_slice(&g_pad[..tail_len]);
+        b_tail.copy_from_slice(&b_pad[..tail_len]);
     }};
 }
 
