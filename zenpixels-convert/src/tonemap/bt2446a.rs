@@ -439,6 +439,12 @@ macro_rules! bt2446a_body {
         let zero_one = $vec::splat_t($token, 0.1);
 
         let (chunks, remainder) = $row.as_chunks_mut::<$lanes>();
+        // Run the padded tail through the same body so a strip boundary cannot
+        // change the arithmetic for its live pixels.
+        let tail_len = remainder.len();
+        let mut tail = [[0.0_f32; 3]; $lanes];
+        tail[..tail_len].copy_from_slice(remainder);
+        let tail_chunk = (tail_len != 0).then_some(&mut tail);
         macro_rules! run_chunk {
             ($chunk:expr) => {{
                 let chunk: &mut [[f32; 3]; $lanes] = $chunk;
@@ -523,18 +529,10 @@ macro_rules! bt2446a_body {
                 }
             }};
         }
-        for chunk in chunks {
+        for chunk in chunks.iter_mut().chain(tail_chunk) {
             run_chunk!(chunk);
         }
-
-        // The same lanes for the tail, padded, so that where a row ends or splits can't show in its
-        // output. A second implementation here once did, by up to 5.88e-5 of polynomial error.
-        if !remainder.is_empty() {
-            let mut tail = [[0.0_f32; 3]; $lanes];
-            tail[..remainder.len()].copy_from_slice(remainder);
-            run_chunk!(&mut tail);
-            remainder.copy_from_slice(&tail[..remainder.len()]);
-        }
+        remainder.copy_from_slice(&tail[..tail_len]);
     }};
 }
 
