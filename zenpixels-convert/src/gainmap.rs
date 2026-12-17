@@ -3723,3 +3723,22 @@ fn bake_image_signals(
     }
     Ok(image)
 }
+
+#[test]
+fn reject_missing_or_unregistered_map_before_resampling() {
+    let base = PixelBuf::new(8, 6, PixelFormat::RGB8_SRGB).unwrap();
+    let image = ImageView::from_primary(base.as_view());
+    assert!(matches!(
+        image_gain_map(&image).unwrap_err().error(),
+        ConvertError::UnsupportedRoute
+    ));
+    // Older core releases can pass an unregistered group to the converter.
+    for registration in [GridRegistration::Unregistered, GridRegistration::CoSited] {
+        assert!(matches!(
+            check_registration(image.size(), (4, 3), registration)
+                .unwrap_err()
+                .error(),
+            ConvertError::UnsupportedRoute
+        ));
+    }
+}

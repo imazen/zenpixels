@@ -96,3 +96,15 @@ fn alpha_is_separate_from_color_components() {
         assert_eq!(layout.alpha_bits(), alpha);
     }
 }
+
+#[test]
+fn mutable_view_compatibility_alias_reinterprets_but_color_cannot_change_layout() {
+    let mut p = PixelBuf::from_bytes(vec![7, 8, 9], 1, 1, PixelFormat::RGB8_SRGB).unwrap();
+    assert!(
+        p.as_view_mut()
+            .relabel_color(PixelFormat::RGBA8_SRGB.color().clone())
+            .is_err()
+    );
+    let bgr = p.as_view_mut().with_format(PixelFormat::BGR8_SRGB).unwrap();
+    assert_eq!(bgr.as_view().row(0), &[7, 8, 9]);
+}
