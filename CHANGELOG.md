@@ -8,6 +8,9 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+- Reject gain maps whose registration disagrees with the base and map dimensions, including generic grouped inputs.
+- Query color and alpha widths independently, check for a single signal before streaming, and distinguish color relabeling from reinterpreting a pixel view.
+
 - `zenpixels` can carry multiple independently indexed scalar channels of the same kind in `ImageBuf` and `ImageView`. Use `GroupRole::channel` for separate alpha, depth, mattes, spot or black ink, color filter array components, thermal measurements and unknown samples. Existing whole-image groups keep their uniqueness rules.
 
 ## [zenpixels-convert-0.6.3] - 2026-12-15

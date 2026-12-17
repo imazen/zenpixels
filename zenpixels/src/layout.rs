@@ -741,11 +741,53 @@ impl SampleLayout {
         self.order.channels()
     }
 
-    /// Effective per-channel bit depth (`self.packing().code_bits(self.sample())`).
+    /// Width of the widest stored component, including alpha. For floating
+    /// point this counts the whole word, including sign and exponent.
+    /// Use [`Self::color_component_bits`] and [`Self::alpha_bits`] for mixed widths.
+    #[must_use]
+    pub const fn max_component_bits(self) -> u8 {
+        self.packing.code_bits(self.sample)
+    }
+
+    /// Active bits for a zero-based color component. RGB families always
+    /// use R, G, B order, even for BGR storage. Other models use channel order.
+    /// Excludes alpha and padding. Returns `None` for an absent component.
+    #[must_use]
+    pub const fn color_component_bits(self, index: usize) -> Option<u8> {
+        if index >= self.order.color_channels() as usize {
+            return None;
+        }
+        let slot = if self.order.is_bgr() {
+            2 - index
+        } else {
+            index
+        };
+        Some(self.slot_bits(slot))
+    }
+
+    /// Width of an alpha slot, even when declared opaque. X padding has no alpha.
+    #[must_use]
+    pub const fn alpha_bits(self) -> Option<u8> {
+        if self.order.has_alpha_slot() {
+            Some(self.slot_bits(self.channels() - 1))
+        } else {
+            None
+        }
+    }
+
+    const fn slot_bits(self, slot: usize) -> u8 {
+        match self.packing {
+            BitPacking::Bitfields { bits, .. } => bits[slot],
+            _ => self.max_component_bits(),
+        }
+    }
+
+    /// Alias for [`Self::max_component_bits`]. A maximum cannot establish that
+    /// every component fits a destination layout.
     #[inline]
     #[must_use]
     pub const fn effective_bits(self) -> u8 {
-        self.packing.code_bits(self.sample)
+        self.max_component_bits()
     }
 
     /// Bytes occupied by one pixel in memory.

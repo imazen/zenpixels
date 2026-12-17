@@ -35,9 +35,9 @@ use whereat::At;
 use zenpixels::{
     AlignedSamples, AlphaMode, BitPacking, ChannelOrder, ColorSpace, DiffuseWhite, GainMapChannels,
     GainMapColorSpace, GainMapComponent, GainMapDirection, GainMapMetadata, GainMapView,
-    GridRegistration, GroupRole, HdrMetadata, ImageBuf, ImageSignalView, ImageView, Orientation,
-    PixelBuf, PixelFormat, PixelSink, PixelSource, PixelView, Primaries, SampleClaims,
-    SampleLayout, SampleType, SignalRange, SignedFraction, Transfer, UnsignedFraction,
+    GridRegistration, HdrMetadata, ImageBuf, ImageSignalView, ImageView, Orientation, PixelBuf,
+    PixelFormat, PixelSink, PixelSource, PixelView, Primaries, SampleClaims, SampleLayout,
+    SampleType, SignalRange, SignedFraction, Transfer, UnsignedFraction,
 };
 
 use crate::accelerators::{self, Accelerators};
@@ -1071,6 +1071,7 @@ impl GainMapApplier {
         }
         let base = dual.base();
         let map = dual.gain_map();
+        check_registration(base.size(), map.size(), dual.registration())?;
         let mut applier = Self::new(
             GainMapLayer::new(
                 crate::raster_rows::raster_format(base)?,
@@ -3569,25 +3570,37 @@ fn resolve_linear_rgb_primaries(
     }
 }
 
+// Older zenpixels versions also admit generic groups with inconsistent
+// registration. Never infer a sampling transform for an unregistered map.
+fn check_registration(
+    base: (u32, u32),
+    map: (u32, u32),
+    registration: GridRegistration,
+) -> Result<(), At<ConvertError>> {
+    let expected = if base == map {
+        GridRegistration::CoSited
+    } else {
+        GridRegistration::Proportional
+    };
+    if registration != expected {
+        return Err(err_at(ConvertError::UnsupportedRoute));
+    }
+    Ok(())
+}
+
 /// Locate the gain-map signal and its interpretation without cloning pixel buffers.
 pub(crate) fn image_gain_map<'a>(
     image: &ImageView<'a>,
 ) -> Result<(ImageSignalView<'a>, GainMapMetadata, Option<ColorSpace>), At<ConvertError>> {
-    image
-        .groups_iter()
-        .find_map(|g| match g.role() {
-            GroupRole::GainMap {
-                metadata,
-                alternate_color,
-                ..
-            } => Some((
-                g.signal().clone(),
-                metadata.clone(),
-                alternate_color.clone(),
-            )),
-            _ => None,
-        })
-        .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))
+    let dual = image
+        .gain_map()
+        .ok_or_else(|| err_at(ConvertError::UnsupportedRoute))?;
+    check_registration(image.size(), dual.gain_map().size(), dual.registration())?;
+    Ok((
+        dual.gain_map().clone(),
+        dual.metadata().clone(),
+        dual.alternate_color().cloned(),
+    ))
 }
 
 fn bake_raster(
