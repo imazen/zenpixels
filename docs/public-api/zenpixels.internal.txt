@@ -114,6 +114,7 @@ ChromaSiting: TrivialClone
 ChromaSubsampling: TrivialClone
 CodePlane<'a>: TrivialClone
 CodePlaneError: TrivialClone
+ColorContribution: TrivialClone
 ExactDepth: TrivialClone
 ExactDepthError: TrivialClone
 InterleavedCodeLayout: TrivialClone
@@ -146,7 +147,6 @@ color::SignedFraction: TrivialClone
 color::Transfer: TrivialClone
 color::UnsignedFraction: TrivialClone
 color::WhitePoint: TrivialClone
-groups::ChannelKind: TrivialClone
 groups::DepthKind: TrivialClone
 groups::GridRegistration: TrivialClone
 groups::MatteKind: TrivialClone
