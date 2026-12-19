@@ -8,6 +8,8 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+- Spot plates retain native RGB and solidity or an optional shared color sample. Use `GroupRole::spot_color(index, ink, name)` and match `GroupRole::Channel` for every spot plane. Clone `ChannelKind` when reusing a channel declaration.
+
 - Reject gain maps whose registration disagrees with the base and map dimensions, including generic grouped inputs.
 - Query color and alpha widths independently, check for a single signal before streaming, and distinguish color relabeling from reinterpreting a pixel view.
 
