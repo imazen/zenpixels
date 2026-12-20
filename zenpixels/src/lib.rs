@@ -80,7 +80,7 @@ pub mod planar;
 pub mod plane;
 pub mod sample;
 mod spot;
-pub use spot::{ColorContribution, ColorCoordinates, ColorSample, SpotColor, SpotInterpretation};
+pub use spot::{ColorContribution, SpotColor};
 pub mod storage;
 pub mod stream;
 

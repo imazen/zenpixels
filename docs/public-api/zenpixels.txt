@@ -9,20 +9,20 @@
 ## summary
 #
 #   pub modules                                18
-#   pub types (struct/enum/trait/alias)       333
-#   pub consts/statics                       1507
+#   pub types (struct/enum/trait/alias)       330
+#   pub consts/statics                       1509
 #   free functions                             47
-#   inherent methods                         1476
-#   struct fields                             307
-#   enum variants                             563
+#   inherent methods                         1472
+#   struct fields                             294
+#   enum variants                             557
 #   re-exports                                  1
-#   trait roster entries (type × trait)       856
+#   trait roster entries (type × trait)       850
 #   conditional trait impls (verbatim)          8
-#   auto-trait-complete types                 104
+#   auto-trait-complete types                 101
 #   auto-trait exceptions                      50
 #
 # per-module pub lines:
-#   (root)                         2386
+#   (root)                         2362
 #   cicp                            102
 #   claims                           36
 #   color                           419
@@ -40,7 +40,7 @@
 #   storage                          88
 #   stream                          112
 
-## items (3480 lines)
+## items (3456 lines)
 
 pub mod zenpixels
 pub use At
@@ -2110,18 +2110,6 @@ pub CodePlaneError::StorageMismatch
 pub enum ColorContribution
 pub ColorContribution::Applied
 pub ColorContribution::Separate
-#[non_exhaustive] pub enum ColorCoordinates
-#[non_exhaustive] pub ColorCoordinates::Cmyk
-pub ColorCoordinates::Cmyk::components: [f32; 4]
-pub ColorCoordinates::Cmyk::space: color::ColorSpace
-#[non_exhaustive] pub ColorCoordinates::Gray
-pub ColorCoordinates::Gray::gray: f32
-pub ColorCoordinates::Gray::space: color::ColorSpace
-#[non_exhaustive] pub ColorCoordinates::LabD50
-pub ColorCoordinates::LabD50::lab: [f32; 3]
-#[non_exhaustive] pub ColorCoordinates::Triplet
-pub ColorCoordinates::Triplet::components: [f32; 3]
-pub ColorCoordinates::Triplet::space: color::ColorSpace
 #[non_exhaustive] pub enum ColorError [also: color]
 pub ColorError::AlphaLayoutMismatch
 pub ColorError::ColorLayoutMismatch
@@ -2436,15 +2424,6 @@ pub SignalInfo::Planar(stream::PlanarInfo<'a>)
 #[non_exhaustive] pub enum SignalRange [also: color]
 pub SignalRange::Full
 pub SignalRange::Narrow
-#[non_exhaustive] pub enum SpotInterpretation
-#[non_exhaustive] pub SpotInterpretation::CodecRgb
-pub SpotInterpretation::CodecRgb::contribution: ColorContribution
-pub SpotInterpretation::CodecRgb::rgb: [f32; 3]
-pub SpotInterpretation::CodecRgb::solidity: f32
-#[non_exhaustive] pub SpotInterpretation::Plate
-pub SpotInterpretation::Plate::alternate: core::option::Option<alloc::rcs::arc::Arc<ColorSample>>
-pub SpotInterpretation::Plate::contribution: ColorContribution
-pub SpotInterpretation::Plate::inverted: bool
 #[non_exhaustive] pub enum StorageError [also: storage]
 pub StorageError::AllocationFailed
 #[non_exhaustive] pub enum StreamError<E> [also: stream]
@@ -2603,10 +2582,6 @@ pub fn color::Color::to_primaries(self, color::Primaries) -> core::option::Optio
 pub fn color::ColorOrigin::from_icc(alloc::rcs::arc::Arc<[u8]>) -> Self
 pub fn color::ColorOrigin::from_icc_and_cicp(alloc::rcs::arc::Arc<[u8]>, cicp::Cicp) -> Self
 pub fn color::ColorOrigin::from_icc_cicp(core::option::Option<alloc::rcs::arc::Arc<[u8]>>, core::option::Option<cicp::Cicp>) -> core::option::Option<Self>
-pub struct ColorSample(_)
-pub const fn ColorSample::coordinates(&self) -> &ColorCoordinates
-pub fn ColorSample::lab_d50([f32; 3]) -> core::option::Option<Self>
-pub fn ColorSample::new(color::ColorSpace, &[f32]) -> core::option::Option<Self>
 pub struct ContentLightLevel [also: hdr]
 pub ContentLightLevel::max_content_light_level: u16
 pub ContentLightLevel::max_frame_average_light_level: u16
@@ -3389,11 +3364,12 @@ pub SignedFraction::numerator: i32
 pub const color::SignedFraction::ONE_64TH: Self
 pub const color::SignedFraction::ZERO: Self
 pub fn color::SignedFraction::from_f32_approx(f32) -> core::option::Option<Self>
-pub struct SpotColor(_)
+pub struct SpotColor
+pub const fn SpotColor::codec_rgb([f32; 3], f32, ColorContribution) -> core::option::Option<Self>
 pub const fn SpotColor::contribution(&self) -> ColorContribution
-pub const fn SpotColor::interpretation(&self) -> &SpotInterpretation
-pub fn SpotColor::plate(bool, core::option::Option<alloc::rcs::arc::Arc<ColorSample>>, ColorContribution) -> Self
-pub fn SpotColor::source_rgb([f32; 3], f32, ColorContribution) -> core::option::Option<Self>
+pub const fn SpotColor::rgb(&self) -> [f32; 3]
+pub const fn SpotColor::solidity(&self) -> f32
+pub const fn SpotColor::with_contribution(self, ColorContribution) -> Self
 pub struct St2086Codes(_) [also: hdr]
 pub fn hdr::St2086Codes::semantic(self) -> hdr::MasteringDisplay
 pub struct StreamScratch [also: stream]
@@ -3523,7 +3499,7 @@ pub const fn narrow_range_grid_nests(u8, u8) -> bool
 pub const fn transfer_characteristics_name(u8) -> core::option::Option<&'static str>
 pub fn validate_icc_structure(&[u8]) -> core::result::Result<(), color::IccValidationError> [also: color, icc]
 
-## trait impls (204 types)
+## trait impls (201 types)
 
 &'a PixelBuf: stream::IntoStripSource
 &'a groups::ImageBuf: stream::IntoStripSource
@@ -3549,9 +3525,7 @@ ChromaSubsampling: Clone, Copy, Debug, Eq, Hash, PartialEq
 CodePlane<'a>: Clone, Copy, Debug
 CodePlaneError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 CodePlaneMut<'a>: Debug
-ColorContribution: Clone, Copy, Debug, Eq, PartialEq
-ColorCoordinates: Clone, Debug, PartialEq
-ColorSample: Clone, Debug, PartialEq
+ColorContribution: Clone, Copy, Debug, Eq, Hash, PartialEq
 ExactDepth: Clone, Copy, Debug, Eq, Hash, PartialEq
 ExactDepthError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 InterleavedCodeLayout: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -3565,8 +3539,7 @@ Rows<'_>: DoubleEndedIterator, ExactSizeIterator, FusedIterator
 Rows<'a>: Clone, Debug, Iterator
 RowsMut<'_>: DoubleEndedIterator, ExactSizeIterator, FusedIterator
 RowsMut<'a>: Debug, Iterator
-SpotColor: Clone, Debug, PartialEq
-SpotInterpretation: Clone, Debug, PartialEq
+SpotColor: Clone, Copy, Debug, PartialEq
 TypedGridBuf<T>: Clone, Debug
 TypedGridView<'_, T>: Clone, Copy, Debug
 TypedGridViewMut<'_, T>: Debug
@@ -3621,7 +3594,7 @@ color::UnsignedFraction: Clone, Copy, Debug, Eq, Hash, PartialEq
 color::WhitePoint: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 f32: From<pixel_types::F16Sample>, PixelElement, TypedElement, storage::StorageSample
 f64: From<pixel_types::F16Sample>, PixelElement, TypedElement, storage::StorageSample
-groups::ChannelKind: Clone, Debug, PartialEq
+groups::ChannelKind: Clone, Copy, Debug, PartialEq
 groups::DepthKind: Clone, Copy, Debug, Eq, Hash, PartialEq
 groups::GainMapImage: Clone, Debug
 groups::GainMapView<'a>: Clone, Debug

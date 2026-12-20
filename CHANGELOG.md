@@ -8,7 +8,8 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
-- Spot plates retain native RGB and solidity or an optional shared color sample. Use `GroupRole::spot_color(index, ink, name)` and match `GroupRole::Channel` for every spot plane. Clone `ChannelKind` when reusing a channel declaration.
+- **Breaking change in `zenpixels`**. Construct an indexed scalar channel with `GroupRole::spot_color(index, ink, name)` and match `GroupRole::Channel` with `ChannelKind::SpotColor(ink)`. The standalone `GroupRole::SpotColor` variant was removed. `SpotColor::codec_rgb` takes codec RGB, solidity and composition state separately. Both `SpotColor` and `ChannelKind` implement `Copy`.
+- **Breaking change in `zenpixels-convert`**. Whole-image conversion returns `ConvertError::UnsupportedRoute` for separate spot channels, including sink and gain-map paths. Already applied ink converts normally. To discard the extra channels explicitly, convert `image.primary()`.
 
 - Reject gain maps whose registration disagrees with the base and map dimensions, including generic grouped inputs.
 - Query color and alpha widths independently, check for a single signal before streaming, and distinguish color relabeling from reinterpreting a pixel view.

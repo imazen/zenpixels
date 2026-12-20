@@ -697,7 +697,7 @@ fn gain_maps_planar_rgb_and_raw_groups_keep_semantics_and_lockstep_orientation()
             .add_group(
                 GroupRole::spot_color(
                     0,
-                    zenpixels::SpotColor::source_rgb(
+                    zenpixels::SpotColor::codec_rgb(
                         [0.25, 0.5, 0.75],
                         1.0,
                         zenpixels::ColorContribution::Separate,
@@ -1035,7 +1035,7 @@ fn scalar_channels_survive_reordering_borrowing_and_crop() {
         samples.as_packed_mut().unwrap().row_mut(0)[2..4].copy_from_slice(&value.to_ne_bytes());
         image
             .add_group(
-                GroupRole::channel(index, depth.clone(), Some("Z".into())),
+                GroupRole::channel(index, depth, Some("Z".into())),
                 GridRegistration::CoSited,
                 samples,
             )
@@ -1055,7 +1055,7 @@ fn scalar_channels_survive_reordering_borrowing_and_crop() {
         for (g, (index, value)) in view.groups_iter().zip([(4, 0xabcd_u16), (70000, 0x1234)]) {
             assert_eq!(
                 g.role(),
-                &GroupRole::channel(index, depth.clone(), Some("Z".into()))
+                &GroupRole::channel(index, depth, Some("Z".into()))
             );
             assert_eq!(g.signal().orientation(), Orientation::Rotate180);
             assert_eq!(g.signal().as_packed().unwrap().row(0), value.to_ne_bytes());
@@ -1081,7 +1081,7 @@ fn channel_identity_is_distinct_from_kind_and_application_data() {
     let mut image = ImageBuf::from_primary(PixelBuf::new(3, 1, PixelFormat::RGB8_SRGB).unwrap());
     let grid = GridRegistration::CoSited;
     let spot = ChannelKind::SpotColor(
-        zenpixels::SpotColor::source_rgb(
+        zenpixels::SpotColor::codec_rgb(
             [0.2, 0.5, 1.0],
             0.9,
             zenpixels::ColorContribution::Applied,
@@ -1097,10 +1097,10 @@ fn channel_identity_is_distinct_from_kind_and_application_data() {
         ChannelKind::Thermal,
         ChannelKind::Thermal,
         ChannelKind::Unknown,
-        spot.clone(),
+        spot,
         spot,
     ];
-    for (i, kind) in kinds.iter().cloned().enumerate() {
+    for (i, kind) in kinds.into_iter().enumerate() {
         image
             .add_group(
                 GroupRole::channel(i as u32, kind, None),
@@ -1143,7 +1143,7 @@ fn scalar_channels_require_unambiguous_numeric_samples_and_registration() {
     let thermal = ChannelKind::Thermal;
     // Invalid coordinates now fail before either group constructor can receive them.
     assert!(
-        zenpixels::SpotColor::source_rgb(
+        zenpixels::SpotColor::codec_rgb(
             [f32::NAN; 3],
             f32::NAN,
             zenpixels::ColorContribution::Separate
@@ -1154,22 +1154,25 @@ fn scalar_channels_require_unambiguous_numeric_samples_and_registration() {
         (ChannelKind::Alpha(AlphaMode::None), raw_group(5, 3)),
         (ChannelKind::Alpha(AlphaMode::Undefined), raw_group(5, 3)),
         (
-            ChannelKind::SpotColor(zenpixels::SpotColor::plate(
-                false,
-                None,
-                zenpixels::ColorContribution::Separate,
-            )),
+            ChannelKind::SpotColor(
+                zenpixels::SpotColor::codec_rgb(
+                    [0.1, 0.2, 0.3],
+                    1.0,
+                    zenpixels::ColorContribution::Separate,
+                )
+                .unwrap(),
+            ),
             PixelBuf::new(5, 3, PixelFormat::RGB8_SRGB).unwrap().into(),
         ),
         (
-            thermal.clone(),
+            thermal,
             PixelBuf::new(5, 3, PixelFormat::GRAY8_SRGB).unwrap().into(),
         ),
         (
-            thermal.clone(),
+            thermal,
             PixelBuf::new(5, 3, PixelFormat::RGB8_SRGB).unwrap().into(),
         ),
-        (thermal.clone(), raw_group(3, 2)),
+        (thermal, raw_group(3, 2)),
     ] {
         let role = GroupRole::channel(0, kind, None);
         let group = PlaneGroupView::new(role.clone(), grid, signal.as_view());
@@ -1186,7 +1189,7 @@ fn scalar_channels_require_unambiguous_numeric_samples_and_registration() {
     assert!(
         image
             .add_group(
-                GroupRole::channel(0, thermal.clone(), None),
+                GroupRole::channel(0, thermal, None),
                 GridRegistration::Unregistered,
                 tiny
             )

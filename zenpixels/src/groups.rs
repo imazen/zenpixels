@@ -60,7 +60,7 @@ pub enum MatteKind {
 /// Meaning of one numerical [channel](GroupRole::Channel). The primary
 /// retains its own color and alpha interpretation. Keeping a channel never
 /// instructs a consumer to composite it or change the primary's color model.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ChannelKind {
     /// Opacity with its declared association (straight, premultiplied or opaque).
@@ -162,7 +162,11 @@ impl GroupRole {
     }
 
     /// An indexed spot plate. This is always a [`GroupRole::Channel`].
-    /// The untrusted name can repeat, while the index identifies this plane.
+    ///
+    /// The untrusted name can repeat, while `index` identifies this plane within the image.
+    /// Whole-image conversions in `zenpixels-convert` refuse [`ColorContribution::Separate`](crate::ColorContribution::Separate)
+    /// spot channels unless the caller explicitly projects [`ImageView::primary`] / [`ImageBuf::primary`].
+    #[inline]
     #[must_use]
     pub const fn spot_color(index: u32, ink: crate::SpotColor, name: Option<Arc<str>>) -> Self {
         Self::channel(index, ChannelKind::SpotColor(ink), name)
