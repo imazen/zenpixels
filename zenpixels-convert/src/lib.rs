@@ -102,6 +102,7 @@ pub mod gamut;
 pub(crate) mod hlg_render;
 pub mod icc_profiles;
 pub(crate) mod lazy;
+pub mod matte;
 pub mod measure;
 pub use convert_plan::ConvertPlan;
 pub mod negotiate;
@@ -142,6 +143,10 @@ pub use enough::{AsStopReason, Stop, StopReason, Unstoppable};
 pub use error::ConvertError;
 pub use gamut::GamutMatrix;
 pub use how_far::{NoPulse, Pulse, StopOnly};
+pub use matte::{
+    color_from_srgb_u8, flatten_alpha_matte, flatten_alpha_matte_into,
+    flatten_alpha_matte_into_with_pulse, flatten_alpha_matte_with_pulse, flattened_matte_format,
+};
 pub use measure::{
     LightLevelHistogram, LightLevelMethod, measure_content_light_level,
     measure_content_light_level_with_pulse, measure_histogram, measure_histogram_with_pulse,

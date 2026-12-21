@@ -8,10 +8,10 @@
 
 ## summary
 #
-#   pub modules                                24
+#   pub modules                                25
 #   pub types (struct/enum/trait/alias)       134
 #   pub consts/statics                        275
-#   free functions                            117
+#   free functions                            129
 #   inherent methods                          406
 #   struct fields                             136
 #   enum variants                             233
@@ -21,7 +21,7 @@
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          760
+#   (root)                          767
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -31,6 +31,7 @@
 #   gainmap                         105
 #   gamut                            11
 #   icc_profiles                     12
+#   matte                             6
 #   measure                          34
 #   negotiate                        11
 #   oklab                             9
@@ -44,7 +45,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1279 lines)
+## items (1286 lines)
 
 pub mod zenpixels_convert
 pub use AlignedSamples
@@ -555,6 +556,7 @@ pub const icc_profiles::ADOBE_RGB: &[u8]
 pub const icc_profiles::DISPLAY_P3_V2: &[u8]
 pub const icc_profiles::DISPLAY_P3_V4: &[u8]
 pub const fn icc_profiles::bundled_icc_profile(zenpixels::color::Primaries, zenpixels::color::Transfer) -> core::option::Option<&'static [u8]>
+pub mod matte
 pub mod measure
 pub measure::LightLevelMethod::LuminanceBt2020
 pub measure::LightLevelMethod::MaxRgb
@@ -1303,10 +1305,16 @@ pub fn apply_orientation_owned_with_pulse(zenpixels::pixel::buf::PixelBuf, zenpi
 pub fn apply_orientation_with_pulse(&zenpixels::pixel::view::PixelView<'_>, zenpixels::orientation::Orientation, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
 pub fn bake_orientation(&zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
 pub fn bake_orientation_owned(zenpixels::pixel::buf::PixelBuf) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: orient]
+pub fn color_from_srgb_u8([u8; 3]) -> zenpixels::color::Color [also: matte]
 pub fn compact_in_place(&mut zenpixels::pixel::buf::PixelBuf, compact::AlphaCompaction) -> core::result::Result<compact::CompactOutcome, whereat::at::At<error::ConvertError>> [also: compact]
 pub fn compact_in_place_with_pulse(&mut zenpixels::pixel::buf::PixelBuf, compact::AlphaCompaction, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<compact::CompactOutcome, whereat::at::At<error::ConvertError>> [also: compact]
 pub fn compact_to_buf(&zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<core::option::Option<zenpixels::pixel::buf::PixelBuf>, whereat::at::At<error::ConvertError>> [also: compact]
 pub fn compact_to_buf_with_pulse(&zenpixels::pixel::view::PixelView<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<core::option::Option<zenpixels::pixel::buf::PixelBuf>, whereat::at::At<error::ConvertError>> [also: compact]
+pub fn flatten_alpha_matte(&zenpixels::pixel::view::PixelView<'_>, zenpixels::color::Color) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: matte]
+pub fn flatten_alpha_matte_into(&zenpixels::pixel::view::PixelView<'_>, zenpixels::color::Color, &mut zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: matte]
+pub fn flatten_alpha_matte_into_with_pulse(&zenpixels::pixel::view::PixelView<'_>, zenpixels::color::Color, &mut zenpixels::pixel::view::PixelViewMut<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: matte]
+pub fn flatten_alpha_matte_with_pulse(&zenpixels::pixel::view::PixelView<'_>, zenpixels::color::Color, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: matte]
+pub fn flattened_matte_format(&zenpixels::color::PixelFormat) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<error::ConvertError>> [also: matte]
 pub fn measure_content_light_level<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
 pub fn measure_content_light_level_with_pulse<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::hdr::ContentLightLevel, whereat::at::At<error::ConvertError>> [also: measure]
 pub fn measure_histogram<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, zenpixels::hdr::DiffuseWhite, core::option::Option<zenpixels::hdr::HlgRendering>, measure::LightLevelMethod) -> core::result::Result<measure::LightLevelHistogram, whereat::at::At<error::ConvertError>> [also: measure]
