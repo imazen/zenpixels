@@ -1479,7 +1479,8 @@ impl<'a> ImageView<'a> {
 }
 
 macro_rules! impl_into_strip_ref {
-    ($t:ty) => {
+    ($(#[$meta:meta])* $t:ty) => {
+        $(#[$meta])*
         impl<'a> IntoStripSource for &'a $t {
             type Source = ResidentStrips<'a>;
             #[inline]
@@ -1493,7 +1494,10 @@ macro_rules! impl_into_strip_ref {
 impl_into_strip_ref!(PixelBuf);
 impl_into_strip_ref!(PlanarBuf);
 impl_into_strip_ref!(ImageSignal);
-impl_into_strip_ref!(ImageBuf);
+impl_into_strip_ref!(
+    /// Streams only primary samples. Use [`ImageBuf::single_signal`] to reject grouped input.
+    ImageBuf
+);
 
 impl<'a> IntoStripSource for PixelView<'a> {
     type Source = ResidentStrips<'a>;
@@ -1519,6 +1523,7 @@ impl<'a> IntoStripSource for ImageSignalView<'a> {
     }
 }
 
+/// Streams only primary samples. Use [`ImageView::single_signal`] to reject grouped input.
 impl<'a> IntoStripSource for ImageView<'a> {
     type Source = ResidentStrips<'a>;
     #[inline]
@@ -1551,6 +1556,7 @@ impl<'a> IntoStripSource for &ImageSignalView<'a> {
     }
 }
 
+/// Streams only primary samples. Use [`ImageView::single_signal`] to reject grouped input.
 impl<'a> IntoStripSource for &ImageView<'a> {
     type Source = ResidentStrips<'a>;
     #[inline]

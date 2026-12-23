@@ -886,7 +886,11 @@ fn validate_group_signal(
         alternate_color,
     } = role
     {
-        validate_gain_map_pair(primary, signal, metadata, alternate_color.as_ref())?;
+        // Also checked by zenpixels-convert for older versions of this crate.
+        let expected = validate_gain_map_pair(primary, signal, metadata, alternate_color.as_ref())?;
+        if registration != expected {
+            return Err(err_at(BufferError::IncompatibleLayout));
+        }
     }
     Ok(())
 }
@@ -1164,6 +1168,13 @@ impl ImageBuf {
         &self.primary
     }
 
+    /// Borrow the only signal, or return `None` when any group would be lost.
+    /// For intentional primary-only streaming use `image.primary().strips(rows)`.
+    #[must_use]
+    pub fn single_signal(&self) -> Option<&ImageSignal> {
+        (self.group_count() == 0).then(|| self.primary())
+    }
+
     /// Borrow auxiliary groups slice.
     #[inline]
     #[must_use]
@@ -1350,6 +1361,13 @@ impl<'a> ImageView<'a> {
         self.primary.clone()
     }
 
+    /// Borrow the only signal, or return `None` when any group would be lost.
+    /// For intentional primary-only streaming use `image.primary().strips(rows)`.
+    #[must_use]
+    pub fn single_signal(&self) -> Option<ImageSignalView<'a>> {
+        (self.group_count() == 0).then(|| self.primary())
+    }
+
     /// Stored primary width.
     #[inline]
     #[must_use]
@@ -1489,7 +1507,8 @@ impl<'a> ImageView<'a> {
         self.gain_map()
     }
 
-    /// Zero-allocation crop — succeeds for full-frame identity crops on any image, and for
+    /// Crop in stored coordinates, before any pending orientation.
+    /// This zero-allocation operation succeeds for full-frame identity crops on any image, and for
     /// proper sub-rectangle crops only when every attached auxiliary group is `CoSited` (or no
     /// auxiliary groups are present).
     pub fn crop(&self, rect: PixelRect) -> Result<ImageView<'a>, At<BufferError>> {
