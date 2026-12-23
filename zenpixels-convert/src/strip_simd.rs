@@ -98,20 +98,20 @@ macro_rules! unpack_strip_body {
             }
             (SampleType::U16, 3) => {
                 let inv = $vec::splat_t($token, INV_65535);
-                let aligned = bytemuck::try_cast_slice::<u8, u16>($src).ok();
-                let mut pad = [0u16; $n3];
-                let mut i = 0usize;
+                let Some(src) = $src.get(..$len * 6) else {
+                    return false;
+                };
+                let mut i = 0;
                 while i < $len {
-                    let blk: &[u16; $n3] = if let Some(u16s) = aligned
-                        && i + $lanes <= $len
-                    {
-                        (&u16s[i * 3..i * 3 + $n3]).try_into().unwrap()
+                    let scratch = if i + $lanes <= $len {
+                        bytemuck::pod_read_unaligned(&src[i * 6..][..$lanes * 6])
                     } else {
-                        let rb = ($len - i).min($lanes) * 6;
-                        bytemuck::bytes_of_mut(&mut pad)[..rb]
-                            .copy_from_slice(&$src[i * 6..i * 6 + rb]);
-                        &pad
+                        let mut tail = [0u16; $n3];
+                        let remaining = &src[i * 6..];
+                        bytemuck::bytes_of_mut(&mut tail)[..remaining.len()].copy_from_slice(remaining);
+                        tail
                     };
+                    let blk: &[u16; $n3] = &scratch;
                     let (c0, c1, c2) = $vec::load_rgb_u16_t($token, blk);
                     let (r, b) = if is_bgr { (c2, c0) } else { (c0, c2) };
                     (r * inv).store((&mut $strip.r[i..i + $lanes]).try_into().unwrap());
@@ -124,20 +124,20 @@ macro_rules! unpack_strip_body {
             }
             (SampleType::U16, 4) => {
                 let inv = $vec::splat_t($token, INV_65535);
-                let aligned = bytemuck::try_cast_slice::<u8, u16>($src).ok();
-                let mut pad = [0u16; $n4];
-                let mut i = 0usize;
+                let Some(src) = $src.get(..$len * 8) else {
+                    return false;
+                };
+                let mut i = 0;
                 while i < $len {
-                    let blk: &[u16; $n4] = if let Some(u16s) = aligned
-                        && i + $lanes <= $len
-                    {
-                        (&u16s[i * 4..i * 4 + $n4]).try_into().unwrap()
+                    let scratch = if i + $lanes <= $len {
+                        bytemuck::pod_read_unaligned(&src[i * 8..][..$lanes * 8])
                     } else {
-                        let rb = ($len - i).min($lanes) * 8;
-                        bytemuck::bytes_of_mut(&mut pad)[..rb]
-                            .copy_from_slice(&$src[i * 8..i * 8 + rb]);
-                        &pad
+                        let mut tail = [0u16; $n4];
+                        let remaining = &src[i * 8..];
+                        bytemuck::bytes_of_mut(&mut tail)[..remaining.len()].copy_from_slice(remaining);
+                        tail
                     };
+                    let blk: &[u16; $n4] = &scratch;
                     let v0 = $vec::from_u16_t($token, (&blk[0..$lanes]).try_into().unwrap());
                     let v1 =
                         $vec::from_u16_t($token, (&blk[$lanes..2 * $lanes]).try_into().unwrap());
@@ -165,20 +165,20 @@ macro_rules! unpack_strip_body {
                 true
             }
             (SampleType::F32, 3) => {
-                let aligned = bytemuck::try_cast_slice::<u8, f32>($src).ok();
-                let mut pad = [0.0f32; $n3];
-                let mut i = 0usize;
+                let Some(src) = $src.get(..$len * 12) else {
+                    return false;
+                };
+                let mut i = 0;
                 while i < $len {
-                    let blk: &[f32; $n3] = if let Some(floats) = aligned
-                        && i + $lanes <= $len
-                    {
-                        (&floats[i * 3..i * 3 + $n3]).try_into().unwrap()
+                    let scratch = if i + $lanes <= $len {
+                        bytemuck::pod_read_unaligned(&src[i * 12..][..$lanes * 12])
                     } else {
-                        let rb = ($len - i).min($lanes) * 12;
-                        bytemuck::bytes_of_mut(&mut pad)[..rb]
-                            .copy_from_slice(&$src[i * 12..i * 12 + rb]);
-                        &pad
+                        let mut tail = [0.0f32; $n3];
+                        let remaining = &src[i * 12..];
+                        bytemuck::bytes_of_mut(&mut tail)[..remaining.len()].copy_from_slice(remaining);
+                        tail
                     };
+                    let blk: &[f32; $n3] = &scratch;
                     let v0 = $vec::load_t($token, (&blk[0..$lanes]).try_into().unwrap());
                     let v1 = $vec::load_t($token, (&blk[$lanes..2 * $lanes]).try_into().unwrap());
                     let v2 =
@@ -2040,11 +2040,12 @@ pub(crate) fn simd_srgb8_matrix_approx_q14(
     );
 }
 
-#[cfg(all(test, target_arch = "aarch64"))]
+#[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 mod tests {
     use super::*;
     use crate::strip::STRIP_LEN;
 
+    #[cfg(target_arch = "aarch64")]
     #[test]
     fn neon_unpack_rgba_f32_preserves_bits_and_bounds() {
         let words: [u32; STRIP_LEN * 4 + 1] = core::array::from_fn(|i| match i % 7 {
@@ -2108,6 +2109,93 @@ mod tests {
                 &mut StripBuf::new(),
                 usize::MAX
             ));
+        }
+    }
+
+    #[test]
+    fn simd_unpack_rgb_f32_and_u16_preserves_bits_and_bounds() {
+        #[cfg(target_arch = "x86_64")]
+        let lanes = {
+            use archmage::SimdToken;
+            if archmage::X64V3Token::summon().is_none() {
+                return;
+            }
+            8
+        };
+        #[cfg(target_arch = "aarch64")]
+        let lanes = 4;
+
+        let words: [u32; STRIP_LEN * 3 + 1] = core::array::from_fn(|i| match i % 5 {
+            0 => 0x7f80_0001 + i as u32,
+            1 => 0x8000_0000,
+            2 => i as u32,
+            3 => 0xffff_ffff,
+            _ => 0x3f80_0000 + i as u32,
+        });
+        let bytes = bytemuck::cast_slice::<u32, u8>(&words);
+        for (sample, order) in [
+            (SampleType::F32, ChannelOrder::Rgb),
+            (SampleType::F32, ChannelOrder::Bgr),
+            (SampleType::U16, ChannelOrder::Rgb),
+            (SampleType::U16, ChannelOrder::Bgr),
+            (SampleType::U16, ChannelOrder::Rgba),
+            (SampleType::U16, ChannelOrder::Bgra),
+            (SampleType::U16, ChannelOrder::Rgbx),
+            (SampleType::U16, ChannelOrder::Bgrx),
+        ] {
+            let layout = SampleLayout::new(sample, order);
+            let bytes_per_pixel = layout.bytes_per_pixel();
+            let sample_size = sample.byte_size();
+            let bgr = matches!(
+                order,
+                ChannelOrder::Bgr | ChannelOrder::Bgra | ChannelOrder::Bgrx
+            );
+            let has_alpha = matches!(order, ChannelOrder::Rgba | ChannelOrder::Bgra);
+            let channel_indices = if bgr { [2, 1, 0, 3] } else { [0, 1, 2, 3] };
+            for offset in 0..4 {
+                for len in 0..=STRIP_LEN {
+                    let src = &bytes[offset..offset + len * bytes_per_pixel];
+                    let mut strip = StripBuf::new();
+                    assert!(simd_unpack_strip(layout, src, &mut strip, len));
+                    for (plane, channel) in [&strip.r, &strip.g, &strip.b, &strip.a]
+                        .into_iter()
+                        .zip(channel_indices)
+                    {
+                        for (i, value) in plane.iter().enumerate() {
+                            let expected = if channel == 3
+                                && (!has_alpha || i >= len.next_multiple_of(lanes))
+                            {
+                                1.0f32.to_bits()
+                            } else if i >= len {
+                                0
+                            } else {
+                                let start = i * bytes_per_pixel + channel * sample_size;
+                                let input = &src[start..start + sample_size];
+                                if sample == SampleType::F32 {
+                                    u32::from_ne_bytes(input.try_into().unwrap())
+                                } else {
+                                    (f32::from(u16::from_ne_bytes(input.try_into().unwrap()))
+                                        * (1.0 / 65_535.0))
+                                        .to_bits()
+                                }
+                            };
+                            assert_eq!(
+                                value.to_bits(),
+                                expected,
+                                "{sample:?} {order:?} offset={offset} len={len} lane={i} channel={channel}"
+                            );
+                        }
+                    }
+                    if let Some((_, truncated)) = src.split_last() {
+                        let mut strip = StripBuf::new();
+                        assert!(!simd_unpack_strip(layout, truncated, &mut strip, len));
+                        assert_eq!(strip.r, [0.0; STRIP_LEN]);
+                        assert_eq!(strip.g, [0.0; STRIP_LEN]);
+                        assert_eq!(strip.b, [0.0; STRIP_LEN]);
+                        assert_eq!(strip.a, [1.0; STRIP_LEN]);
+                    }
+                }
+            }
         }
     }
 }
