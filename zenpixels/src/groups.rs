@@ -41,6 +41,8 @@ pub enum DepthKind {
     Linear,
     /// Inverse depth / disparity values.
     Disparity,
+    /// Depth with no declared distance or disparity convention.
+    Unspecified,
 }
 
 /// Physical interpretation of matte samples.
@@ -51,6 +53,43 @@ pub enum MatteKind {
     Foreground,
     /// Semantic segmentation labels.
     Segmentation,
+    /// Selection coverage, independent of display alpha.
+    Selection,
+}
+
+/// Meaning of one numerical [channel](GroupRole::Channel). The primary
+/// retains its own color and alpha interpretation. Keeping a channel never
+/// instructs a consumer to composite it or change the primary's color model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ChannelKind {
+    /// Opacity with its declared association (straight, premultiplied or opaque).
+    Alpha(AlphaMode),
+    /// Depth or disparity.
+    Depth(DepthKind),
+    /// Selection, coverage or labels.
+    Matte(MatteKind),
+    /// Ink coverage with the same interpretation as [an ink plate](GroupRole::SpotColor).
+    SpotColor {
+        /// Finite linear RGBA ink parameters.
+        linear_rgba: [f32; 4],
+        /// Whether the ink has already contributed to the primary.
+        applied: bool,
+    },
+    /// Black/key ink coverage. This alone does not establish a CMYK profile.
+    Black {
+        /// When true the nominal maximum means no ink. Otherwise zero means no ink.
+        inverted: bool,
+    },
+    /// Color filter array component, carrying its filter index without assuming RGB.
+    Cfa {
+        /// Filter index, independent of the channel's identity in the image.
+        channel: u32,
+    },
+    /// Thermal / radiance values.
+    Thermal,
+    /// Numerical samples with no known interpretation. Source codes stay with the codec.
+    Unknown,
 }
 
 /// Semantic role of an auxiliary signal attached to [`ImageBuf`] / [`ImageView<'a>`].
@@ -71,7 +110,7 @@ pub enum GroupRole {
         /// Numerical depth interpretation.
         kind: DepthKind,
     },
-    /// Foreground or semantic segmentation matte.
+    /// Selection, foreground or semantic segmentation matte.
     #[non_exhaustive]
     Matte {
         /// Matte interpretation.
@@ -87,6 +126,19 @@ pub enum GroupRole {
     },
     /// Thermal / radiance map.
     Thermal,
+    /// One independently addressable scalar channel. Unlike a whole auxiliary
+    /// image, this requires untagged single-component storage. The channel
+    /// kind supplies its meaning, even when several channels share that kind.
+    #[non_exhaustive]
+    Channel {
+        /// Unique among channels in this image, independent of group order.
+        /// May be sparse. No continuity across animation frames is implied.
+        index: u32,
+        /// Interpretation of the stored samples.
+        kind: ChannelKind,
+        /// Optional untrusted label. Names may repeat and may contain private data.
+        name: Option<Arc<str>>,
+    },
     /// Application-defined numerical signal.
     #[non_exhaustive]
     Data {
@@ -130,6 +182,16 @@ impl GroupRole {
             linear_rgba,
             applied,
         }
+    }
+
+    /// Identify a scalar channel stored as an untagged single-component
+    /// pixel buffer or one full-resolution [generic plane](PlaneRole::Generic).
+    /// The index is separate from application
+    /// [data IDs](GroupRole::Data) and survives filtering and reordering.
+    #[inline]
+    #[must_use]
+    pub const fn channel(index: u32, kind: ChannelKind, name: Option<Arc<str>>) -> Self {
+        Self::Channel { index, kind, name }
     }
 
     /// Construct a [`GroupRole::Data`] variant.
@@ -655,9 +717,10 @@ impl<'a> PlaneGroupView<'a> {
 }
 
 /// Check whether two auxiliary group roles conflict (at most one per kind except
-/// `SpotColor`, and distinct `Data { id }` values).
+/// spot colors, distinct data IDs and distinct scalar channel indices).
 fn same_group_role(a: &GroupRole, b: &GroupRole) -> bool {
     match (a, b) {
+        (GroupRole::Channel { index: a, .. }, GroupRole::Channel { index: b, .. }) => a == b,
         (GroupRole::Data { id: a, .. }, GroupRole::Data { id: b, .. }) => a == b,
         (GroupRole::SpotColor { .. }, GroupRole::SpotColor { .. }) => false,
         _ => core::mem::discriminant(a) == core::mem::discriminant(b),
@@ -773,6 +836,19 @@ fn validate_gain_map_pair(
     Ok(registration)
 }
 
+// The numerical samples have no transfer function or embedded alpha.
+// Planar validation requires a full-resolution plane. A lone generic plane is scalar.
+fn scalar_channel(signal: &ImageSignalView<'_>) -> bool {
+    let untagged = ColorSpace::untagged(1, AlphaMode::None);
+    match signal {
+        ImageSignalView::Packed(p) => p.format().color() == &untagged,
+        ImageSignalView::Planar(p) => {
+            p.color().is_none_or(|c| c == &untagged)
+                && matches!(p.planes(), [plane] if plane.format().role().is_generic())
+        }
+    }
+}
+
 /// Validate a single auxiliary group against the primary signal.
 fn validate_group_signal(
     primary: &ImageSignalView<'_>,
@@ -785,7 +861,22 @@ fn validate_group_signal(
     {
         return Err(err_at(BufferError::IncompatibleLayout));
     }
-    if let GroupRole::SpotColor { linear_rgba, .. } = role {
+    if let GroupRole::Channel { kind, .. } = role {
+        if !scalar_channel(signal)
+            || matches!(
+                kind,
+                ChannelKind::Alpha(AlphaMode::None | AlphaMode::Undefined)
+            )
+        {
+            return Err(err_at(BufferError::IncompatibleLayout));
+        }
+    }
+    if let GroupRole::SpotColor { linear_rgba, .. }
+    | GroupRole::Channel {
+        kind: ChannelKind::SpotColor { linear_rgba, .. },
+        ..
+    } = role
+    {
         if linear_rgba.iter().any(|v| !v.is_finite()) {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
@@ -988,7 +1079,7 @@ impl<'a> GainMapView<'a> {
 }
 
 /// Owned cross-codec container combining a primary [`ImageSignal`] (`Packed` or `Planar`)
-/// with `0..N` registered [`PlaneGroupBuf`] auxiliaries (`GainMap`, `Depth`, `Matte`, `Thermal`, `Data`).
+/// with `0..N` registered [`PlaneGroupBuf`] auxiliaries. See [`GroupRole`].
 #[derive(Clone, Debug)]
 pub struct ImageBuf {
     primary: ImageSignal,

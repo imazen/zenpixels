@@ -1593,3 +1593,40 @@ fn content_fit_cached_gains_match_streamed_for_degenerate_ratios() {
         }
     }
 }
+
+#[cfg(feature = "gainmap")]
+#[test]
+fn orientation_bake_keeps_channel_identity_and_exact_values() {
+    use zenpixels::{
+        ChannelKind, GridRegistration, GroupRole, ImageBuf, Orientation, SampleLayout,
+    };
+    use zenpixels_convert::gainmap::bake_image_orientation;
+
+    let mut image = ImageBuf::from_primary(PixelBuf::new(3, 1, PixelFormat::RGB8_SRGB).unwrap());
+    let format = PixelFormat::new(
+        SampleLayout::GRAY8,
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    for index in [37, 9] {
+        let mut map = PixelBuf::new(3, 1, format.clone()).unwrap();
+        map.row_mut(0).copy_from_slice(&[index, 0, 255]);
+        image
+            .add_group(
+                GroupRole::channel(index.into(), ChannelKind::Thermal, Some("T".into())),
+                GridRegistration::CoSited,
+                map,
+            )
+            .unwrap();
+    }
+    let baked =
+        bake_image_orientation(&image.as_view().with_orientation(Orientation::Rotate180)).unwrap();
+    assert_eq!(baked.group_count(), 2);
+    for (group, index) in baked.groups().iter().zip([37_u8, 9]) {
+        assert_eq!(
+            group.role(),
+            &GroupRole::channel(index.into(), ChannelKind::Thermal, Some("T".into()))
+        );
+        assert_eq!(group.signal().as_packed().unwrap().row(0), &[255, 0, index]);
+    }
+}
