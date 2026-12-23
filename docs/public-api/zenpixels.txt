@@ -9,25 +9,25 @@
 ## summary
 #
 #   pub modules                                18
-#   pub types (struct/enum/trait/alias)       328
-#   pub consts/statics                       1504
+#   pub types (struct/enum/trait/alias)       330
+#   pub consts/statics                       1509
 #   free functions                             47
 #   inherent methods                         1472
-#   struct fields                             302
+#   struct fields                             294
 #   enum variants                             557
 #   re-exports                                  1
-#   trait roster entries (type × trait)       840
+#   trait roster entries (type × trait)       850
 #   conditional trait impls (verbatim)          8
-#   auto-trait-complete types                  99
+#   auto-trait-complete types                 101
 #   auto-trait exceptions                      50
 #
 # per-module pub lines:
-#   (root)                         2358
+#   (root)                         2362
 #   cicp                            102
 #   claims                           36
 #   color                           419
 #   formats                          25
-#   groups                          209
+#   groups                          204
 #   hdr                              31
 #   icc                              25
 #   layout                          212
@@ -40,7 +40,7 @@
 #   storage                          88
 #   stream                          112
 
-## items (3457 lines)
+## items (3456 lines)
 
 pub mod zenpixels
 pub use At
@@ -590,9 +590,7 @@ pub groups::ChannelKind::Cfa
 pub groups::ChannelKind::Cfa::channel: u32
 pub groups::ChannelKind::Depth(groups::DepthKind)
 pub groups::ChannelKind::Matte(groups::MatteKind)
-pub groups::ChannelKind::SpotColor
-pub groups::ChannelKind::SpotColor::applied: bool
-pub groups::ChannelKind::SpotColor::linear_rgba: [f32; 4]
+pub groups::ChannelKind::SpotColor(SpotColor)
 pub groups::ChannelKind::Thermal
 pub groups::ChannelKind::Unknown
 pub groups::DepthKind::Disparity
@@ -615,16 +613,13 @@ pub groups::GroupRole::GainMap::alternate_color: core::option::Option<color::Col
 pub groups::GroupRole::GainMap::metadata: color::GainMapMetadata
 #[non_exhaustive] pub groups::GroupRole::Matte
 pub groups::GroupRole::Matte::kind: groups::MatteKind
-#[non_exhaustive] pub groups::GroupRole::SpotColor
-pub groups::GroupRole::SpotColor::applied: bool
-pub groups::GroupRole::SpotColor::linear_rgba: [f32; 4]
 pub groups::GroupRole::Thermal
 pub const fn groups::GroupRole::channel(u32, groups::ChannelKind, core::option::Option<alloc::rcs::arc::Arc<str>>) -> Self [also: (root)]
 pub const fn groups::GroupRole::data(u16, core::option::Option<alloc::rcs::arc::Arc<str>>) -> Self [also: (root)]
 pub const fn groups::GroupRole::depth(groups::DepthKind) -> Self [also: (root)]
 pub const fn groups::GroupRole::gain_map(color::GainMapMetadata, core::option::Option<color::ColorSpace>) -> Self [also: (root)]
 pub const fn groups::GroupRole::matte(groups::MatteKind) -> Self [also: (root)]
-pub const fn groups::GroupRole::spot_color([f32; 4], bool) -> Self [also: (root)]
+pub const fn groups::GroupRole::spot_color(u32, SpotColor, core::option::Option<alloc::rcs::arc::Arc<str>>) -> Self [also: (root)]
 pub groups::ImageSignal::Packed(PixelBuf)
 pub groups::ImageSignal::Planar(planar::PlanarBuf)
 pub fn groups::ImageSignal::as_packed(&self) -> core::option::Option<&PixelBuf>
@@ -2053,9 +2048,7 @@ pub ChannelKind::Cfa
 pub ChannelKind::Cfa::channel: u32
 pub ChannelKind::Depth(groups::DepthKind)
 pub ChannelKind::Matte(groups::MatteKind)
-pub ChannelKind::SpotColor
-pub ChannelKind::SpotColor::applied: bool
-pub ChannelKind::SpotColor::linear_rgba: [f32; 4]
+pub ChannelKind::SpotColor(SpotColor)
 pub ChannelKind::Thermal
 pub ChannelKind::Unknown
 #[non_exhaustive] pub enum ChannelOrder [also: layout]
@@ -2114,6 +2107,9 @@ pub CodePlaneError::Components
 pub CodePlaneError::Geometry
 pub CodePlaneError::OutsideActivePlane
 pub CodePlaneError::StorageMismatch
+pub enum ColorContribution
+pub ColorContribution::Applied
+pub ColorContribution::Separate
 #[non_exhaustive] pub enum ColorError [also: color]
 pub ColorError::AlphaLayoutMismatch
 pub ColorError::ColorLayoutMismatch
@@ -2235,9 +2231,6 @@ pub GroupRole::GainMap::alternate_color: core::option::Option<color::ColorSpace>
 pub GroupRole::GainMap::metadata: color::GainMapMetadata
 #[non_exhaustive] pub GroupRole::Matte
 pub GroupRole::Matte::kind: groups::MatteKind
-#[non_exhaustive] pub GroupRole::SpotColor
-pub GroupRole::SpotColor::applied: bool
-pub GroupRole::SpotColor::linear_rgba: [f32; 4]
 pub GroupRole::Thermal
 #[non_exhaustive] pub enum HlgMode [also: color]
 pub HlgMode::Display(hdr::HlgRendering)
@@ -3371,6 +3364,12 @@ pub SignedFraction::numerator: i32
 pub const color::SignedFraction::ONE_64TH: Self
 pub const color::SignedFraction::ZERO: Self
 pub fn color::SignedFraction::from_f32_approx(f32) -> core::option::Option<Self>
+pub struct SpotColor
+pub const fn SpotColor::codec_rgb([f32; 3], f32, ColorContribution) -> core::option::Option<Self>
+pub const fn SpotColor::contribution(&self) -> ColorContribution
+pub const fn SpotColor::rgb(&self) -> [f32; 3]
+pub const fn SpotColor::solidity(&self) -> f32
+pub const fn SpotColor::with_contribution(self, ColorContribution) -> Self
 pub struct St2086Codes(_) [also: hdr]
 pub fn hdr::St2086Codes::semantic(self) -> hdr::MasteringDisplay
 pub struct StreamScratch [also: stream]
@@ -3500,7 +3499,7 @@ pub const fn narrow_range_grid_nests(u8, u8) -> bool
 pub const fn transfer_characteristics_name(u8) -> core::option::Option<&'static str>
 pub fn validate_icc_structure(&[u8]) -> core::result::Result<(), color::IccValidationError> [also: color, icc]
 
-## trait impls (199 types)
+## trait impls (201 types)
 
 &'a PixelBuf: stream::IntoStripSource
 &'a groups::ImageBuf: stream::IntoStripSource
@@ -3526,6 +3525,7 @@ ChromaSubsampling: Clone, Copy, Debug, Eq, Hash, PartialEq
 CodePlane<'a>: Clone, Copy, Debug
 CodePlaneError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 CodePlaneMut<'a>: Debug
+ColorContribution: Clone, Copy, Debug, Eq, Hash, PartialEq
 ExactDepth: Clone, Copy, Debug, Eq, Hash, PartialEq
 ExactDepthError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 InterleavedCodeLayout: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -3539,6 +3539,7 @@ Rows<'_>: DoubleEndedIterator, ExactSizeIterator, FusedIterator
 Rows<'a>: Clone, Debug, Iterator
 RowsMut<'_>: DoubleEndedIterator, ExactSizeIterator, FusedIterator
 RowsMut<'a>: Debug, Iterator
+SpotColor: Clone, Copy, Debug, PartialEq
 TypedGridBuf<T>: Clone, Debug
 TypedGridView<'_, T>: Clone, Copy, Debug
 TypedGridViewMut<'_, T>: Debug

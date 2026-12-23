@@ -69,13 +69,8 @@ pub enum ChannelKind {
     Depth(DepthKind),
     /// Selection, coverage or labels.
     Matte(MatteKind),
-    /// Ink coverage with the same interpretation as [an ink plate](GroupRole::SpotColor).
-    SpotColor {
-        /// Finite linear RGBA ink parameters.
-        linear_rgba: [f32; 4],
-        /// Whether the ink has already contributed to the primary.
-        applied: bool,
-    },
+    /// Individually indexed ink coverage, independent of display alpha.
+    SpotColor(crate::SpotColor),
     /// Black/key ink coverage. This alone does not establish a CMYK profile.
     Black {
         /// When true the nominal maximum means no ink. Otherwise zero means no ink.
@@ -115,14 +110,6 @@ pub enum GroupRole {
     Matte {
         /// Matte interpretation.
         kind: MatteKind,
-    },
-    /// Named spot-color ink plate.
-    #[non_exhaustive]
-    SpotColor {
-        /// Linear RGBA ink color.
-        linear_rgba: [f32; 4],
-        /// Whether the ink has already been composited into the primary image.
-        applied: bool,
     },
     /// Thermal / radiance map.
     Thermal,
@@ -174,14 +161,15 @@ impl GroupRole {
         Self::Matte { kind }
     }
 
-    /// Construct a [`GroupRole::SpotColor`] variant.
+    /// An indexed spot plate. This is always a [`GroupRole::Channel`].
+    ///
+    /// The untrusted name can repeat, while `index` identifies this plane within the image.
+    /// Whole-image conversions in `zenpixels-convert` refuse [`ColorContribution::Separate`](crate::ColorContribution::Separate)
+    /// spot channels unless the caller explicitly projects [`ImageView::primary`] / [`ImageBuf::primary`].
     #[inline]
     #[must_use]
-    pub const fn spot_color(linear_rgba: [f32; 4], applied: bool) -> Self {
-        Self::SpotColor {
-            linear_rgba,
-            applied,
-        }
+    pub const fn spot_color(index: u32, ink: crate::SpotColor, name: Option<Arc<str>>) -> Self {
+        Self::channel(index, ChannelKind::SpotColor(ink), name)
     }
 
     /// Identify a scalar channel stored as an untagged single-component
@@ -717,12 +705,11 @@ impl<'a> PlaneGroupView<'a> {
 }
 
 /// Check whether two auxiliary group roles conflict (at most one per kind except
-/// spot colors, distinct data IDs and distinct scalar channel indices).
+/// distinct data IDs and distinct scalar channel indices).
 fn same_group_role(a: &GroupRole, b: &GroupRole) -> bool {
     match (a, b) {
         (GroupRole::Channel { index: a, .. }, GroupRole::Channel { index: b, .. }) => a == b,
         (GroupRole::Data { id: a, .. }, GroupRole::Data { id: b, .. }) => a == b,
-        (GroupRole::SpotColor { .. }, GroupRole::SpotColor { .. }) => false,
         _ => core::mem::discriminant(a) == core::mem::discriminant(b),
     }
 }
@@ -868,16 +855,6 @@ fn validate_group_signal(
                 ChannelKind::Alpha(AlphaMode::None | AlphaMode::Undefined)
             )
         {
-            return Err(err_at(BufferError::IncompatibleLayout));
-        }
-    }
-    if let GroupRole::SpotColor { linear_rgba, .. }
-    | GroupRole::Channel {
-        kind: ChannelKind::SpotColor { linear_rgba, .. },
-        ..
-    } = role
-    {
-        if linear_rgba.iter().any(|v| !v.is_finite()) {
             return Err(err_at(BufferError::IncompatibleLayout));
         }
     }
