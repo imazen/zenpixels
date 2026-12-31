@@ -124,10 +124,20 @@ pub(crate) enum ByteFastPath {
     FillAlpha4U8,
     /// `RGBX8 → BGRA8` / `BGRX8 → RGBA8` (swap R/B + set 4th byte to 255).
     SwapRbFillAlpha4U8,
-    /// `GRAY8 → RGB8` (broadcast Y → Y,Y,Y).
+    /// `GRAY8 → RGB8` / `BGR8` (broadcast Y → Y,Y,Y).
     Gray8ToRgb8,
-    /// `GRAY8 → RGBA8` (broadcast Y → Y,Y,Y,255).
+    /// `GRAY8 → RGBA8` / `BGRA8` / `RGBX8` / `BGRX8` (broadcast Y → Y,Y,Y,255).
     Gray8ToRgba8,
+    /// `GRAYA8 → RGB8` / `BGR8` (broadcast Y → Y,Y,Y, drop alpha).
+    GrayAlpha8ToRgb8,
+    /// `GRAYA8 → RGBA8` / `BGRA8` (broadcast Y,A → Y,Y,Y,A).
+    GrayAlpha8ToRgba8,
+    /// `GRAYA8 → RGBA8` / `BGRA8` (opaque-fill) or `RGBX8` / `BGRX8` (broadcast Y → Y,Y,Y,255).
+    GrayAlpha8ToRgba8Opaque,
+    /// `GRAY8 → GRAYA8` (`Y → Y,255`).
+    Gray8ToGrayAlpha8,
+    /// `GRAYA8 → GRAY8` (`Y,A → Y`).
+    GrayAlpha8ToGray8,
     /// `U8 → U16` lossless exact bit-replication (`v * 257`) with identical channel order.
     U8ToU16Exact,
     /// `U16 → U8` exact integer round (`((v * 255 + 32895) >> 16) as u8`).
@@ -251,8 +261,33 @@ pub(crate) fn exec_garb_byte_fast_path(
             d.copy_from_slice(s);
             garb::bytes::fill_alpha_rgba(d).is_ok()
         }
+        ByteFastPath::SwapRbFillAlpha4U8 => {
+            let s = &src[..width * 4];
+            let d = &mut dst[..width * 4];
+            garb::bytes::rgba_to_bgra(s, d).is_ok() && garb::bytes::fill_alpha_bgra(d).is_ok()
+        }
+        ByteFastPath::Gray8ToRgb8 => {
+            garb::bytes::gray_to_rgb(&src[..width], &mut dst[..width * 3]).is_ok()
+        }
         ByteFastPath::Gray8ToRgba8 => {
             garb::bytes::gray_to_rgba(&src[..width], &mut dst[..width * 4]).is_ok()
+        }
+        ByteFastPath::GrayAlpha8ToRgb8 => {
+            garb::bytes::gray_alpha_to_rgb(&src[..width * 2], &mut dst[..width * 3]).is_ok()
+        }
+        ByteFastPath::GrayAlpha8ToRgba8 => {
+            garb::bytes::gray_alpha_to_rgba(&src[..width * 2], &mut dst[..width * 4]).is_ok()
+        }
+        ByteFastPath::GrayAlpha8ToRgba8Opaque => {
+            let d = &mut dst[..width * 4];
+            garb::bytes::gray_alpha_to_rgba(&src[..width * 2], d).is_ok()
+                && garb::bytes::fill_alpha_rgba(d).is_ok()
+        }
+        ByteFastPath::Gray8ToGrayAlpha8 => {
+            garb::bytes::gray_to_gray_alpha(&src[..width], &mut dst[..width * 2]).is_ok()
+        }
+        ByteFastPath::GrayAlpha8ToGray8 => {
+            garb::bytes::gray_alpha_to_gray(&src[..width * 2], &mut dst[..width]).is_ok()
         }
         ByteFastPath::Rgb8ToGray8 {
             bgr,
@@ -280,133 +315,22 @@ impl ByteFastPath {
                 let len = src.len().min(dst.len());
                 dst[..len].copy_from_slice(&src[..len]);
             }
-            Self::Rgb8ToGray8 {
-                bgr,
-                four_ch,
-                matrix,
-            } => {
-                let (wr, wg, wb) = matrix.weights_u16();
-                let (w0, w2) = if bgr { (wb, wr) } else { (wr, wb) };
-                if four_ch {
-                    for (sp, out) in src[..width * 4]
-                        .chunks_exact(4)
-                        .zip(dst[..width].iter_mut())
-                    {
-                        *out = ((u16::from(sp[0]) * w0
-                            + u16::from(sp[1]) * wg
-                            + u16::from(sp[2]) * w2
-                            + 128)
-                            >> 8) as u8;
-                    }
-                } else {
-                    for (sp, out) in src[..width * 3]
-                        .chunks_exact(3)
-                        .zip(dst[..width].iter_mut())
-                    {
-                        *out = ((u16::from(sp[0]) * w0
-                            + u16::from(sp[1]) * wg
-                            + u16::from(sp[2]) * w2
-                            + 128)
-                            >> 8) as u8;
-                    }
-                }
-            }
-            Self::Rgb8ToRgba8 => {
-                let s = &src[..width * 3];
-                let d = &mut dst[..width * 4];
-                for (sp, dp) in s.chunks_exact(3).zip(d.chunks_exact_mut(4)) {
-                    dp[0] = sp[0];
-                    dp[1] = sp[1];
-                    dp[2] = sp[2];
-                    dp[3] = 255;
-                }
-            }
-            Self::Rgb8ToBgra8 => {
-                let s = &src[..width * 3];
-                let d = &mut dst[..width * 4];
-                for (sp, dp) in s.chunks_exact(3).zip(d.chunks_exact_mut(4)) {
-                    dp[0] = sp[2];
-                    dp[1] = sp[1];
-                    dp[2] = sp[0];
-                    dp[3] = 255;
-                }
-            }
-            Self::Rgba8ToRgb8 => {
-                let s = &src[..width * 4];
-                let d = &mut dst[..width * 3];
-                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(3)) {
-                    dp[0] = sp[0];
-                    dp[1] = sp[1];
-                    dp[2] = sp[2];
-                }
-            }
-            Self::Bgra8ToRgb8 => {
-                let s = &src[..width * 4];
-                let d = &mut dst[..width * 3];
-                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(3)) {
-                    dp[0] = sp[2];
-                    dp[1] = sp[1];
-                    dp[2] = sp[0];
-                }
-            }
-            Self::SwapRb3U8 => {
-                let s = &src[..width * 3];
-                let d = &mut dst[..width * 3];
-                for (sp, dp) in s.chunks_exact(3).zip(d.chunks_exact_mut(3)) {
-                    dp[0] = sp[2];
-                    dp[1] = sp[1];
-                    dp[2] = sp[0];
-                }
-            }
-            Self::SwapRb4U8 => {
-                let s = &src[..width * 4];
-                let d = &mut dst[..width * 4];
-                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
-                    dp[0] = sp[2];
-                    dp[1] = sp[1];
-                    dp[2] = sp[0];
-                    dp[3] = sp[3];
-                }
-            }
-            Self::FillAlpha4U8 => {
-                let s = &src[..width * 4];
-                let d = &mut dst[..width * 4];
-                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
-                    dp[0] = sp[0];
-                    dp[1] = sp[1];
-                    dp[2] = sp[2];
-                    dp[3] = 255;
-                }
-            }
-            Self::SwapRbFillAlpha4U8 => {
-                let s = &src[..width * 4];
-                let d = &mut dst[..width * 4];
-                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
-                    dp[0] = sp[2];
-                    dp[1] = sp[1];
-                    dp[2] = sp[0];
-                    dp[3] = 255;
-                }
-            }
-            Self::Gray8ToRgb8 => {
-                let s = &src[..width];
-                let d = &mut dst[..width * 3];
-                for (&y, dp) in s.iter().zip(d.chunks_exact_mut(3)) {
-                    dp[0] = y;
-                    dp[1] = y;
-                    dp[2] = y;
-                }
-            }
-            Self::Gray8ToRgba8 => {
-                let s = &src[..width];
-                let d = &mut dst[..width * 4];
-                for (&y, dp) in s.iter().zip(d.chunks_exact_mut(4)) {
-                    dp[0] = y;
-                    dp[1] = y;
-                    dp[2] = y;
-                    dp[3] = 255;
-                }
-            }
+            Self::Rgb8ToGray8 { .. }
+            | Self::Rgb8ToRgba8
+            | Self::Rgb8ToBgra8
+            | Self::Rgba8ToRgb8
+            | Self::Bgra8ToRgb8
+            | Self::SwapRb3U8
+            | Self::SwapRb4U8
+            | Self::FillAlpha4U8
+            | Self::SwapRbFillAlpha4U8
+            | Self::Gray8ToRgb8
+            | Self::Gray8ToRgba8
+            | Self::GrayAlpha8ToRgb8
+            | Self::GrayAlpha8ToRgba8
+            | Self::GrayAlpha8ToRgba8Opaque
+            | Self::Gray8ToGrayAlpha8
+            | Self::GrayAlpha8ToGray8 => self.exec_u8_scalar_fallback(src, dst, width),
             Self::U8ToU16Exact => {
                 let n = src.len().min(dst.len() / 2);
                 if let Ok(d16) = bytemuck::try_cast_slice_mut::<u8, u16>(&mut dst[..n * 2]) {
@@ -992,6 +916,200 @@ impl ByteFastPath {
                         write_word_u32(dst_sample, &mut dst[db + c * d_sz..], packed);
                     }
                 }
+            }
+        }
+    }
+
+    /// Outlined scalar fallback for the 16 U8 byte-layout fast paths covered by
+    /// `exec_garb_byte_fast_path`.
+    ///
+    /// Keeping these scalar loops in a `#[cold] #[inline(never)]` helper keeps the hot
+    /// `ByteFastPath::exec` switch compact and free of register pressure when
+    /// `Accelerators::with_byte_layout()` is active, while staying bit-identical on
+    /// `Accelerators::SCALAR` and big-endian hosts.
+    #[cold]
+    #[inline(never)]
+    fn exec_u8_scalar_fallback(self, src: &[u8], dst: &mut [u8], width: usize) {
+        match self {
+            Self::Rgb8ToGray8 {
+                bgr,
+                four_ch,
+                matrix,
+            } => {
+                let (wr, wg, wb) = matrix.weights_u16();
+                let (w0, w2) = if bgr { (wb, wr) } else { (wr, wb) };
+                if four_ch {
+                    for (sp, out) in src[..width * 4]
+                        .chunks_exact(4)
+                        .zip(dst[..width].iter_mut())
+                    {
+                        *out = ((u16::from(sp[0]) * w0
+                            + u16::from(sp[1]) * wg
+                            + u16::from(sp[2]) * w2
+                            + 128)
+                            >> 8) as u8;
+                    }
+                } else {
+                    for (sp, out) in src[..width * 3]
+                        .chunks_exact(3)
+                        .zip(dst[..width].iter_mut())
+                    {
+                        *out = ((u16::from(sp[0]) * w0
+                            + u16::from(sp[1]) * wg
+                            + u16::from(sp[2]) * w2
+                            + 128)
+                            >> 8) as u8;
+                    }
+                }
+            }
+            Self::Rgb8ToRgba8 => {
+                let s = &src[..width * 3];
+                let d = &mut dst[..width * 4];
+                for (sp, dp) in s.chunks_exact(3).zip(d.chunks_exact_mut(4)) {
+                    dp[0] = sp[0];
+                    dp[1] = sp[1];
+                    dp[2] = sp[2];
+                    dp[3] = 255;
+                }
+            }
+            Self::Rgb8ToBgra8 => {
+                let s = &src[..width * 3];
+                let d = &mut dst[..width * 4];
+                for (sp, dp) in s.chunks_exact(3).zip(d.chunks_exact_mut(4)) {
+                    dp[0] = sp[2];
+                    dp[1] = sp[1];
+                    dp[2] = sp[0];
+                    dp[3] = 255;
+                }
+            }
+            Self::Rgba8ToRgb8 => {
+                let s = &src[..width * 4];
+                let d = &mut dst[..width * 3];
+                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(3)) {
+                    dp[0] = sp[0];
+                    dp[1] = sp[1];
+                    dp[2] = sp[2];
+                }
+            }
+            Self::Bgra8ToRgb8 => {
+                let s = &src[..width * 4];
+                let d = &mut dst[..width * 3];
+                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(3)) {
+                    dp[0] = sp[2];
+                    dp[1] = sp[1];
+                    dp[2] = sp[0];
+                }
+            }
+            Self::SwapRb3U8 => {
+                let s = &src[..width * 3];
+                let d = &mut dst[..width * 3];
+                for (sp, dp) in s.chunks_exact(3).zip(d.chunks_exact_mut(3)) {
+                    dp[0] = sp[2];
+                    dp[1] = sp[1];
+                    dp[2] = sp[0];
+                }
+            }
+            Self::SwapRb4U8 => {
+                let s = &src[..width * 4];
+                let d = &mut dst[..width * 4];
+                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
+                    dp[0] = sp[2];
+                    dp[1] = sp[1];
+                    dp[2] = sp[0];
+                    dp[3] = sp[3];
+                }
+            }
+            Self::FillAlpha4U8 => {
+                let s = &src[..width * 4];
+                let d = &mut dst[..width * 4];
+                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
+                    dp[0] = sp[0];
+                    dp[1] = sp[1];
+                    dp[2] = sp[2];
+                    dp[3] = 255;
+                }
+            }
+            Self::SwapRbFillAlpha4U8 => {
+                let s = &src[..width * 4];
+                let d = &mut dst[..width * 4];
+                for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
+                    dp[0] = sp[2];
+                    dp[1] = sp[1];
+                    dp[2] = sp[0];
+                    dp[3] = 255;
+                }
+            }
+            Self::Gray8ToRgb8 => {
+                let s = &src[..width];
+                let d = &mut dst[..width * 3];
+                for (&y, dp) in s.iter().zip(d.chunks_exact_mut(3)) {
+                    dp[0] = y;
+                    dp[1] = y;
+                    dp[2] = y;
+                }
+            }
+            Self::Gray8ToRgba8 => {
+                let s = &src[..width];
+                let d = &mut dst[..width * 4];
+                for (&y, dp) in s.iter().zip(d.chunks_exact_mut(4)) {
+                    dp[0] = y;
+                    dp[1] = y;
+                    dp[2] = y;
+                    dp[3] = 255;
+                }
+            }
+            Self::GrayAlpha8ToRgb8 => {
+                let s = &src[..width * 2];
+                let d = &mut dst[..width * 3];
+                for (sp, dp) in s.chunks_exact(2).zip(d.chunks_exact_mut(3)) {
+                    let y = sp[0];
+                    dp[0] = y;
+                    dp[1] = y;
+                    dp[2] = y;
+                }
+            }
+            Self::GrayAlpha8ToRgba8 => {
+                let s = &src[..width * 2];
+                let d = &mut dst[..width * 4];
+                for (sp, dp) in s.chunks_exact(2).zip(d.chunks_exact_mut(4)) {
+                    let y = sp[0];
+                    dp[0] = y;
+                    dp[1] = y;
+                    dp[2] = y;
+                    dp[3] = sp[1];
+                }
+            }
+            Self::GrayAlpha8ToRgba8Opaque => {
+                let s = &src[..width * 2];
+                let d = &mut dst[..width * 4];
+                for (sp, dp) in s.chunks_exact(2).zip(d.chunks_exact_mut(4)) {
+                    let y = sp[0];
+                    dp[0] = y;
+                    dp[1] = y;
+                    dp[2] = y;
+                    dp[3] = 255;
+                }
+            }
+            Self::Gray8ToGrayAlpha8 => {
+                let s = &src[..width];
+                let d = &mut dst[..width * 2];
+                for (&y, dp) in s.iter().zip(d.chunks_exact_mut(2)) {
+                    dp[0] = y;
+                    dp[1] = 255;
+                }
+            }
+            Self::GrayAlpha8ToGray8 => {
+                let s = &src[..width * 2];
+                let d = &mut dst[..width];
+                for (sp, out) in s.chunks_exact(2).zip(d.iter_mut()) {
+                    *out = sp[0];
+                }
+            }
+            _ => {
+                debug_assert!(
+                    false,
+                    "non-garb ByteFastPath routed to exec_u8_scalar_fallback"
+                );
             }
         }
     }
@@ -3420,14 +3538,7 @@ pub(crate) fn detect_byte_fast_path(
             st.same_curve(*dt)
                 && sr == dr
                 && sw == dw
-                && *sa == AlphaMode::None
-                && matches!(
-                    *da,
-                    AlphaMode::None
-                        | AlphaMode::Straight
-                        | AlphaMode::Opaque
-                        | AlphaMode::Premultiplied
-                )
+                && alpha_compatible_for_byte_fast_path(*sa, *da, src_proven_opaque)
         }
         (
             ColorSpace::Gray {
@@ -3759,6 +3870,9 @@ pub(crate) fn detect_byte_fast_path(
             | (S::F32, O::Rgbx, S::F32, O::Bgra)
             | (S::F32, O::Bgrx, S::F32, O::Rgba) => Some(ByteFastPath::SwapRbFillAlpha4B4),
             (S::U8, O::GrayAlpha, S::U8, O::GrayAlpha) => Some(ByteFastPath::FillAlpha2U8),
+            (S::U8, O::GrayAlpha, S::U8, O::Rgba | O::Bgra) => {
+                Some(ByteFastPath::GrayAlpha8ToRgba8Opaque)
+            }
             (S::U16, O::GrayAlpha, S::U16, O::GrayAlpha) => {
                 Some(ByteFastPath::FillAlpha2B2(0xFFFF))
             }
@@ -3777,12 +3891,16 @@ pub(crate) fn detect_byte_fast_path(
         dst.layout().order(),
     ) {
         // U8 byte layouts
-        (S::U8, O::Rgb, S::U8, O::Rgba) => Some(ByteFastPath::Rgb8ToRgba8),
-        (S::U8, O::Rgb, S::U8, O::Bgra) => Some(ByteFastPath::Rgb8ToBgra8),
-        (S::U8, O::Rgba, S::U8, O::Rgb) | (S::U8, O::Rgbx, S::U8, O::Rgb) => {
+        (S::U8, O::Rgb, S::U8, O::Rgba | O::Rgbx) | (S::U8, O::Bgr, S::U8, O::Bgra | O::Bgrx) => {
+            Some(ByteFastPath::Rgb8ToRgba8)
+        }
+        (S::U8, O::Rgb, S::U8, O::Bgra | O::Bgrx) | (S::U8, O::Bgr, S::U8, O::Rgba | O::Rgbx) => {
+            Some(ByteFastPath::Rgb8ToBgra8)
+        }
+        (S::U8, O::Rgba | O::Rgbx, S::U8, O::Rgb) | (S::U8, O::Bgra | O::Bgrx, S::U8, O::Bgr) => {
             Some(ByteFastPath::Rgba8ToRgb8)
         }
-        (S::U8, O::Bgra, S::U8, O::Rgb) | (S::U8, O::Bgrx, S::U8, O::Rgb) => {
+        (S::U8, O::Bgra | O::Bgrx, S::U8, O::Rgb) | (S::U8, O::Rgba | O::Rgbx, S::U8, O::Bgr) => {
             Some(ByteFastPath::Bgra8ToRgb8)
         }
         (S::U8, O::Rgb, S::U8, O::Bgr) | (S::U8, O::Bgr, S::U8, O::Rgb) => {
@@ -3792,14 +3910,25 @@ pub(crate) fn detect_byte_fast_path(
         | (S::U8, O::Bgra, S::U8, O::Rgba)
         | (S::U8, O::Rgbx, S::U8, O::Bgrx)
         | (S::U8, O::Bgrx, S::U8, O::Rgbx) => Some(ByteFastPath::SwapRb4U8),
-        (S::U8, O::Rgbx, S::U8, O::Rgba) | (S::U8, O::Bgrx, S::U8, O::Bgra) => {
-            Some(ByteFastPath::FillAlpha4U8)
+        (S::U8, O::Rgbx, S::U8, O::Rgba)
+        | (S::U8, O::Bgrx, S::U8, O::Bgra)
+        | (S::U8, O::Rgba, S::U8, O::Rgbx)
+        | (S::U8, O::Bgra, S::U8, O::Bgrx) => Some(ByteFastPath::FillAlpha4U8),
+        (S::U8, O::Rgbx, S::U8, O::Bgra)
+        | (S::U8, O::Bgrx, S::U8, O::Rgba)
+        | (S::U8, O::Rgba, S::U8, O::Bgrx)
+        | (S::U8, O::Bgra, S::U8, O::Rgbx) => Some(ByteFastPath::SwapRbFillAlpha4U8),
+        (S::U8, O::Gray, S::U8, O::Rgb | O::Bgr) => Some(ByteFastPath::Gray8ToRgb8),
+        (S::U8, O::Gray, S::U8, O::Rgba | O::Bgra | O::Rgbx | O::Bgrx) => {
+            Some(ByteFastPath::Gray8ToRgba8)
         }
-        (S::U8, O::Rgbx, S::U8, O::Bgra) | (S::U8, O::Bgrx, S::U8, O::Rgba) => {
-            Some(ByteFastPath::SwapRbFillAlpha4U8)
+        (S::U8, O::GrayAlpha, S::U8, O::Rgb | O::Bgr) => Some(ByteFastPath::GrayAlpha8ToRgb8),
+        (S::U8, O::GrayAlpha, S::U8, O::Rgba | O::Bgra) => Some(ByteFastPath::GrayAlpha8ToRgba8),
+        (S::U8, O::GrayAlpha, S::U8, O::Rgbx | O::Bgrx) => {
+            Some(ByteFastPath::GrayAlpha8ToRgba8Opaque)
         }
-        (S::U8, O::Gray, S::U8, O::Rgb) => Some(ByteFastPath::Gray8ToRgb8),
-        (S::U8, O::Gray, S::U8, O::Rgba) => Some(ByteFastPath::Gray8ToRgba8),
+        (S::U8, O::Gray, S::U8, O::GrayAlpha) => Some(ByteFastPath::Gray8ToGrayAlpha8),
+        (S::U8, O::GrayAlpha, S::U8, O::Gray) => Some(ByteFastPath::GrayAlpha8ToGray8),
 
         // Pure integer full-range U8 <-> U16 depth changes (narrow range uses NarrowBitShift above!)
         (S::U8, so, S::U16, do_) if so == do_ && !src_is_narrow => Some(ByteFastPath::U8ToU16Exact),
@@ -3810,49 +3939,92 @@ pub(crate) fn detect_byte_fast_path(
         },
 
         // Wide 2-byte/channel layouts (U16 & F16)
-        (S::U16, O::Rgba, S::U16, O::Rgb)
-        | (S::U16, O::Rgbx, S::U16, O::Rgb)
-        | (S::F16, O::Rgba, S::F16, O::Rgb)
-        | (S::F16, O::Rgbx, S::F16, O::Rgb) => Some(ByteFastPath::DropAlpha4To3B2),
-        (S::U16, O::Bgra, S::U16, O::Rgb)
-        | (S::U16, O::Bgrx, S::U16, O::Rgb)
-        | (S::F16, O::Bgra, S::F16, O::Rgb)
-        | (S::F16, O::Bgrx, S::F16, O::Rgb) => Some(ByteFastPath::SwapDropAlpha4To3B2),
-        (S::U16, O::Rgb, S::U16, O::Rgba) => Some(ByteFastPath::AddAlpha3To4B2(0xFFFF)),
-        (S::F16, O::Rgb, S::F16, O::Rgba) => Some(ByteFastPath::AddAlpha3To4B2(0x3C00)),
-        (S::U16, O::Rgb, S::U16, O::Bgra) => Some(ByteFastPath::SwapAddAlpha3To4B2(0xFFFF)),
-        (S::F16, O::Rgb, S::F16, O::Bgra) => Some(ByteFastPath::SwapAddAlpha3To4B2(0x3C00)),
+        (S::U16, O::Rgba | O::Rgbx, S::U16, O::Rgb)
+        | (S::U16, O::Bgra | O::Bgrx, S::U16, O::Bgr)
+        | (S::F16, O::Rgba | O::Rgbx, S::F16, O::Rgb)
+        | (S::F16, O::Bgra | O::Bgrx, S::F16, O::Bgr) => Some(ByteFastPath::DropAlpha4To3B2),
+        (S::U16, O::Bgra | O::Bgrx, S::U16, O::Rgb)
+        | (S::U16, O::Rgba | O::Rgbx, S::U16, O::Bgr)
+        | (S::F16, O::Bgra | O::Bgrx, S::F16, O::Rgb)
+        | (S::F16, O::Rgba | O::Rgbx, S::F16, O::Bgr) => Some(ByteFastPath::SwapDropAlpha4To3B2),
+        (S::U16, O::Rgb, S::U16, O::Rgba | O::Rgbx)
+        | (S::U16, O::Bgr, S::U16, O::Bgra | O::Bgrx) => Some(ByteFastPath::AddAlpha3To4B2(0xFFFF)),
+        (S::F16, O::Rgb, S::F16, O::Rgba | O::Rgbx)
+        | (S::F16, O::Bgr, S::F16, O::Bgra | O::Bgrx) => Some(ByteFastPath::AddAlpha3To4B2(0x3C00)),
+        (S::U16, O::Rgb, S::U16, O::Bgra | O::Bgrx)
+        | (S::U16, O::Bgr, S::U16, O::Rgba | O::Rgbx) => {
+            Some(ByteFastPath::SwapAddAlpha3To4B2(0xFFFF))
+        }
+        (S::F16, O::Rgb, S::F16, O::Bgra | O::Bgrx)
+        | (S::F16, O::Bgr, S::F16, O::Rgba | O::Rgbx) => {
+            Some(ByteFastPath::SwapAddAlpha3To4B2(0x3C00))
+        }
         (S::U16, O::Rgb, S::U16, O::Bgr)
         | (S::U16, O::Bgr, S::U16, O::Rgb)
         | (S::F16, O::Rgb, S::F16, O::Bgr)
         | (S::F16, O::Bgr, S::F16, O::Rgb) => Some(ByteFastPath::SwapRb3B2),
         (S::U16, O::Rgba, S::U16, O::Bgra)
         | (S::U16, O::Bgra, S::U16, O::Rgba)
+        | (S::U16, O::Rgbx, S::U16, O::Bgrx)
+        | (S::U16, O::Bgrx, S::U16, O::Rgbx)
         | (S::F16, O::Rgba, S::F16, O::Bgra)
-        | (S::F16, O::Bgra, S::F16, O::Rgba) => Some(ByteFastPath::SwapRb4B2),
-        (S::U16, O::Gray, S::U16, O::Rgb) | (S::F16, O::Gray, S::F16, O::Rgb) => {
+        | (S::F16, O::Bgra, S::F16, O::Rgba)
+        | (S::F16, O::Rgbx, S::F16, O::Bgrx)
+        | (S::F16, O::Bgrx, S::F16, O::Rgbx) => Some(ByteFastPath::SwapRb4B2),
+        (S::U16, O::Rgbx, S::U16, O::Rgba)
+        | (S::U16, O::Bgrx, S::U16, O::Bgra)
+        | (S::U16, O::Rgba, S::U16, O::Rgbx)
+        | (S::U16, O::Bgra, S::U16, O::Bgrx) => Some(ByteFastPath::FillAlpha4B2(0xFFFF)),
+        (S::F16, O::Rgbx, S::F16, O::Rgba)
+        | (S::F16, O::Bgrx, S::F16, O::Bgra)
+        | (S::F16, O::Rgba, S::F16, O::Rgbx)
+        | (S::F16, O::Bgra, S::F16, O::Bgrx) => Some(ByteFastPath::FillAlpha4B2(0x3C00)),
+        (S::U16, O::Rgbx, S::U16, O::Bgra)
+        | (S::U16, O::Bgrx, S::U16, O::Rgba)
+        | (S::U16, O::Rgba, S::U16, O::Bgrx)
+        | (S::U16, O::Bgra, S::U16, O::Rgbx) => Some(ByteFastPath::SwapRbFillAlpha4B2(0xFFFF)),
+        (S::F16, O::Rgbx, S::F16, O::Bgra)
+        | (S::F16, O::Bgrx, S::F16, O::Rgba)
+        | (S::F16, O::Rgba, S::F16, O::Bgrx)
+        | (S::F16, O::Bgra, S::F16, O::Rgbx) => Some(ByteFastPath::SwapRbFillAlpha4B2(0x3C00)),
+        (S::U16, O::Gray, S::U16, O::Rgb | O::Bgr) | (S::F16, O::Gray, S::F16, O::Rgb | O::Bgr) => {
             Some(ByteFastPath::GrayToRgbB2)
         }
-        (S::U16, O::Gray, S::U16, O::Rgba) => Some(ByteFastPath::GrayToRgbaB2(0xFFFF)),
-        (S::F16, O::Gray, S::F16, O::Rgba) => Some(ByteFastPath::GrayToRgbaB2(0x3C00)),
+        (S::U16, O::Gray, S::U16, O::Rgba | O::Bgra | O::Rgbx | O::Bgrx) => {
+            Some(ByteFastPath::GrayToRgbaB2(0xFFFF))
+        }
+        (S::F16, O::Gray, S::F16, O::Rgba | O::Bgra | O::Rgbx | O::Bgrx) => {
+            Some(ByteFastPath::GrayToRgbaB2(0x3C00))
+        }
 
         // Wide 4-byte/channel layouts (F32)
-        (S::F32, O::Rgba, S::F32, O::Rgb) | (S::F32, O::Rgbx, S::F32, O::Rgb) => {
-            Some(ByteFastPath::DropAlpha4To3B4)
-        }
-        (S::F32, O::Bgra, S::F32, O::Rgb) | (S::F32, O::Bgrx, S::F32, O::Rgb) => {
-            Some(ByteFastPath::SwapDropAlpha4To3B4)
-        }
-        (S::F32, O::Rgb, S::F32, O::Rgba) => Some(ByteFastPath::AddAlpha3To4B4),
-        (S::F32, O::Rgb, S::F32, O::Bgra) => Some(ByteFastPath::SwapAddAlpha3To4B4),
+        (S::F32, O::Rgba | O::Rgbx, S::F32, O::Rgb)
+        | (S::F32, O::Bgra | O::Bgrx, S::F32, O::Bgr) => Some(ByteFastPath::DropAlpha4To3B4),
+        (S::F32, O::Bgra | O::Bgrx, S::F32, O::Rgb)
+        | (S::F32, O::Rgba | O::Rgbx, S::F32, O::Bgr) => Some(ByteFastPath::SwapDropAlpha4To3B4),
+        (S::F32, O::Rgb, S::F32, O::Rgba | O::Rgbx)
+        | (S::F32, O::Bgr, S::F32, O::Bgra | O::Bgrx) => Some(ByteFastPath::AddAlpha3To4B4),
+        (S::F32, O::Rgb, S::F32, O::Bgra | O::Bgrx)
+        | (S::F32, O::Bgr, S::F32, O::Rgba | O::Rgbx) => Some(ByteFastPath::SwapAddAlpha3To4B4),
         (S::F32, O::Rgb, S::F32, O::Bgr) | (S::F32, O::Bgr, S::F32, O::Rgb) => {
             Some(ByteFastPath::SwapRb3B4)
         }
-        (S::F32, O::Rgba, S::F32, O::Bgra) | (S::F32, O::Bgra, S::F32, O::Rgba) => {
-            Some(ByteFastPath::SwapRb4B4)
+        (S::F32, O::Rgba, S::F32, O::Bgra)
+        | (S::F32, O::Bgra, S::F32, O::Rgba)
+        | (S::F32, O::Rgbx, S::F32, O::Bgrx)
+        | (S::F32, O::Bgrx, S::F32, O::Rgbx) => Some(ByteFastPath::SwapRb4B4),
+        (S::F32, O::Rgbx, S::F32, O::Rgba)
+        | (S::F32, O::Bgrx, S::F32, O::Bgra)
+        | (S::F32, O::Rgba, S::F32, O::Rgbx)
+        | (S::F32, O::Bgra, S::F32, O::Bgrx) => Some(ByteFastPath::FillAlpha4B4),
+        (S::F32, O::Rgbx, S::F32, O::Bgra)
+        | (S::F32, O::Bgrx, S::F32, O::Rgba)
+        | (S::F32, O::Rgba, S::F32, O::Bgrx)
+        | (S::F32, O::Bgra, S::F32, O::Rgbx) => Some(ByteFastPath::SwapRbFillAlpha4B4),
+        (S::F32, O::Gray, S::F32, O::Rgb | O::Bgr) => Some(ByteFastPath::GrayToRgbB4),
+        (S::F32, O::Gray, S::F32, O::Rgba | O::Bgra | O::Rgbx | O::Bgrx) => {
+            Some(ByteFastPath::GrayToRgbaB4)
         }
-        (S::F32, O::Gray, S::F32, O::Rgb) => Some(ByteFastPath::GrayToRgbB4),
-        (S::F32, O::Gray, S::F32, O::Rgba) => Some(ByteFastPath::GrayToRgbaB4),
         _ => None,
     }
 }

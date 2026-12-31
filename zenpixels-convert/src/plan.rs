@@ -3458,6 +3458,8 @@ fn derive_output_facts_byte(
             | ByteFastPath::FillAlpha4U8
             | ByteFastPath::SwapRbFillAlpha4U8
             | ByteFastPath::Gray8ToRgba8
+            | ByteFastPath::GrayAlpha8ToRgba8Opaque
+            | ByteFastPath::Gray8ToGrayAlpha8
             | ByteFastPath::AddAlpha3To4B2(_)
             | ByteFastPath::SwapAddAlpha3To4B2(_)
             | ByteFastPath::GrayToRgbaB2(_)
@@ -3495,6 +3497,11 @@ fn derive_output_facts_byte(
         | ByteFastPath::SwapRbFillAlpha4U8
         | ByteFastPath::Gray8ToRgb8
         | ByteFastPath::Gray8ToRgba8
+        | ByteFastPath::GrayAlpha8ToRgb8
+        | ByteFastPath::GrayAlpha8ToRgba8
+        | ByteFastPath::GrayAlpha8ToRgba8Opaque
+        | ByteFastPath::Gray8ToGrayAlpha8
+        | ByteFastPath::GrayAlpha8ToGray8
         | ByteFastPath::U8ToU16Exact
         | ByteFastPath::DropAlpha4To3B2
         | ByteFastPath::SwapDropAlpha4To3B2
