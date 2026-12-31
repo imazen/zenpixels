@@ -101,7 +101,7 @@ pub mod gamut;
 #[cfg(feature = "hdr-transfers")]
 pub(crate) mod hlg_render;
 pub mod icc_profiles;
-pub(crate) mod lazy;
+pub mod lazy;
 pub mod measure;
 pub use convert_plan::ConvertPlan;
 pub mod negotiate;
@@ -142,6 +142,9 @@ pub use enough::{AsStopReason, Stop, StopReason, Unstoppable};
 pub use error::ConvertError;
 pub use gamut::GamutMatrix;
 pub use how_far::{NoPulse, Pulse, StopOnly};
+pub use lazy::{IntoConvertError, LazyCapture, LazyConvert, LazyConvertExt, LazyReconstruct};
+#[cfg(feature = "gainmap")]
+pub use lazy::{LazyGainMap, LazyImageExt};
 pub use measure::{
     LightLevelHistogram, LightLevelMethod, measure_content_light_level,
     measure_content_light_level_with_pulse, measure_histogram, measure_histogram_with_pulse,
