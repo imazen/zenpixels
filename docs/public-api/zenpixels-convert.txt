@@ -12,7 +12,7 @@
 #   pub types (struct/enum/trait/alias)       134
 #   pub consts/statics                        275
 #   free functions                            117
-#   inherent methods                          406
+#   inherent methods                          408
 #   struct fields                             136
 #   enum variants                             233
 #   re-exports                                186
@@ -21,7 +21,7 @@
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          760
+#   (root)                          761
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -40,11 +40,11 @@
 #   planar                           21
 #   planar_capture                   49
 #   policy                           80
-#   scan                             26
+#   scan                             27
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1279 lines)
+## items (1281 lines)
 
 pub mod zenpixels_convert
 pub use AlignedSamples
@@ -824,6 +824,7 @@ pub const fn PixelCheckError::pixel(self) -> zenpixels::layout::PixelRect [also:
 pub const fn PixelCheckError::reason(self) -> SampleValidationError [also: (root)]
 pub fn scan::PixelScanExt::check_nominal_samples(&self) -> core::result::Result<(), PixelCheckError>
 pub fn scan::PixelScanExt::check_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
+pub fn scan::PixelScanExt::is_uniform(&self) -> bool
 pub fn scan::PixelScanExt::measure_and_attach_claims(&mut self) -> zenpixels::claims::SampleClaims
 pub fn scan::PixelScanExt::measure_claims(&self) -> zenpixels::claims::SampleClaims
 pub fn scan::PixelScanExt::verify_claims(&self, zenpixels::claims::SampleClaims) -> core::result::Result<(), ClaimVerificationError>
@@ -1278,6 +1279,7 @@ pub fn PixelConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::pixel
 pub trait PixelScanExt: scan::sealed::Sealed [also: scan]
 pub fn PixelScanExt::check_nominal_samples(&self) -> core::result::Result<(), PixelCheckError>
 pub fn PixelScanExt::check_samples(&self, SampleBounds) -> core::result::Result<(), PixelCheckError>
+pub fn PixelScanExt::is_uniform(&self) -> bool
 pub fn PixelScanExt::measure_and_attach_claims(&mut self) -> zenpixels::claims::SampleClaims
 pub fn PixelScanExt::measure_claims(&self) -> zenpixels::claims::SampleClaims
 pub fn PixelScanExt::verify_claims(&self, zenpixels::claims::SampleClaims) -> core::result::Result<(), ClaimVerificationError>

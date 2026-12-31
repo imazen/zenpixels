@@ -5,9 +5,12 @@
 //! without racing unrelated parallel tests, asserting **0-bit exact parity** across all tiers.
 
 use archmage::testing::{CompileTimePolicy, for_each_token_permutation};
-use zenpixels::{AlphaMode, Orientation, PixelBuf, PixelFormat, Primaries, Transfer};
+use zenpixels::{
+    AlphaMode, BitPacking, ChannelOrder, ColorSpace, Orientation, PixelBuf, PixelFormat, PixelView,
+    Primaries, SampleLayout, SampleType, Transfer,
+};
 #[cfg(feature = "hdr-transfers")]
-use zenpixels::{ColorSpace, DiffuseWhite, HlgMode, HlgRendering, SampleLayout, SignalRange};
+use zenpixels::{DiffuseWhite, HlgMode, HlgRendering, SignalRange};
 #[cfg(feature = "oklab")]
 use zenpixels_convert::GamutPolicy;
 use zenpixels_convert::{
@@ -418,6 +421,109 @@ fn all_simd_kernels_and_orient_are_bit_identical_across_every_cpu_tier() {
                     assert!(view.check_nominal_samples().is_ok());
                 }
             }
+        }
+
+        // SIMD-accelerated `is_uniform` kernels: RGBX8, BGRX16, RGBXF32, Gray P010.
+        let rgbx8_fmt = PixelFormat::new(
+            SampleLayout::RGBX8,
+            ColorSpace::SRGB.with_alpha(AlphaMode::Undefined),
+        )
+        .unwrap();
+        let mut rgbx8: Vec<u8> = (0..w as usize)
+            .flat_map(|i| [42u8, 84, 126, (i as u8).wrapping_mul(37)])
+            .collect();
+        assert!(
+            PixelView::from_bytes(&rgbx8, w, 1, &rgbx8_fmt)
+                .unwrap()
+                .is_uniform(),
+            "rgbx8 uniform under {perm}"
+        );
+        for x in [32usize, w as usize - 1] {
+            rgbx8[x * 4 + 1] ^= 1;
+            assert!(
+                !PixelView::from_bytes(&rgbx8, w, 1, &rgbx8_fmt)
+                    .unwrap()
+                    .is_uniform(),
+                "rgbx8 witness x={x} under {perm}"
+            );
+            rgbx8[x * 4 + 1] ^= 1;
+        }
+
+        let bgrx16_fmt = PixelFormat::new(
+            SampleLayout::new(SampleType::U16, ChannelOrder::Bgrx),
+            ColorSpace::SRGB.with_alpha(AlphaMode::Undefined),
+        )
+        .unwrap();
+        let mut bgrx16: Vec<u16> = (0..w as usize)
+            .flat_map(|i| [1000u16, 2000, 3000, (i as u16).wrapping_mul(997)])
+            .collect();
+        assert!(
+            PixelView::from_samples(&bgrx16, w, 1, &bgrx16_fmt)
+                .unwrap()
+                .is_uniform(),
+            "bgrx16 uniform under {perm}"
+        );
+        for x in [32usize, w as usize - 1] {
+            bgrx16[x * 4 + 2] ^= 1;
+            assert!(
+                !PixelView::from_samples(&bgrx16, w, 1, &bgrx16_fmt)
+                    .unwrap()
+                    .is_uniform(),
+                "bgrx16 witness x={x} under {perm}"
+            );
+            bgrx16[x * 4 + 2] ^= 1;
+        }
+
+        let rgbx32_fmt = PixelFormat::new(
+            SampleLayout::new(SampleType::F32, ChannelOrder::Rgbx),
+            ColorSpace::LINEAR_SRGB.with_alpha(AlphaMode::Undefined),
+        )
+        .unwrap();
+        let mut rgbx32: Vec<f32> = (0..w as usize)
+            .flat_map(|i| [0.25f32, -0.0, 0.75, f32::from_bits(0x7fc0_0000 + i as u32)])
+            .collect();
+        assert!(
+            PixelView::from_samples(&rgbx32, w, 1, &rgbx32_fmt)
+                .unwrap()
+                .is_uniform(),
+            "rgbx32 uniform under {perm}"
+        );
+        for x in [32usize, w as usize - 1] {
+            rgbx32[x * 4 + 1] = 0.0; // -0.0 -> +0.0 bitwise diff
+            assert!(
+                !PixelView::from_samples(&rgbx32, w, 1, &rgbx32_fmt)
+                    .unwrap()
+                    .is_uniform(),
+                "rgbx32 witness x={x} under {perm}"
+            );
+            rgbx32[x * 4 + 1] = -0.0;
+        }
+
+        let p010_fmt = PixelFormat::new(
+            SampleLayout::GRAY16
+                .try_with_packing(BitPacking::P010)
+                .unwrap(),
+            ColorSpace::GRAY_SRGB,
+        )
+        .unwrap();
+        let mut p010: Vec<u16> = (0..w as usize)
+            .map(|i| (512u16 << 6) | ((i as u16) & 0x3F))
+            .collect();
+        assert!(
+            PixelView::from_samples(&p010, w, 1, &p010_fmt)
+                .unwrap()
+                .is_uniform(),
+            "p010 uniform under {perm}"
+        );
+        for x in [32usize, w as usize - 1] {
+            p010[x] ^= 1 << 6;
+            assert!(
+                !PixelView::from_samples(&p010, w, 1, &p010_fmt)
+                    .unwrap()
+                    .is_uniform(),
+                "p010 witness x={x} under {perm}"
+            );
+            p010[x] ^= 1 << 6;
         }
     });
     assert!(
