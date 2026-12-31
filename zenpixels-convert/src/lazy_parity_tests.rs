@@ -933,6 +933,7 @@ fn lazy_capture_reuses_window_buffer_zero_alloc_on_interior_strips() {
 #[test]
 fn external_custom_error_strip_source_via_map_err_into_lazy_pipeline() {
     #[derive(Debug)]
+    #[allow(dead_code)]
     struct CustomErr(&'static str);
 
     struct CustomPlanarSource<'a> {

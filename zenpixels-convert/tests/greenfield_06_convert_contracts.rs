@@ -450,3 +450,138 @@ fn p2_6_output_plan_adapt_for_encode_returns_specific_rejection_error() {
         "adapt_for_encode must surface specific CmsRequired instead of generic UnsupportedRoute"
     );
 }
+
+#[test]
+fn public_lazy_streaming_identity_bgra_bounded_scratch_and_pulse() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use zenpixels::{BandSizing, IntoStripSource, RewindStripSource, Strip, StripSource};
+    use zenpixels_convert::{
+        LazyConvert, LazyConvertExt, LazyReconstruct, PlanarReconstructionOptions, Stop, StopOnly,
+        StopReason,
+    };
+
+    let w = 23u32;
+    let h = 20u32;
+    let mut raw = vec![0u8; (w * h * 4) as usize];
+    for (i, b) in raw.iter_mut().enumerate() {
+        *b = ((i * 29 + 7) & 0xFF) as u8;
+    }
+    let src_buf = PixelBuf::from_bytes(raw.clone(), w, h, PixelFormat::RGBA8_SRGB).unwrap();
+    let src_view = src_buf.as_view();
+
+    // 1. Zero-copy identity passthrough retains exact source row pointers.
+    let mut ident = src_view
+        .clone()
+        .into_strip_source(4)
+        .unwrap()
+        .lazy_convert(&PixelFormat::RGBA8_SRGB, &ConvertPolicy::lossless(), None)
+        .unwrap();
+    let mut seen_rows = 0u32;
+    while let Some(entry) = ident.next_strip().unwrap() {
+        assert_eq!(entry.start_y, seen_rows);
+        let Strip::Packed(band) = entry.strip else {
+            panic!("expected packed strip");
+        };
+        assert_eq!(
+            band.as_bytes().as_ptr(),
+            src_view.row(entry.start_y).as_ptr(),
+            "identity LazyConvert must pass through exact source pointer"
+        );
+        seen_rows += band.height();
+    }
+    assert_eq!(seen_rows, h);
+
+    // 2. Streaming RGBA8 -> BGRA8 strips with bounded scratch (0 heap allocs after strip 0)
+    //    and rewind parity against eager convert_to.
+    let eager_bgra = src_buf
+        .convert_to(&PixelFormat::BGRA8_SRGB, &ConvertPolicy::lossless())
+        .unwrap();
+    let mut stream = LazyConvert::new(
+        src_view.clone().into_strip_source(4).unwrap(),
+        &PixelFormat::BGRA8_SRGB,
+        &ConvertPolicy::lossless(),
+        None,
+    )
+    .unwrap();
+    let mut strip_idx = 0usize;
+    let mut total_y = 0u32;
+    loop {
+        let mut done = false;
+        let meas = allocation_counter::measure(|| {
+            if let Some(entry) = stream.next_strip().unwrap() {
+                let pv = entry.strip.into_pixel_view().unwrap();
+                for dy in 0..pv.height() {
+                    assert_eq!(pv.row(dy), eager_bgra.as_view().row(entry.start_y + dy));
+                }
+                total_y += pv.height();
+            } else {
+                done = true;
+            }
+        });
+        if done {
+            break;
+        }
+        if strip_idx > 0 {
+            assert_eq!(
+                meas.count_total, 0,
+                "steady-state LazyConvert strip #{strip_idx} must reuse bounded scratch without allocating"
+            );
+        }
+        strip_idx += 1;
+    }
+    assert_eq!(total_y, h);
+
+    // Rewind and collect directly into a banded buffer.
+    stream.rewind().unwrap();
+    let collected = stream
+        .collect_banded(BandSizing::RowsPerBand(5), None)
+        .unwrap();
+    assert!(collected.is_banded());
+    for y in 0..h {
+        assert_eq!(collected.as_view().row(y), eager_bgra.as_view().row(y));
+    }
+
+    // 3. Cooperative Pulse cancellation on LazyConvert::pipe_into and LazyReconstruct::pipe_into.
+    struct CancelAfter {
+        limit: usize,
+        checks: AtomicUsize,
+    }
+    impl Stop for CancelAfter {
+        fn check(&self) -> Result<(), StopReason> {
+            if self.checks.fetch_add(1, Ordering::Relaxed) >= self.limit {
+                Err(StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    let mut dst = PixelBuf::new(w, h, PixelFormat::BGRA8_SRGB).unwrap();
+    let pulse = StopOnly::new(CancelAfter {
+        limit: 5,
+        checks: AtomicUsize::new(0),
+    });
+    let err = src_view
+        .clone()
+        .into_strip_source(4)
+        .unwrap()
+        .lazy_convert(&PixelFormat::BGRA8_SRGB, &ConvertPolicy::lossless(), None)
+        .unwrap()
+        .pipe_into(&mut dst, Some(&pulse))
+        .unwrap_err();
+    assert!(matches!(err.error(), ConvertError::Cancelled(_)));
+
+    let mut recon_dst = PixelBuf::new(w, h, PixelFormat::RGBA8_SRGB).unwrap();
+    let pulse2 = StopOnly::new(CancelAfter {
+        limit: 3,
+        checks: AtomicUsize::new(0),
+    });
+    let err2 = LazyReconstruct::new(
+        src_view.into_strip_source(4).unwrap(),
+        PlanarReconstructionOptions::default(),
+    )
+    .unwrap()
+    .pipe_into(&mut recon_dst, Some(&pulse2))
+    .unwrap_err();
+    assert!(matches!(err2.error(), ConvertError::Cancelled(_)));
+}

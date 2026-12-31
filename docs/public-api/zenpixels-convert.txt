@@ -8,20 +8,21 @@
 
 ## summary
 #
-#   pub modules                                24
-#   pub types (struct/enum/trait/alias)       134
+#   pub modules                                25
+#   pub types (struct/enum/trait/alias)       148
 #   pub consts/statics                        275
 #   free functions                            117
-#   inherent methods                          406
+#   inherent methods                          450
 #   struct fields                             136
 #   enum variants                             233
 #   re-exports                                186
-#   trait roster entries (type × trait)       317
+#   trait roster entries (type × trait)       322
+#   conditional trait impls (verbatim)         16
 #   auto-trait-complete types                  49
-#   auto-trait exceptions                      13
+#   auto-trait exceptions                      17
 #
 # per-module pub lines:
-#   (root)                          760
+#   (root)                          775
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -31,6 +32,7 @@
 #   gainmap                         105
 #   gamut                            11
 #   icc_profiles                     12
+#   lazy                             44
 #   measure                          34
 #   negotiate                        11
 #   oklab                             9
@@ -44,7 +46,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1279 lines)
+## items (1331 lines)
 
 pub mod zenpixels_convert
 pub use AlignedSamples
@@ -555,6 +557,29 @@ pub const icc_profiles::ADOBE_RGB: &[u8]
 pub const icc_profiles::DISPLAY_P3_V2: &[u8]
 pub const icc_profiles::DISPLAY_P3_V4: &[u8]
 pub const fn icc_profiles::bundled_icc_profile(zenpixels::color::Primaries, zenpixels::color::Transfer) -> core::option::Option<&'static [u8]>
+pub mod lazy
+pub fn lazy::LazyCapture<S>::collect_planar(self) -> core::result::Result<zenpixels::planar::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyCapture<S>::new(S, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyCapture<S>::plan(&self) -> &planar_capture::PlanarCapturePlan
+pub fn lazy::LazyConvert<S>::collect_banded(self, zenpixels::bands::BandSizing, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyConvert<S>::collect_buf(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyConvert<S>::new(S, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyConvert<S>::pipe_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(self, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyGainMap<'g, S>::collect_banded(self, zenpixels::bands::BandSizing, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyGainMap<'g, S>::collect_buf(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyGainMap<'g, S>::new(S, zenpixels::groups::ImageSignalView<'g>, zenpixels::color::GainMapMetadata, core::option::Option<zenpixels::color::ColorSpace>, &gainmap::GainMapApplyConfig, planar::PlanarReconstructionOptions) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyGainMap<'g, S>::pipe_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(self, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyReconstruct<S>::collect_banded(self, zenpixels::bands::BandSizing, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyReconstruct<S>::collect_buf(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyReconstruct<S>::new(S, planar::PlanarReconstructionOptions) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyReconstruct<S>::pipe_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(self, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn lazy::IntoConvertError::into_convert_error(self) -> whereat::at::At<error::ConvertError>
+pub fn lazy::LazyConvertExt::lazy_capture(self, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<lazy::LazyCapture<Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::StripSource, Self::Error: lazy::IntoConvertError
+pub fn lazy::LazyConvertExt::lazy_convert(self, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<lazy::LazyConvert<Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::StripSource, Self::Error: lazy::IntoConvertError
+pub fn lazy::LazyConvertExt::lazy_convert_with_peak(self, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<lazy::LazyConvert<Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::RewindStripSource, Self::Error: lazy::IntoConvertError
+pub fn lazy::LazyConvertExt::lazy_gain_map<'g>(self, zenpixels::groups::ImageSignalView<'g>, zenpixels::color::GainMapMetadata, core::option::Option<zenpixels::color::ColorSpace>, &gainmap::GainMapApplyConfig, planar::PlanarReconstructionOptions) -> core::result::Result<lazy::LazyGainMap<'g, Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::StripSource, Self::Error: lazy::IntoConvertError
+pub fn lazy::LazyConvertExt::lazy_reconstruct(self, planar::PlanarReconstructionOptions) -> core::result::Result<lazy::LazyReconstruct<Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::StripSource, Self::Error: lazy::IntoConvertError
+pub fn lazy::LazyImageExt::lazy_hdr(&self, &gainmap::GainMapApplyConfig, planar::PlanarReconstructionOptions) -> core::result::Result<lazy::LazyGainMap<'image, zenpixels::stream::ResidentStrips<'image>>, whereat::at::At<error::ConvertError>>
 pub mod measure
 pub measure::LightLevelMethod::LuminanceBt2020
 pub measure::LightLevelMethod::MaxRgb
@@ -1148,6 +1173,25 @@ pub fn gamut::GamutMatrix::apply_row_rgb(&self, &mut [[f32; 3]])
 pub fn gamut::GamutMatrix::apply_row_rgba(&self, &mut [[f32; 4]])
 pub fn gamut::GamutMatrix::inverse(&self) -> core::option::Option<Self>
 pub fn gamut::GamutMatrix::then(&self, &Self) -> Self
+pub struct LazyCapture<Src: zenpixels::stream::StripSource> where <Src as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError [also: lazy]
+pub fn lazy::LazyCapture<S>::collect_planar(self) -> core::result::Result<zenpixels::planar::PlanarBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyCapture<S>::new(S, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyCapture<S>::plan(&self) -> &planar_capture::PlanarCapturePlan
+pub struct LazyConvert<Src> [also: lazy]
+pub fn lazy::LazyConvert<S>::collect_banded(self, zenpixels::bands::BandSizing, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyConvert<S>::collect_buf(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyConvert<S>::new(S, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyConvert<S>::pipe_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(self, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub struct LazyGainMap<'g, BaseSrc: zenpixels::stream::StripSource> where <BaseSrc as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError [also: lazy]
+pub fn lazy::LazyGainMap<'g, S>::collect_banded(self, zenpixels::bands::BandSizing, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyGainMap<'g, S>::collect_buf(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyGainMap<'g, S>::new(S, zenpixels::groups::ImageSignalView<'g>, zenpixels::color::GainMapMetadata, core::option::Option<zenpixels::color::ColorSpace>, &gainmap::GainMapApplyConfig, planar::PlanarReconstructionOptions) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyGainMap<'g, S>::pipe_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(self, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub struct LazyReconstruct<Src: zenpixels::stream::StripSource> where <Src as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError [also: lazy]
+pub fn lazy::LazyReconstruct<S>::collect_banded(self, zenpixels::bands::BandSizing, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyReconstruct<S>::collect_buf(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyReconstruct<S>::new(S, planar::PlanarReconstructionOptions) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
+pub fn lazy::LazyReconstruct<S>::pipe_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(self, &mut D, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub struct LightLevelHistogram [also: measure]
 pub const measure::LightLevelHistogram::BIN_MAX_NITS: f32
 pub const measure::LightLevelHistogram::BIN_MIN_NITS: f32
@@ -1265,6 +1309,16 @@ pub fn ConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::pixel::buf
 pub fn ConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn ConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn ConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub trait IntoConvertError [also: lazy]
+pub fn IntoConvertError::into_convert_error(self) -> whereat::at::At<error::ConvertError>
+pub trait LazyConvertExt: lazy::sealed::Sealed + core::marker::Sized [also: lazy]
+pub fn LazyConvertExt::lazy_capture(self, planar_capture::PlanarCaptureSpec, &policy::ConvertPolicy, planar_capture::PlanarCaptureOptions, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<lazy::LazyCapture<Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::StripSource, Self::Error: lazy::IntoConvertError
+pub fn LazyConvertExt::lazy_convert(self, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>) -> core::result::Result<lazy::LazyConvert<Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::StripSource, Self::Error: lazy::IntoConvertError
+pub fn LazyConvertExt::lazy_convert_with_peak(self, &zenpixels::color::PixelFormat, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<lazy::LazyConvert<Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::RewindStripSource, Self::Error: lazy::IntoConvertError
+pub fn LazyConvertExt::lazy_gain_map<'g>(self, zenpixels::groups::ImageSignalView<'g>, zenpixels::color::GainMapMetadata, core::option::Option<zenpixels::color::ColorSpace>, &gainmap::GainMapApplyConfig, planar::PlanarReconstructionOptions) -> core::result::Result<lazy::LazyGainMap<'g, Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::StripSource, Self::Error: lazy::IntoConvertError
+pub fn LazyConvertExt::lazy_reconstruct(self, planar::PlanarReconstructionOptions) -> core::result::Result<lazy::LazyReconstruct<Self>, whereat::at::At<error::ConvertError>> where Self: zenpixels::stream::StripSource, Self::Error: lazy::IntoConvertError
+pub trait LazyImageExt<'image>: lazy::image_sealed::Sealed [also: lazy]
+pub fn LazyImageExt::lazy_hdr(&self, &gainmap::GainMapApplyConfig, planar::PlanarReconstructionOptions) -> core::result::Result<lazy::LazyGainMap<'image, zenpixels::stream::ResidentStrips<'image>>, whereat::at::At<error::ConvertError>>
 pub trait PixelConvertExt: plan::sealed::Sealed [also: plan]
 pub fn PixelConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn PixelConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
@@ -1326,7 +1380,7 @@ pub fn reconstruct_planar_to_buf_with_pulse(&zenpixels::planar::PlanarView<'_>, 
 pub fn reconstructed_planar_format(&zenpixels::planar::PlanarView<'_>, zenpixels::layout::SampleLayout) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<error::ConvertError>> [also: planar]
 pub fn unpack_code_planes_into(&[zenpixels::sample::plane::CodePlane<'_>], zenpixels::color::SignalRange, (usize, usize), &mut zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<zenpixels::sample::exact::ExactDepth, whereat::at::At<codes::CodesError>> [also: codes]
 
-## trait impls (75 types)
+## trait impls (80 types)
 
 &T: plan::PixelConvertExt
 (dyn zenpixels::pixel::traits::PixelSource + '_): plan::PixelConvertExt
@@ -1334,6 +1388,7 @@ ClaimVerificationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 PixelCheckError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 SampleBounds: Clone, Copy, Debug, Default, Eq, PartialEq
 SampleValidationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+T: lazy::LazyConvertExt
 accelerators::Accelerators: Clone, Copy, Debug, Default, Eq, PartialEq
 cms::CmsBinding: Clone, Debug
 cms::CmsChoice: Clone, Debug, Default
@@ -1390,12 +1445,16 @@ tonemap::gamut_compress::SoftCompress: Clone, Debug, PartialEq
 tonemap::tone_mapper::PreparedMapper: Debug
 tonemap::tone_mapper::Requirements: Clone, Copy, Debug, Default, Eq, PartialEq
 tonemap::tone_mapper::ToneMapContext: Debug
+whereat::at::At<error::ConvertError>: lazy::IntoConvertError
+whereat::at::At<zenpixels::pixel_ops::BufferError>: lazy::IntoConvertError
 ycbcr::YcbcrMatrix: Clone, Copy, Debug, Eq, Hash, PartialEq
 zenpixels::cicp::MatrixCoefficients: From<ycbcr::YcbcrMatrix>
+zenpixels::groups::GainMapView<'image>: lazy::LazyImageExt<'image>
 zenpixels::groups::ImageBuf: plan::PixelConvertExt
 zenpixels::groups::ImageSignal: plan::PixelConvertExt
 zenpixels::groups::ImageSignalView<'_>: plan::PixelConvertExt
 zenpixels::groups::ImageView<'_>: plan::PixelConvertExt
+zenpixels::groups::ImageView<'image>: lazy::LazyImageExt<'image>
 zenpixels::pixel::BandView<'_>: plan::PixelConvertExt
 zenpixels::pixel::PixelCow<'_>: plan::PixelConvertExt
 zenpixels::pixel::buf::PixelBuf: plan::PixelConvertExt, scan::PixelScanExt
@@ -1403,6 +1462,22 @@ zenpixels::pixel::view::PixelView<'_>: plan::PixelConvertExt, scan::PixelScanExt
 zenpixels::pixel::view::PixelViewMut<'_>: plan::PixelConvertExt
 zenpixels::planar::PlanarBuf: plan::PixelConvertExt, planar::PlanarConvertExt
 zenpixels::planar::PlanarView<'_>: plan::PixelConvertExt, planar::PlanarConvertExt
+impl<S: zenpixels::stream::RewindStripSource> zenpixels::stream::RewindStripSource for lazy::LazyCapture<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyCapture<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::RewindStripSource> zenpixels::stream::RewindStripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::RewindStripSource> zenpixels::stream::RewindStripSource for lazy::LazyGainMap<'_, S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyGainMap<'_, S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::RewindStripSource> zenpixels::stream::RewindStripSource for lazy::LazyReconstruct<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyReconstruct<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::RewindStripSource> zenpixels::stream::RewindStripSource for lazy::LazyCapture<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyCapture<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::RewindStripSource> zenpixels::stream::RewindStripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyConvert<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::RewindStripSource> zenpixels::stream::RewindStripSource for lazy::LazyGainMap<'_, S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyGainMap<'_, S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::RewindStripSource> zenpixels::stream::RewindStripSource for lazy::LazyReconstruct<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
+impl<S: zenpixels::stream::StripSource> zenpixels::stream::StripSource for lazy::LazyReconstruct<S> where <S as zenpixels::stream::StripSource>::Error: lazy::IntoConvertError
 
 ## auto traits
 
@@ -1412,6 +1487,10 @@ cms::ColorServices: !RefUnwindSafe !UnwindSafe
 gainmap::GainMapApplier: !RefUnwindSafe !UnwindSafe
 gainmap::GainMapApplyConfig: !RefUnwindSafe !UnwindSafe
 gainmap::GainMapExtractConfig: !RefUnwindSafe !UnwindSafe
+lazy::LazyCapture<Src>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+lazy::LazyConvert<Src>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+lazy::LazyGainMap<'g, BaseSrc>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+lazy::LazyReconstruct<Src>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 output::EncodeReady<'a>: !RefUnwindSafe !UnwindSafe
 output::OutputPlan: !RefUnwindSafe !UnwindSafe
 plan::PixelPlan: !RefUnwindSafe !UnwindSafe

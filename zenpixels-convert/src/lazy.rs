@@ -6,8 +6,6 @@
 //! supply arbitrary strip heights; reusable scratch grows fallibly to the largest
 //! supplied strip. Memory follows strip size and lookahead, not frame height.
 
-#![allow(dead_code)]
-
 use crate::error::err_at;
 use crate::planar_capture::{
     CaptureScratch, PlanarCaptureOptions, PlanarCapturePlan, PlanarCaptureSpec,
@@ -989,8 +987,13 @@ impl PixelSource for HeaderSource<'_> {
     }
 }
 
+mod sealed {
+    pub trait Sealed {}
+    impl<T: zenpixels::StripSource> Sealed for T {}
+}
+
 /// Lazy strip operations over any [`StripSource`] (one-pass or [`RewindStripSource`]).
-pub trait LazyConvertExt: Sized {
+pub trait LazyConvertExt: sealed::Sealed + Sized {
     /// Reconstruct planar input; packed input remains borrowed.
     fn lazy_reconstruct(
         self,
@@ -1020,7 +1023,6 @@ pub trait LazyConvertExt: Sized {
 
     /// Apply a resident gain map to forward base strips.
     #[cfg(feature = "gainmap")]
-    #[allow(dead_code)]
     fn lazy_gain_map<'g>(
         self,
         map: ImageSignalView<'g>,
@@ -1086,7 +1088,7 @@ pub trait LazyConvertExt: Sized {
         LazyConvert::new(self, dst, &effective, resolved)
     }
 }
-impl<T> LazyConvertExt for T {}
+impl<T: StripSource> LazyConvertExt for T {}
 
 /// Streaming gain-map reconstruction with a resident packed or planar gain map.
 #[cfg(feature = "gainmap")]
@@ -1256,9 +1258,16 @@ fn gain_strip(
     Ok(())
 }
 
+#[cfg(feature = "gainmap")]
+mod image_sealed {
+    pub trait Sealed {}
+    impl Sealed for zenpixels::ImageView<'_> {}
+    impl Sealed for zenpixels::GainMapView<'_> {}
+}
+
 /// Gain-map image streaming without a full-frame HDR intermediate.
 #[cfg(feature = "gainmap")]
-pub trait LazyImageExt<'image> {
+pub trait LazyImageExt<'image>: image_sealed::Sealed {
     /// Apply the attached gain map in forward stored-row order.
     fn lazy_hdr(
         &self,
