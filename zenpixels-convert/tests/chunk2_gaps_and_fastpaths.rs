@@ -891,3 +891,258 @@ fn t2_11_exhaustive_rgba8_premul_and_lin_f32_to_srgb_u8_parity() {
         "LinF32ToSrgbU8 Option B max_err={max_err} exceeded 1 LSB"
     );
 }
+
+#[test]
+fn zpc_swizzle_in_place_simd_scalar_parity_all_pairs_and_types() {
+    use zenpixels::{
+        AlphaMode, BandSizing, BufferError, ChannelOrder, ColorOrigin, ColorSpace, ExactDepth,
+        FloatClaims, HdrMetadata, Orientation, PixelBuf, PixelFormat, SampleClaims, SampleLayout,
+        SampleType, SignalRange,
+    };
+    use zenpixels_convert::{Accelerators, ConvertError, PixelSwizzleExt};
+
+    let pairs = [
+        (ChannelOrder::Rgb, ChannelOrder::Bgr, AlphaMode::None),
+        (ChannelOrder::Bgr, ChannelOrder::Rgb, AlphaMode::None),
+        (ChannelOrder::Rgba, ChannelOrder::Bgra, AlphaMode::Straight),
+        (ChannelOrder::Bgra, ChannelOrder::Rgba, AlphaMode::Straight),
+        (ChannelOrder::Rgbx, ChannelOrder::Bgrx, AlphaMode::Undefined),
+        (ChannelOrder::Bgrx, ChannelOrder::Rgbx, AlphaMode::Undefined),
+    ];
+    let samples = [
+        SampleType::U8,
+        SampleType::U16,
+        SampleType::F16,
+        SampleType::F32,
+    ];
+    // Widths covering scalar tails, 16B/32B SIMD vectors, and non-multiples.
+    let widths = [1u32, 3, 7, 16, 31, 64, 73];
+
+    for &sample in &samples {
+        for &(src_ord, dst_ord, alpha) in &pairs {
+            let cs = match alpha {
+                AlphaMode::None => ColorSpace::SRGB,
+                AlphaMode::Straight => ColorSpace::SRGB_ALPHA,
+                AlphaMode::Undefined => ColorSpace::SRGB.with_alpha(AlphaMode::Undefined),
+                _ => unreachable!(),
+            };
+            let fmt = PixelFormat::new(SampleLayout::new(sample, src_ord), cs).unwrap();
+            let bpp = fmt.bytes_per_pixel();
+            let sz = sample.byte_size();
+            let expected_claims = SampleClaims::NONE
+                .with_all_opaque(true)
+                .with_all_grayscale(true)
+                .with_binary_alpha(true)
+                .with_float(if sample.is_float() {
+                    FloatClaims::NORMAL_UNIT_INTERVAL
+                } else {
+                    FloatClaims::NONE
+                })
+                .with_depth(if sample == SampleType::U8 {
+                    ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 1).ok()
+                } else {
+                    None
+                });
+
+            for &w in &widths {
+                let h = 5u32;
+                let mut raw = vec![0u8; (w as usize) * (h as usize) * bpp];
+                for (i, b) in raw.iter_mut().enumerate() {
+                    *b = ((i * 37 + 13) & 0xFF) as u8;
+                }
+
+                // Single-slab: LAYOUT (garb SIMD) vs SCALAR 0-bit parity + zero heap allocations.
+                let mut buf_simd = PixelBuf::from_bytes(raw.clone(), w, h, fmt.clone()).unwrap();
+                buf_simd.assume_claims(expected_claims);
+                buf_simd.set_origin(ColorOrigin::assumed());
+                buf_simd.set_orientation(Orientation::Rotate90);
+                let ptr_before = buf_simd.as_view().as_strided().unwrap().0.as_ptr();
+
+                let mut buf_scalar = PixelBuf::from_bytes(raw.clone(), w, h, fmt.clone()).unwrap();
+
+                let allocs = allocation_counter::measure(|| {
+                    buf_simd
+                        .swizzle_channels_in_place_with_accelerators(
+                            dst_ord,
+                            Accelerators::LAYOUT,
+                            None,
+                        )
+                        .unwrap();
+                });
+                assert_eq!(
+                    allocs.count_total, 0,
+                    "single-slab swizzle must allocate zero heap memory"
+                );
+                buf_scalar
+                    .swizzle_channels_in_place_with_accelerators(
+                        dst_ord,
+                        Accelerators::SCALAR,
+                        None,
+                    )
+                    .unwrap();
+
+                assert_eq!(buf_simd.format().order(), dst_ord);
+                assert_eq!(buf_simd.format().sample(), sample);
+                assert_eq!(buf_simd.format().packing(), fmt.packing());
+                assert_eq!(buf_simd.format().color(), fmt.color());
+                assert_eq!(
+                    buf_simd.as_view().as_strided().unwrap().0.as_ptr(),
+                    ptr_before,
+                    "single-slab swizzle must not reallocate"
+                );
+                assert_eq!(buf_simd.attached_claims(), expected_claims);
+                assert_eq!(buf_simd.orientation(), Orientation::Rotate90);
+
+                for y in 0..h {
+                    let row_simd = buf_simd.as_view().row(y);
+                    let row_scalar = buf_scalar.as_view().row(y);
+                    assert_eq!(
+                        row_simd, row_scalar,
+                        "SIMD vs SCALAR mismatch {sample:?} {src_ord:?}->{dst_ord:?} w={w} y={y}"
+                    );
+                    // Independently verify channel 0 and channel 2 swapped, others untouched.
+                    let orig_row = &raw[(y as usize) * (w as usize) * bpp
+                        ..((y + 1) as usize) * (w as usize) * bpp];
+                    for x in 0..w as usize {
+                        let o = &orig_row[x * bpp..(x + 1) * bpp];
+                        let d = &row_simd[x * bpp..(x + 1) * bpp];
+                        assert_eq!(&d[0..sz], &o[2 * sz..3 * sz]);
+                        assert_eq!(&d[sz..2 * sz], &o[sz..2 * sz]);
+                        assert_eq!(&d[2 * sz..3 * sz], &o[0..sz]);
+                        if bpp == 4 * sz {
+                            assert_eq!(&d[3 * sz..4 * sz], &o[3 * sz..4 * sz]);
+                        }
+                    }
+                }
+
+                // Round-trip via default `swizzle_channels_in_place` restores original bytes bit-identically.
+                buf_simd.swizzle_channels_in_place(src_ord).unwrap();
+                assert_eq!(buf_simd.format().order(), src_ord);
+                assert_eq!(buf_simd.attached_claims(), expected_claims);
+                for y in 0..h {
+                    let orig_row = &raw[(y as usize) * (w as usize) * bpp
+                        ..((y + 1) as usize) * (w as usize) * bpp];
+                    assert_eq!(buf_simd.as_view().row(y), orig_row);
+                }
+
+                // Banded buffer parity, zero heap allocations, & metadata/claims preservation.
+                let mut banded =
+                    PixelBuf::new_banded(w, h, fmt.clone(), BandSizing::RowsPerBand(2)).unwrap();
+                assert!(banded.is_banded());
+                banded.copy_from(buf_simd.as_view()).unwrap();
+                banded.assume_claims(expected_claims);
+                banded.set_hdr(HdrMetadata::default());
+                banded.set_orientation(Orientation::FlipH);
+
+                let banded_allocs = allocation_counter::measure(|| {
+                    banded
+                        .swizzle_channels_in_place_with_accelerators(
+                            dst_ord,
+                            Accelerators::LAYOUT,
+                            None,
+                        )
+                        .unwrap();
+                });
+                assert_eq!(
+                    banded_allocs.count_total, 0,
+                    "banded swizzle must allocate zero heap memory"
+                );
+                assert!(banded.is_banded());
+                assert_eq!(banded.format().order(), dst_ord);
+                assert_eq!(banded.format().color(), fmt.color());
+                assert_eq!(banded.attached_claims(), expected_claims);
+                assert_eq!(banded.orientation(), Orientation::FlipH);
+                for y in 0..h {
+                    assert_eq!(
+                        banded.as_view().row(y),
+                        buf_scalar.as_view().row(y),
+                        "banded mismatch {sample:?} {src_ord:?}->{dst_ord:?} w={w} y={y}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Identity no-op and incompatible layout rejections.
+    let mut rgb = PixelBuf::new(4, 2, PixelFormat::RGB8_SRGB).unwrap();
+    rgb.swizzle_channels_in_place(ChannelOrder::Rgb).unwrap();
+    assert_eq!(
+        *rgb.swizzle_channels_in_place(ChannelOrder::Rgba)
+            .unwrap_err()
+            .error(),
+        ConvertError::Buffer(BufferError::IncompatibleLayout)
+    );
+    let mut gray = PixelBuf::new(4, 2, PixelFormat::GRAY8_SRGB).unwrap();
+    assert_eq!(
+        *gray
+            .swizzle_channels_in_place(ChannelOrder::Rgb)
+            .unwrap_err()
+            .error(),
+        ConvertError::Buffer(BufferError::IncompatibleLayout)
+    );
+
+    // Cooperative Pulse cancellation rolls back both bytes AND claims atomically on single-slab and banded buffers.
+    struct CancelAfter {
+        limit: usize,
+        checks: core::sync::atomic::AtomicUsize,
+    }
+    impl zenpixels_convert::Stop for CancelAfter {
+        fn check(&self) -> Result<(), zenpixels_convert::StopReason> {
+            let n = self
+                .checks
+                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            if n >= self.limit {
+                Err(zenpixels_convert::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    let orig_bytes: Vec<u8> = (0u8..80).collect();
+    let saved_claims = SampleClaims::NONE.with_all_opaque(true);
+    let mut single =
+        PixelBuf::from_bytes(orig_bytes.clone(), 4, 5, PixelFormat::RGBA8_SRGB).unwrap();
+    single.assume_claims(saved_claims);
+    let cancel_single = CancelAfter {
+        limit: 4,
+        checks: core::sync::atomic::AtomicUsize::new(0),
+    };
+    let pulse_single = zenpixels_convert::StopOnly::new(cancel_single);
+    let err = single
+        .swizzle_channels_in_place_with_pulse(ChannelOrder::Bgra, Some(&pulse_single))
+        .unwrap_err();
+    assert!(matches!(err.error(), ConvertError::Cancelled(_)));
+    assert_eq!(single.format().order(), ChannelOrder::Rgba);
+    assert_eq!(single.attached_claims(), saved_claims);
+    for y in 0..5 {
+        assert_eq!(
+            single.as_view().row(y),
+            &orig_bytes[(y as usize) * 16..(y as usize + 1) * 16],
+            "cancelled single-slab swizzle must leave row {y} untouched"
+        );
+    }
+
+    let mut banded =
+        PixelBuf::new_banded(4, 5, PixelFormat::RGBA8_SRGB, BandSizing::RowsPerBand(2)).unwrap();
+    banded.copy_from(single.as_view()).unwrap();
+    banded.assume_claims(saved_claims);
+    let cancel_banded = CancelAfter {
+        limit: 5,
+        checks: core::sync::atomic::AtomicUsize::new(0),
+    };
+    let pulse_banded = zenpixels_convert::StopOnly::new(cancel_banded);
+    let err = banded
+        .swizzle_channels_in_place_with_pulse(ChannelOrder::Bgra, Some(&pulse_banded))
+        .unwrap_err();
+    assert!(matches!(err.error(), ConvertError::Cancelled(_)));
+    assert_eq!(banded.format().order(), ChannelOrder::Rgba);
+    assert_eq!(banded.attached_claims(), saved_claims);
+    for y in 0..5 {
+        assert_eq!(
+            banded.as_view().row(y),
+            &orig_bytes[(y as usize) * 16..(y as usize + 1) * 16],
+            "cancelled banded swizzle must leave row {y} untouched"
+        );
+    }
+}
