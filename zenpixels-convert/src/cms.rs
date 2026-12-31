@@ -505,8 +505,10 @@ mod moxcms_impl {
         match order {
             ChannelOrder::Gray => Some(moxcms::Layout::Gray),
             ChannelOrder::GrayAlpha => Some(moxcms::Layout::GrayAlpha),
-            ChannelOrder::Rgb => Some(moxcms::Layout::Rgb),
-            ChannelOrder::Rgba => Some(moxcms::Layout::Rgba),
+            ChannelOrder::Rgb | ChannelOrder::Bgr => Some(moxcms::Layout::Rgb),
+            ChannelOrder::Rgba | ChannelOrder::Bgra | ChannelOrder::Rgbx | ChannelOrder::Bgrx => {
+                Some(moxcms::Layout::Rgba)
+            }
             ChannelOrder::Cmyk | ChannelOrder::CmykInverted => Some(moxcms::Layout::Rgba),
             _ => None,
         }
@@ -790,6 +792,8 @@ mod moxcms_impl {
         dst_sample: SampleType,
         src_cmyk_inverted: bool,
         dst_cmyk_inverted: bool,
+        src_swap_rb: bool,
+        dst_swap_rb: bool,
         fill_opaque_alpha: bool,
     }
 
@@ -817,19 +821,26 @@ mod moxcms_impl {
             let d = &mut dst[..d_len];
             match &self.exec {
                 MoxExec::U8(ex) => {
-                    if !self.src_cmyk_inverted {
+                    if !self.src_cmyk_inverted && !self.src_swap_rb {
                         ex.transform(s, d)
                             .map_err(|_| err_at(ConvertError::CmsBackendFailed))?;
                     } else {
-                        let mut inv = [0u8; CHUNK_PX * 4];
+                        let mut s_buf = [0u8; CHUNK_PX * 4];
                         let mut pos = 0;
                         while pos < w {
                             let n = (w - pos).min(CHUNK_PX);
                             let sb = &s[pos * self.src_bpp..(pos + n) * self.src_bpp];
                             let db = &mut d[pos * self.dst_bpp..(pos + n) * self.dst_bpp];
-                            let tmp = &mut inv[..sb.len()];
-                            for (o, &b) in tmp.iter_mut().zip(sb) {
-                                *o = !b;
+                            let tmp = &mut s_buf[..sb.len()];
+                            if self.src_swap_rb {
+                                tmp.copy_from_slice(sb);
+                                for px in tmp.chunks_exact_mut(self.src_ch) {
+                                    px.swap(0, 2);
+                                }
+                            } else {
+                                for (o, &b) in tmp.iter_mut().zip(sb) {
+                                    *o = !b;
+                                }
                             }
                             ex.transform(tmp, db)
                                 .map_err(|_| err_at(ConvertError::CmsBackendFailed))?;
@@ -841,10 +852,17 @@ mod moxcms_impl {
                             *b = !*b;
                         }
                     }
+                    if self.dst_swap_rb {
+                        for px in d.chunks_exact_mut(self.dst_ch) {
+                            px.swap(0, 2);
+                        }
+                    }
                 }
                 MoxExec::U16(ex) => {
                     if !self.src_cmyk_inverted
                         && !self.dst_cmyk_inverted
+                        && !self.src_swap_rb
+                        && !self.dst_swap_rb
                         && let (Ok(s16), Ok(d16)) = (
                             bytemuck::try_cast_slice::<u8, u16>(s),
                             bytemuck::try_cast_slice_mut::<u8, u16>(d),
@@ -866,8 +884,18 @@ mod moxcms_impl {
                                 let v = u16::from_ne_bytes(*chunk);
                                 *dst_s = if self.src_cmyk_inverted { !v } else { v };
                             }
+                            if self.src_swap_rb {
+                                for px in s_buf[..sc].chunks_exact_mut(self.src_ch) {
+                                    px.swap(0, 2);
+                                }
+                            }
                             ex.transform(&s_buf[..sc], &mut d_buf[..dc])
                                 .map_err(|_| err_at(ConvertError::CmsBackendFailed))?;
+                            if self.dst_swap_rb {
+                                for px in d_buf[..dc].chunks_exact_mut(self.dst_ch) {
+                                    px.swap(0, 2);
+                                }
+                            }
                             let db = &mut d[pos * self.dst_bpp..(pos + n) * self.dst_bpp];
                             for (&v, chunk) in d_buf[..dc].iter().zip(db.as_chunks_mut::<2>().0) {
                                 let out = if self.dst_cmyk_inverted { !v } else { v };
@@ -880,6 +908,8 @@ mod moxcms_impl {
                 MoxExec::F32(ex) => {
                     if !self.src_cmyk_inverted
                         && !self.dst_cmyk_inverted
+                        && !self.src_swap_rb
+                        && !self.dst_swap_rb
                         && let (Ok(sf), Ok(df)) = (
                             bytemuck::try_cast_slice::<u8, f32>(s),
                             bytemuck::try_cast_slice_mut::<u8, f32>(d),
@@ -901,8 +931,18 @@ mod moxcms_impl {
                                 let v = f32::from_ne_bytes(*chunk);
                                 *dst_s = if self.src_cmyk_inverted { 1.0 - v } else { v };
                             }
+                            if self.src_swap_rb {
+                                for px in s_buf[..sc].chunks_exact_mut(self.src_ch) {
+                                    px.swap(0, 2);
+                                }
+                            }
                             ex.transform(&s_buf[..sc], &mut d_buf[..dc])
                                 .map_err(|_| err_at(ConvertError::CmsBackendFailed))?;
+                            if self.dst_swap_rb {
+                                for px in d_buf[..dc].chunks_exact_mut(self.dst_ch) {
+                                    px.swap(0, 2);
+                                }
+                            }
                             let db = &mut d[pos * self.dst_bpp..(pos + n) * self.dst_bpp];
                             for (&v, chunk) in d_buf[..dc].iter().zip(db.as_chunks_mut::<4>().0) {
                                 let out = if self.dst_cmyk_inverted { 1.0 - v } else { v };
@@ -1145,10 +1185,19 @@ mod moxcms_impl {
                 ),
                 _ => return Err(err_at(ConvertError::UnsupportedRoute)),
             };
-            let fill_opaque_alpha = dst.layout().order().has_alpha_slot()
+            let fill_opaque_alpha = (dst.layout().order().has_alpha_slot()
                 && (dst.color().alpha() == AlphaMode::Opaque
                     || !src.layout().order().has_alpha_slot()
-                    || src.color().alpha() == AlphaMode::Opaque);
+                    || src.color().alpha() == AlphaMode::Opaque))
+                || dst.layout().order().has_padding_slot();
+            let src_swap_rb = matches!(
+                src.layout().order(),
+                ChannelOrder::Bgr | ChannelOrder::Bgra | ChannelOrder::Bgrx
+            );
+            let dst_swap_rb = matches!(
+                dst.layout().order(),
+                ChannelOrder::Bgr | ChannelOrder::Bgra | ChannelOrder::Bgrx
+            );
             Ok(Arc::new(MoxRowTransform {
                 exec,
                 src_bpp: src.layout().bytes_per_pixel(),
@@ -1160,6 +1209,8 @@ mod moxcms_impl {
                     || src.layout().order() == ChannelOrder::CmykInverted,
                 dst_cmyk_inverted: matches!(dst.color(), ColorSpace::Cmyk { inverted: true, .. })
                     || dst.layout().order() == ChannelOrder::CmykInverted,
+                src_swap_rb,
+                dst_swap_rb,
                 fill_opaque_alpha,
             }))
         }

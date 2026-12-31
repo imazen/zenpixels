@@ -1585,14 +1585,18 @@ fn prefreeze_audit_signaling_lossless_negotiate_facts_xyz_gamma_regressions() {
             )
             .is_err()
         );
-        // Negotiate skips BGR8 (unsupported by MoxCms direct transform) and picks RGB8!
+        // Negotiate skips F16 (unsupported by MoxCms direct transform) and picks RGB8,
+        // while BGR8 is now supported directly by MoxCms.
         let picked = Negotiate::select(
             &src_icc,
-            &[PixelFormat::BGR8_SRGB, PixelFormat::RGB8_SRGB],
+            &[PixelFormat::RGBF16_LINEAR, PixelFormat::RGB8_SRGB],
             &pol_mox_nosub,
         )
         .unwrap();
         assert_eq!(picked.format(), &PixelFormat::RGB8_SRGB);
+        let picked_bgr =
+            Negotiate::select(&src_icc, &[PixelFormat::BGR8_SRGB], &pol_mox_nosub).unwrap();
+        assert_eq!(picked_bgr.format(), &PixelFormat::BGR8_SRGB);
     }
 
     // 8. Transfer::Gamma(DCI_2_6) & ColorSpace::Xyz <-> Rgb roundtrip!
