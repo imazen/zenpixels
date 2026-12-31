@@ -12,7 +12,7 @@
 #   pub types (struct/enum/trait/alias)       326
 #   pub consts/statics                       1496
 #   free functions                             47
-#   inherent methods                         1460
+#   inherent methods                         1462
 #   struct fields                             288
 #   enum variants                             535
 #   re-exports                                  1
@@ -22,7 +22,7 @@
 #   auto-trait exceptions                      50
 #
 # per-module pub lines:
-#   (root)                         2323
+#   (root)                         2325
 #   cicp                            102
 #   claims                           36
 #   color                           419
@@ -40,7 +40,7 @@
 #   storage                          88
 #   stream                          112
 
-## items (3404 lines)
+## items (3406 lines)
 
 pub mod zenpixels
 pub use At
@@ -1183,6 +1183,7 @@ pub fn PixelBuf::origin(&self) -> &color::ColorOrigin
 pub fn PixelBuf::reinterpret_bytes(self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelBuf::relabel_color(self, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelBuf::relabel_format(self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn PixelBuf::relabel_format_in_place(&mut self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<(), whereat::at::At<BufferError>>
 pub fn PixelBuf::row(&self, u32) -> &[u8]
 pub fn PixelBuf::row_as<P: TypedElement>(&self, u32) -> core::result::Result<&[P], whereat::at::At<BufferError>>
 pub fn PixelBuf::row_as_with<P: TypedElement>(&self, u32, BitPackingAccess) -> core::result::Result<&[P], whereat::at::At<BufferError>>
@@ -2788,6 +2789,7 @@ pub fn PixelBuf::origin(&self) -> &color::ColorOrigin
 pub fn PixelBuf::reinterpret_bytes(self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelBuf::relabel_color(self, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelBuf::relabel_format(self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn PixelBuf::relabel_format_in_place(&mut self, impl core::convert::Into<color::PixelFormat>) -> core::result::Result<(), whereat::at::At<BufferError>>
 pub fn PixelBuf::row(&self, u32) -> &[u8]
 pub fn PixelBuf::row_as<P: TypedElement>(&self, u32) -> core::result::Result<&[P], whereat::at::At<BufferError>>
 pub fn PixelBuf::row_as_with<P: TypedElement>(&self, u32, BitPackingAccess) -> core::result::Result<&[P], whereat::at::At<BufferError>>

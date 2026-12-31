@@ -19,6 +19,7 @@ use crate::strip::{ByteFastPath, StripBuf};
 
 /// Strip-level & row-level SIMD function pointer signatures (crate-internal).
 pub(crate) type ByteLayoutDispatchFn = fn(ByteFastPath, &[u8], &mut [u8], usize) -> bool;
+pub(crate) type SwizzleInPlaceU8Fn = fn(&mut [u8], usize) -> bool;
 pub(crate) type Rgba8PremulFn = fn(&[u8], &mut [u8], usize, bool);
 pub(crate) type StripUnpackFn = fn(SampleLayout, &[u8], &mut StripBuf, usize) -> bool;
 pub(crate) type StripPackFn = fn(SampleLayout, &StripBuf, &mut [u8], usize, DepthPolicy) -> bool;
@@ -94,6 +95,8 @@ pub(crate) type GainMapCombineFn =
 pub struct Accelerators {
     /// `garb` SIMD U8 byte-only layout fast paths (`RGBA↔BGRA`, `RGB↔RGBA`, `Gray→RGBA`).
     pub(crate) byte_layout_exec: Option<ByteLayoutDispatchFn>,
+    /// `garb` SIMD U8 in-place R/B swizzle (`RGB↔BGR`, `RGBA↔BGRA`, `RGBX↔BGRX`).
+    pub(crate) swizzle_in_place_u8: Option<SwizzleInPlaceU8Fn>,
     /// SIMD `RGBA8` / `BGRA8` straight → premultiplied (`round` / `trunc`).
     pub(crate) rgba8_straight_to_premul: Option<Rgba8PremulFn>,
     /// Native-width SIMD AoS → SoA strip unpack (`U8`/`U16`/`F32` 3ch/4ch).
@@ -205,6 +208,7 @@ impl fmt::Debug for Accelerators {
 impl PartialEq for Accelerators {
     fn eq(&self, other: &Self) -> bool {
         let base = self.byte_layout_exec.is_some() == other.byte_layout_exec.is_some()
+            && self.swizzle_in_place_u8.is_some() == other.swizzle_in_place_u8.is_some()
             && self.rgba8_straight_to_premul.is_some() == other.rgba8_straight_to_premul.is_some()
             && self.strip_unpack.is_some() == other.strip_unpack.is_some()
             && self.strip_pack.is_some() == other.strip_pack.is_some()
@@ -280,6 +284,7 @@ impl Accelerators {
     /// Pure scalar baseline — zero SIMD code linked, exact parity oracle.
     pub const SCALAR: Self = Self {
         byte_layout_exec: None,
+        swizzle_in_place_u8: None,
         rgba8_straight_to_premul: None,
         strip_unpack: None,
         strip_pack: None,
@@ -434,6 +439,7 @@ impl Accelerators {
     #[must_use]
     pub const fn with_byte_layout(mut self) -> Self {
         self.byte_layout_exec = Some(crate::strip::exec_garb_byte_fast_path);
+        self.swizzle_in_place_u8 = Some(crate::swizzle::exec_garb_swizzle_in_place_u8);
         self.rgba8_straight_to_premul = Some(crate::strip_simd::simd_rgba8_straight_to_premul);
         self
     }
@@ -568,6 +574,7 @@ impl Accelerators {
         }
         Self {
             byte_layout_exec: pick!(byte_layout_exec),
+            swizzle_in_place_u8: pick!(swizzle_in_place_u8),
             rgba8_straight_to_premul: pick!(rgba8_straight_to_premul),
             strip_unpack: pick!(strip_unpack),
             strip_pack: pick!(strip_pack),

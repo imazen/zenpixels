@@ -122,6 +122,7 @@ pub(crate) mod raster_rows;
 pub mod scan;
 pub(crate) mod strip;
 pub(crate) mod strip_simd;
+mod swizzle;
 pub mod tonemap;
 pub(crate) mod transfers;
 pub mod ycbcr;
@@ -170,6 +171,7 @@ pub use policy::{
 pub use scan::{
     ClaimVerificationError, PixelCheckError, PixelScanExt, SampleBounds, SampleValidationError,
 };
+pub use swizzle::PixelSwizzleExt;
 #[cfg(feature = "oklab")]
 pub use tonemap::SoftCompress;
 #[cfg(feature = "bt2446a")]

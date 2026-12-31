@@ -9,19 +9,19 @@
 ## summary
 #
 #   pub modules                                24
-#   pub types (struct/enum/trait/alias)       134
+#   pub types (struct/enum/trait/alias)       135
 #   pub consts/statics                        275
 #   free functions                            117
-#   inherent methods                          406
+#   inherent methods                          409
 #   struct fields                             136
 #   enum variants                             233
 #   re-exports                                186
-#   trait roster entries (type × trait)       317
+#   trait roster entries (type × trait)       318
 #   auto-trait-complete types                  49
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          760
+#   (root)                          764
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
@@ -44,7 +44,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1279 lines)
+## items (1283 lines)
 
 pub mod zenpixels_convert
 pub use AlignedSamples
@@ -1281,6 +1281,10 @@ pub fn PixelScanExt::check_samples(&self, SampleBounds) -> core::result::Result<
 pub fn PixelScanExt::measure_and_attach_claims(&mut self) -> zenpixels::claims::SampleClaims
 pub fn PixelScanExt::measure_claims(&self) -> zenpixels::claims::SampleClaims
 pub fn PixelScanExt::verify_claims(&self, zenpixels::claims::SampleClaims) -> core::result::Result<(), ClaimVerificationError>
+pub trait PixelSwizzleExt: swizzle::sealed::Sealed
+pub fn PixelSwizzleExt::swizzle_channels_in_place(&mut self, zenpixels::layout::ChannelOrder) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn PixelSwizzleExt::swizzle_channels_in_place_with_accelerators(&mut self, zenpixels::layout::ChannelOrder, accelerators::Accelerators, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn PixelSwizzleExt::swizzle_channels_in_place_with_pulse(&mut self, zenpixels::layout::ChannelOrder, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub trait PlanarConvertExt: planar::sealed::Sealed [also: planar]
 pub fn PlanarConvertExt::reconstruct_f32(&self, &planar::PlanarReconstructionOptions) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn PlanarConvertExt::reconstruct_into(&self, &mut zenpixels::pixel::view::PixelViewMut<'_>, &planar::PlanarReconstructionOptions) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
@@ -1398,7 +1402,7 @@ zenpixels::groups::ImageSignalView<'_>: plan::PixelConvertExt
 zenpixels::groups::ImageView<'_>: plan::PixelConvertExt
 zenpixels::pixel::BandView<'_>: plan::PixelConvertExt
 zenpixels::pixel::PixelCow<'_>: plan::PixelConvertExt
-zenpixels::pixel::buf::PixelBuf: plan::PixelConvertExt, scan::PixelScanExt
+zenpixels::pixel::buf::PixelBuf: PixelSwizzleExt, plan::PixelConvertExt, scan::PixelScanExt
 zenpixels::pixel::view::PixelView<'_>: plan::PixelConvertExt, scan::PixelScanExt
 zenpixels::pixel::view::PixelViewMut<'_>: plan::PixelConvertExt
 zenpixels::planar::PlanarBuf: plan::PixelConvertExt, planar::PlanarConvertExt

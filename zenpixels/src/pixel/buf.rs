@@ -1185,6 +1185,16 @@ impl PixelBuf {
         mut self,
         format: impl Into<PixelFormat>,
     ) -> Result<Self, At<BufferError>> {
+        self.relabel_format_in_place(format)?;
+        Ok(self)
+    }
+
+    /// Relabel color metadata (or same-sample/packing channel order such as RGB8 ↔ BGR8) in place
+    /// without touching pixel bytes, on both single-slab and banded buffers.
+    pub fn relabel_format_in_place(
+        &mut self,
+        format: impl Into<PixelFormat>,
+    ) -> Result<(), At<BufferError>> {
         let new_spec: PixelFormat = format.into();
         if self.format.layout().sample() != new_spec.layout().sample()
             || self.format.layout().packing() != new_spec.layout().packing()
@@ -1205,7 +1215,7 @@ impl PixelBuf {
         if color_changed {
             self.origin = None;
         }
-        Ok(self)
+        Ok(())
     }
 
     /// Relabel color space on existing [`SampleLayout`].
@@ -1998,6 +2008,9 @@ impl PixelBuf {
 
     /// Permute equal-width color channels in place (`Rgb ↔ Bgr`, `Rgba ↔ Bgra`, `Rgbx ↔ Bgrx`)
     /// across single-slab or banded buffers.
+    #[deprecated(
+        note = "moved to `zenpixels_convert::PixelSwizzleExt::swizzle_channels_in_place` for SIMD acceleration; will be removed in 0.7"
+    )]
     pub fn swizzle_in_place(&mut self, target_order: ChannelOrder) -> Result<(), At<BufferError>> {
         let src_order = self.format.layout().order();
         if src_order == target_order {

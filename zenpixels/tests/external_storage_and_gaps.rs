@@ -255,6 +255,7 @@ fn external_owned_plane_and_try_from_parts_recover() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn swizzle_in_place_rgb_bgr_and_drop_padding_zero_realloc() {
     let mut buf = PixelBuf::from_bytes(
         vec![10, 20, 30, 255, 40, 50, 60, 255],
