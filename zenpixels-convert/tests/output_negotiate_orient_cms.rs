@@ -316,3 +316,360 @@ fn moxcms_icc_transform_and_safe_substitution() {
         );
     }
 }
+
+#[cfg(feature = "cms-moxcms")]
+#[test]
+fn moxcms_bgr_bgra_bgrx_rgbx_parity_with_rgb_rgba_and_lcms() {
+    use std::sync::Arc;
+    use zenpixels::{
+        AlphaMode, ChannelOrder, ColorSpace, PixelFormat, RenderingIntent, SampleLayout, SampleType,
+    };
+    use zenpixels_convert::{
+        CmsBackend, ConvertError, ConvertPolicy, MoxCms, RowPlan, Stop, StopOnly, StopReason,
+    };
+
+    let p3_icc = Arc::<[u8]>::from(zenpixels_convert::icc_profiles::DISPLAY_P3_V4);
+    let mox_pol = ConvertPolicy::permissive()
+        .with_icc_substitution(false)
+        .with_cms(Arc::new(MoxCms));
+
+    // Width > CHUNK_PX (64) to exercise multi-chunk staging and tail loops.
+    let w = 73u32;
+
+    let orders = [
+        (ChannelOrder::Rgb, AlphaMode::None),
+        (ChannelOrder::Bgr, AlphaMode::None),
+        (ChannelOrder::Rgba, AlphaMode::Straight),
+        (ChannelOrder::Bgra, AlphaMode::Straight),
+        (ChannelOrder::Bgra, AlphaMode::Opaque),
+        (ChannelOrder::Rgbx, AlphaMode::Undefined),
+        (ChannelOrder::Bgrx, AlphaMode::Undefined),
+    ];
+
+    for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
+        let sz = sample.byte_size();
+        // Canonical RGBA source pixels in logical (R, G, B, A) order.
+        let mut rgba_src = vec![0u8; w as usize * 4 * sz];
+        for i in 0..w as usize {
+            let r = (i * 3 + 17) as f32 / 255.0;
+            let g = ((i * 7 + 41) % 256) as f32 / 255.0;
+            let b = ((i * 11 + 83) % 256) as f32 / 255.0;
+            let a = ((i * 13 + 29) % 256) as f32 / 255.0;
+            let base = i * 4 * sz;
+            match sample {
+                SampleType::U8 => {
+                    rgba_src[base] = (r * 255.0) as u8;
+                    rgba_src[base + 1] = (g * 255.0) as u8;
+                    rgba_src[base + 2] = (b * 255.0) as u8;
+                    rgba_src[base + 3] = (a * 255.0) as u8;
+                }
+                SampleType::U16 => {
+                    for (c, v) in [r, g, b, a].into_iter().enumerate() {
+                        let code = (v * 65535.0).round() as u16;
+                        rgba_src[base + c * 2..base + (c + 1) * 2]
+                            .copy_from_slice(&code.to_ne_bytes());
+                    }
+                }
+                SampleType::F32 => {
+                    for (c, v) in [r, g, b, a].into_iter().enumerate() {
+                        rgba_src[base + c * 4..base + (c + 1) * 4]
+                            .copy_from_slice(&v.to_ne_bytes());
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        // Reference RGB -> RGB and RGBA -> RGBA MoxCms transforms.
+        let rgb_src_fmt = PixelFormat::new(
+            SampleLayout::new(sample, ChannelOrder::Rgb),
+            ColorSpace::icc(
+                Arc::clone(&p3_icc),
+                3,
+                AlphaMode::None,
+                RenderingIntent::RelativeColorimetric,
+            ),
+        )
+        .unwrap();
+        let rgb_dst_fmt = PixelFormat::new(
+            SampleLayout::new(sample, ChannelOrder::Rgb),
+            ColorSpace::SRGB,
+        )
+        .unwrap();
+        let rgba_src_fmt = PixelFormat::new(
+            SampleLayout::new(sample, ChannelOrder::Rgba),
+            ColorSpace::icc(
+                Arc::clone(&p3_icc),
+                3,
+                AlphaMode::Straight,
+                RenderingIntent::RelativeColorimetric,
+            ),
+        )
+        .unwrap();
+        let rgba_dst_fmt = PixelFormat::new(
+            SampleLayout::new(sample, ChannelOrder::Rgba),
+            ColorSpace::SRGB_ALPHA,
+        )
+        .unwrap();
+
+        let mut rgb_src = vec![0u8; w as usize * 3 * sz];
+        for i in 0..w as usize {
+            rgb_src[i * 3 * sz..(i + 1) * 3 * sz]
+                .copy_from_slice(&rgba_src[i * 4 * sz..i * 4 * sz + 3 * sz]);
+        }
+        let mut ref_rgb_out = vec![0u8; w as usize * 3 * sz];
+        let mut ref_rgba_out = vec![0u8; w as usize * 4 * sz];
+        RowPlan::build(&rgb_src_fmt, &rgb_dst_fmt, &mox_pol, None)
+            .unwrap()
+            .convert_row(&rgb_src, &mut ref_rgb_out, w)
+            .unwrap();
+        RowPlan::build(&rgba_src_fmt, &rgba_dst_fmt, &mox_pol, None)
+            .unwrap()
+            .convert_row(&rgba_src, &mut ref_rgba_out, w)
+            .unwrap();
+
+        let opaque_bytes: &[u8] = match sample {
+            SampleType::U8 => &[255],
+            SampleType::U16 => &[255, 255],
+            SampleType::F32 => &1.0f32.to_ne_bytes(),
+            _ => unreachable!(),
+        };
+
+        for &(so, sa) in &orders {
+            let src_fmt = PixelFormat::new(
+                SampleLayout::new(sample, so),
+                ColorSpace::icc(
+                    Arc::clone(&p3_icc),
+                    3,
+                    sa,
+                    RenderingIntent::RelativeColorimetric,
+                ),
+            )
+            .unwrap();
+            let s_ch = so.channels();
+            let mut src = vec![0u8; w as usize * s_ch * sz];
+            for i in 0..w as usize {
+                let b0 = i * 4 * sz;
+                let dst_b = i * s_ch * sz;
+                if matches!(
+                    so,
+                    ChannelOrder::Bgr | ChannelOrder::Bgra | ChannelOrder::Bgrx
+                ) {
+                    src[dst_b..dst_b + sz].copy_from_slice(&rgba_src[b0 + 2 * sz..b0 + 3 * sz]);
+                    src[dst_b + sz..dst_b + 2 * sz]
+                        .copy_from_slice(&rgba_src[b0 + sz..b0 + 2 * sz]);
+                    src[dst_b + 2 * sz..dst_b + 3 * sz].copy_from_slice(&rgba_src[b0..b0 + sz]);
+                } else {
+                    src[dst_b..dst_b + 3 * sz].copy_from_slice(&rgba_src[b0..b0 + 3 * sz]);
+                }
+                if s_ch == 4 {
+                    src[dst_b + 3 * sz..dst_b + 4 * sz]
+                        .copy_from_slice(&rgba_src[b0 + 3 * sz..b0 + 4 * sz]);
+                }
+            }
+
+            for &(do_, da) in &orders {
+                let dst_fmt = PixelFormat::new(
+                    SampleLayout::new(sample, do_),
+                    ColorSpace::SRGB.with_alpha(da),
+                )
+                .unwrap();
+                assert!(
+                    MoxCms.supports_formats(&src_fmt, &dst_fmt),
+                    "MoxCms must support {sample:?} {so:?}({sa:?}) -> {do_:?}({da:?})"
+                );
+                let plan = RowPlan::build(&src_fmt, &dst_fmt, &mox_pol, None).unwrap();
+                let d_ch = do_.channels();
+                let mut out = vec![0u8; w as usize * d_ch * sz];
+                // Also verify zero heap allocations during row execution!
+                let allocs = allocation_counter::measure(|| {
+                    plan.convert_row(&src, &mut out, w).unwrap();
+                });
+                assert_eq!(
+                    allocs.count_total, 0,
+                    "MoxCms transform_row allocated for {sample:?} {so:?} -> {do_:?}"
+                );
+
+                // Bit-exact parity against RGB/RGBA MoxCms reference!
+                let ref_color_src = if s_ch == 4 && d_ch == 4 {
+                    &ref_rgba_out
+                } else {
+                    &ref_rgb_out
+                };
+                let ref_stride = if s_ch == 4 && d_ch == 4 {
+                    4 * sz
+                } else {
+                    3 * sz
+                };
+                let expect_opaque_4th = (do_.has_alpha_slot()
+                    && (da == AlphaMode::Opaque
+                        || !so.has_alpha_slot()
+                        || sa == AlphaMode::Opaque))
+                    || do_.has_padding_slot();
+
+                for i in 0..w as usize {
+                    let rb = i * ref_stride;
+                    let ob = i * d_ch * sz;
+                    if matches!(
+                        do_,
+                        ChannelOrder::Bgr | ChannelOrder::Bgra | ChannelOrder::Bgrx
+                    ) {
+                        assert_eq!(
+                            &out[ob..ob + sz],
+                            &ref_color_src[rb + 2 * sz..rb + 3 * sz],
+                            "B mismatch {sample:?} {so:?}->{do_:?} px={i}"
+                        );
+                        assert_eq!(
+                            &out[ob + sz..ob + 2 * sz],
+                            &ref_color_src[rb + sz..rb + 2 * sz],
+                            "G mismatch {sample:?} {so:?}->{do_:?} px={i}"
+                        );
+                        assert_eq!(
+                            &out[ob + 2 * sz..ob + 3 * sz],
+                            &ref_color_src[rb..rb + sz],
+                            "R mismatch {sample:?} {so:?}->{do_:?} px={i}"
+                        );
+                    } else {
+                        assert_eq!(
+                            &out[ob..ob + 3 * sz],
+                            &ref_color_src[rb..rb + 3 * sz],
+                            "RGB mismatch {sample:?} {so:?}->{do_:?} px={i}"
+                        );
+                    }
+                    if d_ch == 4 {
+                        let expected_a = if expect_opaque_4th {
+                            opaque_bytes
+                        } else {
+                            &rgba_src[i * 4 * sz + 3 * sz..i * 4 * sz + 4 * sz]
+                        };
+                        assert_eq!(
+                            &out[ob + 3 * sz..ob + 4 * sz],
+                            expected_a,
+                            "4th channel mismatch {sample:?} {so:?}({sa:?})->{do_:?}({da:?}) px={i}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Cross-backend parity against Lcms on Display P3 ICC -> sRGB for BGRA8/BGR8/BGRX8/RGBX8.
+    #[cfg(feature = "cms-lcms")]
+    {
+        let lcms_pol = ConvertPolicy::permissive()
+            .with_icc_substitution(false)
+            .with_cms(Arc::new(zenpixels_convert::Lcms));
+        for &(so, sa, do_, da) in &[
+            (
+                ChannelOrder::Bgr,
+                AlphaMode::None,
+                ChannelOrder::Bgr,
+                AlphaMode::None,
+            ),
+            (
+                ChannelOrder::Bgra,
+                AlphaMode::Straight,
+                ChannelOrder::Bgra,
+                AlphaMode::Straight,
+            ),
+            (
+                ChannelOrder::Bgrx,
+                AlphaMode::Undefined,
+                ChannelOrder::Bgra,
+                AlphaMode::Straight,
+            ),
+            (
+                ChannelOrder::Rgbx,
+                AlphaMode::Undefined,
+                ChannelOrder::Bgr,
+                AlphaMode::None,
+            ),
+        ] {
+            let src_fmt = PixelFormat::new(
+                SampleLayout::new(SampleType::U8, so),
+                ColorSpace::icc(
+                    Arc::clone(&p3_icc),
+                    3,
+                    sa,
+                    RenderingIntent::RelativeColorimetric,
+                ),
+            )
+            .unwrap();
+            let dst_fmt = PixelFormat::new(
+                SampleLayout::new(SampleType::U8, do_),
+                ColorSpace::SRGB.with_alpha(da),
+            )
+            .unwrap();
+            let src: Vec<u8> = (0..w as usize * so.channels())
+                .map(|i| ((i * 31 + 17) & 0xFF) as u8)
+                .collect();
+            let mut out_mox = vec![0u8; w as usize * do_.channels()];
+            let mut out_lcms = vec![0u8; w as usize * do_.channels()];
+            RowPlan::build(&src_fmt, &dst_fmt, &mox_pol, None)
+                .unwrap()
+                .convert_row(&src, &mut out_mox, w)
+                .unwrap();
+            RowPlan::build(&src_fmt, &dst_fmt, &lcms_pol, None)
+                .unwrap()
+                .convert_row(&src, &mut out_lcms, w)
+                .unwrap();
+            let max_diff = out_mox
+                .iter()
+                .zip(out_lcms.iter())
+                .map(|(&a, &b)| a.abs_diff(b))
+                .max()
+                .unwrap_or(0);
+            assert!(
+                max_diff <= 5,
+                "MoxCms vs Lcms {so:?}->{do_:?} max_diff={max_diff} exceeded bound"
+            );
+        }
+    }
+
+    // Existing guardrails remain intact on BGRA: AbsoluteColorimetric refused & Pulse honored.
+    let bgra_abs = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::icc(
+            Arc::clone(&p3_icc),
+            3,
+            AlphaMode::Straight,
+            RenderingIntent::AbsoluteColorimetric,
+        ),
+    )
+    .unwrap();
+    assert!(!MoxCms.supports_formats(&bgra_abs, &PixelFormat::BGRA8_SRGB));
+    assert_eq!(
+        *MoxCms
+            .build_transform(&bgra_abs, &PixelFormat::BGRA8_SRGB, None)
+            .err()
+            .unwrap()
+            .error(),
+        ConvertError::UnsupportedRoute
+    );
+
+    struct AlwaysStop;
+    impl Stop for AlwaysStop {
+        fn check(&self) -> Result<(), StopReason> {
+            Err(StopReason::Cancelled)
+        }
+    }
+    let bgra_rel = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::icc(
+            p3_icc,
+            3,
+            AlphaMode::Straight,
+            RenderingIntent::RelativeColorimetric,
+        ),
+    )
+    .unwrap();
+    let stop = StopOnly::new(AlwaysStop);
+    assert!(matches!(
+        MoxCms
+            .build_transform(&bgra_rel, &PixelFormat::BGRA8_SRGB, Some(&stop))
+            .err()
+            .unwrap()
+            .error(),
+        ConvertError::Cancelled(_)
+    ));
+}
