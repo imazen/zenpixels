@@ -1835,8 +1835,10 @@ mod sealed {
 /// Also re-exported as [`ConvertExt`] so callers can import either name without ambiguity.
 /// Packed sources forward into [`PixelPlan`]'s type-erased execution core; planar and multi-layer
 /// sources route through [`ConvertPlan`](crate::ConvertPlan) (taking a 1-pass SIMD fast path when
-/// bit-exact, or bounded 16-row streaming otherwise, and refusing unacknowledged gain maps on
-/// `ImageView` / `ImageBuf`).
+/// bit-exact, or bounded 16-row streaming otherwise, and refusing unacknowledged gain maps and
+/// unresolved [`ColorContribution::Separate`](zenpixels::ColorContribution::Separate) spot channels
+/// on `ImageView` / `ImageBuf`; convert `image.primary()` directly to opt in to primary-only
+/// conversion).
 pub trait PixelConvertExt: sealed::Sealed {
     /// Convert `self` into a newly allocated tightly packed [`PixelBuf`].
     ///
@@ -2303,10 +2305,7 @@ impl PixelConvertExt for zenpixels::ImageView<'_> {
         added_alpha: AlphaMode,
         policy: &ConvertPolicy,
     ) -> Result<PixelBuf, At<ConvertError>> {
-        if self
-            .groups_iter()
-            .any(|g| matches!(g.role(), zenpixels::GroupRole::GainMap { .. }))
-        {
+        if crate::convert_plan::has_unrendered_group(self, false) {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         self.primary()
@@ -2320,10 +2319,7 @@ impl PixelConvertExt for zenpixels::ImageView<'_> {
         policy: &ConvertPolicy,
         peak: PeakSource,
     ) -> Result<PixelBuf, At<ConvertError>> {
-        if self
-            .groups_iter()
-            .any(|g| matches!(g.role(), zenpixels::GroupRole::GainMap { .. }))
-        {
+        if crate::convert_plan::has_unrendered_group(self, false) {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         self.primary()
@@ -2346,10 +2342,7 @@ impl PixelConvertExt for zenpixels::ImageView<'_> {
         policy: &ConvertPolicy,
         peak: PeakSource,
     ) -> Result<(), At<ConvertError>> {
-        if self
-            .groups_iter()
-            .any(|g| matches!(g.role(), zenpixels::GroupRole::GainMap { .. }))
-        {
+        if crate::convert_plan::has_unrendered_group(self, false) {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         self.primary().convert_into_with_peak(dst, policy, peak)

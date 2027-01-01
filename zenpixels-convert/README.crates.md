@@ -46,9 +46,10 @@ infallible, and zero-allocation.
 Under the hood, `ConvertPlan` runs a 1-pass SIMD `planar_simd` fast path whenever bit-exact
 with `RowPlan`, and otherwise streams bounded 16-row strips directly into the destination
 `PixelSink` without allocating a full-frame intermediate buffer. `ConvertPlan::convert_image`
-always refuses unacknowledged `GroupRole::GainMap`; use `ConvertPlan::convert_image_with_gain_map`
-or `ConvertPlan::convert_image_with_options` (and their `*_into*` sink counterparts) to render
-dual-layer HDR images.
+refuses images that still need spot colors or a gain map rendered. To render a gain map, use
+`ConvertPlan::convert_image_with_gain_map` or `ConvertPlan::convert_image_with_options`.
+These routes also refuse separate spot channels. If you only want the primary signal, pass
+`image.primary()` to `ConvertPlan::convert_signal`.
 
 ## Which API should I pick?
 

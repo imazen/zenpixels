@@ -8,19 +8,23 @@
 //!   otherwise streams through bounded 16-row reconstruction + conversion (zero full-frame
 //!   intermediate buffer).
 //! - [`ConvertPlan::convert_image`] / [`ConvertPlan::convert_image_into`] convert an
-//!   [`ImageView`] and **refuse** images carrying a [`GroupRole::GainMap`] unless gain-map
-//!   rendering is explicitly requested via `convert_image_with_gain_map` /
-//!   `convert_image_into_with_gain_map` / `convert_gain_map` / `convert_gain_map_into`,
-//!   preventing silent HDR gain-map loss.
+//!   [`ImageView`] and **refuse** images carrying an unresolved [`ColorContribution::Separate`]
+//!   spot channel or an unacknowledged [`GroupRole::GainMap`] (unless gain-map rendering is
+//!   explicitly requested via `convert_image_with_gain_map` /
+//!   `convert_image_into_with_gain_map` / `convert_gain_map` / `convert_gain_map_into`),
+//!   preventing silent loss of uncomposited ink plates or HDR gain maps. Callers opting in to
+//!   discard separate spots or gain maps convert [`ImageView::primary`] directly via
+//!   [`ConvertPlan::convert_signal`] / [`ConvertPlan::convert_signal_into`] (or
+//!   `image.primary().convert_to(...)`).
 
 use how_far::Pulse;
 use whereat::At;
 #[cfg(feature = "gainmap")]
 use zenpixels::GainMapView;
 use zenpixels::{
-    AlphaMode, ColorOrigin, GroupRole, HdrMetadata, ImageSignalView, ImageView, Orientation,
-    PeakSource, PixelBuf, PixelFormat, PixelSink, PixelSource, PlanarView, SampleClaims,
-    SampleType,
+    AlphaMode, ChannelKind, ColorContribution, ColorOrigin, GroupRole, HdrMetadata,
+    ImageSignalView, ImageView, Orientation, PeakSource, PixelBuf, PixelFormat, PixelSink,
+    PixelSource, PlanarView, SampleClaims, SampleType,
 };
 
 use crate::error::{ConvertError, err_at};
@@ -127,11 +131,23 @@ fn alloc_planar_dst_buf(
     }
 }
 
+pub(crate) fn has_unrendered_group(image: &ImageView<'_>, allow_gain_map: bool) -> bool {
+    image.groups_iter().any(|g| match g.role() {
+        GroupRole::GainMap { .. } => !allow_gain_map,
+        GroupRole::Channel {
+            kind: ChannelKind::SpotColor(spot),
+            ..
+        } => spot.contribution() == ColorContribution::Separate,
+        _ => false,
+    })
+}
+
 /// High-level conversion entry point across packed, planar, and multi-layer images.
 ///
 /// Use [`PixelPlan`] when you already have packed pixels (`PixelView` / `PixelBuf`).
 /// Use `ConvertPlan` when handling polymorphic [`ImageSignalView`]s (packed or planar)
-/// or multi-group [`ImageView`]s where attached gain maps must never be silently dropped.
+/// or multi-group [`ImageView`]s where attached gain maps and uncomposited
+/// [`ColorContribution::Separate`] spot plates must never be silently dropped.
 pub struct ConvertPlan;
 
 impl ConvertPlan {
@@ -283,38 +299,42 @@ impl ConvertPlan {
         }
     }
 
-    /// Convert a multi-group [`ImageView`] to `dst` without silently discarding a gain map.
+    /// Convert a multi-group [`ImageView`] to `dst` without silently discarding a gain map or an
+    /// unresolved [`ColorContribution::Separate`] spot channel.
     ///
-    /// **Safety contract:** Always refuses images carrying a [`GroupRole::GainMap`] with
-    /// `Err(ConvertError::UnsupportedRoute)` (regardless of enabled features). Non-rendering
-    /// auxiliaries (`Depth`, `Matte`, `SpotColor`, `Thermal`, `Data`) do not block primary
-    /// conversion. Use [`Self::convert_image_with_gain_map`] (with the `gainmap` feature) or
-    /// [`Self::convert_gain_map`] to render dual-layer HDR images.
+    /// **Safety contract:** Always refuses images carrying a [`GroupRole::GainMap`] or a
+    /// [`ChannelKind::SpotColor`] with [`ColorContribution::Separate`] with
+    /// `Err(ConvertError::UnsupportedRoute)` (regardless of enabled features). Already-composited
+    /// [`ColorContribution::Applied`] spot channels and non-rendering auxiliaries (`Depth`,
+    /// `Matte`, `Thermal`, `Data`, other scalar channels) do not block primary conversion.
+    ///
+    /// To render dual-layer HDR images, use [`Self::convert_image_with_gain_map`] (with the
+    /// `gainmap` feature) or [`Self::convert_gain_map`]. To intentionally discard separate spot
+    /// channels or gain maps and convert only the primary signal, pass `image.primary()` to
+    /// [`Self::convert_signal`] (or `image.primary().convert_to(...)`).
     pub fn convert_image(
         image: &ImageView<'_>,
         dst: &PixelFormat,
         policy: &ConvertPolicy,
     ) -> Result<PixelBuf, At<ConvertError>> {
-        let has_gain_map = image
-            .groups_iter()
-            .any(|g| matches!(g.role(), GroupRole::GainMap { .. }));
-        if has_gain_map {
+        if has_unrendered_group(image, false) {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         Self::convert_signal(image.primary(), dst, policy)
     }
 
     /// Convert a multi-group [`ImageView`] directly into an existing [`PixelSink`] without
-    /// silently discarding a gain map.
+    /// silently discarding a gain map or an unresolved [`ColorContribution::Separate`] spot
+    /// channel.
+    ///
+    /// To intentionally discard separate spot channels or gain maps and convert only the primary
+    /// signal, pass `image.primary()` to [`Self::convert_signal_into`].
     pub fn convert_image_into<D: PixelSink + ?Sized>(
         image: &ImageView<'_>,
         dst: &mut D,
         policy: &ConvertPolicy,
     ) -> Result<(), At<ConvertError>> {
-        let has_gain_map = image
-            .groups_iter()
-            .any(|g| matches!(g.role(), GroupRole::GainMap { .. }));
-        if has_gain_map {
+        if has_unrendered_group(image, false) {
             return Err(err_at(ConvertError::UnsupportedRoute));
         }
         Self::convert_signal_into(image.primary(), dst, policy)
@@ -323,10 +343,11 @@ impl ConvertPlan {
     /// Convert a multi-group [`ImageView`] to `dst` with optional ISO 21496-1 gain-map rendering
     /// (`gainmap` feature enabled).
     ///
-    /// **Safety contract:** If `image` carries a [`GroupRole::GainMap`] and `gain_map` is `None`,
-    /// returns `Err(ConvertError::UnsupportedRoute)` instead of silently discarding the HDR
-    /// gain map. Pass `Some(&GainMapApplyConfig::...)` to stream gain-map reconstruction into
-    /// `dst` without a full-frame HDR intermediate.
+    /// **Safety contract:** Always refuses unresolved [`ColorContribution::Separate`] spot
+    /// channels, and refuses an attached [`GroupRole::GainMap`] when `gain_map` is `None`,
+    /// returning `Err(ConvertError::UnsupportedRoute)` instead of silently discarding uncomposited
+    /// ink or the HDR gain map. Pass `Some(&GainMapApplyConfig::...)` to stream gain-map
+    /// reconstruction into `dst` without a full-frame HDR intermediate.
     ///
     /// When a gain map is rendered, uses [`PlanarReconstructionOptions::nearest()`] by default so
     /// output is 0-bit identical to eager `apply_gain_map_with`; use
@@ -359,6 +380,9 @@ impl ConvertPlan {
 
     /// Convert a multi-group [`ImageView`] with explicit [`PeakSource`],
     /// [`PlanarReconstructionOptions`], and optional [`Pulse`] (`gainmap` feature enabled).
+    ///
+    /// Refuses unresolved [`ColorContribution::Separate`] spot channels and unacknowledged
+    /// [`GroupRole::GainMap`]s with `Err(ConvertError::UnsupportedRoute)`.
     #[cfg(feature = "gainmap")]
     pub fn convert_image_with_options(
         image: &ImageView<'_>,
@@ -369,28 +393,35 @@ impl ConvertPlan {
         planar_options: PlanarReconstructionOptions,
         pulse: Option<&dyn Pulse>,
     ) -> Result<PixelBuf, At<ConvertError>> {
-        let has_gain_map = image
-            .groups_iter()
-            .any(|g| matches!(g.role(), GroupRole::GainMap { .. }));
-        match (has_gain_map, gain_map) {
-            (true, None) => Err(err_at(ConvertError::UnsupportedRoute)),
-            (true, Some(gm_cfg)) => image
+        if has_unrendered_group(image, gain_map.is_some()) {
+            return Err(err_at(ConvertError::UnsupportedRoute));
+        }
+        if let Some(gm_cfg) = gain_map
+            && image
+                .groups_iter()
+                .any(|g| matches!(g.role(), GroupRole::GainMap { .. }))
+        {
+            image
                 .lazy_hdr(gm_cfg, planar_options)?
                 .lazy_convert_with_peak(dst, policy, peak)?
-                .collect_buf(pulse),
-            (false, _) => Self::convert_signal_with_options(
+                .collect_buf(pulse)
+        } else {
+            Self::convert_signal_with_options(
                 image.primary(),
                 dst,
                 policy,
                 peak,
                 planar_options,
                 pulse,
-            ),
+            )
         }
     }
 
     /// Convert a multi-group [`ImageView`] directly into an existing [`PixelSink`] with optional
     /// ISO 21496-1 gain-map rendering (`gainmap` feature enabled).
+    ///
+    /// Refuses unresolved [`ColorContribution::Separate`] spot channels and unacknowledged
+    /// [`GroupRole::GainMap`]s with `Err(ConvertError::UnsupportedRoute)`.
     #[cfg(feature = "gainmap")]
     pub fn convert_image_into_with_gain_map<D: PixelSink + ?Sized>(
         image: &ImageView<'_>,
@@ -419,6 +450,9 @@ impl ConvertPlan {
 
     /// Convert a multi-group [`ImageView`] directly into an existing [`PixelSink`] with explicit
     /// [`PeakSource`], [`PlanarReconstructionOptions`], and optional [`Pulse`] (`gainmap` feature enabled).
+    ///
+    /// Refuses unresolved [`ColorContribution::Separate`] spot channels and unacknowledged
+    /// [`GroupRole::GainMap`]s with `Err(ConvertError::UnsupportedRoute)`.
     #[cfg(feature = "gainmap")]
     pub fn convert_image_into_with_options<D: PixelSink + ?Sized>(
         image: &ImageView<'_>,
@@ -429,24 +463,28 @@ impl ConvertPlan {
         planar_options: PlanarReconstructionOptions,
         pulse: Option<&dyn Pulse>,
     ) -> Result<(), At<ConvertError>> {
-        let has_gain_map = image
-            .groups_iter()
-            .any(|g| matches!(g.role(), GroupRole::GainMap { .. }));
+        if has_unrendered_group(image, gain_map.is_some()) {
+            return Err(err_at(ConvertError::UnsupportedRoute));
+        }
         let dst_fmt = dst.sink_format().clone();
-        match (has_gain_map, gain_map) {
-            (true, None) => Err(err_at(ConvertError::UnsupportedRoute)),
-            (true, Some(gm_cfg)) => image
+        if let Some(gm_cfg) = gain_map
+            && image
+                .groups_iter()
+                .any(|g| matches!(g.role(), GroupRole::GainMap { .. }))
+        {
+            image
                 .lazy_hdr(gm_cfg, planar_options)?
                 .lazy_convert_with_peak(&dst_fmt, policy, peak)?
-                .pipe_into(dst, pulse),
-            (false, _) => Self::convert_signal_into_with_options(
+                .pipe_into(dst, pulse)
+        } else {
+            Self::convert_signal_into_with_options(
                 image.primary(),
                 dst,
                 policy,
                 peak,
                 planar_options,
                 pulse,
-            ),
+            )
         }
     }
 

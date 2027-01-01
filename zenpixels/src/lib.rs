@@ -79,6 +79,8 @@ pub mod pixel_types;
 pub mod planar;
 pub mod plane;
 pub mod sample;
+mod spot;
+pub use spot::{ColorContribution, SpotColor};
 pub mod storage;
 pub mod stream;
 

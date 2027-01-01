@@ -695,7 +695,16 @@ fn gain_maps_planar_rgb_and_raw_groups_keep_semantics_and_lockstep_orientation()
             .unwrap();
         image
             .add_group(
-                GroupRole::spot_color([0.25, 0.5, 0.75, 1.0], false),
+                GroupRole::spot_color(
+                    0,
+                    zenpixels::SpotColor::codec_rgb(
+                        [0.25, 0.5, 0.75],
+                        1.0,
+                        zenpixels::ColorContribution::Separate,
+                    )
+                    .unwrap(),
+                    None,
+                ),
                 GridRegistration::CoSited,
                 raw_group(11, 19),
             )
@@ -1071,10 +1080,14 @@ fn channel_identity_is_distinct_from_kind_and_application_data() {
     use zenpixels::{ChannelKind, MatteKind};
     let mut image = ImageBuf::from_primary(PixelBuf::new(3, 1, PixelFormat::RGB8_SRGB).unwrap());
     let grid = GridRegistration::CoSited;
-    let spot = ChannelKind::SpotColor {
-        linear_rgba: [0.2, 0.5, 1.0, 0.9],
-        applied: true,
-    };
+    let spot = ChannelKind::SpotColor(
+        zenpixels::SpotColor::codec_rgb(
+            [0.2, 0.5, 1.0],
+            0.9,
+            zenpixels::ColorContribution::Applied,
+        )
+        .unwrap(),
+    );
     let kinds = [
         ChannelKind::Alpha(AlphaMode::Straight),
         ChannelKind::Alpha(AlphaMode::Premultiplied),
@@ -1128,15 +1141,28 @@ fn scalar_channels_require_unambiguous_numeric_samples_and_registration() {
     let mut image = ImageBuf::from_primary(PixelBuf::new(5, 3, PixelFormat::RGB8_SRGB).unwrap());
     let grid = GridRegistration::CoSited;
     let thermal = ChannelKind::Thermal;
+    // Invalid coordinates now fail before either group constructor can receive them.
+    assert!(
+        zenpixels::SpotColor::codec_rgb(
+            [f32::NAN; 3],
+            f32::NAN,
+            zenpixels::ColorContribution::Separate
+        )
+        .is_none()
+    );
     for (kind, signal) in [
         (ChannelKind::Alpha(AlphaMode::None), raw_group(5, 3)),
         (ChannelKind::Alpha(AlphaMode::Undefined), raw_group(5, 3)),
         (
-            ChannelKind::SpotColor {
-                linear_rgba: [f32::NAN; 4],
-                applied: false,
-            },
-            raw_group(5, 3),
+            ChannelKind::SpotColor(
+                zenpixels::SpotColor::codec_rgb(
+                    [0.1, 0.2, 0.3],
+                    1.0,
+                    zenpixels::ColorContribution::Separate,
+                )
+                .unwrap(),
+            ),
+            PixelBuf::new(5, 3, PixelFormat::RGB8_SRGB).unwrap().into(),
         ),
         (
             thermal,
