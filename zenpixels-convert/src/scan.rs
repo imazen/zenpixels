@@ -9,6 +9,7 @@
 use archmage::prelude::*;
 use zenpixels::{ChannelOrder, ExactDepth, PixelBuf, PixelView, SampleClaims, SampleType};
 
+mod uniform;
 mod validation;
 pub use validation::{
     ClaimVerificationError, PixelCheckError, SampleBounds, SampleValidationError,
@@ -741,6 +742,19 @@ pub trait PixelScanExt: sealed::Sealed {
     /// Exact depth is checked against the requested code grid, including when
     /// the measured minimum depth differs.
     fn verify_claims(&self, required: SampleClaims) -> Result<(), ClaimVerificationError>;
+
+    /// Return `true` when every active pixel has identical active channel bits.
+    ///
+    /// Compares all active channels — including stored alpha even when the format
+    /// declares [`AlphaMode::Opaque`](zenpixels::AlphaMode::Opaque) — using bitwise
+    /// sample equality (`+0.0` and `-0.0` differ; identical `NaN` bit patterns match).
+    /// Unused `Rgbx`/`Bgrx` padding slots, unused [`BitPacking`](zenpixels::BitPacking)
+    /// bits, and row-stride padding bytes are ignored.
+    ///
+    /// Scans rows with early exit on the first differing pixel, performs zero heap
+    /// allocation, and works across strided and banded views.
+    #[must_use]
+    fn is_uniform(&self) -> bool;
 }
 
 impl PixelScanExt for PixelView<'_> {
@@ -762,6 +776,11 @@ impl PixelScanExt for PixelView<'_> {
     fn verify_claims(&self, required: SampleClaims) -> Result<(), ClaimVerificationError> {
         validation::verify_claims(self, required)
     }
+
+    #[inline]
+    fn is_uniform(&self) -> bool {
+        uniform::is_uniform(self)
+    }
 }
 
 impl PixelScanExt for PixelBuf {
@@ -782,6 +801,11 @@ impl PixelScanExt for PixelBuf {
 
     fn verify_claims(&self, required: SampleClaims) -> Result<(), ClaimVerificationError> {
         self.as_view().verify_claims(required)
+    }
+
+    #[inline]
+    fn is_uniform(&self) -> bool {
+        self.as_view().is_uniform()
     }
 }
 

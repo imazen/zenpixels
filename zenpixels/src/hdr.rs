@@ -244,117 +244,6 @@ impl MasteringDisplay {
     };
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn diffuse_white_defaults_to_bt2408() {
-        assert_eq!(DiffuseWhite::default(), DiffuseWhite::BT2408);
-        assert_eq!(DiffuseWhite::BT2408.nits(), 203.0);
-        assert_eq!(DiffuseWhite::new(100.0).unwrap().nits(), 100.0);
-    }
-
-    #[test]
-    fn diffuse_white_custom_anchor_round_trips() {
-        // Anchor metadata is byte-identical-preserved through the constructor:
-        // a custom 100 cd/m² (HDR home-tier mastering) and 10 000 cd/m² (PQ
-        // peak) both round-trip through `new` → `nits` losslessly.
-        assert_eq!(DiffuseWhite::new(100.0).unwrap().nits(), 100.0);
-        assert_eq!(DiffuseWhite::new(10_000.0).unwrap().nits(), 10_000.0);
-        // PartialEq honours bit equality (see the impl above) so two
-        // independently constructed anchors compare equal.
-        assert_eq!(DiffuseWhite::new(203.0), Some(DiffuseWhite::BT2408));
-    }
-
-    #[test]
-    fn diffuse_white_accepts_positive_finite_bounds_and_const_construction() {
-        const CUSTOM: DiffuseWhite = DiffuseWhite::new_or_panic(100.0);
-        assert_eq!(CUSTOM.nits(), 100.0);
-        for nits in [f32::from_bits(1), f32::MIN_POSITIVE, f32::MAX] {
-            assert_eq!(
-                DiffuseWhite::new(nits).unwrap().nits().to_bits(),
-                nits.to_bits()
-            );
-        }
-    }
-
-    #[test]
-    fn diffuse_white_new_returns_none_for_invalid() {
-        for invalid in [
-            0.0,
-            -0.0,
-            -100.0,
-            f32::NAN,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-        ] {
-            assert_eq!(DiffuseWhite::new(invalid), None);
-        }
-    }
-
-    #[test]
-    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
-    fn diffuse_white_rejects_zero() {
-        let _ = DiffuseWhite::new_or_panic(0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
-    fn diffuse_white_rejects_negative_zero() {
-        let _ = DiffuseWhite::new_or_panic(-0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
-    fn diffuse_white_rejects_negative() {
-        let _ = DiffuseWhite::new_or_panic(-100.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
-    fn diffuse_white_rejects_nan() {
-        let _ = DiffuseWhite::new_or_panic(f32::NAN);
-    }
-
-    #[test]
-    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
-    fn diffuse_white_rejects_infinity() {
-        let _ = DiffuseWhite::new_or_panic(f32::INFINITY);
-    }
-
-    #[test]
-    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
-    fn diffuse_white_rejects_negative_infinity() {
-        let _ = DiffuseWhite::new_or_panic(f32::NEG_INFINITY);
-    }
-
-    #[test]
-    fn content_light_level_clone_eq() {
-        let a = ContentLightLevel::new(100, 50);
-        let b = a;
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    #[cfg(feature = "std")]
-    fn content_light_level_hash() {
-        use core::hash::{Hash, Hasher};
-        let a = ContentLightLevel::new(100, 50);
-        let b = a;
-        let mut h1 = std::hash::DefaultHasher::new();
-        a.hash(&mut h1);
-        let mut h2 = std::hash::DefaultHasher::new();
-        b.hash(&mut h2);
-        assert_eq!(h1.finish(), h2.finish());
-    }
-
-    #[test]
-    fn mastering_display_constants() {
-        assert_eq!(MasteringDisplay::HDR10_REFERENCE.max_luminance, 10000.0);
-        assert_eq!(MasteringDisplay::DISPLAY_P3_1000.max_luminance, 1000.0);
-    }
-}
-
 /// Exact PNG 3 / ITU-T H.274 `cLLI` content light-level codes (`0.0001 cd/m²` precision).
 ///
 /// Separate from the integer-nit [`ContentLightLevel`] view so sub-nit PNG `cLLI`
@@ -553,5 +442,116 @@ impl HlgRendering {
     /// Effective gamma including the explicitly selected surround assumption.
     pub const fn system_gamma(self) -> f32 {
         f32::from_bits(self.gamma_bits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn diffuse_white_defaults_to_bt2408() {
+        assert_eq!(DiffuseWhite::default(), DiffuseWhite::BT2408);
+        assert_eq!(DiffuseWhite::BT2408.nits(), 203.0);
+        assert_eq!(DiffuseWhite::new(100.0).unwrap().nits(), 100.0);
+    }
+
+    #[test]
+    fn diffuse_white_custom_anchor_round_trips() {
+        // Anchor metadata is byte-identical-preserved through the constructor:
+        // a custom 100 cd/m² (HDR home-tier mastering) and 10 000 cd/m² (PQ
+        // peak) both round-trip through `new` → `nits` losslessly.
+        assert_eq!(DiffuseWhite::new(100.0).unwrap().nits(), 100.0);
+        assert_eq!(DiffuseWhite::new(10_000.0).unwrap().nits(), 10_000.0);
+        // PartialEq honours bit equality (see the impl above) so two
+        // independently constructed anchors compare equal.
+        assert_eq!(DiffuseWhite::new(203.0), Some(DiffuseWhite::BT2408));
+    }
+
+    #[test]
+    fn diffuse_white_accepts_positive_finite_bounds_and_const_construction() {
+        const CUSTOM: DiffuseWhite = DiffuseWhite::new_or_panic(100.0);
+        assert_eq!(CUSTOM.nits(), 100.0);
+        for nits in [f32::from_bits(1), f32::MIN_POSITIVE, f32::MAX] {
+            assert_eq!(
+                DiffuseWhite::new(nits).unwrap().nits().to_bits(),
+                nits.to_bits()
+            );
+        }
+    }
+
+    #[test]
+    fn diffuse_white_new_returns_none_for_invalid() {
+        for invalid in [
+            0.0,
+            -0.0,
+            -100.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
+            assert_eq!(DiffuseWhite::new(invalid), None);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
+    fn diffuse_white_rejects_zero() {
+        let _ = DiffuseWhite::new_or_panic(0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
+    fn diffuse_white_rejects_negative_zero() {
+        let _ = DiffuseWhite::new_or_panic(-0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
+    fn diffuse_white_rejects_negative() {
+        let _ = DiffuseWhite::new_or_panic(-100.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
+    fn diffuse_white_rejects_nan() {
+        let _ = DiffuseWhite::new_or_panic(f32::NAN);
+    }
+
+    #[test]
+    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
+    fn diffuse_white_rejects_infinity() {
+        let _ = DiffuseWhite::new_or_panic(f32::INFINITY);
+    }
+
+    #[test]
+    #[should_panic(expected = "diffuse white must be finite and strictly positive")]
+    fn diffuse_white_rejects_negative_infinity() {
+        let _ = DiffuseWhite::new_or_panic(f32::NEG_INFINITY);
+    }
+
+    #[test]
+    fn content_light_level_clone_eq() {
+        let a = ContentLightLevel::new(100, 50);
+        let b = a;
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    #[cfg(feature = "std")]
+    fn content_light_level_hash() {
+        use core::hash::{Hash, Hasher};
+        let a = ContentLightLevel::new(100, 50);
+        let b = a;
+        let mut h1 = std::hash::DefaultHasher::new();
+        a.hash(&mut h1);
+        let mut h2 = std::hash::DefaultHasher::new();
+        b.hash(&mut h2);
+        assert_eq!(h1.finish(), h2.finish());
+    }
+
+    #[test]
+    fn mastering_display_constants() {
+        assert_eq!(MasteringDisplay::HDR10_REFERENCE.max_luminance, 10000.0);
+        assert_eq!(MasteringDisplay::DISPLAY_P3_1000.max_luminance, 1000.0);
     }
 }
