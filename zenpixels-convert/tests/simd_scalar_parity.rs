@@ -1142,3 +1142,426 @@ fn web_hdr_preset_composition_and_zero_bit_parity() {
         assert_eq!(out_s, out_w, "SCALAR vs WEB_HDR mismatch on {label}");
     }
 }
+
+#[test]
+fn parity_byte_fast_path_bgr_rgbx_gray_and_opaque_canonicalization() {
+    use zenpixels::{
+        AlphaMode, ChannelOrder, ColorSpace, PixelFormat, SampleClaims, SampleLayout, SampleType,
+    };
+
+    // Independent scalar reference oracle for same-color-space layout conversions.
+    fn ref_convert_pixel(
+        src: &[u8],
+        src_ord: ChannelOrder,
+        src_alpha: AlphaMode,
+        dst_ord: ChannelOrder,
+        dst_alpha: AlphaMode,
+        sz: usize,
+        opaque_bytes: &[u8],
+    ) -> Vec<u8> {
+        let mut r = vec![0u8; sz];
+        let mut g = vec![0u8; sz];
+        let mut b = vec![0u8; sz];
+        let mut a = opaque_bytes.to_vec();
+        match src_ord {
+            ChannelOrder::Rgb => {
+                r.copy_from_slice(&src[0..sz]);
+                g.copy_from_slice(&src[sz..2 * sz]);
+                b.copy_from_slice(&src[2 * sz..3 * sz]);
+            }
+            ChannelOrder::Bgr => {
+                b.copy_from_slice(&src[0..sz]);
+                g.copy_from_slice(&src[sz..2 * sz]);
+                r.copy_from_slice(&src[2 * sz..3 * sz]);
+            }
+            ChannelOrder::Rgba => {
+                r.copy_from_slice(&src[0..sz]);
+                g.copy_from_slice(&src[sz..2 * sz]);
+                b.copy_from_slice(&src[2 * sz..3 * sz]);
+                a.copy_from_slice(&src[3 * sz..4 * sz]);
+            }
+            ChannelOrder::Bgra => {
+                b.copy_from_slice(&src[0..sz]);
+                g.copy_from_slice(&src[sz..2 * sz]);
+                r.copy_from_slice(&src[2 * sz..3 * sz]);
+                a.copy_from_slice(&src[3 * sz..4 * sz]);
+            }
+            ChannelOrder::Rgbx => {
+                r.copy_from_slice(&src[0..sz]);
+                g.copy_from_slice(&src[sz..2 * sz]);
+                b.copy_from_slice(&src[2 * sz..3 * sz]);
+            }
+            ChannelOrder::Bgrx => {
+                b.copy_from_slice(&src[0..sz]);
+                g.copy_from_slice(&src[sz..2 * sz]);
+                r.copy_from_slice(&src[2 * sz..3 * sz]);
+            }
+            ChannelOrder::Gray => {
+                r.copy_from_slice(&src[0..sz]);
+                g.copy_from_slice(&src[0..sz]);
+                b.copy_from_slice(&src[0..sz]);
+            }
+            ChannelOrder::GrayAlpha => {
+                r.copy_from_slice(&src[0..sz]);
+                g.copy_from_slice(&src[0..sz]);
+                b.copy_from_slice(&src[0..sz]);
+                a.copy_from_slice(&src[sz..2 * sz]);
+            }
+            _ => unreachable!(),
+        }
+        let force_opaque = (src_alpha == AlphaMode::Opaque || dst_alpha == AlphaMode::Opaque)
+            && (src_ord.has_alpha_slot() || src_ord.has_padding_slot())
+            && dst_ord.has_alpha_slot();
+        if force_opaque || dst_ord.has_padding_slot() {
+            a.copy_from_slice(opaque_bytes);
+        }
+        let mut out = Vec::with_capacity(dst_ord.channels() * sz);
+        match dst_ord {
+            ChannelOrder::Rgb => {
+                out.extend_from_slice(&r);
+                out.extend_from_slice(&g);
+                out.extend_from_slice(&b);
+            }
+            ChannelOrder::Bgr => {
+                out.extend_from_slice(&b);
+                out.extend_from_slice(&g);
+                out.extend_from_slice(&r);
+            }
+            ChannelOrder::Rgba | ChannelOrder::Rgbx => {
+                out.extend_from_slice(&r);
+                out.extend_from_slice(&g);
+                out.extend_from_slice(&b);
+                out.extend_from_slice(&a);
+            }
+            ChannelOrder::Bgra | ChannelOrder::Bgrx => {
+                out.extend_from_slice(&b);
+                out.extend_from_slice(&g);
+                out.extend_from_slice(&r);
+                out.extend_from_slice(&a);
+            }
+            ChannelOrder::Gray => out.extend_from_slice(&r),
+            ChannelOrder::GrayAlpha => {
+                out.extend_from_slice(&r);
+                out.extend_from_slice(&a);
+            }
+            _ => unreachable!(),
+        }
+        out
+    }
+
+    let u8_rgb_specs = [
+        (ChannelOrder::Rgb, AlphaMode::None),
+        (ChannelOrder::Bgr, AlphaMode::None),
+        (ChannelOrder::Rgba, AlphaMode::Straight),
+        (ChannelOrder::Bgra, AlphaMode::Straight),
+        (ChannelOrder::Rgba, AlphaMode::Opaque),
+        (ChannelOrder::Bgra, AlphaMode::Opaque),
+        (ChannelOrder::Rgbx, AlphaMode::Undefined),
+        (ChannelOrder::Bgrx, AlphaMode::Undefined),
+    ];
+    let u8_gray_specs = [
+        (ChannelOrder::Gray, AlphaMode::None),
+        (ChannelOrder::GrayAlpha, AlphaMode::Straight),
+        (ChannelOrder::GrayAlpha, AlphaMode::Opaque),
+    ];
+
+    let widths = [1u32, 3, 7, 16, 31, 64, 73];
+
+    // 1. All U8 RGB/BGR/RGBA/BGRA/RGBX/BGRX x all targets (including Opaque canonicalization).
+    for &(so, sa) in &u8_rgb_specs {
+        for &(do_, da) in &u8_rgb_specs {
+            let src_fmt = PixelFormat::new(
+                SampleLayout::new(SampleType::U8, so),
+                ColorSpace::SRGB.with_alpha(sa),
+            )
+            .unwrap();
+            let dst_fmt = PixelFormat::new(
+                SampleLayout::new(SampleType::U8, do_),
+                ColorSpace::SRGB.with_alpha(da),
+            )
+            .unwrap();
+            let pol_base = ConvertPolicy::permissive();
+            let plan_layout = RowPlan::build(
+                &src_fmt,
+                &dst_fmt,
+                &pol_base.clone().with_accelerators(Accelerators::LAYOUT),
+                None,
+            )
+            .unwrap();
+            let plan_scalar = RowPlan::build(
+                &src_fmt,
+                &dst_fmt,
+                &pol_base.clone().with_accelerators(Accelerators::SCALAR),
+                None,
+            )
+            .unwrap();
+
+            for &w in &widths {
+                let s_bpp = src_fmt.bytes_per_pixel();
+                let d_bpp = dst_fmt.bytes_per_pixel();
+                // Include non-255 alpha/padding bytes (e.g. 0x55) to verify Opaque canonicalization!
+                let src: Vec<u8> = (0..w as usize * s_bpp)
+                    .map(|i| ((i * 53 + 17) & 0xFF) as u8)
+                    .collect();
+                let mut out_l = vec![0u8; w as usize * d_bpp];
+                let mut out_s = vec![0u8; w as usize * d_bpp];
+                plan_layout.convert_row(&src, &mut out_l, w).unwrap();
+                plan_scalar.convert_row(&src, &mut out_s, w).unwrap();
+                assert_eq!(
+                    out_l, out_s,
+                    "LAYOUT vs SCALAR U8 mismatch {so:?}({sa:?})->{do_:?}({da:?}) w={w}"
+                );
+                // Check against independent pixel oracle (ignoring byte 3 on RGBX<->BGRX which
+                // preserves undefined padding via SwapRb4U8).
+                let is_pad_swap = matches!(
+                    (so, do_),
+                    (ChannelOrder::Rgbx, ChannelOrder::Bgrx)
+                        | (ChannelOrder::Bgrx, ChannelOrder::Rgbx)
+                        | (ChannelOrder::Rgbx, ChannelOrder::Rgbx)
+                        | (ChannelOrder::Bgrx, ChannelOrder::Bgrx)
+                );
+                for x in 0..w as usize {
+                    let expected = ref_convert_pixel(
+                        &src[x * s_bpp..(x + 1) * s_bpp],
+                        so,
+                        sa,
+                        do_,
+                        da,
+                        1,
+                        &[255],
+                    );
+                    let got = &out_l[x * d_bpp..(x + 1) * d_bpp];
+                    if is_pad_swap {
+                        assert_eq!(&got[..3], &expected[..3]);
+                    } else {
+                        assert_eq!(
+                            got,
+                            expected.as_slice(),
+                            "oracle mismatch {so:?}({sa:?})->{do_:?}({da:?}) w={w} x={x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. All U8 Gray / GrayAlpha -> RGB/BGR/RGBA/BGRA/RGBX/BGRX/Gray/GrayAlpha.
+    for &(so, sa) in &u8_gray_specs {
+        let src_fmt = PixelFormat::new(
+            SampleLayout::new(SampleType::U8, so),
+            ColorSpace::GRAY_SRGB.with_alpha(sa),
+        )
+        .unwrap();
+        let all_dsts = u8_rgb_specs.iter().chain(u8_gray_specs.iter());
+        for &(do_, da) in all_dsts {
+            let dst_cs = if matches!(do_, ChannelOrder::Gray | ChannelOrder::GrayAlpha) {
+                ColorSpace::GRAY_SRGB.with_alpha(da)
+            } else {
+                ColorSpace::SRGB.with_alpha(da)
+            };
+            let dst_fmt = PixelFormat::new(SampleLayout::new(SampleType::U8, do_), dst_cs).unwrap();
+            let pol_base = ConvertPolicy::permissive();
+            let plan_layout = RowPlan::build(
+                &src_fmt,
+                &dst_fmt,
+                &pol_base.clone().with_accelerators(Accelerators::LAYOUT),
+                None,
+            )
+            .unwrap();
+            let plan_scalar = RowPlan::build(
+                &src_fmt,
+                &dst_fmt,
+                &pol_base.clone().with_accelerators(Accelerators::SCALAR),
+                None,
+            )
+            .unwrap();
+            for &w in &widths {
+                let s_bpp = src_fmt.bytes_per_pixel();
+                let d_bpp = dst_fmt.bytes_per_pixel();
+                let src: Vec<u8> = (0..w as usize * s_bpp)
+                    .map(|i| ((i * 71 + 23) & 0xFF) as u8)
+                    .collect();
+                let mut out_l = vec![0u8; w as usize * d_bpp];
+                let mut out_s = vec![0u8; w as usize * d_bpp];
+                plan_layout.convert_row(&src, &mut out_l, w).unwrap();
+                plan_scalar.convert_row(&src, &mut out_s, w).unwrap();
+                assert_eq!(
+                    out_l, out_s,
+                    "LAYOUT vs SCALAR Gray U8 mismatch {so:?}({sa:?})->{do_:?}({da:?}) w={w}"
+                );
+                for x in 0..w as usize {
+                    let expected = ref_convert_pixel(
+                        &src[x * s_bpp..(x + 1) * s_bpp],
+                        so,
+                        sa,
+                        do_,
+                        da,
+                        1,
+                        &[255],
+                    );
+                    assert_eq!(
+                        &out_l[x * d_bpp..(x + 1) * d_bpp],
+                        expected.as_slice(),
+                        "Gray oracle mismatch {so:?}({sa:?})->{do_:?}({da:?}) w={w} x={x}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 3. Critical invariant: unverified AlphaMode::Opaque MUST canonicalize alpha to 255,
+    //    while proven SampleClaims::all_opaque may skip canonicalization (identity memcpy).
+    let opaque_bgra = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
+    )
+    .unwrap();
+    let unverified_plan = RowPlan::build(
+        &opaque_bgra,
+        &opaque_bgra,
+        &ConvertPolicy::lossless().with_accelerators(Accelerators::LAYOUT),
+        None,
+    )
+    .unwrap();
+    assert!(!unverified_plan.is_identity());
+    let junk = [10u8, 20, 30, 77, 40, 50, 60, 0];
+    let mut fixed = [0u8; 8];
+    unverified_plan.convert_row(&junk, &mut fixed, 2).unwrap();
+    assert_eq!(fixed, [10, 20, 30, 255, 40, 50, 60, 255]);
+
+    let proven_plan = RowPlan::build(
+        &opaque_bgra,
+        &opaque_bgra,
+        &ConvertPolicy::lossless()
+            .with_source_claims(SampleClaims::NONE.with_all_opaque(true))
+            .with_accelerators(Accelerators::LAYOUT),
+        None,
+    )
+    .unwrap();
+    assert!(proven_plan.is_identity());
+
+    // 4. U16 / F16 / F32 BGR / BGRA / RGBX / BGRX / Gray fast paths match SCALAR and oracle.
+    let wide_samples: &[(SampleType, &[u8])] = &[
+        (SampleType::U16, &[0xFF, 0xFF]),
+        (SampleType::F16, &0x3C00u16.to_ne_bytes()),
+        (SampleType::F32, &1.0f32.to_ne_bytes()),
+    ];
+    let wide_pairs = [
+        (
+            ChannelOrder::Bgr,
+            AlphaMode::None,
+            ChannelOrder::Bgra,
+            AlphaMode::Straight,
+        ),
+        (
+            ChannelOrder::Bgr,
+            AlphaMode::None,
+            ChannelOrder::Rgba,
+            AlphaMode::Straight,
+        ),
+        (
+            ChannelOrder::Bgr,
+            AlphaMode::None,
+            ChannelOrder::Bgrx,
+            AlphaMode::Undefined,
+        ),
+        (
+            ChannelOrder::Bgra,
+            AlphaMode::Straight,
+            ChannelOrder::Bgr,
+            AlphaMode::None,
+        ),
+        (
+            ChannelOrder::Rgba,
+            AlphaMode::Straight,
+            ChannelOrder::Bgr,
+            AlphaMode::None,
+        ),
+        (
+            ChannelOrder::Bgra,
+            AlphaMode::Straight,
+            ChannelOrder::Bgrx,
+            AlphaMode::Undefined,
+        ),
+        (
+            ChannelOrder::Bgrx,
+            AlphaMode::Undefined,
+            ChannelOrder::Bgra,
+            AlphaMode::Straight,
+        ),
+        (
+            ChannelOrder::Bgra,
+            AlphaMode::Straight,
+            ChannelOrder::Rgbx,
+            AlphaMode::Undefined,
+        ),
+        (
+            ChannelOrder::Gray,
+            AlphaMode::None,
+            ChannelOrder::Bgr,
+            AlphaMode::None,
+        ),
+        (
+            ChannelOrder::Gray,
+            AlphaMode::None,
+            ChannelOrder::Bgra,
+            AlphaMode::Straight,
+        ),
+    ];
+    for &(sample, opaque_bytes) in wide_samples {
+        let sz = sample.byte_size();
+        for &(so, sa, do_, da) in &wide_pairs {
+            let src_cs = if so == ChannelOrder::Gray {
+                ColorSpace::GRAY_LINEAR.with_alpha(sa)
+            } else {
+                ColorSpace::LINEAR_SRGB.with_alpha(sa)
+            };
+            let dst_cs = ColorSpace::LINEAR_SRGB.with_alpha(da);
+            let src_fmt = PixelFormat::new(SampleLayout::new(sample, so), src_cs).unwrap();
+            let dst_fmt = PixelFormat::new(SampleLayout::new(sample, do_), dst_cs).unwrap();
+            let plan_layout = RowPlan::build(
+                &src_fmt,
+                &dst_fmt,
+                &ConvertPolicy::permissive().with_accelerators(Accelerators::LAYOUT),
+                None,
+            )
+            .unwrap();
+            let plan_scalar = RowPlan::build(
+                &src_fmt,
+                &dst_fmt,
+                &ConvertPolicy::permissive().with_accelerators(Accelerators::SCALAR),
+                None,
+            )
+            .unwrap();
+            let w = 19u32;
+            let s_bpp = src_fmt.bytes_per_pixel();
+            let d_bpp = dst_fmt.bytes_per_pixel();
+            let mut src = vec![0u8; w as usize * s_bpp];
+            for (i, b) in src.iter_mut().enumerate() {
+                // Keep F16/F32 exponent bits valid finite non-NaN patterns.
+                *b = ((i * 19 + 11) & 0x3F) as u8;
+            }
+            let mut out_l = vec![0u8; w as usize * d_bpp];
+            let mut out_s = vec![0u8; w as usize * d_bpp];
+            plan_layout.convert_row(&src, &mut out_l, w).unwrap();
+            plan_scalar.convert_row(&src, &mut out_s, w).unwrap();
+            assert_eq!(out_l, out_s, "wide {sample:?} {so:?}->{do_:?} mismatch");
+            for x in 0..w as usize {
+                let expected = ref_convert_pixel(
+                    &src[x * s_bpp..(x + 1) * s_bpp],
+                    so,
+                    sa,
+                    do_,
+                    da,
+                    sz,
+                    opaque_bytes,
+                );
+                assert_eq!(
+                    &out_l[x * d_bpp..(x + 1) * d_bpp],
+                    expected.as_slice(),
+                    "wide oracle {sample:?} {so:?}->{do_:?} x={x}"
+                );
+            }
+        }
+    }
+}
