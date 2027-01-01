@@ -3632,6 +3632,15 @@ pub(crate) fn detect_byte_fast_path(
                 }
                 && alpha_compatible_for_byte_fast_path(*sa, *da, src_proven_opaque)
         }
+        (ColorSpace::Untagged { alpha: sa, .. }, ColorSpace::Untagged { alpha: da, .. }) => {
+            let compatible_family = (src.layout().order().is_rgb_family()
+                && dst.layout().order().is_rgb_family())
+                || (src.layout().order().is_gray_family()
+                    && (dst.layout().order().is_gray_family()
+                        || dst.layout().order().is_rgb_family()))
+                || src.layout().order() == dst.layout().order();
+            compatible_family && alpha_compatible_for_byte_fast_path(*sa, *da, src_proven_opaque)
+        }
         _ => false,
     };
 

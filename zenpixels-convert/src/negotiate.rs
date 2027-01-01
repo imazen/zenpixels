@@ -1,7 +1,7 @@
 //! Codec format negotiation: select the lowest-loss, lowest-effort supported [`PixelFormat`].
 
 use core::cmp::Ordering;
-use zenpixels::{Nits, PixelFormat};
+use zenpixels::{ColorSpace, Nits, PixelFormat};
 
 use crate::error::ConvertError;
 use crate::plan::{RowPlan, preflight_and_classify, same_color_meaning, try_substitute_icc};
@@ -201,6 +201,8 @@ fn error_specificity(err: &ConvertError) -> u8 {
         | ConvertError::HdrFeatureRequired
         | ConvertError::FeatureRequired(_)
         | ConvertError::CmsRequired
+        | ConvertError::UntaggedColor
+        | ConvertError::AuxiliaryGroupsPresent
         | ConvertError::FullImageMapperNotSupported => 3,
         ConvertError::DepthReductionForbidden
         | ConvertError::AlphaLossForbidden
@@ -290,9 +292,13 @@ fn score_candidate(
         (LossKind::None, 0)
     };
 
+    let both_untagged = matches!(
+        (src.color(), cand.color()),
+        (ColorSpace::Untagged { .. }, ColorSpace::Untagged { .. })
+    );
     let effort = if pre.is_identity {
         0
-    } else if same_color_meaning(src.color(), cand.color())
+    } else if (both_untagged || same_color_meaning(src.color(), cand.color()))
         && !pre.range_change
         && src.color().alpha() == cand.color().alpha()
     {

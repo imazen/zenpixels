@@ -291,3 +291,131 @@ fn color_space_rgb_full_and_gray_full_const_constructors() {
         )
     );
 }
+
+#[test]
+fn same_storage_and_color_and_untagged_layout_adaptation() {
+    let rgba_straight = PixelFormat::new(SampleLayout::RGBA8, ColorSpace::SRGB_ALPHA).unwrap();
+    let rgba_opaque = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
+    )
+    .unwrap();
+    let rgba_premul = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Premultiplied),
+    )
+    .unwrap();
+    let rgbx = PixelFormat::new(
+        SampleLayout::RGBX8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Undefined),
+    )
+    .unwrap();
+    let rgba_p3 = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::rgb_full(Primaries::DisplayP3, Transfer::Srgb).with_alpha(AlphaMode::Straight),
+    )
+    .unwrap();
+
+    assert!(rgba_straight.same_storage_and_color(&rgba_straight));
+    assert!(rgba_straight.same_storage_and_color(&rgba_opaque));
+    assert!(rgba_opaque.same_storage_and_color(&rgba_premul));
+    assert!(!rgba_opaque.same_storage_and_color(&rgbx));
+    assert!(!rgba_straight.same_storage_and_color(&rgba_p3));
+
+    // ICC profiles with identical bytes in distinct Arcs match ignoring alpha; distinct bytes do not.
+    let mut hdr_a = [0u8; 132];
+    hdr_a[0..4].copy_from_slice(&132u32.to_be_bytes());
+    hdr_a[12..16].copy_from_slice(b"mntr");
+    hdr_a[16..20].copy_from_slice(b"RGB ");
+    hdr_a[20..24].copy_from_slice(b"XYZ ");
+    hdr_a[36..40].copy_from_slice(b"acsp");
+    let mut hdr_b = hdr_a;
+    hdr_b[44] = 1;
+    let icc_straight = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::icc(
+            Arc::from(hdr_a),
+            3,
+            AlphaMode::Straight,
+            RenderingIntent::Perceptual,
+        ),
+    )
+    .unwrap();
+    let icc_opaque = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::icc(
+            Arc::from(hdr_a),
+            3,
+            AlphaMode::Opaque,
+            RenderingIntent::Perceptual,
+        ),
+    )
+    .unwrap();
+    let icc_other = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::icc(
+            Arc::from(hdr_b),
+            3,
+            AlphaMode::Opaque,
+            RenderingIntent::Perceptual,
+        ),
+    )
+    .unwrap();
+    assert!(icc_straight.same_storage_and_color(&icc_opaque));
+    assert!(!icc_straight.same_storage_and_color(&icc_other));
+
+    // Untagged same-storage comparison and layout adaptation across compatible channel families.
+    let u_rgb =
+        PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap();
+    let u_bgra = u_rgb
+        .with_layout_adapting_alpha(SampleLayout::BGRA8, AlphaMode::Opaque)
+        .unwrap();
+    assert_eq!(u_bgra.layout(), SampleLayout::BGRA8);
+    assert_eq!(u_bgra.color(), &ColorSpace::untagged(4, AlphaMode::Opaque));
+
+    let u_bgra_straight = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::untagged(4, AlphaMode::Straight),
+    )
+    .unwrap();
+    assert!(u_bgra.same_storage_and_color(&u_bgra_straight));
+    assert!(!u_rgb.same_storage_and_color(&u_bgra));
+
+    let u_bgrx = u_rgb
+        .with_layout_adapting_alpha(SampleLayout::BGRX8, AlphaMode::Opaque)
+        .unwrap();
+    assert_eq!(
+        u_bgrx.color(),
+        &ColorSpace::untagged(4, AlphaMode::Undefined)
+    );
+
+    let u_gray = PixelFormat::new(
+        SampleLayout::GRAY8,
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    let u_gray_to_bgra = u_gray
+        .with_layout_adapting_alpha(SampleLayout::BGRA8, AlphaMode::Opaque)
+        .unwrap();
+    assert_eq!(
+        u_gray_to_bgra.color(),
+        &ColorSpace::untagged(4, AlphaMode::Opaque)
+    );
+
+    // Incompatible untagged families are refused.
+    assert!(
+        u_rgb
+            .with_layout_adapting_alpha(SampleLayout::GRAY8, AlphaMode::Opaque)
+            .is_err()
+    );
+    let u_generic = PixelFormat::new(
+        SampleLayout::new(SampleType::U8, ChannelOrder::Generic(1)),
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    assert!(
+        u_generic
+            .with_layout_adapting_alpha(SampleLayout::RGB8, AlphaMode::Opaque)
+            .is_err()
+    );
+}

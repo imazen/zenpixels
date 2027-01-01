@@ -486,3 +486,391 @@ fn gainmap_convert_plan_planar_options_and_sink_counterparts_and_refusal() {
     .unwrap();
     assert!(gm_sink.as_view().pixels_eq(&via_bilinear.as_view()));
 }
+
+#[test]
+fn untagged_pure_layout_swizzles_and_color_refusal() {
+    use zenpixels_convert::{Color, PixelCow};
+
+    let u_rgb_fmt =
+        PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap();
+    let u_bgra_opaque = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::untagged(4, AlphaMode::Opaque),
+    )
+    .unwrap();
+    let u_bgrx = PixelFormat::new(
+        SampleLayout::BGRX8,
+        ColorSpace::untagged(4, AlphaMode::Undefined),
+    )
+    .unwrap();
+
+    // RGB8 Untagged -> BGRA8 Untagged (Opaque) swaps R/B and fills alpha = 255.
+    let rgb = PixelBuf::from_bytes(vec![10, 20, 30, 40, 50, 60], 2, 1, u_rgb_fmt.clone()).unwrap();
+    let bgra = rgb
+        .convert_to(&u_bgra_opaque, &ConvertPolicy::lossless())
+        .unwrap();
+    assert_eq!(bgra.format(), &u_bgra_opaque);
+    assert_eq!(bgra.row(0), &[30, 20, 10, 255, 60, 50, 40, 255]);
+
+    // RGBX8 Untagged (junk padding) -> BGRA8 Untagged (Opaque) canonicalizes alpha to 255.
+    let u_rgbx_fmt = PixelFormat::new(
+        SampleLayout::RGBX8,
+        ColorSpace::untagged(4, AlphaMode::Undefined),
+    )
+    .unwrap();
+    let rgbx = PixelBuf::from_bytes(vec![11, 22, 33, 77], 1, 1, u_rgbx_fmt).unwrap();
+    let bgra_canon = rgbx
+        .convert_to(&u_bgra_opaque, &ConvertPolicy::lossless())
+        .unwrap();
+    assert_eq!(bgra_canon.row(0), &[33, 22, 11, 255]);
+
+    // RGBA8 Untagged (Straight) -> BGRA8 Untagged (Straight) preserves alpha byte verbatim.
+    let u_rgba_s = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::untagged(4, AlphaMode::Straight),
+    )
+    .unwrap();
+    let u_bgra_s = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::untagged(4, AlphaMode::Straight),
+    )
+    .unwrap();
+    let rgba = PixelBuf::from_bytes(vec![10, 20, 30, 128], 1, 1, u_rgba_s.clone()).unwrap();
+    let swizzled = rgba
+        .convert_to(&u_bgra_s, &ConvertPolicy::lossless())
+        .unwrap();
+    assert_eq!(swizzled.row(0), &[30, 20, 10, 128]);
+
+    // Wide U16 & F32 untagged byte-order swizzles work losslessly.
+    let bgra16_layout = SampleLayout::new(SampleType::U16, zenpixels::ChannelOrder::Bgra);
+    let u_rgba16 = PixelFormat::new(
+        SampleLayout::RGBA16,
+        ColorSpace::untagged(4, AlphaMode::Straight),
+    )
+    .unwrap();
+    let u_bgra16 =
+        PixelFormat::new(bgra16_layout, ColorSpace::untagged(4, AlphaMode::Straight)).unwrap();
+    let raw16: Vec<u8> = [100u16, 200, 300, 400]
+        .into_iter()
+        .flat_map(u16::to_ne_bytes)
+        .collect();
+    let p16 = PixelBuf::from_bytes(raw16, 1, 1, u_rgba16).unwrap();
+    let out16 = p16
+        .convert_to(&u_bgra16, &ConvertPolicy::lossless())
+        .unwrap();
+    let want16: Vec<u8> = [300u16, 200, 100, 400]
+        .into_iter()
+        .flat_map(u16::to_ne_bytes)
+        .collect();
+    assert_eq!(out16.row(0), want16.as_slice());
+
+    // Gray8 Untagged -> BGRA8 Untagged replicates gray and fills opaque alpha.
+    let u_gray = PixelFormat::new(
+        SampleLayout::GRAY8,
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    let gray = PixelBuf::from_bytes(vec![99], 1, 1, u_gray).unwrap();
+    let gray_bgra = gray
+        .adapt_to_layouts(&[SampleLayout::BGRA8], &ConvertPolicy::lossless())
+        .unwrap();
+    assert!(matches!(gray_bgra, PixelCow::Owned(_)));
+    assert_eq!(gray_bgra.as_view().row(0), &[99, 99, 99, 255]);
+
+    // adapt_to_layouts on RGB8 Untagged succeeds for BGRA8 and BGRX8.
+    let adapted_bgrx = rgb
+        .adapt_to_layouts(&[SampleLayout::BGRX8], &ConvertPolicy::lossless())
+        .unwrap();
+    assert_eq!(adapted_bgrx.as_view().format(), &u_bgrx);
+    assert_eq!(
+        adapted_bgrx.as_view().row(0),
+        &[30, 20, 10, 255, 60, 50, 40, 255]
+    );
+
+    // Color conversions involving Untagged must fail with UntaggedColor (not generic UnsupportedRoute).
+    assert_eq!(
+        *rgb.to_rgba8().unwrap_err().error(),
+        ConvertError::UntaggedColor
+    );
+    assert_eq!(
+        *rgb.adapt_to(
+            &[formats::RGBA8_SRGB.clone(), formats::RGB8_SRGB.clone()],
+            &ConvertPolicy::codec_fit()
+        )
+        .unwrap_err()
+        .error(),
+        ConvertError::UntaggedColor
+    );
+    // RGB -> Gray luma requires color primaries/transfer, so Untagged refuses with UntaggedColor.
+    assert_eq!(
+        *rgb.adapt_to_layouts(&[SampleLayout::GRAY8], &ConvertPolicy::codec_fit())
+            .unwrap_err()
+            .error(),
+        ConvertError::UntaggedColor
+    );
+    // Matte compositing on Untagged requires color space -> UntaggedColor.
+    assert_eq!(
+        *rgba
+            .convert_to(
+                &u_rgb_fmt,
+                &ConvertPolicy::codec_fit().with_alpha(AlphaPolicy::CompositeOnto(Color::WHITE)),
+            )
+            .unwrap_err()
+            .error(),
+        ConvertError::UntaggedColor
+    );
+    // Straight -> Premultiplied on unproven Untagged alpha -> UntaggedColor.
+    let u_rgba_pre = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::untagged(4, AlphaMode::Premultiplied),
+    )
+    .unwrap();
+    assert_eq!(
+        *rgba
+            .convert_to(&u_rgba_pre, &ConvertPolicy::codec_fit())
+            .unwrap_err()
+            .error(),
+        ConvertError::UntaggedColor
+    );
+    // Alpha drop without permission -> AlphaLossForbidden; with DiscardUnchecked -> succeeds.
+    assert_eq!(
+        *rgba
+            .convert_to(&u_rgb_fmt, &ConvertPolicy::lossless())
+            .unwrap_err()
+            .error(),
+        ConvertError::AlphaLossForbidden
+    );
+    let dropped = rgba
+        .convert_to(
+            &u_rgb_fmt,
+            &ConvertPolicy::lossless().with_alpha(AlphaPolicy::DiscardUnchecked),
+        )
+        .unwrap();
+    assert_eq!(dropped.row(0), &[10, 20, 30]);
+}
+
+#[test]
+fn adapt_to_and_adapt_to_layouts_zero_copy_claims_and_carriers() {
+    use zenpixels::{GridRegistration, GroupRole};
+    use zenpixels_convert::{PixelCow, PixelPlan};
+
+    let lossless = ConvertPolicy::lossless();
+
+    // 1. Zero-copy Borrowed on exact match across packed carriers.
+    let mut rgba_buf = PixelBuf::from_bytes(
+        vec![10, 20, 30, 128, 40, 50, 60, 255],
+        2,
+        1,
+        formats::RGBA8_SRGB.clone(),
+    )
+    .unwrap();
+    let supported = [formats::BGRA8_SRGB.clone(), formats::RGBA8_SRGB.clone()];
+
+    {
+        let c_buf = rgba_buf.adapt_to(&supported, &lossless).unwrap();
+        assert!(matches!(c_buf, PixelCow::Borrowed(_)));
+        assert_eq!(c_buf.as_view().format(), &formats::RGBA8_SRGB);
+
+        let c_cow = c_buf.adapt_to(&supported, &lossless).unwrap();
+        assert!(matches!(c_cow, PixelCow::Borrowed(_)));
+
+        let buf_ref: &PixelBuf = &rgba_buf;
+        let c_ref = buf_ref.adapt_to(&supported, &lossless).unwrap();
+        assert!(matches!(c_ref, PixelCow::Borrowed(_)));
+
+        let view = rgba_buf.as_view();
+        let c_view = view.adapt_to(&supported, &lossless).unwrap();
+        assert!(matches!(c_view, PixelCow::Borrowed(_)));
+
+        // PixelPlan::adapt_view preserves the underlying buffer lifetime from a temporary view!
+        let c_temp_view = PixelPlan::adapt_view(rgba_buf.as_view(), &supported, &lossless).unwrap();
+        assert!(matches!(c_temp_view, PixelCow::Borrowed(_)));
+
+        let band = rgba_buf.as_view().bands().next().unwrap();
+        let c_band = band.adapt_to(&supported, &lossless).unwrap();
+        assert!(matches!(c_band, PixelCow::Borrowed(_)));
+
+        let dyn_src: &dyn PixelSource = &rgba_buf;
+        let c_dyn = dyn_src.adapt_to(&supported, &lossless).unwrap();
+        assert!(matches!(c_dyn, PixelCow::Owned(_)));
+        assert!(c_dyn.as_view().pixels_eq(&rgba_buf.as_view()));
+    }
+    {
+        let mut_view = rgba_buf.as_view_mut();
+        let c_mut = mut_view.adapt_to(&supported, &lossless).unwrap();
+        assert!(matches!(c_mut, PixelCow::Borrowed(_)));
+    }
+
+    // 2. Unverified AlphaMode::Opaque does NOT borrow (canonicalizes alpha to 255);
+    //    verified all_opaque DOES borrow zero-copy.
+    let rgba_opaque_fmt = PixelFormat::new(
+        SampleLayout::RGBA8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
+    )
+    .unwrap();
+    let unverified_opaque =
+        PixelBuf::from_bytes(vec![10, 20, 30, 42], 1, 1, rgba_opaque_fmt.clone()).unwrap();
+    let canon = unverified_opaque
+        .adapt_to(core::slice::from_ref(&rgba_opaque_fmt), &lossless)
+        .unwrap();
+    assert!(matches!(canon, PixelCow::Owned(_)));
+    assert_eq!(canon.as_view().row(0), &[10, 20, 30, 255]);
+
+    let verified_opaque =
+        PixelBuf::from_bytes(vec![10, 20, 30, 255], 1, 1, rgba_opaque_fmt.clone())
+            .unwrap()
+            .into_opaque_verified()
+            .unwrap();
+    let borrowed_opaque = verified_opaque
+        .adapt_to(core::slice::from_ref(&rgba_opaque_fmt), &lossless)
+        .unwrap();
+    assert!(matches!(borrowed_opaque, PixelCow::Borrowed(_)));
+
+    // 3. Attached claims merge automatically: opaque-verified RGBA8 adapts losslessly to RGB8.
+    let verified_straight =
+        PixelBuf::from_bytes(vec![1, 2, 3, 255], 1, 1, formats::RGBA8_SRGB.clone())
+            .unwrap()
+            .into_opaque_verified()
+            .unwrap();
+    let to_rgb = verified_straight
+        .adapt_to(core::slice::from_ref(&formats::RGB8_SRGB), &lossless)
+        .unwrap();
+    assert_eq!(to_rgb.as_view().format(), &formats::RGB8_SRGB);
+    assert_eq!(to_rgb.as_view().row(0), &[1, 2, 3]);
+
+    // 4. Per-image-varying adapt_to_layouts(&[BGRA8, BGRA16]): preserves 16-bit & Display P3!
+    let bgra16_layout = SampleLayout::new(SampleType::U16, zenpixels::ChannelOrder::Bgra);
+    let p3_rgb16 = PixelFormat::new(
+        SampleLayout::RGB16,
+        ColorSpace::rgb_full(Primaries::DisplayP3, Transfer::Srgb),
+    )
+    .unwrap();
+    let raw_p3: Vec<u8> = [1000u16, 2000, 3000]
+        .into_iter()
+        .flat_map(u16::to_ne_bytes)
+        .collect();
+    let buf_p3 = PixelBuf::from_bytes(raw_p3, 1, 1, p3_rgb16).unwrap();
+    let adapted_p3 = buf_p3
+        .adapt_to_layouts(&[SampleLayout::BGRA8, bgra16_layout], &lossless)
+        .unwrap();
+    assert_eq!(adapted_p3.as_view().format().layout(), bgra16_layout);
+    assert_eq!(
+        adapted_p3.as_view().format().primaries(),
+        Some(Primaries::DisplayP3)
+    );
+    assert_eq!(adapted_p3.as_view().format().alpha(), AlphaMode::Opaque);
+
+    // 5. PlanarBuf / PlanarView adapt_to and adapt_to_layouts.
+    //    YCbCr reconstruction is float-domain, so `lossless()` refuses U8 quantization and
+    //    prefers F32, while `codec_fit()` permits U8/U16 rounding.
+    let planar = make_ycbcr_planar(
+        8,
+        8,
+        ChromaSubsampling::Yuv420,
+        Transfer::Srgb,
+        Primaries::Bt709,
+    );
+    assert_eq!(
+        *planar
+            .adapt_to(
+                &[formats::BGRA8_SRGB.clone(), formats::RGBA8_SRGB.clone()],
+                &lossless,
+            )
+            .unwrap_err()
+            .error(),
+        ConvertError::DepthReductionForbidden
+    );
+    let rgbaf32_srgb = PixelFormat::new(SampleLayout::RGBAF32, ColorSpace::SRGB_ALPHA).unwrap();
+    let p_lossless = planar
+        .adapt_to(
+            &[formats::BGRA8_SRGB.clone(), rgbaf32_srgb.clone()],
+            &lossless,
+        )
+        .unwrap();
+    assert!(matches!(p_lossless, PixelCow::Owned(_)));
+    assert_eq!(p_lossless.as_view().format(), &rgbaf32_srgb);
+
+    let codec_fit = ConvertPolicy::codec_fit();
+    let p_adapt = planar
+        .adapt_to(
+            &[formats::BGRA8_SRGB.clone(), formats::RGBA8_SRGB.clone()],
+            &codec_fit,
+        )
+        .unwrap();
+    assert!(matches!(p_adapt, PixelCow::Owned(_)));
+    assert_eq!(p_adapt.as_view().size(), (8, 8));
+    let planar_view = planar.as_view();
+    let p_layout = planar_view
+        .adapt_to_layouts(&[SampleLayout::BGRA8], &codec_fit)
+        .unwrap();
+    assert_eq!(p_layout.as_view().format().layout(), SampleLayout::BGRA8);
+
+    // 6. ImageBuf / ImageView: single-signal borrows zero-copy; auxiliary groups refuse until .primary().
+    let single_img = ImageBuf::from_primary(rgba_buf.try_clone().unwrap());
+    assert!(matches!(
+        single_img.adapt_to(&supported, &lossless).unwrap(),
+        PixelCow::Borrowed(_)
+    ));
+    assert!(matches!(
+        single_img
+            .as_view()
+            .adapt_to(&supported, &lossless)
+            .unwrap(),
+        PixelCow::Borrowed(_)
+    ));
+
+    let depth_fmt = PixelFormat::new(
+        SampleLayout::GRAY16,
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    let depth = PixelBuf::new(2, 1, depth_fmt).unwrap();
+    let mut img_with_depth = ImageBuf::from_primary(rgba_buf.try_clone().unwrap());
+    img_with_depth
+        .add_group(
+            GroupRole::depth(zenpixels::DepthKind::Disparity),
+            GridRegistration::CoSited,
+            depth,
+        )
+        .unwrap();
+
+    assert_eq!(
+        *img_with_depth
+            .adapt_to(&supported, &lossless)
+            .unwrap_err()
+            .error(),
+        ConvertError::AuxiliaryGroupsPresent
+    );
+    assert_eq!(
+        *img_with_depth
+            .as_view()
+            .adapt_to_layouts(&[SampleLayout::BGRA8], &lossless)
+            .unwrap_err()
+            .error(),
+        ConvertError::AuxiliaryGroupsPresent
+    );
+    // Calling .primary() explicitly drops auxiliaries and borrows zero-copy on hit!
+    let prim = img_with_depth
+        .primary()
+        .adapt_to(&supported, &lossless)
+        .unwrap();
+    assert!(matches!(prim, PixelCow::Borrowed(_)));
+    let prim_sig = img_with_depth.as_view().primary();
+    let prim_view = prim_sig.adapt_to(&supported, &lossless).unwrap();
+    assert!(matches!(prim_view, PixelCow::Borrowed(_)));
+
+    // 7. PixelPlan::adapt_buf moves owned PixelBuf zero-copy (same backing pointer) on identity.
+    let owned = rgba_buf.try_clone().unwrap();
+    let orig_ptr = owned.row(0).as_ptr();
+    let moved = PixelPlan::adapt_buf(owned, &supported, &lossless).unwrap();
+    assert_eq!(moved.row(0).as_ptr(), orig_ptr);
+
+    let converted = PixelPlan::adapt_buf(
+        moved,
+        core::slice::from_ref(&formats::BGRA8_SRGB),
+        &lossless,
+    )
+    .unwrap();
+    assert_eq!(converted.format(), &formats::BGRA8_SRGB);
+    assert_eq!(converted.row(0), &[30, 20, 10, 128, 60, 50, 40, 255]);
+}

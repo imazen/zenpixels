@@ -15,9 +15,9 @@ use how_far::{Complete, PhaseSpec, Pulse, Stages, Total};
 use whereat::At;
 use zenpixels::{
     AlphaMode, ColorSpace, DiffuseWhite, ExactDepth, FloatClaims, HdrMetadata, HlgMode,
-    HlgRendering, Nits, PeakSource, PixelBuf, PixelFormat, PixelSink, PixelSource, Primaries,
-    SampleClaims, SampleType, SignalRange, Transfer, full_range_grid_nests,
-    narrow_range_grid_nests,
+    HlgRendering, Nits, PeakSource, PixelBuf, PixelCow, PixelFormat, PixelSink, PixelSource,
+    PixelView, Primaries, SampleClaims, SampleLayout, SampleType, SignalRange, Transfer,
+    full_range_grid_nests, narrow_range_grid_nests,
 };
 
 use crate::accelerators::{self, Accelerators};
@@ -1087,7 +1087,7 @@ impl<D: PixelSink + ?Sized> PixelSink for RefSink<'_, D> {
 
 /// Whole-image conversion plan supporting streaming HDR peak measurement
 /// ([`PeakSource::Measured`]), container metadata peaks ([`PeakSource::Declared`]),
-/// and uniform execution across [`PixelView`](zenpixels::PixelView) and single-slab or banded [`PixelBuf`].
+/// and uniform execution across [`PixelView`] and single-slab or banded [`PixelBuf`].
 #[derive(Clone, Debug)]
 pub struct PixelPlan {
     src: PixelFormat,
@@ -1421,7 +1421,7 @@ impl PixelPlan {
         Ok(out)
     }
 
-    /// One-shot conversion from any [`PixelSource`] ([`PixelBuf`], [`PixelView`](zenpixels::PixelView),
+    /// One-shot conversion from any [`PixelSource`] ([`PixelBuf`], [`PixelView`],
     /// banded [`PixelBuf`], or `dyn PixelSource`) into a newly allocated
     /// tightly packed [`PixelBuf`].
     ///
@@ -1460,6 +1460,96 @@ impl PixelPlan {
             .with_layout_adapting_alpha(layout, added_alpha)
             .map_err(|e| err_at((*e.error()).into()))?;
         Self::convert(src, &target, policy)
+    }
+
+    /// Adapt an owned [`PixelBuf`] to the best format in `supported` under `policy`,
+    /// returning `buf` **zero-copy** (by move) when it already matches.
+    ///
+    /// Automatically merges `buf.attached_claims()` with `policy.source_claims`.
+    pub fn adapt_buf(
+        buf: PixelBuf,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelBuf, At<ConvertError>> {
+        let mut eff_policy = policy.clone();
+        eff_policy.source_claims = merge_facts(policy.source_claims, buf.attached_claims());
+        let chosen =
+            crate::negotiate::Negotiate::select_or_err(buf.format(), supported, &eff_policy)
+                .map_err(err_at)?;
+        let needs_opaque_canon = buf.format().color().alpha() == AlphaMode::Opaque
+            && buf.format().layout().order().has_alpha_slot()
+            && !eff_policy.source_claims.all_opaque;
+        if buf.format() == chosen.format() && !needs_opaque_canon {
+            return Ok(buf);
+        }
+        Self::convert(&buf, chosen.format(), &eff_policy)
+    }
+
+    /// Adapt a borrowed [`PixelView<'v>`] to the best format in `supported` under `policy`,
+    /// preserving `'v` and returning [`PixelCow::Borrowed`] **zero-copy** when it already matches.
+    ///
+    /// Prefer this over [`ConvertExt::adapt_to`] when holding the
+    /// returned [`PixelCow`] across statements from a temporary view (such as
+    /// `decoded.pixels()`). Automatically merges `view.attached_claims()` with
+    /// `policy.source_claims`.
+    pub fn adapt_view<'v>(
+        view: PixelView<'v>,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'v>, At<ConvertError>> {
+        let mut eff_policy = policy.clone();
+        eff_policy.source_claims = merge_facts(policy.source_claims, view.attached_claims());
+        let chosen =
+            crate::negotiate::Negotiate::select_or_err(view.format(), supported, &eff_policy)
+                .map_err(err_at)?;
+        let needs_opaque_canon = view.format().color().alpha() == AlphaMode::Opaque
+            && view.format().layout().order().has_alpha_slot()
+            && !eff_policy.source_claims.all_opaque;
+        if view.format() == chosen.format() && !needs_opaque_canon {
+            return Ok(PixelCow::Borrowed(view));
+        }
+        let converted = Self::convert(&view, chosen.format(), &eff_policy)?;
+        Ok(PixelCow::Owned(converted))
+    }
+
+    /// Adapt a borrowed [`PixelView<'v>`] to the best matching [`SampleLayout`] in `layouts`
+    /// under `policy` while preserving `view`'s [`ColorSpace`], returning [`PixelCow::Borrowed`]
+    /// **zero-copy** on hit with full `'v` lifetime.
+    pub fn adapt_view_layouts<'v>(
+        view: PixelView<'v>,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'v>, At<ConvertError>> {
+        let candidates = layout_candidates_for_source(view.format(), layouts)?;
+        Self::adapt_view(view, &candidates, policy)
+    }
+
+    pub(crate) fn adapt_source_to<'v, S: PixelSource + ?Sized>(
+        src: &S,
+        view: Option<PixelView<'v>>,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'v>, At<ConvertError>> {
+        if let Some(v) = view {
+            return Self::adapt_view(v, supported, policy);
+        }
+        let mut eff_policy = policy.clone();
+        eff_policy.source_claims = merge_facts(policy.source_claims, src.source_claims());
+        let chosen =
+            crate::negotiate::Negotiate::select_or_err(src.source_format(), supported, &eff_policy)
+                .map_err(err_at)?;
+        let converted = Self::convert(src, chosen.format(), &eff_policy)?;
+        Ok(PixelCow::Owned(converted))
+    }
+
+    pub(crate) fn adapt_source_to_layouts<'v, S: PixelSource + ?Sized>(
+        src: &S,
+        view: Option<PixelView<'v>>,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'v>, At<ConvertError>> {
+        let candidates = layout_candidates_for_source(src.source_format(), layouts)?;
+        Self::adapt_source_to(src, view, &candidates, policy)
     }
 
     /// One-shot conversion from any [`PixelSource`] into a newly allocated [`PixelBuf`]
@@ -1848,7 +1938,7 @@ pub trait PixelConvertExt: sealed::Sealed {
         policy: &ConvertPolicy,
     ) -> Result<PixelBuf, At<ConvertError>>;
 
-    /// Convert `self` to a new [`SampleLayout`](zenpixels::SampleLayout) while preserving `self`'s [`ColorSpace`]
+    /// Convert `self` to a new [`SampleLayout`] while preserving `self`'s [`ColorSpace`]
     /// and adapting [`AlphaMode`] via [`PixelFormat::with_layout_adapting_alpha`](zenpixels::PixelFormat::with_layout_adapting_alpha).
     fn convert_to_layout(
         &self,
@@ -1920,13 +2010,165 @@ pub trait PixelConvertExt: sealed::Sealed {
     fn to_bgra8(&self) -> Result<PixelBuf, At<ConvertError>> {
         self.convert_to(&zenpixels::formats::BGRA8_SRGB, &ConvertPolicy::codec_fit())
     }
+
+    /// Negotiate the lowest-loss, lowest-effort match from `supported` under `policy`,
+    /// borrowing **zero-copy** (`PixelCow::Borrowed`) when `self` is packed and already matches.
+    ///
+    /// Automatically merges attached [`SampleClaims`] with `policy.source_claims`.
+    /// On [`ImageBuf`](zenpixels::ImageBuf) / [`ImageView`](zenpixels::ImageView), refuses
+    /// images with attached auxiliary groups ([`ConvertError::AuxiliaryGroupsPresent`]); call
+    /// `.primary()` first to drop auxiliary groups explicitly.
+    fn adapt_to(
+        &self,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>>;
+
+    /// Adapt `self` to the best matching [`SampleLayout`] in `layouts` under `policy` while
+    /// preserving `self`'s [`ColorSpace`], borrowing **zero-copy** (`PixelCow::Borrowed`) on hit.
+    ///
+    /// When adding an alpha slot to an opaque source (`RGB8 -> BGRA8`), labels it
+    /// [`AlphaMode::Opaque`] (or [`AlphaMode::Undefined`] for padded slots like `BGRX8`).
+    /// Pure byte-order/layout reordering works on [`ColorSpace::Untagged`].
+    /// On [`ImageBuf`](zenpixels::ImageBuf) / [`ImageView`](zenpixels::ImageView), refuses
+    /// images with attached auxiliary groups ([`ConvertError::AuxiliaryGroupsPresent`]); call
+    /// `.primary()` first to drop auxiliary groups explicitly.
+    fn adapt_to_layouts(
+        &self,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>>;
 }
 
 /// Canonical unified alias for [`PixelConvertExt`].
 pub use PixelConvertExt as ConvertExt;
 
+fn layout_candidates_for_source(
+    src: &PixelFormat,
+    layouts: &[SampleLayout],
+) -> Result<Vec<PixelFormat>, At<ConvertError>> {
+    if layouts.is_empty() {
+        return Err(err_at(ConvertError::UnsupportedRoute));
+    }
+    let mut candidates = Vec::new();
+    candidates
+        .try_reserve(layouts.len())
+        .map_err(|_| err_at(ConvertError::AllocationFailed))?;
+    for &layout in layouts {
+        if let Ok(fmt) = src.with_layout_adapting_alpha(layout, AlphaMode::Opaque) {
+            candidates.push(fmt);
+            continue;
+        }
+        let order = layout.order();
+        let target_alpha = if order.has_padding_slot() {
+            AlphaMode::Undefined
+        } else if order.has_alpha_slot() {
+            match src.color().alpha() {
+                AlphaMode::None | AlphaMode::Undefined => AlphaMode::Opaque,
+                existing => existing,
+            }
+        } else {
+            AlphaMode::None
+        };
+        let cross_family = match *src.color() {
+            ColorSpace::Gray {
+                transfer,
+                range,
+                diffuse_white,
+                ..
+            } if order.is_rgb_family() => Some(ColorSpace::rgb(
+                Primaries::Bt709,
+                transfer,
+                range,
+                target_alpha,
+                diffuse_white,
+            )),
+            ColorSpace::Rgb {
+                transfer,
+                range,
+                diffuse_white,
+                ..
+            }
+            | ColorSpace::RgbCustom {
+                transfer,
+                range,
+                diffuse_white,
+                ..
+            } if order.is_gray_family() => Some(ColorSpace::gray(
+                transfer,
+                range,
+                target_alpha,
+                diffuse_white,
+            )),
+            ColorSpace::Untagged { .. }
+                if src.layout().order().is_rgb_family() && order.is_gray_family() =>
+            {
+                Some(ColorSpace::untagged(order.channels() as u8, target_alpha))
+            }
+            _ => None,
+        };
+        if let Some(color) = cross_family
+            && let Ok(fmt) = PixelFormat::new(layout, color)
+        {
+            candidates.push(fmt);
+        }
+    }
+    if candidates.is_empty() {
+        return Err(err_at(ConvertError::UnsupportedRoute));
+    }
+    Ok(candidates)
+}
+
+fn adapt_planar_to(
+    view: &zenpixels::PlanarView<'_>,
+    supported: &[PixelFormat],
+    policy: &ConvertPolicy,
+) -> Result<PixelBuf, At<ConvertError>> {
+    let base = crate::planar::reconstruction_format(view)?;
+    let chosen =
+        crate::negotiate::Negotiate::select_or_err(&base, supported, policy).map_err(err_at)?;
+    crate::ConvertPlan::convert_signal(
+        zenpixels::ImageSignalView::Planar(view.clone()),
+        chosen.format(),
+        policy,
+    )
+}
+
+fn adapt_planar_to_layouts(
+    view: &zenpixels::PlanarView<'_>,
+    layouts: &[SampleLayout],
+    policy: &ConvertPolicy,
+) -> Result<PixelBuf, At<ConvertError>> {
+    if layouts.is_empty() {
+        return Err(err_at(ConvertError::UnsupportedRoute));
+    }
+    let base = crate::planar::reconstruction_format(view)?;
+    let mut candidates = Vec::new();
+    candidates
+        .try_reserve(layouts.len())
+        .map_err(|_| err_at(ConvertError::AllocationFailed))?;
+    for &layout in layouts {
+        if let Ok(fmt) = planar_target_format_for_layout(view, layout, AlphaMode::Opaque) {
+            candidates.push(fmt);
+        } else if let Ok(more) = layout_candidates_for_source(&base, core::slice::from_ref(&layout))
+        {
+            candidates.extend(more);
+        }
+    }
+    if candidates.is_empty() {
+        return Err(err_at(ConvertError::UnsupportedRoute));
+    }
+    let chosen =
+        crate::negotiate::Negotiate::select_or_err(&base, &candidates, policy).map_err(err_at)?;
+    crate::ConvertPlan::convert_signal(
+        zenpixels::ImageSignalView::Planar(view.clone()),
+        chosen.format(),
+        policy,
+    )
+}
+
 macro_rules! impl_packed_convert_ext {
-    ($($ty:ty),* $(,)?) => {
+    ($(($ty:ty, |$s:ident| $view_expr:expr)),* $(,)?) => {
         $(
             impl PixelConvertExt for $ty {
                 #[inline]
@@ -1996,18 +2238,38 @@ macro_rules! impl_packed_convert_ext {
                 fn to_bgra8(&self) -> Result<PixelBuf, At<ConvertError>> {
                     PixelPlan::to_bgra8(self)
                 }
+
+                #[inline]
+                fn adapt_to(
+                    &self,
+                    supported: &[PixelFormat],
+                    policy: &ConvertPolicy,
+                ) -> Result<PixelCow<'_>, At<ConvertError>> {
+                    let $s = self;
+                    PixelPlan::adapt_source_to(self, $view_expr, supported, policy)
+                }
+
+                #[inline]
+                fn adapt_to_layouts(
+                    &self,
+                    layouts: &[SampleLayout],
+                    policy: &ConvertPolicy,
+                ) -> Result<PixelCow<'_>, At<ConvertError>> {
+                    let $s = self;
+                    PixelPlan::adapt_source_to_layouts(self, $view_expr, layouts, policy)
+                }
             }
         )*
     };
 }
 
 impl_packed_convert_ext!(
-    PixelBuf,
-    zenpixels::PixelView<'_>,
-    zenpixels::PixelViewMut<'_>,
-    zenpixels::BandView<'_>,
-    zenpixels::PixelCow<'_>,
-    dyn PixelSource + '_,
+    (PixelBuf, |s| Some(s.as_view())),
+    (zenpixels::PixelView<'_>, |s| Some(s.reborrow())),
+    (zenpixels::PixelViewMut<'_>, |s| Some(s.as_view())),
+    (zenpixels::BandView<'_>, |s| Some(s.clone().into_pixel_view())),
+    (zenpixels::PixelCow<'_>, |s| Some(s.as_view())),
+    (dyn PixelSource + '_, |_s| None),
 );
 
 fn planar_target_format_for_layout(
@@ -2109,6 +2371,24 @@ impl PixelConvertExt for zenpixels::PlanarView<'_> {
             None,
         )
     }
+
+    #[inline]
+    fn adapt_to(
+        &self,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        adapt_planar_to(self, supported, policy).map(PixelCow::Owned)
+    }
+
+    #[inline]
+    fn adapt_to_layouts(
+        &self,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        adapt_planar_to_layouts(self, layouts, policy).map(PixelCow::Owned)
+    }
 }
 
 impl PixelConvertExt for zenpixels::PlanarBuf {
@@ -2160,6 +2440,24 @@ impl PixelConvertExt for zenpixels::PlanarBuf {
         peak: PeakSource,
     ) -> Result<(), At<ConvertError>> {
         self.as_view().convert_into_with_peak(dst, policy, peak)
+    }
+
+    #[inline]
+    fn adapt_to(
+        &self,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        adapt_planar_to(&self.as_view(), supported, policy).map(PixelCow::Owned)
+    }
+
+    #[inline]
+    fn adapt_to_layouts(
+        &self,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        adapt_planar_to_layouts(&self.as_view(), layouts, policy).map(PixelCow::Owned)
     }
 }
 
@@ -2232,6 +2530,34 @@ impl PixelConvertExt for zenpixels::ImageSignalView<'_> {
             None,
         )
     }
+
+    #[inline]
+    fn adapt_to(
+        &self,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        match self {
+            zenpixels::ImageSignalView::Packed(pv) => pv.adapt_to(supported, policy),
+            zenpixels::ImageSignalView::Planar(pl) => {
+                adapt_planar_to(pl, supported, policy).map(PixelCow::Owned)
+            }
+        }
+    }
+
+    #[inline]
+    fn adapt_to_layouts(
+        &self,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        match self {
+            zenpixels::ImageSignalView::Packed(pv) => pv.adapt_to_layouts(layouts, policy),
+            zenpixels::ImageSignalView::Planar(pl) => {
+                adapt_planar_to_layouts(pl, layouts, policy).map(PixelCow::Owned)
+            }
+        }
+    }
 }
 
 impl PixelConvertExt for zenpixels::ImageSignal {
@@ -2283,6 +2609,30 @@ impl PixelConvertExt for zenpixels::ImageSignal {
         peak: PeakSource,
     ) -> Result<(), At<ConvertError>> {
         self.as_view().convert_into_with_peak(dst, policy, peak)
+    }
+
+    #[inline]
+    fn adapt_to(
+        &self,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        match self {
+            zenpixels::ImageSignal::Packed(pb) => pb.adapt_to(supported, policy),
+            zenpixels::ImageSignal::Planar(pl) => pl.adapt_to(supported, policy),
+        }
+    }
+
+    #[inline]
+    fn adapt_to_layouts(
+        &self,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        match self {
+            zenpixels::ImageSignal::Packed(pb) => pb.adapt_to_layouts(layouts, policy),
+            zenpixels::ImageSignal::Planar(pl) => pl.adapt_to_layouts(layouts, policy),
+        }
     }
 }
 
@@ -2354,6 +2704,42 @@ impl PixelConvertExt for zenpixels::ImageView<'_> {
         }
         self.primary().convert_into_with_peak(dst, policy, peak)
     }
+
+    #[inline]
+    fn adapt_to(
+        &self,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        if self.group_count() > 0 {
+            return Err(err_at(ConvertError::AuxiliaryGroupsPresent));
+        }
+        match self.primary() {
+            zenpixels::ImageSignalView::Packed(pv) => PixelPlan::adapt_view(pv, supported, policy),
+            zenpixels::ImageSignalView::Planar(pl) => {
+                adapt_planar_to(&pl, supported, policy).map(PixelCow::Owned)
+            }
+        }
+    }
+
+    #[inline]
+    fn adapt_to_layouts(
+        &self,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        if self.group_count() > 0 {
+            return Err(err_at(ConvertError::AuxiliaryGroupsPresent));
+        }
+        match self.primary() {
+            zenpixels::ImageSignalView::Packed(pv) => {
+                PixelPlan::adapt_view_layouts(pv, layouts, policy)
+            }
+            zenpixels::ImageSignalView::Planar(pl) => {
+                adapt_planar_to_layouts(&pl, layouts, policy).map(PixelCow::Owned)
+            }
+        }
+    }
 }
 
 impl PixelConvertExt for zenpixels::ImageBuf {
@@ -2405,6 +2791,30 @@ impl PixelConvertExt for zenpixels::ImageBuf {
         peak: PeakSource,
     ) -> Result<(), At<ConvertError>> {
         self.as_view().convert_into_with_peak(dst, policy, peak)
+    }
+
+    #[inline]
+    fn adapt_to(
+        &self,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        if self.group_count() > 0 {
+            return Err(err_at(ConvertError::AuxiliaryGroupsPresent));
+        }
+        self.primary().adapt_to(supported, policy)
+    }
+
+    #[inline]
+    fn adapt_to_layouts(
+        &self,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        if self.group_count() > 0 {
+            return Err(err_at(ConvertError::AuxiliaryGroupsPresent));
+        }
+        self.primary().adapt_to_layouts(layouts, policy)
     }
 }
 
@@ -2476,6 +2886,24 @@ impl<T: PixelConvertExt + ?Sized> PixelConvertExt for &T {
     fn to_bgra8(&self) -> Result<PixelBuf, At<ConvertError>> {
         (**self).to_bgra8()
     }
+
+    #[inline]
+    fn adapt_to(
+        &self,
+        supported: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        (**self).adapt_to(supported, policy)
+    }
+
+    #[inline]
+    fn adapt_to_layouts(
+        &self,
+        layouts: &[SampleLayout],
+        policy: &ConvertPolicy,
+    ) -> Result<PixelCow<'_>, At<ConvertError>> {
+        (**self).adapt_to_layouts(layouts, policy)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2516,11 +2944,10 @@ pub(crate) fn preflight_and_classify(
             | (_, ColorSpace::Icc { .. } | ColorSpace::Cmyk { .. })
     );
 
-    if matches!(
-        (&src.color(), &dst.color()),
-        (ColorSpace::Untagged { .. }, _) | (_, ColorSpace::Untagged { .. })
-    ) {
-        return Err(err_at(ConvertError::UnsupportedRoute));
+    let src_untagged = matches!(src.color(), ColorSpace::Untagged { .. });
+    let dst_untagged = matches!(dst.color(), ColorSpace::Untagged { .. });
+    if src_untagged != dst_untagged {
+        return Err(err_at(ConvertError::UntaggedColor));
     }
 
     let src_has_meaningful_alpha = matches!(
@@ -2561,6 +2988,40 @@ pub(crate) fn preflight_and_classify(
         policy.source_claims.all_opaque,
     )
     .is_some();
+
+    if src_untagged && dst_untagged {
+        let reassociates_alpha = matches!(
+            (src.color().alpha(), dst.color().alpha()),
+            (AlphaMode::Straight, AlphaMode::Premultiplied)
+                | (AlphaMode::Premultiplied, AlphaMode::Straight)
+        );
+        if matte_color.is_some()
+            || (reassociates_alpha && !src_proven_opaque)
+            || (src.layout().order().is_rgb_family() && dst.layout().order().is_gray_family())
+        {
+            return Err(err_at(ConvertError::UntaggedColor));
+        }
+        let depth_reduces = is_depth_reducing(src, dst, policy.source_claims);
+        if depth_reduces && policy.depth == DepthPolicy::Forbid {
+            return Err(err_at(ConvertError::DepthReductionForbidden));
+        }
+        if !byte_fast_path_available {
+            return Err(err_at(ConvertError::UntaggedColor));
+        }
+        return Ok(PreflightOutcome {
+            matte_color: None,
+            range_change: false,
+            uses_cms: false,
+            is_identity: false,
+            drops_alpha,
+            alpha_proven_opaque,
+            drops_chroma: false,
+            chroma_proven_gray: true,
+            gamut_narrows: false,
+            is_hdr_to_sdr: false,
+            depth_reduces,
+        });
+    }
 
     // Same-profile ICC/CMYK layout, widening, opaque alpha fill, and identity copy bypass CMS (D01).
     let uses_cms = raw_uses_cms && !byte_fast_path_available;
