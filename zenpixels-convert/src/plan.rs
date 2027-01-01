@@ -1007,6 +1007,114 @@ impl RowPlan {
             }
         }
     }
+
+    /// Convert a single row of `width_pixels` pixels **in place** inside `row` with
+    /// **zero heap allocation**.
+    ///
+    /// Supports equal-bpp and narrowing-bpp conversions (`dst.bytes_per_pixel() <=
+    /// src.bytes_per_pixel()`). For narrowing conversions, the converted pixels occupy
+    /// `&row[..width_pixels * dst.bytes_per_pixel()]` and any trailing bytes remain
+    /// unspecified.
+    ///
+    /// Uses row index `0` for ordered dithering. When converting a multi-row image with
+    /// [`DepthPolicy::OrderedDither`], use
+    /// [`convert_row_in_place_at`](Self::convert_row_in_place_at) so the 2D Bayer 4×4 matrix
+    /// varies across rows.
+    ///
+    /// Returns [`ConvertError::UnsupportedRoute`] on widening layouts
+    /// (`dst.bytes_per_pixel() > src.bytes_per_pixel()`), or
+    /// [`ConvertError::DimensionMismatch`] when `row.len() < width_pixels * src.bytes_per_pixel()`.
+    /// If a custom [`CmsBackend`](crate::CmsBackend) fails mid-row, earlier chunks in `row`
+    /// may already have been overwritten.
+    #[inline]
+    pub fn convert_row_in_place(
+        &self,
+        row: &mut [u8],
+        width_pixels: u32,
+    ) -> Result<(), At<ConvertError>> {
+        self.convert_row_in_place_at(0, row, width_pixels)
+    }
+
+    /// Convert a single row of `width_pixels` pixels **in place** at vertical coordinate
+    /// `row_index` with **zero heap allocation**.
+    ///
+    /// Supports equal-bpp and narrowing-bpp conversions (`dst.bytes_per_pixel() <=
+    /// src.bytes_per_pixel()`). For narrowing conversions, the converted pixels occupy
+    /// `&row[..width_pixels * dst.bytes_per_pixel()]` and any trailing bytes remain
+    /// unspecified.
+    ///
+    /// Returns [`ConvertError::UnsupportedRoute`] on widening layouts
+    /// (`dst.bytes_per_pixel() > src.bytes_per_pixel()`), or
+    /// [`ConvertError::DimensionMismatch`] when `row.len() < width_pixels * src.bytes_per_pixel()`.
+    /// If a custom [`CmsBackend`](crate::CmsBackend) fails mid-row, earlier chunks in `row`
+    /// may already have been overwritten.
+    pub fn convert_row_in_place_at(
+        &self,
+        row_index: u32,
+        row: &mut [u8],
+        width_pixels: u32,
+    ) -> Result<(), At<ConvertError>> {
+        let src_bpp = self.src.layout().bytes_per_pixel();
+        let dst_bpp = self.dst.layout().bytes_per_pixel();
+        if dst_bpp > src_bpp {
+            return Err(err_at(ConvertError::UnsupportedRoute));
+        }
+        let w = width_pixels as usize;
+        let need_src = w
+            .checked_mul(src_bpp)
+            .ok_or_else(|| err_at(ConvertError::DimensionMismatch))?;
+        if row.len() < need_src {
+            return Err(err_at(ConvertError::DimensionMismatch));
+        }
+        if w == 0 {
+            return Ok(());
+        }
+        let active = &mut row[..need_src];
+        match &self.exec {
+            RowExec::Byte(strip::ByteFastPath::Memcpy) => Ok(()),
+            RowExec::Strip {
+                ops,
+                src_opaque_alpha,
+            } => {
+                strip::exec_strip_row_in_place(
+                    self.src.layout(),
+                    self.dst.layout(),
+                    ops,
+                    self.depth_policy,
+                    *src_opaque_alpha,
+                    &self.accel,
+                    active,
+                    w,
+                    row_index,
+                );
+                Ok(())
+            }
+            RowExec::Byte(_) | RowExec::FastRow(_) | RowExec::Cms { .. } => {
+                let mut tile = strip::RowTile([0u8; 2048]);
+                let tile_px = tile.0.len() / dst_bpp.max(1);
+                if tile_px == 0 {
+                    return Err(err_at(ConvertError::UnsupportedRoute));
+                }
+                let mut pos = 0usize;
+                while pos < w {
+                    let n = (w - pos).min(tile_px);
+                    let src_start = pos * src_bpp;
+                    let src_end = (pos + n) * src_bpp;
+                    let dst_len = n * dst_bpp;
+                    self.convert_row_at(
+                        row_index,
+                        &active[src_start..src_end],
+                        &mut tile.0[..dst_len],
+                        n as u32,
+                    )?;
+                    let dst_start = pos * dst_bpp;
+                    active[dst_start..dst_start + dst_len].copy_from_slice(&tile.0[..dst_len]);
+                    pos += n;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Zero-allocation sized wrapper allowing any `S: PixelSource + ?Sized` (including

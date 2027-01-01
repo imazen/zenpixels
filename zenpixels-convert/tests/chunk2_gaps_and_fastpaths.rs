@@ -891,3 +891,307 @@ fn t2_11_exhaustive_rgba8_premul_and_lin_f32_to_srgb_u8_parity() {
         "LinF32ToSrgbU8 Option B max_err={max_err} exceeded 1 LSB"
     );
 }
+
+#[test]
+fn row_plan_convert_row_in_place_parity_zero_alloc_and_widening_errors() {
+    use zenpixels::{AlphaMode, ColorSpace, PixelFormat, SampleLayout};
+    use zenpixels_convert::{Accelerators, ConvertError, ConvertPolicy, DepthPolicy, RowPlan};
+
+    let cases: &[(&str, PixelFormat, PixelFormat, ConvertPolicy)] = &[
+        // Identity memcpy
+        (
+            "identity_rgba8",
+            PixelFormat::RGBA8_SRGB,
+            PixelFormat::RGBA8_SRGB,
+            ConvertPolicy::lossless(),
+        ),
+        // Equal-bpp ByteFastPath (garb SIMD + scalar)
+        (
+            "rgb8_to_bgr8",
+            PixelFormat::RGB8_SRGB,
+            PixelFormat::BGR8_SRGB,
+            ConvertPolicy::lossless(),
+        ),
+        (
+            "rgba8_to_bgra8",
+            PixelFormat::RGBA8_SRGB,
+            PixelFormat::BGRA8_SRGB,
+            ConvertPolicy::lossless(),
+        ),
+        (
+            "rgbx8_to_rgba8",
+            PixelFormat::RGBX8_SRGB,
+            PixelFormat::RGBA8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "rgbx8_to_bgra8",
+            PixelFormat::RGBX8_SRGB,
+            PixelFormat::BGRA8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "bgra8_to_bgrx8",
+            PixelFormat::BGRA8_SRGB,
+            PixelFormat::BGRX8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "rgba8_straight_to_premul",
+            PixelFormat::RGBA8_SRGB,
+            PixelFormat::RGBA8_SRGB
+                .with_alpha(AlphaMode::Premultiplied)
+                .unwrap(),
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "rgba8_premul_to_straight",
+            PixelFormat::RGBA8_SRGB
+                .with_alpha(AlphaMode::Premultiplied)
+                .unwrap(),
+            PixelFormat::RGBA8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "rgba16_to_bgra16",
+            PixelFormat::RGBA16_SRGB,
+            PixelFormat::new(
+                SampleLayout::new(zenpixels::SampleType::U16, zenpixels::ChannelOrder::Bgra),
+                ColorSpace::SRGB_ALPHA,
+            )
+            .unwrap(),
+            ConvertPolicy::lossless(),
+        ),
+        // Narrowing ByteFastPath (including #227 GrayAlpha8 narrowing)
+        (
+            "rgba8_to_rgb8",
+            PixelFormat::RGBA8_SRGB,
+            PixelFormat::RGB8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "bgra8_to_rgb8",
+            PixelFormat::BGRA8_SRGB,
+            PixelFormat::RGB8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "rgb8_to_gray8",
+            PixelFormat::RGB8_SRGB,
+            PixelFormat::GRAY8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "graya8_to_gray8",
+            PixelFormat::GRAYA8_SRGB,
+            PixelFormat::GRAY8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "rgb16_to_rgb8_round",
+            PixelFormat::RGB16_SRGB,
+            PixelFormat::RGB8_SRGB,
+            ConvertPolicy::permissive().with_depth(DepthPolicy::Round),
+        ),
+        (
+            "rgb16_to_rgb8_trunc",
+            PixelFormat::RGB16_SRGB,
+            PixelFormat::RGB8_SRGB,
+            ConvertPolicy::permissive().with_depth(DepthPolicy::Truncate),
+        ),
+        (
+            "rgbaf32_to_rgbf32",
+            PixelFormat::RGBAF32_LINEAR,
+            PixelFormat::RGBF32_LINEAR,
+            ConvertPolicy::permissive(),
+        ),
+        // FastRow equal-bpp and narrowing
+        (
+            "p3_rgb8_to_srgb_rgb8",
+            PixelFormat::RGB8_DISPLAY_P3,
+            PixelFormat::RGB8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "rgbaf32_lin_to_rgba8_srgb",
+            PixelFormat::RGBAF32_LINEAR,
+            PixelFormat::RGBA8_SRGB,
+            ConvertPolicy::permissive(),
+        ),
+        (
+            "rgbaf32_lin_to_rgbaf16_lin",
+            PixelFormat::RGBAF32_LINEAR,
+            PixelFormat::RGBAF16_LINEAR,
+            ConvertPolicy::permissive(),
+        ),
+        // Strip pipeline with 2D OrderedDither (tests row_index + x-phase parity across chunks!)
+        (
+            "rgb16_to_rgb8_dither",
+            PixelFormat::RGB16_SRGB,
+            PixelFormat::RGB8_SRGB,
+            ConvertPolicy::permissive().with_depth(DepthPolicy::OrderedDither),
+        ),
+        (
+            "rgbaf32_lin_to_bgra8_srgb_dither",
+            PixelFormat::RGBAF32_LINEAR,
+            PixelFormat::BGRA8_SRGB,
+            ConvertPolicy::permissive().with_depth(DepthPolicy::OrderedDither),
+        ),
+    ];
+
+    // Exercise widths spanning tile boundaries (tile_px=512 for RGBA8, 682 for RGB8, 128 for RGBAF32).
+    let widths = [1u32, 3, 7, 16, 63, 64, 65, 137, 521];
+
+    for (label, src_fmt, dst_fmt, base_pol) in cases {
+        for accel in [Accelerators::SCALAR, Accelerators::ALL] {
+            let plan = RowPlan::build(
+                src_fmt,
+                dst_fmt,
+                &base_pol.clone().with_accelerators(accel),
+                None,
+            )
+            .unwrap();
+            let src_bpp = src_fmt.bytes_per_pixel();
+            let dst_bpp = dst_fmt.bytes_per_pixel();
+            let is_f32_src = src_fmt.sample() == zenpixels::SampleType::F32;
+
+            for &w in &widths {
+                let mut src = vec![0u8; w as usize * src_bpp];
+                if is_f32_src {
+                    let floats: Vec<f32> = (0..w as usize * src_fmt.channels())
+                        .map(|i| ((i * 37 + 11) % 257) as f32 / 256.0)
+                        .collect();
+                    src.copy_from_slice(bytemuck::cast_slice(&floats));
+                } else {
+                    for (i, b) in src.iter_mut().enumerate() {
+                        *b = ((i * 53 + 19) & 0xFF) as u8;
+                    }
+                }
+
+                for row_y in [0u32, 1, 3, 7] {
+                    // Reference out-of-place output.
+                    let mut expected = vec![0u8; w as usize * dst_bpp];
+                    plan.convert_row_at(row_y, &src, &mut expected, w).unwrap();
+
+                    // Aligned in-place buffer + zero-allocation check.
+                    let mut in_place = src.clone();
+                    let allocs = allocation_counter::measure(|| {
+                        if row_y == 0 {
+                            plan.convert_row_in_place(&mut in_place, w).unwrap();
+                        } else {
+                            plan.convert_row_in_place_at(row_y, &mut in_place, w)
+                                .unwrap();
+                        }
+                    });
+                    assert_eq!(
+                        allocs.count_total, 0,
+                        "convert_row_in_place allocated on {label} w={w}"
+                    );
+                    assert_eq!(
+                        &in_place[..w as usize * dst_bpp],
+                        expected.as_slice(),
+                        "aligned in-place mismatch {label} w={w} row_y={row_y}"
+                    );
+
+                    // Unaligned slice (offset +1 byte) parity.
+                    let mut unaligned = vec![0xAAu8; src.len() + 3];
+                    unaligned[1..1 + src.len()].copy_from_slice(&src);
+                    plan.convert_row_in_place_at(row_y, &mut unaligned[1..1 + src.len()], w)
+                        .unwrap();
+                    assert_eq!(
+                        &unaligned[1..1 + w as usize * dst_bpp],
+                        expected.as_slice(),
+                        "unaligned in-place mismatch {label} w={w} row_y={row_y}"
+                    );
+                    assert_eq!(unaligned[0], 0xAA, "guard byte before slice corrupted");
+                    assert_eq!(
+                        unaligned[1 + src.len()],
+                        0xAA,
+                        "guard byte after slice corrupted"
+                    );
+                }
+            }
+        }
+    }
+
+    // Exercise RowExec::Cms in-place path (equal-bpp BGRA8 + narrowing RGBA8 -> RGB8).
+    #[cfg(feature = "cms-moxcms")]
+    {
+        use std::sync::Arc;
+        use zenpixels::{ChannelOrder, RenderingIntent, SampleType};
+        use zenpixels_convert::MoxCms;
+
+        let p3_icc = Arc::<[u8]>::from(zenpixels_convert::icc_profiles::DISPLAY_P3_V4);
+        let pol = ConvertPolicy::permissive()
+            .with_icc_substitution(false)
+            .with_cms(Arc::new(MoxCms));
+        let src_icc = PixelFormat::new(
+            SampleLayout::new(SampleType::U8, ChannelOrder::Rgba),
+            ColorSpace::icc(
+                p3_icc,
+                3,
+                AlphaMode::Straight,
+                RenderingIntent::RelativeColorimetric,
+            ),
+        )
+        .unwrap();
+        for dst_fmt in [PixelFormat::BGRA8_SRGB, PixelFormat::RGB8_SRGB] {
+            let plan = RowPlan::build(&src_icc, &dst_fmt, &pol, None).unwrap();
+            let w = 521u32;
+            let src: Vec<u8> = (0..w as usize * 4)
+                .map(|i| ((i * 29 + 7) & 0xFF) as u8)
+                .collect();
+            let mut expected = vec![0u8; w as usize * dst_fmt.bytes_per_pixel()];
+            plan.convert_row(&src, &mut expected, w).unwrap();
+
+            let mut in_place = src.clone();
+            let allocs = allocation_counter::measure(|| {
+                plan.convert_row_in_place(&mut in_place, w).unwrap();
+            });
+            assert_eq!(allocs.count_total, 0, "CMS convert_row_in_place allocated");
+            assert_eq!(
+                &in_place[..expected.len()],
+                expected.as_slice(),
+                "CMS in-place mismatch -> {dst_fmt:?}"
+            );
+        }
+    }
+
+    // Widening layouts MUST return UnsupportedRoute (even at width=0).
+    for (src_fmt, dst_fmt) in [
+        (PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB),
+        (PixelFormat::GRAY8_SRGB, PixelFormat::RGB8_SRGB),
+        (PixelFormat::RGB8_SRGB, PixelFormat::RGB16_SRGB),
+        (PixelFormat::RGBA8_SRGB, PixelFormat::RGBAF32_LINEAR),
+    ] {
+        let plan = RowPlan::build(&src_fmt, &dst_fmt, &ConvertPolicy::permissive(), None).unwrap();
+        let mut buf = vec![0u8; 64];
+        assert_eq!(
+            *plan.convert_row_in_place(&mut buf, 4).unwrap_err().error(),
+            ConvertError::UnsupportedRoute
+        );
+        assert_eq!(
+            *plan.convert_row_in_place(&mut buf, 0).unwrap_err().error(),
+            ConvertError::UnsupportedRoute
+        );
+    }
+
+    // Short row buffer returns DimensionMismatch.
+    let plan = RowPlan::build(
+        &PixelFormat::RGBA8_SRGB,
+        &PixelFormat::BGRA8_SRGB,
+        &ConvertPolicy::lossless(),
+        None,
+    )
+    .unwrap();
+    let mut short = [0u8; 15];
+    assert_eq!(
+        *plan
+            .convert_row_in_place(&mut short, 4)
+            .unwrap_err()
+            .error(),
+        ConvertError::DimensionMismatch
+    );
+    // Zero-width on valid equal-bpp plan succeeds.
+    plan.convert_row_in_place(&mut [], 0).unwrap();
+}

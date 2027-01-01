@@ -12,7 +12,7 @@
 #   pub types (struct/enum/trait/alias)       134
 #   pub consts/statics                        275
 #   free functions                            117
-#   inherent methods                          408
+#   inherent methods                          412
 #   struct fields                             136
 #   enum variants                             233
 #   re-exports                                186
@@ -36,7 +36,7 @@
 #   oklab                             9
 #   orient                            8
 #   output                           47
-#   plan                             70
+#   plan                             74
 #   planar                           21
 #   planar_capture                   49
 #   policy                           80
@@ -44,7 +44,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1281 lines)
+## items (1285 lines)
 
 pub mod zenpixels_convert
 pub use AlignedSamples
@@ -654,6 +654,8 @@ pub fn plan::RowPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFor
 pub fn plan::RowPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::convert_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::convert_row_at(&self, u32, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::RowPlan::convert_row_in_place(&self, &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::RowPlan::convert_row_in_place_at(&self, u32, &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::destination_format(&self) -> &zenpixels::color::PixelFormat
 pub fn plan::RowPlan::is_identity(&self) -> bool
 pub const fn plan::RowPlan::output_claims(&self) -> zenpixels::claims::SampleClaims [also: (root)]
@@ -1238,6 +1240,8 @@ pub fn plan::RowPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFor
 pub fn plan::RowPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, core::option::Option<zenpixels::hdr::Nits>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::convert_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::convert_row_at(&self, u32, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::RowPlan::convert_row_in_place(&self, &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
+pub fn plan::RowPlan::convert_row_in_place_at(&self, u32, &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::RowPlan::destination_format(&self) -> &zenpixels::color::PixelFormat
 pub fn plan::RowPlan::is_identity(&self) -> bool
 pub fn plan::RowPlan::source_format(&self) -> &zenpixels::color::PixelFormat

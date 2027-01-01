@@ -2051,8 +2051,13 @@ impl core::fmt::Debug for MicroOp {
     }
 }
 
+/// 32-byte-aligned 2 KiB stack tile used for zero-allocation tiled in-place row conversions.
+#[repr(C, align(32))]
+pub(crate) struct RowTile(pub(crate) [u8; 2048]);
+
 /// Execute a compiled micro-op sequence over one row using the 1 KiB stack [`StripBuf`].
-#[inline(never)]
+#[inline]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn exec_strip_row(
     src_layout: SampleLayout,
     dst_layout: SampleLayout,
@@ -2065,9 +2070,69 @@ pub(crate) fn exec_strip_row(
     width: usize,
     row_y: u32,
 ) {
+    exec_strip_row_io(
+        src_layout,
+        dst_layout,
+        ops,
+        depth_policy,
+        src_opaque_alpha,
+        accel,
+        Some(src_row),
+        dst_row,
+        width,
+        row_y,
+    );
+}
+
+/// Execute a compiled micro-op sequence in place (`dst_bpp <= src_bpp`) over one row
+/// using the 1 KiB stack [`StripBuf`] with zero heap allocation.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn exec_strip_row_in_place(
+    src_layout: SampleLayout,
+    dst_layout: SampleLayout,
+    ops: &[MicroOp],
+    depth_policy: DepthPolicy,
+    src_opaque_alpha: bool,
+    accel: &Accelerators,
+    row: &mut [u8],
+    width: usize,
+    row_y: u32,
+) {
+    exec_strip_row_io(
+        src_layout,
+        dst_layout,
+        ops,
+        depth_policy,
+        src_opaque_alpha,
+        accel,
+        None,
+        row,
+        width,
+        row_y,
+    );
+}
+
+/// Shared separate-buffer (`src_row = Some(...)`) and in-place (`src_row = None`, reading
+/// from `dst_row`) strip row executor.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn exec_strip_row_io(
+    src_layout: SampleLayout,
+    dst_layout: SampleLayout,
+    ops: &[MicroOp],
+    depth_policy: DepthPolicy,
+    src_opaque_alpha: bool,
+    accel: &Accelerators,
+    src_row: Option<&[u8]>,
+    dst_row: &mut [u8],
+    width: usize,
+    row_y: u32,
+) {
     let mut strip = StripBuf::new();
     let src_bpp = src_layout.bytes_per_pixel();
     let dst_bpp = dst_layout.bytes_per_pixel();
+    debug_assert!(src_row.is_some() || dst_bpp <= src_bpp);
 
     // Fuse full-packing U8 unpack + leading sRGB EOTF directly through the
     // exact 256-entry sRGB LUT (0-bit identical between SCALAR & ALL!).
@@ -2085,14 +2150,17 @@ pub(crate) fn exec_strip_row(
     let mut x = 0usize;
     while x < width {
         let len = (width - x).min(STRIP_LEN);
-        let s_slice = &src_row[x * src_bpp..(x + len) * src_bpp];
-        if fuse_u8_srgb {
-            unpack_strip_u8_srgb_lut(src_layout.order(), s_slice, &mut strip, len);
-        } else if let Some(unpack_simd) = accel.strip_unpack
-            && unpack_simd(src_layout, s_slice, &mut strip, len)
         {
-        } else {
-            unpack_strip_scalar(src_layout, s_slice, &mut strip, len, accel);
+            let src_buf = src_row.unwrap_or(dst_row);
+            let s_slice = &src_buf[x * src_bpp..(x + len) * src_bpp];
+            if fuse_u8_srgb {
+                unpack_strip_u8_srgb_lut(src_layout.order(), s_slice, &mut strip, len);
+            } else if let Some(unpack_simd) = accel.strip_unpack
+                && unpack_simd(src_layout, s_slice, &mut strip, len)
+            {
+            } else {
+                unpack_strip_scalar(src_layout, s_slice, &mut strip, len, accel);
+            }
         }
         if src_opaque_alpha {
             strip.a[..len].fill(1.0);
