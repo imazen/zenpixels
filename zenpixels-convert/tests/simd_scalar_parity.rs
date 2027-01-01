@@ -1565,3 +1565,216 @@ fn parity_byte_fast_path_bgr_rgbx_gray_and_opaque_canonicalization() {
         }
     }
 }
+
+#[test]
+fn parity_garb_u8_u16_depth_exhaustive_aligned_and_unaligned() {
+    use zenpixels::{AlphaMode, ChannelOrder, ColorSpace, PixelFormat, SampleLayout, SampleType};
+    use zenpixels_convert::DepthPolicy;
+
+    // 1. Exhaustive 256-value U8 -> U16 (exact b * 257) across aligned + unaligned slices.
+    {
+        let plan_l = RowPlan::build(
+            &PixelFormat::GRAY8_SRGB,
+            &PixelFormat::GRAY16_SRGB,
+            &ConvertPolicy::lossless().with_accelerators(Accelerators::LAYOUT),
+            None,
+        )
+        .unwrap();
+        let plan_s = RowPlan::build(
+            &PixelFormat::GRAY8_SRGB,
+            &PixelFormat::GRAY16_SRGB,
+            &ConvertPolicy::lossless().with_accelerators(Accelerators::SCALAR),
+            None,
+        )
+        .unwrap();
+
+        let all_u8: Vec<u8> = (0u8..=255).collect();
+        let mut out_l = vec![0u8; 256 * 2];
+        let mut out_s = vec![0u8; 256 * 2];
+        plan_l.convert_row(&all_u8, &mut out_l, 256).unwrap();
+        plan_s.convert_row(&all_u8, &mut out_s, 256).unwrap();
+        assert_eq!(out_l, out_s, "exhaustive U8->U16 LAYOUT vs SCALAR mismatch");
+        for b in 0usize..256 {
+            let expected = (u16::from(b as u8) * 257).to_ne_bytes();
+            assert_eq!(
+                &out_l[b * 2..b * 2 + 2],
+                &expected,
+                "U8->U16 mismatch at {b}"
+            );
+        }
+
+        // Unaligned (+1 byte offset) + guard bytes across SIMD block & tail widths.
+        for w in [0u32, 1, 3, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 256] {
+            let n = w as usize;
+            let mut src_u = vec![0xA5u8; n + 2];
+            src_u[1..1 + n].copy_from_slice(&all_u8[..n]);
+            let mut dst_u = vec![0x5Au8; n * 2 + 2];
+            plan_l
+                .convert_row(&src_u[1..1 + n], &mut dst_u[1..1 + n * 2], w)
+                .unwrap();
+            assert_eq!(dst_u[0], 0x5A, "U8->U16 leading guard corrupted w={w}");
+            assert_eq!(
+                dst_u[1 + n * 2],
+                0x5A,
+                "U8->U16 trailing guard corrupted w={w}"
+            );
+            assert_eq!(
+                &dst_u[1..1 + n * 2],
+                &out_s[..n * 2],
+                "unaligned U8->U16 mismatch w={w}"
+            );
+        }
+    }
+
+    // 2. Exhaustive 65,536-value U16 -> U8 Round (exact (v + 128) / 257) aligned + unaligned.
+    {
+        let plan_l = RowPlan::build(
+            &PixelFormat::GRAY16_SRGB,
+            &PixelFormat::GRAY8_SRGB,
+            &ConvertPolicy::permissive()
+                .with_depth(DepthPolicy::Round)
+                .with_accelerators(Accelerators::LAYOUT),
+            None,
+        )
+        .unwrap();
+        let plan_s = RowPlan::build(
+            &PixelFormat::GRAY16_SRGB,
+            &PixelFormat::GRAY8_SRGB,
+            &ConvertPolicy::permissive()
+                .with_depth(DepthPolicy::Round)
+                .with_accelerators(Accelerators::SCALAR),
+            None,
+        )
+        .unwrap();
+
+        let mut all_u16 = Vec::with_capacity(65_536 * 2);
+        for v in 0u16..=65_535 {
+            all_u16.extend_from_slice(&v.to_ne_bytes());
+        }
+        let mut out_l = vec![0u8; 65_536];
+        let mut out_s = vec![0u8; 65_536];
+        plan_l.convert_row(&all_u16, &mut out_l, 65_536).unwrap();
+        plan_s.convert_row(&all_u16, &mut out_s, 65_536).unwrap();
+        assert_eq!(
+            out_l, out_s,
+            "exhaustive 65,536-value U16->U8 Round LAYOUT vs SCALAR mismatch"
+        );
+        for v in 0u32..=65_535 {
+            let expected = ((v + 128) / 257) as u8;
+            assert_eq!(
+                out_l[v as usize], expected,
+                "U16->U8 Round oracle mismatch at v={v}"
+            );
+        }
+
+        // Unaligned (+1 byte offset) + guard bytes across SIMD block & tail widths.
+        for w in [0u32, 1, 3, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257] {
+            let n = w as usize;
+            let mut src_u = vec![0xA5u8; n * 2 + 2];
+            // Include critical boundary values around 128, 129, 32895, 33025, 65407, 65535.
+            for i in 0..n {
+                let v = ((i as u32 * 257 + 127) & 0xFFFF) as u16;
+                src_u[1 + i * 2..1 + i * 2 + 2].copy_from_slice(&v.to_ne_bytes());
+            }
+            let mut dst_l = vec![0x5Au8; n + 2];
+            let mut dst_s = vec![0x5Au8; n + 2];
+            plan_l
+                .convert_row(&src_u[1..1 + n * 2], &mut dst_l[1..1 + n], w)
+                .unwrap();
+            plan_s
+                .convert_row(&src_u[1..1 + n * 2], &mut dst_s[1..1 + n], w)
+                .unwrap();
+            assert_eq!(dst_l[0], 0x5A, "U16->U8 leading guard corrupted w={w}");
+            assert_eq!(dst_l[1 + n], 0x5A, "U16->U8 trailing guard corrupted w={w}");
+            assert_eq!(
+                &dst_l[1..1 + n],
+                &dst_s[1..1 + n],
+                "unaligned U16->U8 Round mismatch w={w}"
+            );
+        }
+    }
+
+    // 3. Multi-channel layouts (GrayAlpha, RGB, BGR, RGBA, BGRA, RGBX) U8 <-> U16 Round parity.
+    for &(ord, alpha) in &[
+        (ChannelOrder::GrayAlpha, AlphaMode::Straight),
+        (ChannelOrder::Rgb, AlphaMode::None),
+        (ChannelOrder::Bgr, AlphaMode::None),
+        (ChannelOrder::Rgba, AlphaMode::Straight),
+        (ChannelOrder::Bgra, AlphaMode::Straight),
+        (ChannelOrder::Rgbx, AlphaMode::Undefined),
+    ] {
+        let cs = if ord == ChannelOrder::GrayAlpha {
+            ColorSpace::GRAY_SRGB.with_alpha(alpha)
+        } else {
+            ColorSpace::SRGB.with_alpha(alpha)
+        };
+        let fmt8 = PixelFormat::new(SampleLayout::new(SampleType::U8, ord), cs.clone()).unwrap();
+        let fmt16 = PixelFormat::new(SampleLayout::new(SampleType::U16, ord), cs).unwrap();
+        let ch = ord.channels();
+        let w = 37u32;
+
+        // U8 -> U16
+        let src8: Vec<u8> = (0..w as usize * ch)
+            .map(|i| ((i * 37 + 13) & 0xFF) as u8)
+            .collect();
+        let mut out16_l = vec![0u8; w as usize * ch * 2];
+        let mut out16_s = vec![0u8; w as usize * ch * 2];
+        RowPlan::build(
+            &fmt8,
+            &fmt16,
+            &ConvertPolicy::lossless().with_accelerators(Accelerators::LAYOUT),
+            None,
+        )
+        .unwrap()
+        .convert_row(&src8, &mut out16_l, w)
+        .unwrap();
+        RowPlan::build(
+            &fmt8,
+            &fmt16,
+            &ConvertPolicy::lossless().with_accelerators(Accelerators::SCALAR),
+            None,
+        )
+        .unwrap()
+        .convert_row(&src8, &mut out16_s, w)
+        .unwrap();
+        assert_eq!(
+            out16_l, out16_s,
+            "U8->U16 {ord:?} LAYOUT vs SCALAR mismatch"
+        );
+
+        // U16 -> U8 Round
+        let mut src16 = Vec::with_capacity(w as usize * ch * 2);
+        for i in 0..w as usize * ch {
+            let v = ((i * 1999 + 128) & 0xFFFF) as u16;
+            src16.extend_from_slice(&v.to_ne_bytes());
+        }
+        let mut out8_l = vec![0u8; w as usize * ch];
+        let mut out8_s = vec![0u8; w as usize * ch];
+        RowPlan::build(
+            &fmt16,
+            &fmt8,
+            &ConvertPolicy::permissive()
+                .with_depth(DepthPolicy::Round)
+                .with_accelerators(Accelerators::LAYOUT),
+            None,
+        )
+        .unwrap()
+        .convert_row(&src16, &mut out8_l, w)
+        .unwrap();
+        RowPlan::build(
+            &fmt16,
+            &fmt8,
+            &ConvertPolicy::permissive()
+                .with_depth(DepthPolicy::Round)
+                .with_accelerators(Accelerators::SCALAR),
+            None,
+        )
+        .unwrap()
+        .convert_row(&src16, &mut out8_s, w)
+        .unwrap();
+        assert_eq!(
+            out8_l, out8_s,
+            "U16->U8 Round {ord:?} LAYOUT vs SCALAR mismatch"
+        );
+    }
+}

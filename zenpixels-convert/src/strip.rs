@@ -289,6 +289,14 @@ pub(crate) fn exec_garb_byte_fast_path(
         ByteFastPath::GrayAlpha8ToGray8 => {
             garb::bytes::gray_alpha_to_gray(&src[..width * 2], &mut dst[..width]).is_ok()
         }
+        ByteFastPath::U8ToU16Exact => {
+            let n = src.len().min(dst.len() / 2);
+            n == 0 || garb::bytes::convert_u8_to_u16(&src[..n], &mut dst[..n * 2]).is_ok()
+        }
+        ByteFastPath::U16ToU8Round => {
+            let n = (src.len() / 2).min(dst.len());
+            n == 0 || garb::bytes::convert_u16_to_u8(&src[..n * 2], &mut dst[..n]).is_ok()
+        }
         ByteFastPath::Rgb8ToGray8 {
             bgr,
             four_ch,
@@ -330,33 +338,9 @@ impl ByteFastPath {
             | Self::GrayAlpha8ToRgba8
             | Self::GrayAlpha8ToRgba8Opaque
             | Self::Gray8ToGrayAlpha8
-            | Self::GrayAlpha8ToGray8 => self.exec_u8_scalar_fallback(src, dst, width),
-            Self::U8ToU16Exact => {
-                let n = src.len().min(dst.len() / 2);
-                if let Ok(d16) = bytemuck::try_cast_slice_mut::<u8, u16>(&mut dst[..n * 2]) {
-                    for (&b, out) in src[..n].iter().zip(d16.iter_mut()) {
-                        *out = u16::from(b) * 257;
-                    }
-                } else {
-                    for (&b, dp) in src[..n].iter().zip(dst[..n * 2].chunks_exact_mut(2)) {
-                        let v = u16::from(b) * 257;
-                        dp.copy_from_slice(&v.to_ne_bytes());
-                    }
-                }
-            }
-            Self::U16ToU8Round => {
-                let n = (src.len() / 2).min(dst.len());
-                if let Ok(s16) = bytemuck::try_cast_slice::<u8, u16>(&src[..n * 2]) {
-                    for (&v, out) in s16.iter().zip(dst[..n].iter_mut()) {
-                        *out = ((u32::from(v) * 255 + 32895) >> 16) as u8;
-                    }
-                } else {
-                    for (sp, out) in src[..n * 2].chunks_exact(2).zip(dst[..n].iter_mut()) {
-                        let v = u16::from_ne_bytes([sp[0], sp[1]]);
-                        *out = ((u32::from(v) * 255 + 32895) >> 16) as u8;
-                    }
-                }
-            }
+            | Self::GrayAlpha8ToGray8
+            | Self::U8ToU16Exact
+            | Self::U16ToU8Round => self.exec_garb_scalar_fallback(src, dst, width),
             Self::U16ToU8Trunc => {
                 let n = (src.len() / 2).min(dst.len());
                 if let Ok(s16) = bytemuck::try_cast_slice::<u8, u16>(&src[..n * 2]) {
@@ -920,7 +904,7 @@ impl ByteFastPath {
         }
     }
 
-    /// Outlined scalar fallback for the 16 U8 byte-layout fast paths covered by
+    /// Outlined scalar fallback for the 18 byte-layout and integer-depth fast paths covered by
     /// `exec_garb_byte_fast_path`.
     ///
     /// Keeping these scalar loops in a `#[cold] #[inline(never)]` helper keeps the hot
@@ -929,7 +913,7 @@ impl ByteFastPath {
     /// `Accelerators::SCALAR` and big-endian hosts.
     #[cold]
     #[inline(never)]
-    fn exec_u8_scalar_fallback(self, src: &[u8], dst: &mut [u8], width: usize) {
+    fn exec_garb_scalar_fallback(self, src: &[u8], dst: &mut [u8], width: usize) {
         match self {
             Self::Rgb8ToGray8 {
                 bgr,
@@ -1105,10 +1089,36 @@ impl ByteFastPath {
                     *out = sp[0];
                 }
             }
+            Self::U8ToU16Exact => {
+                let n = src.len().min(dst.len() / 2);
+                if let Ok(d16) = bytemuck::try_cast_slice_mut::<u8, u16>(&mut dst[..n * 2]) {
+                    for (&b, out) in src[..n].iter().zip(d16.iter_mut()) {
+                        *out = u16::from(b) * 257;
+                    }
+                } else {
+                    for (&b, dp) in src[..n].iter().zip(dst[..n * 2].chunks_exact_mut(2)) {
+                        let v = u16::from(b) * 257;
+                        dp.copy_from_slice(&v.to_ne_bytes());
+                    }
+                }
+            }
+            Self::U16ToU8Round => {
+                let n = (src.len() / 2).min(dst.len());
+                if let Ok(s16) = bytemuck::try_cast_slice::<u8, u16>(&src[..n * 2]) {
+                    for (&v, out) in s16.iter().zip(dst[..n].iter_mut()) {
+                        *out = ((u32::from(v) * 255 + 32895) >> 16) as u8;
+                    }
+                } else {
+                    for (sp, out) in src[..n * 2].chunks_exact(2).zip(dst[..n].iter_mut()) {
+                        let v = u16::from_ne_bytes([sp[0], sp[1]]);
+                        *out = ((u32::from(v) * 255 + 32895) >> 16) as u8;
+                    }
+                }
+            }
             _ => {
                 debug_assert!(
                     false,
-                    "non-garb ByteFastPath routed to exec_u8_scalar_fallback"
+                    "non-garb ByteFastPath routed to exec_garb_scalar_fallback"
                 );
             }
         }
