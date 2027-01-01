@@ -70,9 +70,9 @@ checksum = "877362cb7b70d1c617f0cd3c67708bd58d894a86af5104018e2c10ebaee3c02f"
 
 [[package]]
 name = "garb"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ce29d5e0ef3d0073d8925ac410f010313e7a402436b0cbbf7e42eec95f751c1"
+checksum = "ce1b898391adcd1a5ac52368c02b22d7a4cb32cea6e140566c46ee093675593f"
 dependencies = [
  "archmage",
 ]

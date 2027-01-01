@@ -70,7 +70,7 @@ how-far = { version = "0.1.0", default-features = false }
 zenpixels = { workspace = true, default-features = false, features = ["icc"] }
 linear-srgb = { version = "0.7.1", default-features = false, features = ["transfer"] }
 bytemuck = { version = "1.21", default-features = false, features = ["extern_crate_alloc"] }
-garb = { version = "0.3.0", default-features = false }
+garb = { version = "0.3.1", default-features = false }
 archmage = { version = "0.9.33", default-features = false }
 libm = { version = "0.2", default-features = false }
 magetypes = { version = "0.9.33", default-features = false }
