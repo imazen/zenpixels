@@ -164,13 +164,14 @@ boundary chroma, and clip only at real frame edges. `PlanarCapturePlan` and
 
 <a id="duallayerhdrbuf-and-gainmapmetadata"></a>
 
-An Image has one primary Raster and `Groups` of independent rasters:
+An `ImageBuf` has one primary `ImageSignal` and zero or more auxiliary groups.
 
 | GroupRole | Meaning |
 |---|---|
 | GainMap { metadata, alternate_color } | ISO 21496-1 reconstruction parameters |
-| Depth { kind } | Raw linear depth or disparity |
-| Matte { kind } | Foreground/segmentation numerical samples |
+| Depth { kind } | Linear distance, disparity or unspecified depth |
+| Matte { kind } | Selection coverage, foreground or segmentation labels |
+| Channel { index, kind, name } | One independently addressable scalar signal |
 | Data { id, name } | Application-defined raw data |
 | SpotColor / Thermal | Explicit independent auxiliary interpretation |
 
@@ -180,14 +181,17 @@ An Image has one primary Raster and `Groups` of independent rasters:
 require co-sited groups; eager image orientation baking supports co-sited and
 proportional groups and refuses unregistered groups for nonidentity transforms.
 
-`ImageBuf::as_view()` may allocate **group descriptors**, while all pixel storage
-stays borrowed. `try_as_view()` is the fallible alternative to the conventional
-`as_view()` allocation behavior. ImageBuf/ImageView share stored `.size()`,
-`.width()`/`.height()` and a four-argument `with_gain_map` constructor. Pixel zero-copy and descriptor zero-allocation are separate
-claims. `ImageBuf::with_gain_map` supports packed or planar base/map rasters.
-`gainmap::apply_gain_map_with` reconstructs rows on demand; extraction returns an
-ImageBuf with an attached GainMap group. Depth and Data use RawSignal rather
-than an invented grayscale ColorSpace; see the [guide](guide.md).
+`ImageBuf::as_view()` borrows both pixels and group descriptors without allocating.
+Use `GroupRole::channel` when the same kind can occur more than once. For
+example, two depth channels can share a name and still have distinct indices.
+The index belongs to the image and survives a change in group order. A codec
+decides whether indices correspond across frames.
+
+Store these samples in a one-component untagged pixel buffer or a single
+full-resolution generic plane. Registration describes the returned grid.
+A reduction factor in a file cannot establish that grid after upsampling.
+The channel's role does not authorize compositing, color conversion or copying
+a potentially private name to another file.
 
 Dynamic `RasterBuf` mutation uses `interleaved_row_bytes_mut(y)` or
 `plane_row_bytes_mut(plane, y)`: these return sample bytes, preserve descriptors,

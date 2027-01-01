@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                           73
-#   trait roster entries (type × trait)        83
+#   trait roster entries (type × trait)        84
 #
 # per-module pub lines:
 #   (root)                            6
@@ -103,7 +103,7 @@ pub fn pixel_types::GrayAlpha8::assert_fields_are_eq(&self)
 pub fn sample::SampleEncoding::assert_fields_are_eq(&self)
 pub fn stream::WindowedConfig::assert_fields_are_eq(&self)
 
-## trait impls (83 types)
+## trait impls (84 types)
 
 BandSizing: TrivialClone
 Bgrx: TrivialClone
@@ -146,6 +146,7 @@ color::SignedFraction: TrivialClone
 color::Transfer: TrivialClone
 color::UnsignedFraction: TrivialClone
 color::WhitePoint: TrivialClone
+groups::ChannelKind: TrivialClone
 groups::DepthKind: TrivialClone
 groups::GridRegistration: TrivialClone
 groups::MatteKind: TrivialClone
