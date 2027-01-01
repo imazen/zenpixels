@@ -2890,7 +2890,7 @@ impl PixelFormat {
         self.layout.bytes_per_pixel()
     }
 
-    /// Effective per-channel bit depth (`self.layout().effective_bits()`).
+    /// Widest stored component. See [`SampleLayout::max_component_bits`].
     #[inline]
     #[must_use]
     pub const fn effective_bits(&self) -> u8 {

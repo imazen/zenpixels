@@ -952,6 +952,7 @@ impl PixelBuf {
 
     /// Copy active pixel bytes from `src` into `self` across strides and bands (zero allocations).
     ///
+    /// Color interpretation is neither checked nor copied. No conversion occurs.
     /// Requires matching `(width, height)` and [`SampleLayout`].
     pub fn copy_from(&mut self, src: PixelView<'_>) -> Result<(), At<BufferError>> {
         self.as_view_mut().copy_from(src)

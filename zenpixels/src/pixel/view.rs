@@ -224,11 +224,29 @@ impl<'a> PixelView<'a> {
         self.backing.as_strided()
     }
 
-    /// Layout-checked zero-copy color metadata swap preserving stride, bands, and `'a` lifetime.
-    ///
-    /// Replaces `PixelView::new(v.as_strided_bytes(), v.width(), v.height(), v.stride_bytes(), new_fmt)`.
-    /// Performs **zero heap allocation**.
+    /// Relabel color on the existing layout without converting samples.
+    /// Rejects incompatible models and alpha slots. Review retained HDR metadata
+    /// when correcting a label, since the underlying samples have not changed.
+    pub fn relabel_color(self, color: ColorSpace) -> Result<Self, At<BufferError>> {
+        let format = PixelFormat::new(self.format().layout(), color)
+            .map_err(|e| err_at(BufferError::InvalidFormat(*e.error())))?;
+        self.relabel_format(format)
+    }
+
+    /// Alias for [`Self::relabel_format`]. Does not convert or reorder bytes.
+    #[inline]
     pub fn with_format(
+        self,
+        format: impl Into<Cow<'a, PixelFormat>>,
+    ) -> Result<Self, At<BufferError>> {
+        self.relabel_format(format)
+    }
+
+    /// Reinterpret bytes with the same sample type, packing and pixel size.
+    /// RGB to BGR changes what the bytes mean. Use a converter to swizzle.
+    /// A color change clears color origin. HDR metadata stays attached.
+    /// Layout, range, color model or alpha changes clear sample claims.
+    pub fn relabel_format(
         mut self,
         format: impl Into<Cow<'a, PixelFormat>>,
     ) -> Result<Self, At<BufferError>> {
@@ -1004,6 +1022,7 @@ impl<'a> PixelViewMut<'a> {
 
     /// Copy active pixel bytes from `src` into `self` across strides and bands (zero allocations).
     ///
+    /// Color interpretation is neither checked nor copied. No conversion occurs.
     /// Requires matching `(width, height)` and [`SampleLayout`](crate::SampleLayout). Uses a single `copy_from_slice`
     /// when both views are tightly packed single slabs.
     pub fn copy_from(&mut self, src: PixelView<'_>) -> Result<(), At<BufferError>> {
@@ -1089,8 +1108,28 @@ impl<'a> PixelViewMut<'a> {
         self
     }
 
-    /// Layout-checked zero-copy format swap preserving bands & stride.
+    /// Relabel color on the existing layout without converting samples.
+    /// Rejects incompatible models and alpha slots. Review retained HDR metadata
+    /// when correcting a label, since the underlying samples have not changed.
+    pub fn relabel_color(self, color: ColorSpace) -> Result<Self, At<BufferError>> {
+        let format = PixelFormat::new(self.format().layout(), color)
+            .map_err(|e| err_at(BufferError::InvalidFormat(*e.error())))?;
+        self.relabel_format(format)
+    }
+
+    /// Alias for [`Self::relabel_format`]. Does not convert or reorder bytes.
+    #[inline]
     pub fn with_format(
+        self,
+        format: impl Into<Cow<'a, PixelFormat>>,
+    ) -> Result<Self, At<BufferError>> {
+        self.relabel_format(format)
+    }
+
+    /// Reinterpret bytes with the same sample type, packing and pixel size.
+    /// RGB to BGR changes what the bytes mean. Use a converter to swizzle.
+    /// A color change clears color origin. HDR metadata stays attached.
+    pub fn relabel_format(
         mut self,
         format: impl Into<Cow<'a, PixelFormat>>,
     ) -> Result<Self, At<BufferError>> {

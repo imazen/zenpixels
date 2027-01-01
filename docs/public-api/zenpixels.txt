@@ -10,9 +10,9 @@
 #
 #   pub modules                                18
 #   pub types (struct/enum/trait/alias)       328
-#   pub consts/statics                       1498
+#   pub consts/statics                       1504
 #   free functions                             47
-#   inherent methods                         1460
+#   inherent methods                         1472
 #   struct fields                             302
 #   enum variants                             557
 #   re-exports                                  1
@@ -22,12 +22,12 @@
 #   auto-trait exceptions                      50
 #
 # per-module pub lines:
-#   (root)                         2344
+#   (root)                         2358
 #   cicp                            102
 #   claims                           36
 #   color                           419
 #   formats                          25
-#   groups                          205
+#   groups                          209
 #   hdr                              31
 #   icc                              25
 #   layout                          212
@@ -40,7 +40,7 @@
 #   storage                          88
 #   stream                          112
 
-## items (3442 lines)
+## items (3457 lines)
 
 pub mod zenpixels
 pub use At
@@ -701,6 +701,7 @@ pub const fn groups::ImageBuf::height(&self) -> u32 [also: (root)]
 pub fn groups::ImageBuf::into_parts(self) -> (groups::ImageSignal, alloc::vec::Vec<groups::PlaneGroupBuf>)
 pub const fn groups::ImageBuf::orientation(&self) -> orientation::Orientation [also: (root)]
 pub fn groups::ImageBuf::primary(&self) -> &groups::ImageSignal
+pub fn groups::ImageBuf::single_signal(&self) -> core::option::Option<&groups::ImageSignal>
 pub const fn groups::ImageBuf::size(&self) -> (u32, u32) [also: (root)]
 pub const fn groups::ImageBuf::width(&self) -> u32 [also: (root)]
 pub fn groups::ImageBuf::with_gain_map(impl core::convert::Into<groups::ImageSignal>, impl core::convert::Into<groups::ImageSignal>, color::GainMapMetadata, core::option::Option<color::ColorSpace>) -> core::result::Result<Self, whereat::at::At<BufferError>>
@@ -721,6 +722,7 @@ pub fn groups::ImageView<'a>::groups_iter(&self) -> groups::GroupViews<'a>
 pub const fn groups::ImageView<'a>::height(&self) -> u32 [also: (root)]
 pub const fn groups::ImageView<'a>::orientation(&self) -> orientation::Orientation [also: (root)]
 pub fn groups::ImageView<'a>::primary(&self) -> groups::ImageSignalView<'a>
+pub fn groups::ImageView<'a>::single_signal(&self) -> core::option::Option<groups::ImageSignalView<'a>>
 pub const fn groups::ImageView<'a>::size(&self) -> (u32, u32) [also: (root)]
 pub const fn groups::ImageView<'a>::width(&self) -> u32 [also: (root)]
 pub fn groups::ImageView<'a>::with_groups(impl core::convert::Into<groups::ImageSignalView<'a>>, &'a [groups::PlaneGroupView<'a>]) -> core::result::Result<Self, whereat::at::At<BufferError>>
@@ -1033,9 +1035,12 @@ pub const layout::SampleLayout::RGBX8: Self
 pub const layout::SampleLayout::XYZAF32: Self
 pub const layout::SampleLayout::XYZF32: Self
 pub const fn layout::SampleLayout::aligned_stride(self, u32, layout::RowAlign) -> core::result::Result<usize, layout::LayoutError> [also: (root)]
+pub const fn layout::SampleLayout::alpha_bits(self) -> core::option::Option<u8> [also: (root)]
 pub const fn layout::SampleLayout::bytes_per_pixel(self) -> usize [also: (root)]
 pub const fn layout::SampleLayout::channels(self) -> usize [also: (root)]
+pub const fn layout::SampleLayout::color_component_bits(self, usize) -> core::option::Option<u8> [also: (root)]
 pub const fn layout::SampleLayout::effective_bits(self) -> u8 [also: (root)]
+pub const fn layout::SampleLayout::max_component_bits(self) -> u8 [also: (root)]
 pub const fn layout::SampleLayout::min_alignment(self) -> usize [also: (root)]
 pub const fn layout::SampleLayout::new(layout::SampleType, layout::ChannelOrder) -> Self [also: (root)]
 pub const fn layout::SampleLayout::order(self) -> layout::ChannelOrder [also: (root)]
@@ -1290,6 +1295,8 @@ pub const fn PixelView<'a>::orientation(&self) -> orientation::Orientation [also
 pub fn PixelView<'a>::origin(&self) -> core::option::Option<&color::ColorOrigin>
 pub fn PixelView<'a>::pixels_eq(&self, &PixelView<'_>) -> bool
 pub fn PixelView<'a>::reborrow(&self) -> PixelView<'_>
+pub fn PixelView<'a>::relabel_color(self, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn PixelView<'a>::relabel_format(self, impl core::convert::Into<alloc::borrow::Cow<'a, color::PixelFormat>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelView<'a>::row(&self, u32) -> &'a [u8]
 pub fn PixelView<'a>::row_as<P: TypedElement>(&self, u32) -> core::result::Result<&'a [P], whereat::at::At<BufferError>>
 pub fn PixelView<'a>::row_as_with<P: TypedElement>(&self, u32, BitPackingAccess) -> core::result::Result<&'a [P], whereat::at::At<BufferError>>
@@ -1352,6 +1359,8 @@ pub fn PixelViewMut<'a>::mutate_rows_with_packing<S, Pre, Post, F>(&mut self, Bi
 pub fn PixelViewMut<'a>::new(&'a mut [u8], u32, u32, usize, impl core::convert::Into<alloc::borrow::Cow<'a, color::PixelFormat>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub const fn PixelViewMut<'a>::orientation(&self) -> orientation::Orientation [also: (root)]
 pub fn PixelViewMut<'a>::origin(&self) -> core::option::Option<&color::ColorOrigin>
+pub fn PixelViewMut<'a>::relabel_color(self, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn PixelViewMut<'a>::relabel_format(self, impl core::convert::Into<alloc::borrow::Cow<'a, color::PixelFormat>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelViewMut<'a>::row(&self, u32) -> &[u8]
 pub fn PixelViewMut<'a>::row_as_mut<P: TypedElement>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<BufferError>>
 pub fn PixelViewMut<'a>::row_as_mut_with<P: TypedElement>(&mut self, u32, BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<BufferError>>
@@ -2694,6 +2703,7 @@ pub fn groups::ImageBuf::group_count(&self) -> usize
 pub fn groups::ImageBuf::groups(&self) -> &[groups::PlaneGroupBuf]
 pub fn groups::ImageBuf::into_parts(self) -> (groups::ImageSignal, alloc::vec::Vec<groups::PlaneGroupBuf>)
 pub fn groups::ImageBuf::primary(&self) -> &groups::ImageSignal
+pub fn groups::ImageBuf::single_signal(&self) -> core::option::Option<&groups::ImageSignal>
 pub fn groups::ImageBuf::with_gain_map(impl core::convert::Into<groups::ImageSignal>, impl core::convert::Into<groups::ImageSignal>, color::GainMapMetadata, core::option::Option<color::ColorSpace>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn groups::ImageBuf::with_orientation(self, orientation::Orientation) -> Self
 pub fn groups::ImageBuf::strips(&self, u32) -> core::result::Result<stream::ResidentStrips<'_>, whereat::at::At<BufferError>>
@@ -2708,6 +2718,7 @@ pub fn groups::ImageView<'a>::group(&self, usize) -> core::option::Option<groups
 pub fn groups::ImageView<'a>::group_count(&self) -> usize
 pub fn groups::ImageView<'a>::groups_iter(&self) -> groups::GroupViews<'a>
 pub fn groups::ImageView<'a>::primary(&self) -> groups::ImageSignalView<'a>
+pub fn groups::ImageView<'a>::single_signal(&self) -> core::option::Option<groups::ImageSignalView<'a>>
 pub fn groups::ImageView<'a>::with_groups(impl core::convert::Into<groups::ImageSignalView<'a>>, &'a [groups::PlaneGroupView<'a>]) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn groups::ImageView<'a>::with_orientation(self, orientation::Orientation) -> Self
 pub fn groups::ImageView<'a>::strips(&self, u32) -> core::result::Result<stream::ResidentStrips<'a>, whereat::at::At<BufferError>>
@@ -2976,6 +2987,8 @@ pub fn PixelView<'a>::new(&'a [u8], u32, u32, usize, impl core::convert::Into<al
 pub fn PixelView<'a>::origin(&self) -> core::option::Option<&color::ColorOrigin>
 pub fn PixelView<'a>::pixels_eq(&self, &PixelView<'_>) -> bool
 pub fn PixelView<'a>::reborrow(&self) -> PixelView<'_>
+pub fn PixelView<'a>::relabel_color(self, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn PixelView<'a>::relabel_format(self, impl core::convert::Into<alloc::borrow::Cow<'a, color::PixelFormat>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelView<'a>::row(&self, u32) -> &'a [u8]
 pub fn PixelView<'a>::row_as<P: TypedElement>(&self, u32) -> core::result::Result<&'a [P], whereat::at::At<BufferError>>
 pub fn PixelView<'a>::row_as_with<P: TypedElement>(&self, u32, BitPackingAccess) -> core::result::Result<&'a [P], whereat::at::At<BufferError>>
@@ -3033,6 +3046,8 @@ pub fn PixelViewMut<'a>::is_contiguous(&self) -> bool
 pub fn PixelViewMut<'a>::mutate_rows_with_packing<S, Pre, Post, F>(&mut self, BitPackingTransform<Pre, Post>, F) -> core::result::Result<(), whereat::at::At<BufferError>> where S: storage::StorageSample, Pre: core::ops::function::FnMut(layout::BitPacking, &mut [S]), Post: core::ops::function::FnMut(layout::BitPacking, &mut [S]), F: core::ops::function::FnMut(u32, &mut [S]) -> core::result::Result<(), whereat::at::At<BufferError>>
 pub fn PixelViewMut<'a>::new(&'a mut [u8], u32, u32, usize, impl core::convert::Into<alloc::borrow::Cow<'a, color::PixelFormat>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelViewMut<'a>::origin(&self) -> core::option::Option<&color::ColorOrigin>
+pub fn PixelViewMut<'a>::relabel_color(self, color::ColorSpace) -> core::result::Result<Self, whereat::at::At<BufferError>>
+pub fn PixelViewMut<'a>::relabel_format(self, impl core::convert::Into<alloc::borrow::Cow<'a, color::PixelFormat>>) -> core::result::Result<Self, whereat::at::At<BufferError>>
 pub fn PixelViewMut<'a>::row(&self, u32) -> &[u8]
 pub fn PixelViewMut<'a>::row_as_mut<P: TypedElement>(&mut self, u32) -> core::result::Result<&mut [P], whereat::at::At<BufferError>>
 pub fn PixelViewMut<'a>::row_as_mut_with<P: TypedElement>(&mut self, u32, BitPackingAccess) -> core::result::Result<&mut [P], whereat::at::At<BufferError>>
