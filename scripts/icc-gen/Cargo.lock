@@ -115,13 +115,11 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "garb"
-version = "0.2.9"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0734bf365f566a14a7a4898f9907c3292030fa0c6bbc68ec85c57f9d2eddee5"
+checksum = "ce1b898391adcd1a5ac52368c02b22d7a4cb32cea6e140566c46ee093675593f"
 dependencies = [
  "archmage",
- "magetypes",
- "pastey",
 ]
 
 [[package]]
@@ -212,9 +210,9 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "linear-srgb"
-version = "0.6.14"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4ffe3af448af69d23b698e29a3dbdff509161a13916b6c95a4c1d3cee308a0b"
+checksum = "3f0875925502bc058e2420f09a1bf5ec90f27f73837e8ba8f485c999f3933729"
 dependencies = [
  "archmage",
  "magemath",
@@ -273,12 +271,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "pastey"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pkg-config"
@@ -364,16 +356,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d107c80dd656e1a2c254dfb1d57ece73b7f515b8a8684c270c23cab68f4a440d"
 
 [[package]]
-name = "zenpixels"
-version = "0.6.0"
+name = "zenhash"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bea930ffe448288370027407f7e996a9c478c7101b6b802f7c72bc5761b2902"
 dependencies = [
- "bytemuck",
+ "archmage",
  "whereat",
 ]
 
 [[package]]
+name = "zenpixels"
+version = "0.6.1"
+dependencies = [
+ "bytemuck",
+ "whereat",
+ "zenhash",
+]
+
+[[package]]
 name = "zenpixels-convert"
-version = "0.6.0"
+version = "0.6.3"
 dependencies = [
  "archmage",
  "bytemuck",
