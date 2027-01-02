@@ -3654,14 +3654,16 @@ pub(crate) fn detect_byte_fast_path(
         && dst.layout().order().has_alpha_slot()
         && !src_proven_opaque;
 
+    let src_is_untagged = matches!(src.color(), ColorSpace::Untagged { .. });
     let src_is_narrow = src.color().range() == Some(SignalRange::Narrow);
 
     // Non-full-packing integer exact paths (before the `is_full()` bailout):
     // 1. Same effective bit-depth integer repacking (B02: e.g. 25-bit U32 Bitfields shift 0 -> 1,
-    //    or 10/12-bit LSB <-> MSB without touching f32).
+    //    or 10/12-bit LSB <-> MSB without touching f32). On `Untagged`, require identical sample type.
     // 2. Narrow-range integer bit-shift preserving ITU-R BT.2100-3 Table 9 footroom & headroom (B33).
     if colors_agree
         && src.layout().order() == dst.layout().order()
+        && (!src_is_untagged || src.layout().sample() == dst.layout().sample())
         && matches!(
             src.layout().sample(),
             SampleType::U8 | SampleType::U16 | SampleType::U32
@@ -3949,13 +3951,18 @@ pub(crate) fn detect_byte_fast_path(
         (S::U8, O::Gray, S::U8, O::GrayAlpha) => Some(ByteFastPath::Gray8ToGrayAlpha8),
         (S::U8, O::GrayAlpha, S::U8, O::Gray) => Some(ByteFastPath::GrayAlpha8ToGray8),
 
-        // Pure integer full-range U8 <-> U16 depth changes (narrow range uses NarrowBitShift above!)
-        (S::U8, so, S::U16, do_) if so == do_ && !src_is_narrow => Some(ByteFastPath::U8ToU16Exact),
-        (S::U16, so, S::U8, do_) if so == do_ && !src_is_narrow => match policy_depth {
-            DepthPolicy::Round | DepthPolicy::Forbid => Some(ByteFastPath::U16ToU8Round),
-            DepthPolicy::Truncate => Some(ByteFastPath::U16ToU8Trunc),
-            DepthPolicy::OrderedDither => None,
-        },
+        // Pure integer full-range U8 <-> U16 depth changes (narrow range uses NarrowBitShift above!).
+        // Never rescale sample magnitudes on `ColorSpace::Untagged` (scalars, masks, withheld HDR).
+        (S::U8, so, S::U16, do_) if so == do_ && !src_is_narrow && !src_is_untagged => {
+            Some(ByteFastPath::U8ToU16Exact)
+        }
+        (S::U16, so, S::U8, do_) if so == do_ && !src_is_narrow && !src_is_untagged => {
+            match policy_depth {
+                DepthPolicy::Round | DepthPolicy::Forbid => Some(ByteFastPath::U16ToU8Round),
+                DepthPolicy::Truncate => Some(ByteFastPath::U16ToU8Trunc),
+                DepthPolicy::OrderedDither => None,
+            }
+        }
 
         // Wide 2-byte/channel layouts (U16 & F16)
         (S::U16, O::Rgba | O::Rgbx, S::U16, O::Rgb)

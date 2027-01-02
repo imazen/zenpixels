@@ -1462,41 +1462,26 @@ impl PixelPlan {
         Self::convert(src, &target, policy)
     }
 
-    /// Adapt an owned [`PixelBuf`] to the best format in `supported` under `policy`,
-    /// returning `buf` **zero-copy** (by move) when it already matches.
+    /// Adapt a borrowed [`PixelView<'v>`], `&PixelBuf`, owned [`PixelBuf`], or [`PixelCow<'v>`]
+    /// to the lowest-loss, lowest-effort format in `supported` (treated as an unordered set of
+    /// supported formats, such as an encoder's format list) under `policy`.
     ///
-    /// Automatically merges `buf.attached_claims()` with `policy.source_claims`.
-    pub fn adapt_buf(
-        buf: PixelBuf,
-        supported: &[PixelFormat],
-        policy: &ConvertPolicy,
-    ) -> Result<PixelBuf, At<ConvertError>> {
-        let mut eff_policy = policy.clone();
-        eff_policy.source_claims = merge_facts(policy.source_claims, buf.attached_claims());
-        let chosen =
-            crate::negotiate::Negotiate::select_or_err(buf.format(), supported, &eff_policy)
-                .map_err(err_at)?;
-        let needs_opaque_canon = buf.format().color().alpha() == AlphaMode::Opaque
-            && buf.format().layout().order().has_alpha_slot()
-            && !eff_policy.source_claims.all_opaque;
-        if buf.format() == chosen.format() && !needs_opaque_canon {
-            return Ok(buf);
-        }
-        Self::convert(&buf, chosen.format(), &eff_policy)
-    }
-
-    /// Adapt a borrowed [`PixelView<'v>`] to the best format in `supported` under `policy`,
-    /// preserving `'v` and returning [`PixelCow::Borrowed`] **zero-copy** when it already matches.
-    ///
-    /// Prefer this over [`ConvertExt::adapt_to`] when holding the
-    /// returned [`PixelCow`] across statements from a temporary view (such as
-    /// `decoded.pixels()`). Automatically merges `view.attached_claims()` with
-    /// `policy.source_claims`.
-    pub fn adapt_view<'v>(
-        view: PixelView<'v>,
+    /// - On an exact match, borrowed inputs stay [`PixelCow::Borrowed`] preserving `'v` and
+    ///   owned [`PixelBuf`] inputs stay [`PixelCow::Owned`] without re-allocating. An
+    ///   [`AlphaMode::Opaque`] buffer lacking `SampleClaims::all_opaque` triggers a defensive
+    ///   canonicalizing copy so unverified alpha bytes never leak.
+    /// - Avoids temporary-view borrow errors (`PixelPlan::adapt(decoded.pixels(), &supported, &policy)`).
+    /// - Automatically merges attached [`SampleClaims`] with `policy.source_claims`.
+    /// - Uses [`PeakSource::Measured`] with no cancellation pulse. Streaming strip callers
+    ///   requiring [`PeakSource::Declared`] or cooperative cancellation should use
+    ///   [`OutputPlan::adapt_for_encode_with_pulse`](crate::OutputPlan::adapt_for_encode_with_pulse).
+    pub fn adapt<'v>(
+        src: impl Into<PixelCow<'v>>,
         supported: &[PixelFormat],
         policy: &ConvertPolicy,
     ) -> Result<PixelCow<'v>, At<ConvertError>> {
+        let cow = src.into();
+        let view = cow.as_view();
         let mut eff_policy = policy.clone();
         eff_policy.source_claims = merge_facts(policy.source_claims, view.attached_claims());
         let chosen =
@@ -1506,22 +1491,46 @@ impl PixelPlan {
             && view.format().layout().order().has_alpha_slot()
             && !eff_policy.source_claims.all_opaque;
         if view.format() == chosen.format() && !needs_opaque_canon {
-            return Ok(PixelCow::Borrowed(view));
+            return Ok(cow);
         }
         let converted = Self::convert(&view, chosen.format(), &eff_policy)?;
         Ok(PixelCow::Owned(converted))
     }
 
-    /// Adapt a borrowed [`PixelView<'v>`] to the best matching [`SampleLayout`] in `layouts`
-    /// under `policy` while preserving `view`'s [`ColorSpace`], returning [`PixelCow::Borrowed`]
-    /// **zero-copy** on hit with full `'v` lifetime.
-    pub fn adapt_view_layouts<'v>(
-        view: PixelView<'v>,
+    /// Adapt a borrowed [`PixelView<'v>`], `&PixelBuf`, owned [`PixelBuf`], or [`PixelCow<'v>`]
+    /// to a [`SampleLayout`] in `layouts` while preserving its [`ColorSpace`].
+    ///
+    /// Selects the **first lossless** candidate in `layouts` order (matching
+    /// `zencodec::OutputRequest::Layouts`), even if the native layout appears later in the
+    /// slice. Only when no candidate is lossless and `policy` permits loss does it fall back
+    /// to ranking candidates by retained precision, effort, and bytes per pixel.
+    ///
+    /// Same zero-copy, claim-merging, opaque-canonicalization, peak-source, and cancellation
+    /// semantics as [`PixelPlan::adapt`].
+    pub fn adapt_layouts<'v>(
+        src: impl Into<PixelCow<'v>>,
         layouts: &[SampleLayout],
         policy: &ConvertPolicy,
     ) -> Result<PixelCow<'v>, At<ConvertError>> {
+        let cow = src.into();
+        let view = cow.as_view();
+        let mut eff_policy = policy.clone();
+        eff_policy.source_claims = merge_facts(policy.source_claims, view.attached_claims());
         let candidates = layout_candidates_for_source(view.format(), layouts)?;
-        Self::adapt_view(view, &candidates, policy)
+        let chosen = crate::negotiate::Negotiate::select_or_err_layout_order(
+            view.format(),
+            &candidates,
+            &eff_policy,
+        )
+        .map_err(err_at)?;
+        let needs_opaque_canon = view.format().color().alpha() == AlphaMode::Opaque
+            && view.format().layout().order().has_alpha_slot()
+            && !eff_policy.source_claims.all_opaque;
+        if view.format() == chosen.format() && !needs_opaque_canon {
+            return Ok(cow);
+        }
+        let converted = Self::convert(&view, chosen.format(), &eff_policy)?;
+        Ok(PixelCow::Owned(converted))
     }
 
     pub(crate) fn adapt_source_to<'v, S: PixelSource + ?Sized>(
@@ -1531,7 +1540,7 @@ impl PixelPlan {
         policy: &ConvertPolicy,
     ) -> Result<PixelCow<'v>, At<ConvertError>> {
         if let Some(v) = view {
-            return Self::adapt_view(v, supported, policy);
+            return Self::adapt(v, supported, policy);
         }
         let mut eff_policy = policy.clone();
         eff_policy.source_claims = merge_facts(policy.source_claims, src.source_claims());
@@ -1548,8 +1557,20 @@ impl PixelPlan {
         layouts: &[SampleLayout],
         policy: &ConvertPolicy,
     ) -> Result<PixelCow<'v>, At<ConvertError>> {
+        if let Some(v) = view {
+            return Self::adapt_layouts(v, layouts, policy);
+        }
+        let mut eff_policy = policy.clone();
+        eff_policy.source_claims = merge_facts(policy.source_claims, src.source_claims());
         let candidates = layout_candidates_for_source(src.source_format(), layouts)?;
-        Self::adapt_source_to(src, view, &candidates, policy)
+        let chosen = crate::negotiate::Negotiate::select_or_err_layout_order(
+            src.source_format(),
+            &candidates,
+            &eff_policy,
+        )
+        .map_err(err_at)?;
+        let converted = Self::convert(src, chosen.format(), &eff_policy)?;
+        Ok(PixelCow::Owned(converted))
     }
 
     /// One-shot conversion from any [`PixelSource`] into a newly allocated [`PixelBuf`]
@@ -2012,27 +2033,42 @@ pub trait PixelConvertExt: sealed::Sealed {
     }
 
     /// Negotiate the lowest-loss, lowest-effort match from `supported` under `policy`,
+    /// Adapt `self` to the lowest-loss, lowest-effort format in `supported` (treated as an
+    /// unordered set of supported formats, such as an encoder's format list) under `policy`,
     /// borrowing **zero-copy** (`PixelCow::Borrowed`) when `self` is packed and already matches.
     ///
-    /// Automatically merges attached [`SampleClaims`] with `policy.source_claims`.
-    /// On [`ImageBuf`](zenpixels::ImageBuf) / [`ImageView`](zenpixels::ImageView), refuses
-    /// images with attached auxiliary groups ([`ConvertError::AuxiliaryGroupsPresent`]); call
-    /// `.primary()` first to drop auxiliary groups explicitly.
+    /// - For temporary views (`decoded.pixels()`), call [`PixelPlan::adapt`] instead to keep
+    ///   the underlying buffer's lifetime.
+    /// - Automatically merges attached [`SampleClaims`] with `policy.source_claims`. An
+    ///   [`AlphaMode::Opaque`] buffer lacking `SampleClaims::all_opaque` triggers a defensive
+    ///   canonicalizing copy on identity hit.
+    /// - Uses [`PeakSource::Measured`] with no cancellation pulse; streaming strip callers
+    ///   should use [`OutputPlan::adapt_for_encode_with_pulse`](crate::OutputPlan::adapt_for_encode_with_pulse).
+    /// - On [`ImageBuf`](zenpixels::ImageBuf) / [`ImageView`](zenpixels::ImageView), refuses
+    ///   any attached auxiliary group ([`ConvertError::AuxiliaryGroupsPresent`]); call
+    ///   `.primary()` first to drop auxiliary groups explicitly. (Legacy [`convert_to`](Self::convert_to)
+    ///   refuses only gain maps in 0.6.)
     fn adapt_to(
         &self,
         supported: &[PixelFormat],
         policy: &ConvertPolicy,
     ) -> Result<PixelCow<'_>, At<ConvertError>>;
 
-    /// Adapt `self` to the best matching [`SampleLayout`] in `layouts` under `policy` while
-    /// preserving `self`'s [`ColorSpace`], borrowing **zero-copy** (`PixelCow::Borrowed`) on hit.
+    /// Adapt `self` to a [`SampleLayout`] in `layouts` under `policy` while preserving
+    /// `self`'s [`ColorSpace`], borrowing **zero-copy** (`PixelCow::Borrowed`) on hit.
     ///
-    /// When adding an alpha slot to an opaque source (`RGB8 -> BGRA8`), labels it
-    /// [`AlphaMode::Opaque`] (or [`AlphaMode::Undefined`] for padded slots like `BGRX8`).
-    /// Pure byte-order/layout reordering works on [`ColorSpace::Untagged`].
-    /// On [`ImageBuf`](zenpixels::ImageBuf) / [`ImageView`](zenpixels::ImageView), refuses
-    /// images with attached auxiliary groups ([`ConvertError::AuxiliaryGroupsPresent`]); call
-    /// `.primary()` first to drop auxiliary groups explicitly.
+    /// Selects the **first lossless** layout in `layouts` order (matching
+    /// `zencodec::OutputRequest::Layouts`), falling back to lowest-loss ranking only when no
+    /// layout is lossless and `policy` permits loss.
+    ///
+    /// - When adding an alpha slot to an opaque source (`RGB8 -> BGRA8`), labels it
+    ///   [`AlphaMode::Opaque`] (or [`AlphaMode::Undefined`] for padded slots like `BGRX8`).
+    /// - Pure same-sample-type byte-order/layout reordering works on [`ColorSpace::Untagged`].
+    /// - For temporary views (`decoded.pixels()`), call [`PixelPlan::adapt_layouts`].
+    /// - Uses [`PeakSource::Measured`] with no cancellation pulse, copies unverified
+    ///   [`AlphaMode::Opaque`] buffers defensively, and refuses any auxiliary group on
+    ///   [`ImageBuf`](zenpixels::ImageBuf) / [`ImageView`](zenpixels::ImageView) until
+    ///   `.primary()` is called.
     fn adapt_to_layouts(
         &self,
         layouts: &[SampleLayout],
@@ -2159,7 +2195,8 @@ fn adapt_planar_to_layouts(
         return Err(err_at(ConvertError::UnsupportedRoute));
     }
     let chosen =
-        crate::negotiate::Negotiate::select_or_err(&base, &candidates, policy).map_err(err_at)?;
+        crate::negotiate::Negotiate::select_or_err_layout_order(&base, &candidates, policy)
+            .map_err(err_at)?;
     crate::ConvertPlan::convert_signal(
         zenpixels::ImageSignalView::Planar(view.clone()),
         chosen.format(),
@@ -2715,7 +2752,7 @@ impl PixelConvertExt for zenpixels::ImageView<'_> {
             return Err(err_at(ConvertError::AuxiliaryGroupsPresent));
         }
         match self.primary() {
-            zenpixels::ImageSignalView::Packed(pv) => PixelPlan::adapt_view(pv, supported, policy),
+            zenpixels::ImageSignalView::Packed(pv) => PixelPlan::adapt(pv, supported, policy),
             zenpixels::ImageSignalView::Planar(pl) => {
                 adapt_planar_to(&pl, supported, policy).map(PixelCow::Owned)
             }
@@ -2732,9 +2769,7 @@ impl PixelConvertExt for zenpixels::ImageView<'_> {
             return Err(err_at(ConvertError::AuxiliaryGroupsPresent));
         }
         match self.primary() {
-            zenpixels::ImageSignalView::Packed(pv) => {
-                PixelPlan::adapt_view_layouts(pv, layouts, policy)
-            }
+            zenpixels::ImageSignalView::Packed(pv) => PixelPlan::adapt_layouts(pv, layouts, policy),
             zenpixels::ImageSignalView::Planar(pl) => {
                 adapt_planar_to_layouts(&pl, layouts, policy).map(PixelCow::Owned)
             }
@@ -2995,18 +3030,41 @@ pub(crate) fn preflight_and_classify(
             (AlphaMode::Straight, AlphaMode::Premultiplied)
                 | (AlphaMode::Premultiplied, AlphaMode::Straight)
         );
+        let src_order = src.layout().order();
+        let dst_order = dst.layout().order();
+        let compatible_family = (src_order.is_rgb_family() && dst_order.is_rgb_family())
+            || (src_order.is_gray_family()
+                && (dst_order.is_gray_family() || dst_order.is_rgb_family()))
+            || src_order == dst_order;
+        let same_sample = src.layout().sample() == dst.layout().sample();
+        let same_max_code = src_order.channels() == dst_order.channels()
+            && (0..src_order.channels()).all(|c| {
+                src.layout().packing().max_code(src.layout().sample(), c)
+                    == dst.layout().packing().max_code(dst.layout().sample(), c)
+            });
+        let same_effective_depth = same_sample
+            && ((src.layout().packing().is_full() && dst.layout().packing().is_full())
+                || same_max_code);
+
+        // Color-space-dependent ops -> UntaggedColor ("supply a color space and this could work").
         if matte_color.is_some()
             || (reassociates_alpha && !src_proven_opaque)
-            || (src.layout().order().is_rgb_family() && dst.layout().order().is_gray_family())
+            || (src_order.is_rgb_family() && dst_order.is_gray_family())
         {
             return Err(err_at(ConvertError::UntaggedColor));
         }
-        let depth_reduces = is_depth_reducing(src, dst, policy.source_claims);
-        if depth_reduces && policy.depth == DepthPolicy::Forbid {
-            return Err(err_at(ConvertError::DepthReductionForbidden));
+        // Incompatible channel families (e.g. RGB -> Generic(3)) -> UnsupportedRoute.
+        if !compatible_family {
+            return Err(err_at(ConvertError::UnsupportedRoute));
         }
-        if !byte_fast_path_available {
+        // Any change of depth or sample type on Untagged -> UntaggedColor (never rescale scalars/HDR).
+        if !same_effective_depth {
             return Err(err_at(ConvertError::UntaggedColor));
+        }
+        // Valid same-type swizzle without a byte fast-path kernel (e.g. U32, I16, F64, GrayAlpha16)
+        // -> UnsupportedRoute ("no color space will help").
+        if !byte_fast_path_available {
+            return Err(err_at(ConvertError::UnsupportedRoute));
         }
         return Ok(PreflightOutcome {
             matte_color: None,
@@ -3019,7 +3077,7 @@ pub(crate) fn preflight_and_classify(
             chroma_proven_gray: true,
             gamut_narrows: false,
             is_hdr_to_sdr: false,
-            depth_reduces,
+            depth_reduces: false,
         });
     }
 

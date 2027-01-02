@@ -3226,19 +3226,6 @@ impl PixelFormat {
         Ok(self)
     }
 
-    /// Whether two formats have identical sample storage (`SampleLayout`) and color
-    /// interpretation, ignoring [`AlphaMode`] labelling.
-    ///
-    /// Useful when comparing opaque sources across codecs that label opaque alpha slots
-    /// differently (`AlphaMode::Opaque` vs `AlphaMode::Straight` vs `AlphaMode::Undefined`)
-    /// while verifying that byte layout, bit depth, packing, primaries, transfer, range,
-    /// and any ICC profile match.
-    #[inline]
-    #[must_use]
-    pub fn same_storage_and_color(&self, other: &Self) -> bool {
-        self.layout == other.layout && self.color.same_ignoring_alpha(&other.color)
-    }
-
     /// Return a copy with `layout` replaced, re-validating against `self.color()`.
     pub fn with_layout(self, layout: SampleLayout) -> Result<Self, At<ColorError>> {
         Self::new(layout, self.color)
@@ -3282,7 +3269,7 @@ impl PixelFormat {
                         alpha: target_alpha,
                     }
                 } else {
-                    self.color.clone().with_alpha(target_alpha)
+                    return Err(whereat::at!(ColorError::ColorLayoutMismatch));
                 }
             }
             _ => self.color.clone().with_alpha(target_alpha),

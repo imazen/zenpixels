@@ -682,9 +682,12 @@ fn adapt_to_and_adapt_to_layouts_zero_copy_claims_and_carriers() {
         let c_view = view.adapt_to(&supported, &lossless).unwrap();
         assert!(matches!(c_view, PixelCow::Borrowed(_)));
 
-        // PixelPlan::adapt_view preserves the underlying buffer lifetime from a temporary view!
-        let c_temp_view = PixelPlan::adapt_view(rgba_buf.as_view(), &supported, &lossless).unwrap();
+        // PixelPlan::adapt preserves the underlying buffer lifetime from a temporary view!
+        let c_temp_view = PixelPlan::adapt(rgba_buf.as_view(), &supported, &lossless).unwrap();
         assert!(matches!(c_temp_view, PixelCow::Borrowed(_)));
+
+        let c_ref_plan = PixelPlan::adapt(&rgba_buf, &supported, &lossless).unwrap();
+        assert!(matches!(c_ref_plan, PixelCow::Borrowed(_)));
 
         let band = rgba_buf.as_view().bands().next().unwrap();
         let c_band = band.adapt_to(&supported, &lossless).unwrap();
@@ -859,18 +862,170 @@ fn adapt_to_and_adapt_to_layouts_zero_copy_claims_and_carriers() {
     let prim_view = prim_sig.adapt_to(&supported, &lossless).unwrap();
     assert!(matches!(prim_view, PixelCow::Borrowed(_)));
 
-    // 7. PixelPlan::adapt_buf moves owned PixelBuf zero-copy (same backing pointer) on identity.
+    // 7. PixelPlan::adapt moves owned PixelBuf zero-copy (same backing pointer) on identity.
     let owned = rgba_buf.try_clone().unwrap();
     let orig_ptr = owned.row(0).as_ptr();
-    let moved = PixelPlan::adapt_buf(owned, &supported, &lossless).unwrap();
+    let moved = PixelPlan::adapt(owned, &supported, &lossless)
+        .unwrap()
+        .into_owned()
+        .unwrap();
     assert_eq!(moved.row(0).as_ptr(), orig_ptr);
 
-    let converted = PixelPlan::adapt_buf(
+    let converted = PixelPlan::adapt(
         moved,
         core::slice::from_ref(&formats::BGRA8_SRGB),
         &lossless,
     )
+    .unwrap()
+    .into_owned()
     .unwrap();
     assert_eq!(converted.format(), &formats::BGRA8_SRGB);
     assert_eq!(converted.row(0), &[30, 20, 10, 128, 60, 50, 40, 255]);
+}
+
+#[test]
+fn untagged_depth_changes_refused_and_unsupported_swizzles_distinguished() {
+    use zenpixels::ChannelOrder;
+
+    // 1. Generic(1) U8 -> U16 Untagged must NOT rescale scalar values by x257 under lossless().
+    let g1_u8_fmt = PixelFormat::new(
+        SampleLayout::new(SampleType::U8, ChannelOrder::Generic(1)),
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    let g1_u16_fmt = PixelFormat::new(
+        SampleLayout::new(SampleType::U16, ChannelOrder::Generic(1)),
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    let g1 = PixelBuf::from_bytes(vec![1, 2], 2, 1, g1_u8_fmt).unwrap();
+    assert_eq!(
+        *g1.convert_to(&g1_u16_fmt, &ConvertPolicy::lossless())
+            .unwrap_err()
+            .error(),
+        ConvertError::UntaggedColor
+    );
+
+    // 2. RGB16 Untagged -> RGB8 Untagged refused even under codec_fit() (never rescale unlabeled HDR/scalars).
+    let u_rgb16 = PixelFormat::new(
+        SampleLayout::RGB16,
+        ColorSpace::untagged(3, AlphaMode::None),
+    )
+    .unwrap();
+    let u_rgb8 =
+        PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap();
+    let u_rgbf32 = PixelFormat::new(
+        SampleLayout::RGBF32,
+        ColorSpace::untagged(3, AlphaMode::None),
+    )
+    .unwrap();
+    let buf16 = PixelBuf::new(2, 1, u_rgb16).unwrap();
+    assert_eq!(
+        *buf16
+            .convert_to(&u_rgb8, &ConvertPolicy::codec_fit())
+            .unwrap_err()
+            .error(),
+        ConvertError::UntaggedColor
+    );
+    let buf8 = PixelBuf::new(2, 1, u_rgb8.clone()).unwrap();
+    assert_eq!(
+        *buf8
+            .convert_to(&u_rgbf32, &ConvertPolicy::lossless())
+            .unwrap_err()
+            .error(),
+        ConvertError::UntaggedColor
+    );
+
+    // 3. Valid same-sample-type swizzle lacking a ByteFastPath kernel -> UnsupportedRoute (not UntaggedColor).
+    let u_rgb_u32 = PixelFormat::new(
+        SampleLayout::new(SampleType::U32, ChannelOrder::Rgb),
+        ColorSpace::untagged(3, AlphaMode::None),
+    )
+    .unwrap();
+    let u_bgr_u32 = PixelFormat::new(
+        SampleLayout::new(SampleType::U32, ChannelOrder::Bgr),
+        ColorSpace::untagged(3, AlphaMode::None),
+    )
+    .unwrap();
+    let buf_u32 = PixelBuf::new(1, 1, u_rgb_u32).unwrap();
+    assert_eq!(
+        *buf_u32
+            .convert_to(&u_bgr_u32, &ConvertPolicy::lossless())
+            .unwrap_err()
+            .error(),
+        ConvertError::UnsupportedRoute
+    );
+
+    // 4. Incompatible Untagged channel family (RGB8 -> Generic(3)) -> UnsupportedRoute.
+    let u_generic3 = PixelFormat::new(
+        SampleLayout::new(SampleType::U8, ChannelOrder::Generic(3)),
+        ColorSpace::untagged(3, AlphaMode::None),
+    )
+    .unwrap();
+    assert_eq!(
+        *buf8
+            .convert_to(&u_generic3, &ConvertPolicy::lossless())
+            .unwrap_err()
+            .error(),
+        ConvertError::UnsupportedRoute
+    );
+}
+
+#[test]
+fn adapt_to_layouts_caller_order_lossy_bit_ranking_and_untagged_error_priority() {
+    use zenpixels::ChannelOrder;
+    use zenpixels_convert::PixelPlan;
+
+    let lossless = ConvertPolicy::lossless();
+    let codec_fit = ConvertPolicy::codec_fit();
+    let rgb = PixelBuf::from_bytes(vec![10, 20, 30], 1, 1, formats::RGB8_SRGB.clone()).unwrap();
+
+    // P1-1: caller order wins among lossless layout candidates (matches zencodec::OutputRequest::Layouts).
+    let bgra16 = SampleLayout::new(SampleType::U16, ChannelOrder::Bgra);
+    let out1 = PixelPlan::adapt_layouts(
+        rgb.as_view(),
+        &[SampleLayout::BGRA8, SampleLayout::BGR8],
+        &lossless,
+    )
+    .unwrap();
+    assert_eq!(out1.format().layout(), SampleLayout::BGRA8);
+
+    let out2 = rgb
+        .adapt_to_layouts(&[SampleLayout::BGRA8, SampleLayout::RGB8], &lossless)
+        .unwrap();
+    assert_eq!(out2.format().layout(), SampleLayout::BGRA8);
+
+    let out3 = rgb
+        .adapt_to_layouts(&[bgra16, SampleLayout::BGRA8], &lossless)
+        .unwrap();
+    assert_eq!(out3.format().layout(), bgra16);
+
+    // N2: lossy depth-reduction tie-break prefers higher retained precision (BGRA16 > BGRA8 for F32).
+    let f32_srgb = PixelFormat::new(SampleLayout::RGBAF32, ColorSpace::SRGB_ALPHA).unwrap();
+    let f32_buf = PixelBuf::new(2, 1, f32_srgb).unwrap();
+    let bgra16_srgb = PixelFormat::new(bgra16, ColorSpace::SRGB_ALPHA).unwrap();
+    let a = PixelPlan::adapt(
+        f32_buf.as_view(),
+        &[formats::BGRA8_SRGB.clone(), bgra16_srgb.clone()],
+        &codec_fit,
+    )
+    .unwrap();
+    let b = PixelPlan::adapt(
+        f32_buf.as_view(),
+        &[bgra16_srgb.clone(), formats::BGRA8_SRGB.clone()],
+        &codec_fit,
+    )
+    .unwrap();
+    assert_eq!(a.format(), &bgra16_srgb);
+    assert_eq!(b.format(), &bgra16_srgb);
+
+    // N3: one stray Untagged candidate must not mask AlphaLossForbidden on a tagged source.
+    let rgba =
+        PixelBuf::from_bytes(vec![10, 20, 30, 128], 1, 1, formats::RGBA8_SRGB.clone()).unwrap();
+    let u_rgb =
+        PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap();
+    let err = rgba
+        .adapt_to(&[formats::RGB8_SRGB.clone(), u_rgb], &lossless)
+        .unwrap_err();
+    assert_eq!(*err.error(), ConvertError::AlphaLossForbidden);
 }

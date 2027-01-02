@@ -327,6 +327,13 @@ impl<'a> From<PixelView<'a>> for PixelCow<'a> {
     }
 }
 
+impl<'a> From<&'a PixelBuf> for PixelCow<'a> {
+    #[inline]
+    fn from(b: &'a PixelBuf) -> Self {
+        Self::Borrowed(b.as_view())
+    }
+}
+
 impl From<PixelBuf> for PixelCow<'static> {
     #[inline]
     fn from(b: PixelBuf) -> Self {
