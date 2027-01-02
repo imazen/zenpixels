@@ -1,7 +1,7 @@
 //! Codec format negotiation: select the lowest-loss, lowest-effort supported [`PixelFormat`].
 
 use core::cmp::Ordering;
-use zenpixels::{Nits, PixelFormat};
+use zenpixels::{ColorSpace, Nits, PixelFormat};
 
 use crate::error::ConvertError;
 use crate::plan::{RowPlan, preflight_and_classify, same_color_meaning, try_substitute_icc};
@@ -25,7 +25,8 @@ pub enum LossKind {
 
 /// Deterministic cost score for comparing candidate encoder formats.
 ///
-/// Ordered lexicographically by `(loss_rank, loss_mask, effort, bytes_per_pixel)` (lower is better).
+/// Ordered lexicographically by
+/// `(loss_rank, loss_mask, lost_bits, effort, bytes_per_pixel)` (lower is better).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct FormatCost {
@@ -33,6 +34,8 @@ pub struct FormatCost {
     loss_rank: u8,
     /// Secondary bitmask of all active loss axes (breaks ties when two candidates share `loss_rank`).
     loss_mask: u8,
+    /// Stored precision bits given up by a depth-reducing route (`0` when not depth-reducing).
+    lost_bits: u8,
     /// Conversion effort (`0` = identity zero-copy, `1` = byte/layout swizzle, `2` = color/transfer math).
     effort: u8,
     /// Bytes per pixel tiebreaker (smaller preferred when loss & effort match).
@@ -52,6 +55,13 @@ impl FormatCost {
     #[must_use]
     pub const fn loss_mask(&self) -> u8 {
         self.loss_mask
+    }
+
+    /// Effective precision bits lost when a candidate reduces depth (`0` when not depth-reducing).
+    #[inline]
+    #[must_use]
+    pub const fn lost_bits(&self) -> u8 {
+        self.lost_bits
     }
 
     /// Conversion effort tier (`0` = identity zero-copy, `1` = byte/layout swizzle, `2` = color/transfer math).
@@ -75,12 +85,14 @@ impl Ord for FormatCost {
         (
             self.loss_rank,
             self.loss_mask,
+            self.lost_bits,
             self.effort,
             self.bytes_per_pixel,
         )
             .cmp(&(
                 other.loss_rank,
                 other.loss_mask,
+                other.lost_bits,
                 other.effort,
                 other.bytes_per_pixel,
             ))
@@ -165,6 +177,7 @@ impl Negotiate {
         supported: &[PixelFormat],
         policy: &ConvertPolicy,
     ) -> Result<NegotiatedFormat, ConvertError> {
+        let src_is_untagged = matches!(src.color(), ColorSpace::Untagged { .. });
         let mut best: Option<NegotiatedFormat> = None;
         let mut best_err: Option<(u8, ConvertError)> = None;
         for (index, cand) in supported.iter().enumerate() {
@@ -175,7 +188,7 @@ impl Negotiate {
                     }
                 }
                 Err(err) => {
-                    let prio = error_specificity(&err);
+                    let prio = error_specificity(&err, src_is_untagged);
                     if best_err.as_ref().is_none_or(|(p, _)| prio > *p) {
                         best_err = Some((prio, err));
                     }
@@ -189,11 +202,55 @@ impl Negotiate {
                 .unwrap_or(ConvertError::UnsupportedRoute)),
         }
     }
+
+    /// Select from caller-ordered layout candidates: return the **first lossless** candidate
+    /// in slice order (matching `zencodec::OutputRequest::Layouts`), falling back to the
+    /// lowest-cost lossy candidate only when no candidate is lossless and `policy` permits loss.
+    pub(crate) fn select_or_err_layout_order(
+        src: &PixelFormat,
+        candidates: &[PixelFormat],
+        policy: &ConvertPolicy,
+    ) -> Result<NegotiatedFormat, ConvertError> {
+        let src_is_untagged = matches!(src.color(), ColorSpace::Untagged { .. });
+        let mut best_lossy: Option<NegotiatedFormat> = None;
+        let mut best_err: Option<(u8, ConvertError)> = None;
+        for (index, cand) in candidates.iter().enumerate() {
+            match score_candidate(src, cand, index, policy) {
+                Ok(scored) => {
+                    if scored.loss == LossKind::None {
+                        return Ok(scored);
+                    }
+                    if best_lossy
+                        .as_ref()
+                        .is_none_or(|prev| scored.cost < prev.cost)
+                    {
+                        best_lossy = Some(scored);
+                    }
+                }
+                Err(err) => {
+                    let prio = error_specificity(&err, src_is_untagged);
+                    if best_err.as_ref().is_none_or(|(p, _)| prio > *p) {
+                        best_err = Some((prio, err));
+                    }
+                }
+            }
+        }
+        match best_lossy {
+            Some(chosen) => Ok(chosen),
+            None => Err(best_err
+                .map(|(_, e)| e)
+                .unwrap_or(ConvertError::UnsupportedRoute)),
+        }
+    }
 }
 
 /// Rank rejection specificity so callers get actionable errors (missing HDR anchor / CMS /
 /// feature / policy refusal) ahead of generic `UnsupportedRoute`.
-fn error_specificity(err: &ConvertError) -> u8 {
+///
+/// `UntaggedColor` outranks policy refusals only when the source itself is `Untagged`;
+/// otherwise one stray `Untagged` candidate must not hide a real policy refusal such as
+/// `AlphaLossForbidden` on a tagged candidate.
+fn error_specificity(err: &ConvertError, src_is_untagged: bool) -> u8 {
     match err {
         ConvertError::MissingHdrAnchor
         | ConvertError::HlgRenderingRequired
@@ -201,13 +258,37 @@ fn error_specificity(err: &ConvertError) -> u8 {
         | ConvertError::HdrFeatureRequired
         | ConvertError::FeatureRequired(_)
         | ConvertError::CmsRequired
+        | ConvertError::AuxiliaryGroupsPresent
         | ConvertError::FullImageMapperNotSupported => 3,
+        ConvertError::UntaggedColor => {
+            if src_is_untagged {
+                3
+            } else {
+                1
+            }
+        }
         ConvertError::DepthReductionForbidden
         | ConvertError::AlphaLossForbidden
         | ConvertError::RangeConversionForbidden
         | ConvertError::GamutLossForbidden => 2,
         ConvertError::UnsupportedRoute => 0,
         _ => 1,
+    }
+}
+
+/// Effective precision bits of a format's primary channel for lossy depth-reduction tie-breaking.
+fn effective_precision_bits(f: &PixelFormat) -> u8 {
+    let layout = f.layout();
+    let sample = layout.sample();
+    if !layout.packing().is_full() {
+        let max_code = layout.packing().max_code(sample, 0);
+        return (32 - max_code.leading_zeros()) as u8;
+    }
+    match sample {
+        zenpixels::SampleType::F16 => 11,
+        zenpixels::SampleType::F32 => 24,
+        zenpixels::SampleType::F64 => 53,
+        other => (other.byte_size() * 8) as u8,
     }
 }
 
@@ -290,9 +371,13 @@ fn score_candidate(
         (LossKind::None, 0)
     };
 
+    let both_untagged = matches!(
+        (src.color(), cand.color()),
+        (ColorSpace::Untagged { .. }, ColorSpace::Untagged { .. })
+    );
     let effort = if pre.is_identity {
         0
-    } else if same_color_meaning(src.color(), cand.color())
+    } else if (both_untagged || same_color_meaning(src.color(), cand.color()))
         && !pre.range_change
         && src.color().alpha() == cand.color().alpha()
     {
@@ -301,9 +386,16 @@ fn score_candidate(
         2
     };
 
+    let lost_bits = if pre.depth_reduces {
+        effective_precision_bits(src).saturating_sub(effective_precision_bits(cand))
+    } else {
+        0
+    };
+
     let cost = FormatCost {
         loss_rank,
         loss_mask,
+        lost_bits,
         effort,
         bytes_per_pixel: cand.layout().bytes_per_pixel().min(255) as u8,
     };

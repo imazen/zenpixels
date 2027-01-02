@@ -8,6 +8,22 @@ published to crates.io; their surviving changes are consolidated below under `0.
 
 ## [Unreleased]
 
+#### zenpixels 0.6.1
+
+- **`ColorSpace::Untagged` layout preservation in `PixelFormat::with_layout_adapting_alpha` ([#237](https://github.com/imazen/zenpixels/pull/237)):**
+  - Preserve `ColorSpace::Untagged` while adapting `total_channels` across compatible channel families (RGB/BGR, Gray, Gray → RGB/BGR, or identical order) and reject incompatible channel families (such as `RGB -> Generic(3)`) with `ColorError::ColorLayoutMismatch`.
+- **`From<&PixelBuf> for PixelCow<'_>` ([#237](https://github.com/imazen/zenpixels/pull/237)):**
+  - Added borrowed-buffer conversion into `PixelCow<'a>` so unified `PixelPlan::adapt` / `adapt_layouts` accept `PixelView<'a>`, `&PixelBuf`, owned `PixelBuf`, and `PixelCow<'a>` directly.
+
+#### zenpixels-convert 0.6.3 (additions)
+
+- **Unified format & layout adaptation (`ConvertExt::{adapt_to, adapt_to_layouts}`, `PixelPlan::{adapt, adapt_layouts}`, [#237](https://github.com/imazen/zenpixels/pull/237)):**
+  - Added `ConvertExt::adapt_to` (unordered format set, lowest-loss cost ranking) and `ConvertExt::adapt_to_layouts` (caller-ordered lossless first-wins, matching `zencodec::OutputRequest::Layouts`) across all sealed carriers, plus `PixelPlan::adapt` / `PixelPlan::adapt_layouts` taking `impl Into<PixelCow<'v>>` for zero-copy borrowing of temporary views (`decoded.pixels()`) and zero-copy moves of owned `PixelBuf`s.
+  - Added `ConvertError::UntaggedColor` and `ConvertError::AuxiliaryGroupsPresent`; `ImageBuf` / `ImageView` `adapt_to*` refuse images with attached auxiliary groups until `.primary()` is called.
+  - Enabled pure same-sample-type byte-order/padding/opaque-fill swizzles on `ColorSpace::Untagged` while forbidding depth/sample-type rescaling (`UntaggedColor`) and distinguishing missing kernels/incompatible families (`UnsupportedRoute`).
+  - Added `FormatCost::lost_bits` tie-breaking so depth-reducing routes prefer higher retained precision (e.g., `BGRA16` over `BGRA8` for `F32` sources under `codec_fit()`).
+  - Raised `zenpixels` dependency floor to `0.6.1`.
+
 ## [zenpixels-convert-0.6.3] - 2026-12-15
 
 - Preserve fractional ISO 21496-1 gain-map weights when the base and alternate headrooms are nearly equal. The fix covers both rendition directions ([#210](https://github.com/imazen/zenpixels/pull/210)).

@@ -291,3 +291,58 @@ fn color_space_rgb_full_and_gray_full_const_constructors() {
         )
     );
 }
+
+#[test]
+fn untagged_layout_adaptation_preserves_compatible_families() {
+    let u_rgb =
+        PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap();
+    let u_bgra = u_rgb
+        .with_layout_adapting_alpha(SampleLayout::BGRA8, AlphaMode::Opaque)
+        .unwrap();
+    assert_eq!(u_bgra.layout(), SampleLayout::BGRA8);
+    assert_eq!(u_bgra.color(), &ColorSpace::untagged(4, AlphaMode::Opaque));
+
+    let u_bgrx = u_rgb
+        .with_layout_adapting_alpha(SampleLayout::BGRX8, AlphaMode::Opaque)
+        .unwrap();
+    assert_eq!(
+        u_bgrx.color(),
+        &ColorSpace::untagged(4, AlphaMode::Undefined)
+    );
+
+    let u_gray = PixelFormat::new(
+        SampleLayout::GRAY8,
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    let u_gray_to_bgra = u_gray
+        .with_layout_adapting_alpha(SampleLayout::BGRA8, AlphaMode::Opaque)
+        .unwrap();
+    assert_eq!(
+        u_gray_to_bgra.color(),
+        &ColorSpace::untagged(4, AlphaMode::Opaque)
+    );
+
+    // Incompatible untagged families are refused (including RGB8 -> Generic(3)).
+    assert!(
+        u_rgb
+            .with_layout_adapting_alpha(SampleLayout::GRAY8, AlphaMode::Opaque)
+            .is_err()
+    );
+    let generic3 = SampleLayout::new(SampleType::U8, ChannelOrder::Generic(3));
+    assert!(
+        u_rgb
+            .with_layout_adapting_alpha(generic3, AlphaMode::Opaque)
+            .is_err()
+    );
+    let u_generic = PixelFormat::new(
+        SampleLayout::new(SampleType::U8, ChannelOrder::Generic(1)),
+        ColorSpace::untagged(1, AlphaMode::None),
+    )
+    .unwrap();
+    assert!(
+        u_generic
+            .with_layout_adapting_alpha(SampleLayout::RGB8, AlphaMode::Opaque)
+            .is_err()
+    );
+}

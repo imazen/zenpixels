@@ -1542,90 +1542,88 @@ pub enum ColorSpace {
 
 impl PartialEq for ColorSpace {
     fn eq(&self, other: &Self) -> bool {
+        self.alpha() == other.alpha() && self.same_ignoring_alpha(other)
+    }
+}
+
+impl ColorSpace {
+    /// Whether two color spaces describe the same color interpretation ignoring [`AlphaMode`].
+    #[must_use]
+    pub(crate) fn same_ignoring_alpha(&self, other: &Self) -> bool {
         match (self, other) {
             (
                 Self::Rgb {
                     primaries: p1,
                     transfer: t1,
                     range: r1,
-                    alpha: a1,
                     diffuse_white: w1,
+                    ..
                 },
                 Self::Rgb {
                     primaries: p2,
                     transfer: t2,
                     range: r2,
-                    alpha: a2,
                     diffuse_white: w2,
+                    ..
                 },
-            ) => p1 == p2 && t1 == t2 && r1 == r2 && a1 == a2 && w1 == w2,
+            ) => p1 == p2 && t1 == t2 && r1 == r2 && w1 == w2,
             (
                 Self::RgbCustom {
                     primaries: p1,
                     transfer: t1,
                     range: r1,
-                    alpha: a1,
                     diffuse_white: w1,
+                    ..
                 },
                 Self::RgbCustom {
                     primaries: p2,
                     transfer: t2,
                     range: r2,
-                    alpha: a2,
                     diffuse_white: w2,
+                    ..
                 },
-            ) => t1 == t2 && r1 == r2 && a1 == a2 && w1 == w2 && (Arc::ptr_eq(p1, p2) || p1 == p2),
+            ) => t1 == t2 && r1 == r2 && w1 == w2 && (Arc::ptr_eq(p1, p2) || p1 == p2),
             (
                 Self::Gray {
                     transfer: t1,
                     range: r1,
-                    alpha: a1,
                     diffuse_white: w1,
+                    ..
                 },
                 Self::Gray {
                     transfer: t2,
                     range: r2,
-                    alpha: a2,
                     diffuse_white: w2,
+                    ..
                 },
-            ) => t1 == t2 && r1 == r2 && a1 == a2 && w1 == w2,
+            ) => t1 == t2 && r1 == r2 && w1 == w2,
             (
                 Self::Xyz {
                     white_point: wp1,
-                    alpha: a1,
                     diffuse_white: w1,
+                    ..
                 },
                 Self::Xyz {
                     white_point: wp2,
-                    alpha: a2,
                     diffuse_white: w2,
+                    ..
                 },
-            ) => wp1 == wp2 && a1 == a2 && w1 == w2,
-            (Self::Oklab { alpha: a1 }, Self::Oklab { alpha: a2 }) => a1 == a2,
-            (
-                Self::Perceptual {
-                    space: s1,
-                    alpha: a1,
-                },
-                Self::Perceptual {
-                    space: s2,
-                    alpha: a2,
-                },
-            ) => s1 == s2 && a1 == a2,
+            ) => wp1 == wp2 && w1 == w2,
+            (Self::Oklab { .. }, Self::Oklab { .. }) => true,
+            (Self::Perceptual { space: s1, .. }, Self::Perceptual { space: s2, .. }) => s1 == s2,
             (
                 Self::Cmyk {
                     inverted: i1,
-                    alpha: a1,
                     icc: p1,
+                    ..
                 },
                 Self::Cmyk {
                     inverted: i2,
-                    alpha: a2,
                     icc: p2,
+                    ..
                 },
             ) => {
                 i1 == i2
-                    && a1 == a2
                     && match (p1, p2) {
                         (Some(x), Some(y)) => Arc::ptr_eq(x, y) || x == y,
                         (None, None) => true,
@@ -1636,32 +1634,28 @@ impl PartialEq for ColorSpace {
                 Self::Icc {
                     profile: p1,
                     color_channels: c1,
-                    alpha: a1,
                     intent: i1,
+                    ..
                 },
                 Self::Icc {
                     profile: p2,
                     color_channels: c2,
-                    alpha: a2,
                     intent: i2,
+                    ..
                 },
-            ) => c1 == c2 && a1 == a2 && i1 == i2 && (Arc::ptr_eq(p1, p2) || p1 == p2),
+            ) => c1 == c2 && i1 == i2 && (Arc::ptr_eq(p1, p2) || p1 == p2),
             (
                 Self::Untagged {
-                    total_channels: c1,
-                    alpha: a1,
+                    total_channels: c1, ..
                 },
                 Self::Untagged {
-                    total_channels: c2,
-                    alpha: a2,
+                    total_channels: c2, ..
                 },
-            ) => c1 == c2 && a1 == a2,
+            ) => c1 == c2,
             _ => false,
         }
     }
-}
 
-impl ColorSpace {
     /// Construct a standard tristimulus [`ColorSpace::Rgb`] variant.
     #[inline]
     #[must_use]
@@ -3243,6 +3237,9 @@ impl PixelFormat {
     /// - If `layout.order().has_alpha_slot()`, preserves `Straight`/`Premultiplied`/`Opaque` and
     ///   maps `None` or `Undefined` to `added_alpha`.
     /// - Otherwise sets `AlphaMode::None`.
+    ///
+    /// For [`ColorSpace::Untagged`], updates `total_channels` when moving within a compatible
+    /// channel family (RGB/BGR family, Gray family, Gray → RGB/BGR, or identical channel order).
     pub fn with_layout_adapting_alpha(
         &self,
         layout: SampleLayout,
@@ -3259,7 +3256,24 @@ impl PixelFormat {
         } else {
             AlphaMode::None
         };
-        let adapted_color = self.color.clone().with_alpha(target_alpha);
+        let adapted_color = match &self.color {
+            ColorSpace::Untagged { .. } => {
+                let src_order = self.layout.order();
+                let compatible_family = (src_order.is_rgb_family() && order.is_rgb_family())
+                    || (src_order.is_gray_family()
+                        && (order.is_gray_family() || order.is_rgb_family()))
+                    || src_order == order;
+                if compatible_family {
+                    ColorSpace::Untagged {
+                        total_channels: order.channels() as u8,
+                        alpha: target_alpha,
+                    }
+                } else {
+                    return Err(whereat::at!(ColorError::ColorLayoutMismatch));
+                }
+            }
+            _ => self.color.clone().with_alpha(target_alpha),
+        };
         Self::new(layout, adapted_color)
     }
 

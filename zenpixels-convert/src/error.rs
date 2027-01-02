@@ -34,6 +34,19 @@ pub enum ConvertError {
     RangeConversionForbidden,
     /// Conversion narrows gamut or clips extended values while `GamutPolicy::Forbid` is active.
     GamutLossForbidden,
+    /// Conversion requires color interpretation, but source or destination is [`ColorSpace::Untagged`](zenpixels::ColorSpace::Untagged).
+    ///
+    /// Pure byte-order/layout reordering (e.g. `RGB ↔ BGR`, `RGBA ↔ BGRA`, adding opaque alpha)
+    /// works on untagged pixels; color-space, transfer, gamut, luma, and compositing transforms
+    /// require an explicit color space first.
+    UntaggedColor,
+    /// Packed adaptation or conversion was called on an [`ImageBuf`](zenpixels::ImageBuf) /
+    /// [`ImageView`](zenpixels::ImageView) with attached auxiliary groups (`GainMap`, `Depth`,
+    /// `Matte`, `Thermal`, `Data`).
+    ///
+    /// Call `.primary()` to explicitly project and drop auxiliary groups, or use a whole-image
+    /// / gain-map-aware entry point.
+    AuxiliaryGroupsPresent,
     /// Conversion route is not supported (e.g., unknown primaries across a gamut change, or non-standard sample type).
     UnsupportedRoute,
     /// Source and destination dimensions or row byte lengths disagree.
@@ -126,6 +139,12 @@ impl fmt::Display for ConvertError {
             Self::GamutLossForbidden => {
                 f.write_str("gamut clipping or narrowing forbidden by GamutPolicy::Forbid")
             }
+            Self::UntaggedColor => f.write_str(
+                "color conversion requires a known color space, but pixels are ColorSpace::Untagged (withheld or missing color)",
+            ),
+            Self::AuxiliaryGroupsPresent => f.write_str(
+                "packed adaptation refused on ImageBuf/ImageView with auxiliary groups; call .primary() to drop them explicitly",
+            ),
             Self::UnsupportedRoute => {
                 f.write_str("unsupported color or layout conversion route")
             }

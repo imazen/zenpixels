@@ -10,24 +10,24 @@
 #
 #   pub modules                                24
 #   pub types (struct/enum/trait/alias)       134
-#   pub consts/statics                        275
-#   free functions                            117
-#   inherent methods                          408
+#   pub consts/statics                        277
+#   free functions                            125
+#   inherent methods                          420
 #   struct fields                             136
-#   enum variants                             233
+#   enum variants                             237
 #   re-exports                                186
 #   trait roster entries (type × trait)       317
 #   auto-trait-complete types                  49
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          761
+#   (root)                          777
 #   accelerators                     27
 #   cms                              57
 #   codes                            41
 #   compact                          17
 #   convert_plan                     29
-#   error                            23
+#   error                            25
 #   gainmap                         105
 #   gamut                            11
 #   icc_profiles                     12
@@ -36,7 +36,7 @@
 #   oklab                             9
 #   orient                            8
 #   output                           47
-#   plan                             70
+#   plan                             78
 #   planar                           21
 #   planar_capture                   49
 #   policy                           80
@@ -44,7 +44,7 @@
 #   tonemap                          62
 #   ycbcr                            12
 
-## items (1281 lines)
+## items (1300 lines)
 
 pub mod zenpixels_convert
 pub use AlignedSamples
@@ -399,6 +399,7 @@ pub fn convert_plan::ConvertPlan::convert_signal_with_options(zenpixels::groups:
 pub mod error
 pub error::ConvertError::AllocationFailed
 pub error::ConvertError::AlphaLossForbidden
+pub error::ConvertError::AuxiliaryGroupsPresent
 pub error::ConvertError::Buffer(zenpixels::pixel_ops::BufferError)
 pub error::ConvertError::Cancelled(enough::reason::StopReason)
 pub error::ConvertError::CmsBackendFailed
@@ -419,6 +420,7 @@ pub error::ConvertError::OutputSignalingUnavailable
 pub error::ConvertError::RangeConversionForbidden
 pub error::ConvertError::ToneMapperFailed
 pub error::ConvertError::UnsupportedRoute
+pub error::ConvertError::UntaggedColor
 pub mod gainmap
 #[non_exhaustive] pub enum gainmap::GainMapDownsample
 pub gainmap::GainMapDownsample::Bilinear
@@ -583,6 +585,7 @@ pub const fn negotiate::FormatCost::bytes_per_pixel(&self) -> u8 [also: (root)]
 pub const fn negotiate::FormatCost::effort(&self) -> u8 [also: (root)]
 pub const fn negotiate::FormatCost::loss_mask(&self) -> u8 [also: (root)]
 pub const fn negotiate::FormatCost::loss_rank(&self) -> u8 [also: (root)]
+pub const fn negotiate::FormatCost::lost_bits(&self) -> u8 [also: (root)]
 pub fn negotiate::Negotiate::select(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::option::Option<negotiate::NegotiatedFormat>
 pub const fn negotiate::NegotiatedFormat::cost(&self) -> negotiate::FormatCost [also: (root)]
 pub const fn negotiate::NegotiatedFormat::format(&self) -> &zenpixels::color::PixelFormat [also: (root)]
@@ -633,6 +636,8 @@ pub const fn output::ResolvedSignaling::cicp(&self) -> core::option::Option<zenp
 pub fn output::ResolvedSignaling::icc(&self) -> core::option::Option<&[u8]>
 pub fn output::ResolvedSignaling::into_parts(self) -> (core::option::Option<zenpixels::cicp::Cicp>, core::option::Option<alloc::borrow::Cow<'static, [u8]>>)
 pub mod plan
+pub fn plan::PixelPlan::adapt<'v>(impl core::convert::Into<zenpixels::pixel::PixelCow<'v>>, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'v>, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::adapt_layouts<'v>(impl core::convert::Into<zenpixels::pixel::PixelCow<'v>>, &[zenpixels::layout::SampleLayout], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'v>, whereat::at::At<error::ConvertError>>
 pub fn plan::PixelPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::PixelPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::PixelPlan::convert<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
@@ -658,6 +663,8 @@ pub fn plan::RowPlan::destination_format(&self) -> &zenpixels::color::PixelForma
 pub fn plan::RowPlan::is_identity(&self) -> bool
 pub const fn plan::RowPlan::output_claims(&self) -> zenpixels::claims::SampleClaims [also: (root)]
 pub fn plan::RowPlan::source_format(&self) -> &zenpixels::color::PixelFormat
+pub fn plan::ConvertExt::adapt_to(&self, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>>
+pub fn plan::ConvertExt::adapt_to_layouts(&self, &[zenpixels::layout::SampleLayout], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>>
 pub fn plan::ConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::ConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::ConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
@@ -667,6 +674,8 @@ pub fn plan::ConvertExt::to_bgra8(&self) -> core::result::Result<zenpixels::pixe
 pub fn plan::ConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn plan::ConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn plan::ConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::adapt_to(&self, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::adapt_to_layouts(&self, &[zenpixels::layout::SampleLayout], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>> [also: (root)]
 pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: (root)]
 pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>> [also: (root)]
 pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
@@ -676,6 +685,8 @@ pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::to_bgra8(&self) -> core
 pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
 pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
 pub fn (dyn zenpixels::pixel::traits::PixelSource + '_)::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>> [also: (root)]
+pub fn plan::PixelConvertExt::adapt_to(&self, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelConvertExt::adapt_to_layouts(&self, &[zenpixels::layout::SampleLayout], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>>
 pub fn plan::PixelConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::PixelConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn plan::PixelConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
@@ -963,6 +974,7 @@ pub CompactOutcome::Unchanged
 #[non_exhaustive] pub enum ConvertError [also: error]
 pub ConvertError::AllocationFailed
 pub ConvertError::AlphaLossForbidden
+pub ConvertError::AuxiliaryGroupsPresent
 pub ConvertError::Buffer(zenpixels::pixel_ops::BufferError)
 pub ConvertError::Cancelled(enough::reason::StopReason)
 pub ConvertError::CmsBackendFailed
@@ -983,6 +995,7 @@ pub ConvertError::OutputSignalingUnavailable
 pub ConvertError::RangeConversionForbidden
 pub ConvertError::ToneMapperFailed
 pub ConvertError::UnsupportedRoute
+pub ConvertError::UntaggedColor
 #[non_exhaustive] pub enum DepthPolicy [also: policy]
 pub DepthPolicy::Forbid
 pub DepthPolicy::OrderedDither
@@ -1180,6 +1193,8 @@ pub fn output::OutputPlan::resolve_signaling(&self, &zenpixels::color::ColorOrig
 pub fn output::OutputPlan::source_format(&self) -> &zenpixels::color::PixelFormat
 pub struct PixelCheckError [also: scan]
 pub struct PixelPlan [also: plan]
+pub fn plan::PixelPlan::adapt<'v>(impl core::convert::Into<zenpixels::pixel::PixelCow<'v>>, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'v>, whereat::at::At<error::ConvertError>>
+pub fn plan::PixelPlan::adapt_layouts<'v>(impl core::convert::Into<zenpixels::pixel::PixelCow<'v>>, &[zenpixels::layout::SampleLayout], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'v>, whereat::at::At<error::ConvertError>>
 pub fn plan::PixelPlan::build(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::PixelPlan::build_with_pulse(impl core::convert::AsRef<zenpixels::color::PixelFormat>, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy, zenpixels::hdr::PeakSource, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, whereat::at::At<error::ConvertError>>
 pub fn plan::PixelPlan::convert<S: zenpixels::pixel::traits::PixelSource + ?core::marker::Sized>(&S, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
@@ -1257,6 +1272,8 @@ pub fn CmsBackend::supports_formats(&self, &zenpixels::color::PixelFormat, &zenp
 pub trait CmsTransform: core::marker::Send + core::marker::Sync [also: cms]
 pub fn CmsTransform::transform_row(&self, &[u8], &mut [u8], u32) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub trait ConvertExt: plan::sealed::Sealed [also: plan]
+pub fn ConvertExt::adapt_to(&self, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>>
+pub fn ConvertExt::adapt_to_layouts(&self, &[zenpixels::layout::SampleLayout], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>>
 pub fn ConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn ConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn ConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
@@ -1267,6 +1284,8 @@ pub fn ConvertExt::to_gray8_if_opaque(&self) -> core::result::Result<zenpixels::
 pub fn ConvertExt::to_rgb8_if_opaque(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub fn ConvertExt::to_rgba8(&self) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>
 pub trait PixelConvertExt: plan::sealed::Sealed [also: plan]
+pub fn PixelConvertExt::adapt_to(&self, &[zenpixels::color::PixelFormat], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>>
+pub fn PixelConvertExt::adapt_to_layouts(&self, &[zenpixels::layout::SampleLayout], &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::PixelCow<'_>, whereat::at::At<error::ConvertError>>
 pub fn PixelConvertExt::convert_into<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn PixelConvertExt::convert_into_with_peak<D: zenpixels::pixel::traits::PixelSink + ?core::marker::Sized>(&self, &mut D, &policy::ConvertPolicy, zenpixels::hdr::PeakSource) -> core::result::Result<(), whereat::at::At<error::ConvertError>>
 pub fn PixelConvertExt::convert_to(&self, impl core::convert::AsRef<zenpixels::color::PixelFormat>, &policy::ConvertPolicy) -> core::result::Result<zenpixels::pixel::buf::PixelBuf, whereat::at::At<error::ConvertError>>

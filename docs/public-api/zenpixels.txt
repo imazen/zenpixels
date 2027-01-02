@@ -16,7 +16,7 @@
 #   struct fields                             288
 #   enum variants                             535
 #   re-exports                                  1
-#   trait roster entries (type × trait)       836
+#   trait roster entries (type × trait)       837
 #   conditional trait impls (verbatim)          8
 #   auto-trait-complete types                  98
 #   auto-trait exceptions                      50
@@ -3598,7 +3598,7 @@ pixel::InPlaceTransformInput<'a>: Clone, Copy, Debug
 pixel::InPlaceTransformOutput: Clone, Debug
 pixel::PixelBufParts: Debug
 pixel::PixelCow<'_>: PixelSource
-pixel::PixelCow<'a>: Clone, Debug, From<PixelView<'a>>
+pixel::PixelCow<'a>: Clone, Debug, From<&'a PixelBuf>, From<PixelView<'a>>
 pixel::PixelCow<'static>: From<PixelBuf>
 pixel::RowsAs<'_, P>: DoubleEndedIterator, ExactSizeIterator, FusedIterator
 pixel::RowsAs<'a, P>: Clone, Debug, Iterator
